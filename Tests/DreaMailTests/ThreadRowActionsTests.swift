@@ -19,7 +19,7 @@ final class ThreadRowActionsTests: XCTestCase {
         }
         XCTAssertEqual(ThreadRowHoverAction.archive.symbol(isUnread: false), "archivebox")
         XCTAssertEqual(ThreadRowHoverAction.trash.symbol(isUnread: false), "trash")
-        XCTAssertEqual(ThreadRowHoverAction.trash.title(isUnread: false), "Trash")
+        XCTAssertEqual(ThreadRowHoverAction.trash.title(isUnread: false), "Delete")
         XCTAssertEqual(ThreadRowHoverAction.snooze.symbol(isUnread: false), "clock")
     }
 
@@ -117,7 +117,7 @@ final class SelectionBarActionTests: XCTestCase {
 
     func testLabelsFollowWhatTheClickDoes() {
         XCTAssertEqual(SelectionBarAction.archive.title(flag: true), "Archive")
-        XCTAssertEqual(SelectionBarAction.trash.title(flag: false), "Trash")
+        XCTAssertEqual(SelectionBarAction.trash.title(flag: false), "Delete")
         XCTAssertEqual(SelectionBarAction.star.title(flag: true), "Star")
         XCTAssertEqual(SelectionBarAction.star.title(flag: false), "Unstar")
         XCTAssertEqual(SelectionBarAction.toggleRead.title(flag: true), "Mark as read")
@@ -128,7 +128,7 @@ final class SelectionBarActionTests: XCTestCase {
 final class SelectionBarTooltipTests: XCTestCase {
     func testTooltipKeepsTheShortcutWhenThereIsOne() {
         XCTAssertEqual(SelectionBarAction.archive.tooltip(flag: false, shortcut: "e"), "Archive selected (e)")
-        XCTAssertEqual(SelectionBarAction.trash.tooltip(flag: false, shortcut: "#"), "Trash selected (#)")
+        XCTAssertEqual(SelectionBarAction.trash.tooltip(flag: false, shortcut: "#"), "Delete selected (#)")
         XCTAssertEqual(SelectionBarAction.star.tooltip(flag: true, shortcut: "s"), "Star selected (s)")
         XCTAssertEqual(SelectionBarAction.toggleRead.tooltip(flag: true, shortcut: nil), "Mark as read")
         XCTAssertEqual(SelectionBarAction.reportSpam.tooltip(flag: false, shortcut: "!"), "Report spam (!)")

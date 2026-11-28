@@ -183,9 +183,9 @@ struct ThreadDetailToolbar: ViewModifier {
                     }
                     .help("Labels (\(store.keyBindings.displayKey(for: .label)))")
                     Button(role: .destructive) { store.trash(thread) } label: {
-                        Label("Trash", systemImage: ThreadRowMenuItem.delete.symbol)
+                        Label("Delete", systemImage: ThreadRowMenuItem.delete.symbol)
                     }
-                    .help("Move to Trash (\(store.keyBindings.displayKey(for: .trash)))")
+                    .help("Delete (\(store.keyBindings.displayKey(for: .trash)))")
                     .disabled(thread.inTrash || store.isPartlyTrashedRow(thread))
                     // Reply/forward target the newest *sent* message — never a draft
                     // (shared ForwardComposer.newestSentMessage; drafts open via

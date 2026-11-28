@@ -279,6 +279,8 @@ ui-test-ci:
 # CI passes WARNINGS_AS_ERRORS=1 as for `build`, so the UI job reuses the
 # unit-test job's DerivedData cache instead of recompiling the app.
 # No UI_SHARD: the whole suite.
+# UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
+# that must not exist yet, instead of under DerivedData's Logs/Test.
 ui-test: gen
 	@if [ "$$CI" != "true" ] && [ "$(UI_TEST_LOCAL)" != "1" ]; then \
 		echo "ui-test is CI-only: XCUITest takes over the desktop while it runs."; \
@@ -299,7 +301,8 @@ ui-test: gen
 	fi; \
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \
-		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS) $$flags
+		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS) $$flags \
+		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).
 build: gen

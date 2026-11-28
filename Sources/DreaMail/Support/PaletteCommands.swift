@@ -151,7 +151,7 @@ enum PaletteCommands {
                         action: .perform(.moveToInbox))
                 : Entry(id: "act.archive", title: bulk ? "Archive \(noun)" : "Archive Conversation",
                         icon: G.archive.symbol, shortcut: .archive, action: .perform(.archive)),
-            Entry(id: "act.trash", title: bulk ? "Trash \(noun)" : "Trash Conversation",
+            Entry(id: "act.trash", title: bulk ? "Delete \(noun)" : "Delete Conversation",
                   icon: G.delete.symbol, shortcut: .trash, action: .perform(.trash)),
             Entry(id: "act.star",
                   title: bulk ? "\(starring ? "Star" : "Unstar") \(noun)"

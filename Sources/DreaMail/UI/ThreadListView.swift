@@ -795,7 +795,7 @@ private struct ThreadListSections: View, Equatable {
                                 }.tint(.green)
                             }
                             Button(role: .destructive) { store.trash(thread) } label: {
-                                Label("Trash", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                         .contextMenu { threadMenu(thread, checked: checkedForMenu) }
@@ -2288,7 +2288,7 @@ struct ThreadRow: View, Equatable {
         .accessibilityLabel(model.display.accessibilityLabel)
         .accessibilityAction(named: ThreadRowHoverAction.archive.title(
             isUnread: thread.isUnread, movesToInbox: movesToInbox), onArchive)
-        .accessibilityAction(named: "Trash", onTrash)
+        .accessibilityAction(named: "Delete", onTrash)
         .accessibilityAction(named: thread.isStarred ? "Unstar" : "Star", onStar)
         .accessibilityAction(named: "Snooze", onSnooze)
         .accessibilityAction(named: ThreadRowHoverAction.toggleRead.title(isUnread: thread.isUnread), onToggleRead)

@@ -200,32 +200,48 @@ enum ReservedLabelNames {
     }
 }
 
-/// "Find emails from <sender>" in the row menu. The sender comes from a
-/// message header, so it is offered only for a strict address and searched
-/// quoted: a crafted From must not add search operators or empty the
-/// result. Same rule as PR #110's `filterFromAddress` (filter prefill); the
-/// two should become one once both are merged.
+/// "Find emails from <sender>" in the row menu and the "Filter messages
+/// like this" prefill. The sender comes from a message header, so both take
+/// it only when it is one plain address, and the search quotes it: a
+/// crafted From must not add search operators or empty the result.
 enum SenderSearch {
-    /// The address when it is one plain address: one `@` with text on both
-    /// sides; no whitespace, quotes, parentheses, angle brackets, braces,
-    /// brackets, commas, semicolons, colons, backslashes, search wildcards
-    /// (`%` `_` `*`), control, bidi or invisible characters; not starting
-    /// with a combining mark.
+    /// The address when it is one plain address of at most 254
+    /// characters: one `@`; a local part of letters, digits and `. _ % + - *`;
+    /// a domain of letters, digits, `.` and `-` with a dot inside it; both
+    /// parts starting with a letter or digit, not a combining mark (a
+    /// leading `-` would read as Gmail's "not" operator). Letters and
+    /// digits beyond ASCII count (`jörg@example.de`), invisible fillers do
+    /// not. Anything else (whitespace, quotes, parentheses, brackets,
+    /// braces, commas, colons, backslashes, control or bidi characters)
+    /// gives nil. `%`, `_` and `*` are literal characters to the local
+    /// search (`SearchThreadQuery` escapes them) as they are to Gmail's.
     static func strictAddress(_ raw: String) -> String? {
-        // `%`, `_` and `*` are wildcards to the local search (a LIKE without
-        // ESCAPE): `%@%` would list every sender's mail.
-        let forbidden = CharacterSet.whitespacesAndNewlines
-            .union(.controlCharacters)
-            .union(CharacterSet(charactersIn: "\"'()<>{}[],;:\\%_*"))
-            .union(bidiControls)
-            .union(invisibleFillers)
-        guard raw.unicodeScalars.allSatisfy({ !forbidden.contains($0) }),
-              let first = raw.unicodeScalars.first,
-              !CharacterSet.nonBaseCharacters.contains(first) else { return nil }
         let parts = raw.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
-              !parts[1].hasPrefix("."), !parts[1].hasSuffix(".") else { return nil }
+        guard parts.count == 2, raw.count <= 254,
+              let localFirst = parts[0].unicodeScalars.first,
+              let domainFirst = parts[1].unicodeScalars.first,
+              isLetterOrDigit(localFirst), isLetterOrDigit(domainFirst),
+              !CharacterSet.nonBaseCharacters.contains(localFirst),
+              !CharacterSet.nonBaseCharacters.contains(domainFirst),
+              parts[1].contains("."), !parts[1].hasSuffix("."),
+              parts[0].unicodeScalars.allSatisfy({ isLetterOrDigit($0) || localSymbols.contains($0) }),
+              parts[1].unicodeScalars.allSatisfy({ isLetterOrDigit($0) || domainSymbols.contains($0) })
+        else { return nil }
         return raw
+    }
+
+    private static let asciiAlphanumeric = CharacterSet(charactersIn:
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+    private static let unicodeLettersAndDigits = CharacterSet.letters.union(.decimalDigits)
+    private static let localSymbols = CharacterSet(charactersIn: "._%+-*")
+    private static let domainSymbols = CharacterSet(charactersIn: ".-")
+
+    /// An ASCII letter or digit, or a letter or digit beyond ASCII that is
+    /// not an invisible filler (`CharacterSet.letters` holds marks and the
+    /// Hangul fillers too).
+    private static func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.isASCII { return asciiAlphanumeric.contains(scalar) }
+        return unicodeLettersAndDigits.contains(scalar) && !invisibleFillers.contains(scalar)
     }
 
     /// The search the item commits: the address quoted.

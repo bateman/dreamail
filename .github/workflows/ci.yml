@@ -228,9 +228,12 @@ jobs:
         env:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
+        # The result bundle goes to the runner's temp directory, away from
+        # the restored DerivedData (which holds main's unit-test results).
         run: |
           set -o pipefail
-          make ui-test WARNINGS_AS_ERRORS=1 2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
+          make ui-test WARNINGS_AS_ERRORS=1 UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
 
       # A class assigned to this shard that ran no test (for example a
       # class whose name -only-testing does not match) would pass silently.
@@ -242,3 +245,33 @@ jobs:
 
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
+
+      # Only on failure, for seven days: the result bundle (logs,
+      # screenshots, the hang or crash XCTest saw) and DreaMail's own crash,
+      # hang and spin reports. The suite runs the fictional demo inbox only
+      # (DREAMAIL_DEMO=1 in every UI test) on a fresh runner with no Google
+      # account and no secrets, so neither holds real mail or credentials.
+      # Only files named DreaMail* are copied from the report folders.
+      - name: Collect DreaMail crash and hang reports
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            [ -d "$dir" ] || continue
+            find "$dir" -maxdepth 2 -type f -name 'DreaMail*' \
+              -exec cp {} "$RUNNER_TEMP/ui-failure/DiagnosticReports/" \; 2>/dev/null || true
+          done
+          if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
+            mv "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/ui-failure/"
+          fi
+          # A count only: report names stay out of the public log.
+          echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
+
+      - name: Upload the failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-failure-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ui-failure
+          retention-days: 7
+          if-no-files-found: warn

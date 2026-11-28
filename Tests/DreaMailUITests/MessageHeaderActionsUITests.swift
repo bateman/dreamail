@@ -292,7 +292,7 @@ final class MessageHeaderActionsUITests: XCTestCase {
         open(app, "t2")
         let count = settled("messageRowFrame", in: app) { $0.count >= 2 }.count
 
-        // The undo capsule stays 3.5 s: checked and clicked right away.
+        // The undo capsule stays 10 s: checked and clicked right away.
         deleteTopOpenMessage(app)
         let undo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Undo'")).firstMatch
         XCTAssertTrue(undo.appears(timeout: 3), "the delete offers Undo")

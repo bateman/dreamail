@@ -45,6 +45,10 @@ final class MessageActionsTests: XCTestCase {
         }
     }
 
+    private func threadRow(_ db: Database) throws -> MailThread {
+        try XCTUnwrap(try MailThread.fetchOne(db, key: threadId))
+    }
+
     private func labels(_ q: DatabaseQueue, _ id: String) throws -> String {
         try XCTUnwrap(try q.read { try Message.fetchOne($0, key: "\(self.account):\(id)") }).labelIds
     }
@@ -278,6 +282,9 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(MessageActions.filterFromAddress("Ann <ann@example.com>"), "ann@example.com")
         XCTAssertEqual(MessageActions.filterFromAddress("ann.b+news@mail.example.com"),
                        "ann.b+news@mail.example.com")
+        XCTAssertEqual(MessageActions.filterFromAddress("Ann <a_b%c*d@example.com>"),
+                       "a_b%c*d@example.com", "same rule as Find emails from")
+        XCTAssertEqual(MessageActions.filterFromAddress("Jörg <jörg@example.de>"), "jörg@example.de")
         for crafted in ["\"a b\"@example.com", "a@example.com OR from:b@example.com",
                         "{a@example.com b@example.com}", "a(x)@example.com", "-a@example.com",
                         "a@@example.com", "a@example", "@example.com", "a@example.com\"",
@@ -491,6 +498,54 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(MessageActionPlan.delete(try state(q, "t")), .none)
         XCTAssertEqual(MessageActionPlan.delete(try state(q, "d")), .none)
         XCTAssertNil(MessageActionPlan.toggleStar(try state(q, "d")), "no star on a draft")
+    }
+
+    /// Gmail stars only the latest message when a conversation is starred
+    /// from the list; not a draft, not a message in the Trash.
+    func testStarFromTheListStarsOnlyTheLatestMessage() throws {
+        let q = try makeDB([msg("a", minutesAgo: 60, labels: "INBOX"),
+                            msg("b", minutesAgo: 30, labels: "INBOX"),
+                            msg("c", minutesAgo: 20, labels: "TRASH"),
+                            msg("d", minutesAgo: 10, labels: "DRAFT")])
+        let row = try thread(q)
+        let ids = try q.read { db in try MessageActionPlan.latestToStarIds(db, threads: [row]) }
+        XCTAssertEqual(ids, [row.id: "b"])
+        // As `starLatestMessages` stores it: that message only, the
+        // conversation starred.
+        try q.write { db in
+            try TrashedMessages.applyMessageEdit(db, thread: row, ids: ["b"],
+                                                 add: ["STARRED"], remove: [])
+        }
+        XCTAssertTrue(try thread(q).isStarred)
+        XCTAssertTrue(SyncEngine.labelIdsContain(try labels(q, "b"), "STARRED"))
+        for other in ["a", "c", "d"] {
+            XCTAssertFalse(SyncEngine.labelIdsContain(try labels(q, other), "STARRED"), other)
+        }
+        // Unstar from the list, as `unstarEveryMessage` stores it: the
+        // thread row first, then its state folded into the messages. No
+        // message keeps STARRED, so no header shows a star.
+        try q.write { db in
+            try TrashedMessages.applyMessageEdit(db, thread: try self.threadRow(db), ids: ["a"],
+                                                 add: ["STARRED"], remove: [])
+        }
+        let starred = try thread(q)
+        var unstarred = starred
+        unstarred.isStarred = false
+        try q.write { db in
+            try OptimisticThreadWrite.updateChangedColumns(db, from: starred, to: unstarred)
+            try TrashedMessages.applyMessageEdit(db, thread: unstarred, ids: [], add: [], remove: [])
+        }
+        XCTAssertFalse(try thread(q).isStarred)
+        for id in ["a", "b", "c", "d"] {
+            XCTAssertFalse(SyncEngine.labelIdsContain(try labels(q, id), "STARRED"), id)
+        }
+        // A conversation in the Trash: its latest message, trashed or not;
+        // a draft-only conversation: none (the caller stars the conversation).
+        let trashed = [msg("a", minutesAgo: 60, labels: "TRASH"), msg("b", minutesAgo: 5, labels: "TRASH")]
+        XCTAssertEqual(MessageActionPlan.latestToStar(trashed, threadInTrash: true)?.gmailId, "b")
+        let drafts = [msg("d", minutesAgo: 5, labels: "DRAFT")]
+        XCTAssertNil(MessageActionPlan.latestToStar(drafts, threadInTrash: false))
+        XCTAssertNil(MessageActionPlan.latestToStar([], threadInTrash: false))
     }
 
     func testStarTogglesFromTheStoredState() throws {

@@ -1,23 +1,22 @@
 import Foundation
-import AppKit
 
 /// Timing and presentation rules for the bottom undo capsule (archive, trash,
 /// spam, snooze, …). Undo-send uses `MailStore.undoSendWindow` instead — that
 /// duration is the actual send delay, not just UI chrome.
 enum UndoToast {
-    /// How long the toast stays on screen after archive/trash/etc.
-    /// Short enough that keyboard triage doesn't leave a lingering capsule;
-    /// long enough to catch a mis-press with `z` / ⌘Z.
+    /// How long the toast stays on screen after archive/trash/etc., VoiceOver
+    /// included. Assumed to match Gmail web (not verified).
+    static let seconds: TimeInterval = 10
+
     static var displayDuration: TimeInterval {
         // UI tests only: XCUITest takes seconds between a click and the next
         // key, so a test of the undo itself sets a longer toast.
         let env = ProcessInfo.processInfo.environment
         if env["DREAMAIL_UI_TEST"] == "1",
-           let seconds = env["DREAMAIL_UNDO_TOAST_SECONDS"].flatMap(TimeInterval.init), seconds > 0 {
-            return seconds
+           let override = env["DREAMAIL_UNDO_TOAST_SECONDS"].flatMap(TimeInterval.init), override > 0 {
+            return override
         }
-        // VoiceOver users need a little longer to hear and reach the action.
-        return NSWorkspace.shared.isVoiceOverEnabled ? 7.0 : 3.5
+        return seconds
     }
 
     /// Animate enter/exit on presence only. Driving animation off
