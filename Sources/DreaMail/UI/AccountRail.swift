@@ -249,17 +249,14 @@ struct AccountRailTopBand: View {
     }
 }
 
-/// Reports one horizontal edge (right by default) of the view it backs, in
-/// window coordinates. Measured in AppKit: the sidebar lives in a split-view
-/// column, and the search field in a toolbar item, where SwiftUI's own
-/// geometry (`GeometryReader`, `.global`) did not give the real edge.
-struct HorizontalEdgeReader: NSViewRepresentable {
-    var edge: HorizontalEdge = .trailing
+/// Reports the right edge of the view it backs, in window coordinates. Measured
+/// in AppKit: the sidebar lives in a split-view column, where SwiftUI's own
+/// geometry (`GeometryReader`, `.global`) did not give the column's real edge.
+struct TrailingEdgeReader: NSViewRepresentable {
     let onChange: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> EdgeView {
         let view = EdgeView()
-        view.edge = edge
         view.onChange = onChange
         return view
     }
@@ -271,7 +268,6 @@ struct HorizontalEdgeReader: NSViewRepresentable {
 
     final class EdgeView: NSView {
         var onChange: ((CGFloat) -> Void)?
-        var edge: HorizontalEdge = .trailing
         private var last: CGFloat?
 
         /// Frame observers on the ancestors: when one moves without resizing
@@ -315,11 +311,10 @@ struct HorizontalEdgeReader: NSViewRepresentable {
 
         func report() {
             guard window != nil else { return }
-            let frame = convert(bounds, to: nil)
-            let x = (edge == .leading ? frame.minX : frame.maxX).rounded()
-            guard x != last else { return }
-            last = x
-            DispatchQueue.main.async { [weak self] in self?.onChange?(x) }
+            let edge = convert(bounds, to: nil).maxX.rounded()
+            guard edge != last else { return }
+            last = edge
+            DispatchQueue.main.async { [weak self] in self?.onChange?(edge) }
         }
     }
 }

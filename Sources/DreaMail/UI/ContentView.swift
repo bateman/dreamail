@@ -361,65 +361,47 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
-            // List only (no reading-pane column): the list column's toolbar
-            // shows them instead, after the search field (`paneButtons`).
-            // This root toolbar is never left empty: with no item in it, the
-            // sidebar collapsed, the rail's top band was gone
-            // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
-            // blank item without shared glass stays in every layout.
-            ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-                .pmHideSharedBackground()
-            if layoutMode != .list {
-                ToolbarItemGroup { paneButtons }
+            ToolbarItemGroup {
+                // Full-window style has no reading pane to toggle.
+                if !fullWindowThreads {
+                    Button {
+                        readingPaneHidden.toggle()
+                    } label: {
+                        Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
+                              systemImage: "sidebar.trailing")
+                    }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                    .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
+                                            : "Hide the reading pane (⌥⌘0)")
+                }
+                Button {
+                    guard store.selectedThreadId != nil else { return }
+                    store.threadFocusMode.toggle()
+                    if store.threadFocusMode, !fullWindowThreads {
+                        readingPaneHidden = false
+                        store.readingPaneHiddenForCompose = false
+                    }
+                } label: {
+                    Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
+                          systemImage: store.threadFocusMode
+                            ? "arrow.down.right.and.arrow.up.left"
+                            : "arrow.up.left.and.arrow.down.right")
+                }
+                .disabled(!focusFacts.hasSelection)
+                .help(store.threadFocusMode
+                      ? "Exit full-app conversation (esc or ⌘↩)"
+                      : "Open conversation full-app (⌘↩)")
+                // No button, so no ⌥⌘M, in a build without AI features.
+                if AIFeatures.isEnabled {
+                    Button {
+                        store.showAskAI.toggle()
+                    } label: {
+                        Label("Ask AI", systemImage: "sparkles")
+                    }
+                    .keyboardShortcut("m", modifiers: [.command, .option])
+                    .help("Ask AI (⌥⌘M)")
+                }
             }
-        }
-    }
-
-    /// The window's pane toggle, focus button and Ask AI. With a reading pane
-    /// they sit at the trailing end of its column. With the list only, as
-    /// root items they came between the view's title and the search field,
-    /// pushing the field right: there the list column's toolbar shows them
-    /// after the field, at the window's trailing end (`ListSearchToolbar`).
-    @ViewBuilder
-    private var paneButtons: some View {
-        // Full-window style has no reading pane to toggle.
-        if !fullWindowThreads {
-            Button {
-                readingPaneHidden.toggle()
-            } label: {
-                Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
-                      systemImage: "sidebar.trailing")
-            }
-            .keyboardShortcut("0", modifiers: [.command, .option])
-            .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
-                                    : "Hide the reading pane (⌥⌘0)")
-        }
-        Button {
-            guard store.selectedThreadId != nil else { return }
-            store.threadFocusMode.toggle()
-            if store.threadFocusMode, !fullWindowThreads {
-                readingPaneHidden = false
-                store.readingPaneHiddenForCompose = false
-            }
-        } label: {
-            Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
-                  systemImage: store.threadFocusMode
-                    ? "arrow.down.right.and.arrow.up.left"
-                    : "arrow.up.left.and.arrow.down.right")
-        }
-        .disabled(!focusFacts.hasSelection)
-        .help(store.threadFocusMode
-              ? "Exit full-app conversation (esc or ⌘↩)"
-              : "Open conversation full-app (⌘↩)")
-        // No button, so no ⌥⌘M, in a build without AI features.
-        if AIFeatures.isEnabled {
-            Button {
-                store.showAskAI.toggle()
-            } label: {
-                Label("Ask AI", systemImage: "sparkles")
-            }
-            .keyboardShortcut("m", modifiers: [.command, .option])
-            .help("Ask AI (⌥⌘M)")
         }
     }
 
@@ -960,8 +942,7 @@ struct ContentView: View {
     }
 
     private var listColumnWithSearch: some View {
-        listColumn.modifier(ListSearchToolbar(
-            trailingButtons: layoutMode == .list ? paneButtons : nil))
+        listColumn.modifier(ListSearchToolbar())
     }
 
     @ViewBuilder
@@ -2068,7 +2049,7 @@ struct Sidebar: View {
                     .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
-        .background(HorizontalEdgeReader { store.sidebarTrailingEdge = $0 })
+        .background(TrailingEdgeReader { store.sidebarTrailingEdge = $0 })
         .sheet(item: $newLabel) { request in
             NewLabelSheet(request: request)
         }
