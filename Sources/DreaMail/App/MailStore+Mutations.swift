@@ -333,7 +333,7 @@ extension MailStore {
         return task
     }
 
-    private func scheduleThreadMutationReconciliation() {
+    func scheduleThreadMutationReconciliation() {
         guard !isShuttingDown else { return }
         threadMutationReconcileTask?.cancel()
         threadMutationReconcileTask = Task { @MainActor [weak self] in
