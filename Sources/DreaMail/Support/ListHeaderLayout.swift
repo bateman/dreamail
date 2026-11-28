@@ -20,13 +20,15 @@ enum ListHeaderLayout {
         var hidden: Bool
     }
 
-    /// Room the column's title takes left of the field (title, its leading
-    /// padding and the toolbar's gap after it; "Inbox": about 150 pt).
-    static let titleAllowance: CGFloat = 160
+    /// The most a real field's left edge lies right of the list column's left
+    /// edge: glyph, title, their padding and the toolbar's gap (CI: 288 pt
+    /// with the list only, 374 pt in three panes). A left edge further right,
+    /// or left of the column, is not believed (another space, stale).
+    static let maxLead: CGFloat = 420
 
-    /// With no usable left edge, a column narrower than this hides the field.
+    /// With no plausible left edge, a column narrower than this hides the field.
     static var hiddenBelowColumnWidth: CGFloat {
-        titleAllowance + fieldMinWidth + columnTrailingInset
+        maxLead + fieldMinWidth + columnTrailingInset
     }
 
     /// The field's widths when its left edge is at `fieldMinX` and the list
@@ -36,14 +38,12 @@ enum ListHeaderLayout {
     /// room left of the column's edge: the field never crosses into the
     /// reading pane.
     ///
-    /// A left edge inside the column is the item's real place (the box is
-    /// measured while the field is hidden too, so it never goes stale): the
-    /// room after it decides, and less than the minimum hides the field (CI:
-    /// three panes, the field at 486 pt, the divider at 584 pt). A left edge
-    /// outside the column cannot be the item's (a value from another space):
-    /// the defaults apply, bounded by the column, and only a column narrower
-    /// than the title plus the minimum hides the field. No measurement of the
-    /// field from elsewhere can hide it.
+    /// A plausible left edge (within `maxLead` of the column's left edge)
+    /// decides: less room than the minimum after it hides the field (CI:
+    /// three panes, field at 486 pt, divider at 584 pt). Any other value
+    /// gives the defaults bounded by the column, hidden only below
+    /// `hiddenBelowColumnWidth`: in a column at least that wide no wrong
+    /// measurement of the field can hide it.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
                             columnMaxX: CGFloat?) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
@@ -51,10 +51,10 @@ enum ListHeaderLayout {
                                max: fieldMaxWidth, hidden: false)
         }
         let room: CGFloat
-        if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMaxX {
+        if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMinX + maxLead {
             room = columnMaxX - fieldMinX - columnTrailingInset
         } else {
-            room = columnMaxX - columnMinX - titleAllowance - columnTrailingInset
+            room = columnMaxX - columnMinX - maxLead - columnTrailingInset
         }
         // Hidden takes no width at all: the box's own content is wider than
         // a few points (CI: 33 pt at 20 pt of room, across the divider).

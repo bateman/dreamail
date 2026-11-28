@@ -11,7 +11,7 @@ final class ListHeaderFieldWidthTests: XCTestCase {
     private typealias L = ListHeaderLayout
 
     func testNotMeasuredYetKeepsTheDefaults() {
-        let w = L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: 800)
+        let w = L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: 1_000)
         XCTAssertEqual(w, .init(min: L.fieldMinWidth, ideal: L.fieldIdealWidth,
                                 max: L.fieldMaxWidth, hidden: false))
     }
@@ -58,25 +58,38 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertEqual(back.ideal, L.fieldIdealWidth)
     }
 
-    /// A left edge outside the column (another space, or past its right
-    /// edge) does not hide the field in a column wide enough: the defaults,
-    /// bounded by the column. Only a column narrower than the title plus the
-    /// minimum hides it then.
-    func testLeftEdgeOutsideTheColumnDoesNotHide() {
-        let far = L.fieldWidths(fieldMinX: 1_100, columnMinX: 300, columnMaxX: 1_050)
-        XCTAssertFalse(far.hidden)
-        XCTAssertEqual(far.ideal, L.fieldIdealWidth)
-        XCTAssertEqual(far.min, L.fieldMinWidth)
-        // Column 400 wide: room after the title is 400 - 160 - 8 = 232.
-        let narrow = L.fieldWidths(fieldMinX: 500, columnMinX: 0, columnMaxX: 400)
+    /// A plausible edge with room for less than the ideal: shown, within the room.
+    func testPlausibleEdgeBoundsTheWidth() {
+        let w = L.fieldWidths(fieldMinX: 486, columnMinX: 112, columnMaxX: 664)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w.ideal, 664 - 486 - L.columnTrailingInset)
+        XCTAssertEqual(w.max, w.ideal)
+        XCTAssertLessThanOrEqual(486 + w.max, 664 - L.columnTrailingInset)
+    }
+
+    /// A left edge more than `maxLead` right of the column's left edge, or
+    /// left of the column, is not believed: the defaults, bounded by the
+    /// column, never hidden in a column of `hiddenBelowColumnWidth` or more.
+    func testImplausibleEdgeDoesNotHide() {
+        for fieldMinX: CGFloat in [1_000, 1_100, 200] {
+            let w = L.fieldWidths(fieldMinX: fieldMinX, columnMinX: 300, columnMaxX: 1_050)
+            XCTAssertFalse(w.hidden, "\(fieldMinX)")
+            XCTAssertEqual(w.ideal, L.fieldIdealWidth, "\(fieldMinX)")
+            XCTAssertEqual(w.min, L.fieldMinWidth, "\(fieldMinX)")
+            XCTAssertEqual(w.max, 1_050 - 300 - L.maxLead - L.columnTrailingInset, "\(fieldMinX)")
+        }
+        // Bounded by the column: room after the lead is 600 - 420 - 8 = 172.
+        let narrow = L.fieldWidths(fieldMinX: 500, columnMinX: 0, columnMaxX: 600)
         XCTAssertFalse(narrow.hidden)
-        XCTAssertEqual(narrow.ideal, 400 - L.titleAllowance - L.columnTrailingInset)
+        XCTAssertEqual(narrow.ideal, 600 - L.maxLead - L.columnTrailingInset)
         XCTAssertEqual(narrow.max, narrow.ideal)
-        // Too narrow even for the minimum after the title: hidden.
+        // At least `hiddenBelowColumnWidth`: shown whatever the edge.
+        for fieldMinX: CGFloat? in [nil, -5_000, 5_000, L.maxLead + 1] {
+            XCTAssertFalse(L.fieldWidths(fieldMinX: fieldMinX, columnMinX: 0,
+                                         columnMaxX: L.hiddenBelowColumnWidth).hidden)
+        }
         XCTAssertTrue(L.fieldWidths(fieldMinX: nil, columnMinX: 0,
                                     columnMaxX: L.hiddenBelowColumnWidth - 1).hidden)
-        XCTAssertFalse(L.fieldWidths(fieldMinX: nil, columnMinX: 0,
-                                     columnMaxX: L.hiddenBelowColumnWidth).hidden)
     }
 
     /// The window away from the screen's origin (another monitor at its
@@ -114,7 +127,7 @@ final class ListHeaderFieldWidthTests: XCTestCase {
                                      max: L.fieldMaxWidth, hidden: false)
         XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: 2_560 + 70,
                                      columnMaxX: 2_560 + 1_200), defaults)
-        XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: 300, columnMaxX: 1_050), defaults)
+        XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: 300, columnMaxX: 1_300), defaults)
         // A column not measured yet (or empty) is not a reason to hide either.
         XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: nil, columnMaxX: 1_200), defaults)
         XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: 100, columnMaxX: 100), defaults)
