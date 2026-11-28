@@ -27,12 +27,10 @@ import AppKit
 /// (`/` leaves the conversation first).
 ///
 /// `trailingButtons` (the window's pane toggle and focus button, with the
-/// list only) are inside the field's item, after it, and the item runs to
-/// the column's right edge. Not toolbar items of their own: declared on the
-/// window's root toolbar they sat between the title and the field; as
-/// `.automatic` items of this column they went to the trailing end, but
-/// with the sidebar collapsed the rail's top band was gone
-/// (TopBandSeamUITests, CI runs 46166175036 and 46168446696).
+/// list only): `.automatic` items of this column's toolbar go to the
+/// window's trailing end when the list is the only column (where the field
+/// itself went as `.automatic`), while the same buttons declared on the
+/// window's root toolbar sat between the title and the field.
 struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     var trailingButtons: TrailingButtons? = nil
     @Environment(MailStore.self) private var store
@@ -42,9 +40,6 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMaxX: columnMaxX)
-        let rowIdeal = trailingButtons == nil ? nil
-            : ListHeaderLayout.rowWidth(fieldMinX: fieldMinX, columnMaxX: columnMaxX)
-        let rowMin = rowIdeal.map { Swift.min($0, widths.min + ListHeaderLayout.trailingButtonsWidth) }
         content
             .background(HorizontalEdgeReader { columnMaxX = $0 }.accessibilityHidden(true))
             // `.principal` + `.editor` role: the item sits in the column's title
@@ -84,10 +79,7 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                                     NSApp.keyWindow?.makeFirstResponder(nil)
                                     if store.selectedThreadId == nil { store.moveSelection(1) }
                                 })
-                            // Beside the buttons the item is wider than the field:
-                            // the field keeps its ideal width, the spacer takes the rest.
-                            .frame(minWidth: widths.min, idealWidth: widths.ideal,
-                                   maxWidth: trailingButtons == nil ? widths.max : widths.ideal)
+                            .frame(minWidth: widths.min, idealWidth: widths.ideal, maxWidth: widths.max)
                             // Measured only while shown: the last left edge is kept
                             // while hidden, so the field comes back when the
                             // column widens.
@@ -104,22 +96,12 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                             // arrows and Enter.
                             .onDisappear { store.dismissSearchPanel() }
                         }
-                        if let trailingButtons {
-                            Spacer(minLength: 8)
-                            trailingButtons
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                                .font(.system(size: 15))
-                                .padding(.horizontal, 4)
-                        }
                     }
-                    // With the buttons, the item runs to the column's right
-                    // edge (a `.principal` item takes its ideal width), so they
-                    // sit at the window's trailing end. It can still give way
-                    // to the column's own items ("Search all of Gmail").
-                    .frame(minWidth: rowMin, idealWidth: rowIdeal, maxWidth: rowIdeal)
                 }
                 .pmHideSharedBackground()
+                if let trailingButtons {
+                    ToolbarItemGroup(placement: .automatic) { trailingButtons }
+                }
             }
             // Command-K-style panel, floated over the top of the list column
             // under the field, at the column's leading edge (the field's

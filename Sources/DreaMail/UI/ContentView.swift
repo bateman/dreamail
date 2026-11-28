@@ -363,6 +363,12 @@ struct ContentView: View {
         .toolbar {
             // List only (no reading-pane column): the list column's toolbar
             // shows them instead, after the search field (`paneButtons`).
+            // This root toolbar is never left empty: with no item in it, the
+            // sidebar collapsed, the rail's top band was gone
+            // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
+            // blank item without shared glass stays in every layout.
+            ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                .pmHideSharedBackground()
             if layoutMode != .list {
                 ToolbarItemGroup { paneButtons }
             }

@@ -46,10 +46,4 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertEqual(edge, .init(min: L.fieldMinWidth, ideal: L.fieldMinWidth,
                                    max: L.fieldMinWidth, hidden: false))
     }
-
-    func testRowRunsToTheColumnEdge() {
-        XCTAssertNil(L.rowWidth(fieldMinX: nil, columnMaxX: 900))
-        XCTAssertEqual(L.rowWidth(fieldMinX: 356, columnMaxX: 964), 600)
-        XCTAssertEqual(L.rowWidth(fieldMinX: 500, columnMaxX: 400), 0)
-    }
 }
