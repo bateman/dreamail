@@ -20,6 +20,67 @@ extension MailStore {
         }
     }
 
+    /// Star conversations as Gmail does from the list: only the latest
+    /// message of each (`MessageActionPlan.latestToStar`), through the
+    /// per-message path, so the star shows on that message when the
+    /// conversation opens. One action at a time, as the header star.
+    func starLatestMessages(_ targets: [MailThread]) {
+        guard !isShuttingDown, !targets.isEmpty else { return }
+        let pool = db
+        let previous = messageActionTail
+        messageActionTail = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            let latest = (try? await pool.read { db in
+                try MessageActionPlan.latestToStarIds(db, threads: targets)
+            }) ?? [:]
+            guard let self, !self.isShuttingDown else { return }
+            // No message to name (none stored, drafts only, or the read
+            // failed): the whole conversation, as before, rather than no star.
+            let unnamed = targets.filter { latest[$0.id] == nil }
+            if !unnamed.isEmpty {
+                self.mutateThreads(unnamed, remote: .modify(add: ["STARRED"]), alwaysChained: true,
+                                   local: { $0.isStarred = true })
+            }
+            let edits = targets.compactMap { row in latest[row.id].map { (row: row, ids: [$0]) } }
+            _ = await self.editMessageLabels(edits, add: ["STARRED"], remove: [],
+                                             foldThreadFlags: true)?.value
+        }
+    }
+
+    /// Unstar as Gmail: the star comes off every message of each
+    /// conversation. On the same tail as `starLatestMessages`, so a quick
+    /// star then unstar is stored and sent in that order; the remote change
+    /// is chained after the star's. The message rows lose STARRED too
+    /// (`TrashedMessages.applyMessageEdit` folds the unstarred thread row
+    /// into them), so the open conversation's headers show no star.
+    func unstarEveryMessage(_ targets: [MailThread]) {
+        guard !isShuttingDown, !targets.isEmpty else { return }
+        showStarOptimistically(targets, starred: false)
+        let pool = db
+        let previous = messageActionTail
+        messageActionTail = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            guard let self, !self.isShuttingDown else { return }
+            let acted = self.mutateThreads(targets, remote: .modify(remove: ["STARRED"]),
+                                           alwaysChained: true, local: { $0.isStarred = false })
+            guard !acted.isEmpty else { return }
+            let persisted = self.threadMutationPersistenceTask
+            _ = await persisted?.value
+            do {
+                try await pool.write { db in
+                    for row in acted {
+                        try TrashedMessages.applyMessageEdit(db, thread: row, ids: [],
+                                                             add: [], remove: [])
+                    }
+                }
+                self.applyThreadContentChange(.threads(Set(acted.map(\.id))))
+            } catch {
+                self.lastError = "Couldn't save the local change: \(error.localizedDescription)"
+            }
+            self.scheduleThreadMutationReconciliation()
+        }
+    }
+
     /// "Delete": to the Trash, this message only. The
     /// conversation stays where it is while another of its messages is
     /// outside the Trash (DEC-081); deleting its last message (with no

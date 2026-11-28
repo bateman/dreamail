@@ -36,26 +36,29 @@ enum SearchThreadQuery {
             // query ("from:x@y.com") must also check the raw header.
             // Prefer denorm fromEmail when present; still check headers
             // for threads not yet backfilled.
-            let pattern = "%\(from)%"
+            let pattern = containsPattern(from)
             q = q.filter(sql: """
-                (fromDisplay LIKE ? OR participants LIKE ?
-                 OR fromEmail LIKE ?
+                (fromDisplay LIKE ? ESCAPE '\\' OR participants LIKE ? ESCAPE '\\'
+                 OR fromEmail LIKE ? ESCAPE '\\'
                  OR EXISTS (SELECT 1 FROM message
                             WHERE message.threadId = thread.id
-                              AND message.fromHeader LIKE ?))
+                              AND message.fromHeader LIKE ? ESCAPE '\\'))
                 """, arguments: [pattern, pattern, pattern, pattern])
         }
         if let to = parsed.to {
             // Recipient headers live on messages, so match via EXISTS.
+            let pattern = containsPattern(to)
             q = q.filter(sql: """
                 EXISTS (SELECT 1 FROM message
                         WHERE message.threadId = thread.id
-                          AND (message.toHeader LIKE ? OR message.ccHeader LIKE ?
-                               OR message.bccHeader LIKE ?))
-                """, arguments: ["%\(to)%", "%\(to)%", "%\(to)%"])
+                          AND (message.toHeader LIKE ? ESCAPE '\\'
+                               OR message.ccHeader LIKE ? ESCAPE '\\'
+                               OR message.bccHeader LIKE ? ESCAPE '\\'))
+                """, arguments: [pattern, pattern, pattern])
         }
         if let subject = parsed.subject {
-            q = q.filter(sql: "subject LIKE ?", arguments: ["%\(subject)%"])
+            q = q.filter(sql: "subject LIKE ? ESCAPE '\\'",
+                         arguments: [containsPattern(subject)])
         }
         if let unread = parsed.unread {
             q = q.filter(Column("isUnread") == unread
@@ -100,6 +103,18 @@ enum SearchThreadQuery {
             q = q.filter(Column("accountId") == accountId)
         }
         return q
+    }
+
+    /// A LIKE pattern (with `ESCAPE '\'`) for "contains `value`": `%`
+    /// and `_` in the value are literal characters, as in Gmail's search,
+    /// not wildcards (`from:"a_b@example.com"` must not match `axb@…`).
+    static func containsPattern(_ value: String) -> String {
+        var escaped = ""
+        for ch in value {
+            if ch == "\\" || ch == "%" || ch == "_" { escaped.append("\\") }
+            escaped.append(ch)
+        }
+        return "%\(escaped)%"
     }
 
     /// One window of results. Search always ranks by newest message

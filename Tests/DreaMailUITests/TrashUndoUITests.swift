@@ -10,8 +10,8 @@ final class TrashUndoUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // Exposes the row's hover buttons to the tree.
         app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
-        // The toast lasts 3.5 s; XCUITest needs about 4 s from the Trash click
-        // to the next key (run 46046609501: the toast expired first). This
+        // The toast lasts 10 s; XCUITest needed about 4 s from the Trash click
+        // to the next key (run 46046609501: the 3.5 s toast of then expired first). This
         // test is about the undo, not the toast's lifetime.
         app.launchEnvironment["DREAMAIL_UNDO_TOAST_SECONDS"] = "30"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",

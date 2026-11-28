@@ -198,7 +198,7 @@ struct DreaMailApp: App {
                     Button("Archive") { store.perform(.archive) }
                         .disabled(!hasMessageSelection)
                 }
-                Button("Trash") { store.perform(.trash) }
+                Button("Delete") { store.perform(.trash) }
                     .disabled(!hasMessageSelection)
                 Button("Star/Unstar") {
                     store.perform(.toggleStar)

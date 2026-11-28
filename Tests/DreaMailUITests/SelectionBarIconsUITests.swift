@@ -157,7 +157,7 @@ final class SelectionBarIconsUITests: XCTestCase {
 
     private func stepMixedLabels(_ app: XCUIApplication) {
         let expected: [(String, String)] = [
-            ("archive", "Archive"), ("reportSpam", "Report spam"), ("trash", "Trash"),
+            ("archive", "Archive"), ("reportSpam", "Report spam"), ("trash", "Delete"),
             ("toggleRead", "Mark as read"), ("snooze", "Snooze"), ("moveTo", "Move to…"),
             ("labelAs", "Label as…"), ("star", "Star"),
         ]

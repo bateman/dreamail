@@ -2,22 +2,18 @@ import XCTest
 
 final class UndoToastTests: XCTestCase {
 
-    /// Keyboard triage must not leave a 6s capsule; keep display short.
-    func testDisplayDurationIsBrief() {
-        XCTAssertEqual(UndoToast.displayDuration, 3.5)
-        XCTAssertLessThan(UndoToast.displayDuration, 5,
-                          "Undo toast should clear quickly during keyboard triage")
-        XCTAssertGreaterThan(UndoToast.displayDuration, 1,
-                             "Need a moment to hit z / ⌘Z after a mis-press")
+    /// 10 s, as assumed for Gmail web, with or without VoiceOver.
+    func testDisplayDurationIsTenSeconds() {
+        XCTAssertEqual(UndoToast.seconds, 10)
+        XCTAssertEqual(UndoToast.displayDuration, UndoToast.seconds)
     }
 
-    /// Undo-send keeps its own longer window; the toast chrome duration is
-    /// independent so archive/trash can stay snappy.
-    func testDisplayDurationIsShorterThanUndoSendWindow() {
-        // MailStore.undoSendWindow is 10 (not imported into this hostless
-        // target). Toast chrome must stay well under that send hold.
-        let undoSendWindow: TimeInterval = 10
-        XCTAssertLessThan(UndoToast.displayDuration, undoSendWindow)
+    /// The latest notice wins: a mailbox action's 10 s toast covers a
+    /// pending "Sending… Undo", as in Gmail, and the send's undo comes
+    /// back when that toast ends while the send is still held.
+    func testTheLatestNoticeCoversAPendingSendUndo() {
+        XCTAssertEqual(UndoToast.visible(mailbox: "Moved to Trash", send: "Sending…"), "Moved to Trash")
+        XCTAssertEqual(UndoToast.visible(mailbox: nil, send: "Sending…"), "Sending…")
     }
 
     /// Animation keys off presence, not identity — nil vs non-nil only.

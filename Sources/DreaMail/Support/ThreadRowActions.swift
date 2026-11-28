@@ -27,11 +27,12 @@ enum ThreadRowHoverAction: String, CaseIterable {
         self == .archive && movesToInbox ? "moveToInbox" : rawValue
     }
 
-    /// Tooltip and VoiceOver label. "Trash" as everywhere else in the app.
+    /// Tooltip and VoiceOver label. "Delete" as in Gmail (the action moves
+    /// to the Trash; the folder keeps its name).
     func title(isUnread: Bool, movesToInbox: Bool = false) -> String {
         switch self {
         case .archive: return movesToInbox ? InboxMove.title : "Archive"
-        case .trash: return "Trash"
+        case .trash: return "Delete"
         case .toggleRead: return isUnread ? "Mark as read" : "Mark as unread"
         case .snooze: return "Snooze"
         }
@@ -75,7 +76,7 @@ enum SelectionBarAction: String, CaseIterable {
         case .moveToInbox: return InboxMove.title
         case .reportSpam: return "Report spam"
         case .notSpam: return "Not spam"
-        case .trash: return "Trash"
+        case .trash: return "Delete"
         case .toggleRead: return ThreadRowHoverAction.toggleRead.title(isUnread: flag)
         case .snooze: return "Snooze"
         // They open a picker: the ellipsis, as in the row menu.

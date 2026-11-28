@@ -333,7 +333,7 @@ extension MailStore {
         return task
     }
 
-    private func scheduleThreadMutationReconciliation() {
+    func scheduleThreadMutationReconciliation() {
         guard !isShuttingDown else { return }
         threadMutationReconcileTask?.cancel()
         threadMutationReconcileTask = Task { @MainActor [weak self] in
@@ -1201,9 +1201,11 @@ extension MailStore {
         } else {
             captureStarNavAnchor(starredIds: [thread.id])
         }
-        mutateThread(thread, remote: .modify(add: starring ? ["STARRED"] : [],
-                                             remove: starring ? [] : ["STARRED"])) {
-            $0.isStarred = starring
+        if starring {
+            showStarOptimistically([thread], starred: true)
+            starLatestMessages([thread])
+        } else {
+            unstarEveryMessage([thread])
         }
     }
 
@@ -1219,9 +1221,26 @@ extension MailStore {
         } else {
             captureStarNavAnchor(starredIds: Set(targets.map(\.id)))
         }
-        mutateThreads(targets, remote: .modify(add: starring ? ["STARRED"] : [],
-                                               remove: starring ? [] : ["STARRED"]),
-                      local: { $0.isStarred = starring })
+        if starring {
+            showStarOptimistically(targets, starred: true)
+            starLatestMessages(targets)
+        } else {
+            unstarEveryMessage(targets)
+        }
+    }
+
+    /// The star as the list shows it at once, before the queued star or
+    /// unstar (`MailStore+MessageActions`) reaches the database: a quick
+    /// second press reads it and undoes the first. The queued action's own
+    /// write and reconciliation then settle the rows.
+    func showStarOptimistically(_ targets: [MailThread], starred: Bool) {
+        for thread in targets where !isPartlyTrashedRow(thread) {
+            let current = liveThread(thread.id) ?? thread
+            var copy = current
+            copy.isStarred = starred
+            applyOptimisticSidebarCountDelta(from: current, to: copy)
+            applyOptimisticThreadUpdate(copy)
+        }
     }
 
     /// Remember pre-star Down/Up neighbors so the next ±1 move stays in the
