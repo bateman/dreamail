@@ -18,13 +18,12 @@ import AppKit
 /// bounded by the list column: a `.principal` item is sized to its ideal
 /// width whatever the column's width, so the ideal is the room between the
 /// field's left edge and the column's right edge (measured in AppKit,
-/// `HorizontalEdgeReader`, in SCREEN coordinates: the toolbar item and the
-/// column need not share a window, and a window away from the screen's
-/// origin made window-space values disagree, hiding the field for good).
-/// The field shrinks with the column and never crosses into the reading
-/// pane; with less room than its minimum it is hidden. Its left edge is
-/// read from the item's box, which stays mounted while the field is hidden,
-/// so a hidden field is re-measured and comes back. `ListSearchFieldUITests`
+/// `HorizontalEdgeReader`, in screen coordinates). The field shrinks with
+/// the column and never crosses into the reading pane. Hidden is decided by
+/// the column's own width only (`ListHeaderLayout.fieldWidths`): with #130
+/// the field never showed on the owner's Mac, for a cause not reproduced, and
+/// no measurement of the field itself may hide it. Its left edge is read on
+/// the item's box, mounted while the field is hidden, so it is re-measured. `ListSearchFieldUITests`
 /// measures its width and the toolbar's items at the window's minimum size,
 /// against the list/pane divider, and with the window moved off the origin.
 /// While a conversation fills the window (full-window style, centre peek)
@@ -48,9 +47,9 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
                                                   columnMaxX: columnMaxX)
         content
-            .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { columnMinX = $0 }
+            .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
                 .accessibilityHidden(true))
-            .background(HorizontalEdgeReader(inScreen: true) { columnMaxX = $0 }
+            .background(HorizontalEdgeReader(inScreen: true) { if columnMaxX != $0 { columnMaxX = $0 } }
                 .accessibilityHidden(true))
             // `.principal` + `.editor` role: the item sits in the column's title
             // region, after the title, above the list column. `.navigation`
@@ -109,7 +108,7 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                     // reporting) while the field is hidden. Measured only on
                     // the field, a hidden field kept its last left edge for
                     // good, so one bad first value hid it for good.
-                    .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { fieldMinX = $0 }
+                    .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if fieldMinX != $0 { fieldMinX = $0 } }
                         .accessibilityHidden(true))
                 }
                 .pmHideSharedBackground()

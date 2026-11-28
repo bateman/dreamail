@@ -35,23 +35,59 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertFalse(w.hidden)
     }
 
-    /// Below the minimum the field is hidden and takes no width.
-    func testBelowTheMinimumTheFieldIsHiddenAndTakesNoWidth() {
-        let w = L.fieldWidths(fieldMinX: 300, columnMinX: 0, columnMaxX: 400)
-        XCTAssertEqual(w, .init(min: 0, ideal: 0, max: 0, hidden: true))
-        XCTAssertEqual(L.fieldWidths(fieldMinX: 500, columnMinX: 0, columnMaxX: 400),
-                       .init(min: 0, ideal: 0, max: 0, hidden: true))
-        // Exactly the minimum: shown at the minimum.
+    /// Hidden only when the list column itself is narrower than the title
+    /// plus the field's minimum, and then it takes no width.
+    func testHiddenOnlyByTheColumnsWidth() {
+        let hidden = L.FieldWidths(min: 0, ideal: 0, max: 0, hidden: true)
+        XCTAssertEqual(L.fieldWidths(fieldMinX: 100, columnMinX: 0,
+                                     columnMaxX: L.hiddenBelowColumnWidth - 1), hidden)
+        XCTAssertEqual(L.fieldWidths(fieldMinX: nil, columnMinX: 500,
+                                     columnMaxX: 500 + L.hiddenBelowColumnWidth - 1), hidden)
+        // A column of exactly that width: shown at the minimum.
+        XCTAssertEqual(L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: L.hiddenBelowColumnWidth),
+                       .init(min: L.fieldMinWidth, ideal: L.fieldMinWidth,
+                             max: L.fieldMinWidth, hidden: false))
+        // The field's left edge with exactly the minimum of room: shown at the minimum.
         let edge = L.fieldWidths(fieldMinX: 300, columnMinX: 0,
                                   columnMaxX: 300 + L.fieldMinWidth + L.columnTrailingInset)
         XCTAssertEqual(edge, .init(min: L.fieldMinWidth, ideal: L.fieldMinWidth,
                                    max: L.fieldMinWidth, hidden: false))
     }
 
-    /// The owner's case: the window away from the screen's origin (another
-    /// monitor at its left, x = 2560; one below, negative y does not matter).
-    /// In screen space every edge carries the offset, and the rule gives the
-    /// same widths as at the origin.
+    /// A field's left edge with less room than the minimum, or past the
+    /// column, does not hide the field in a column wide enough: the defaults,
+    /// bounded by the column.
+    func testFieldEdgeTooFarRightDoesNotHide() {
+        let w = L.fieldWidths(fieldMinX: 1_000, columnMinX: 300, columnMaxX: 1_050)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w.ideal, L.fieldIdealWidth)
+        XCTAssertEqual(w.min, L.fieldMinWidth)
+        // Column 400 wide: room after the title is 400 - 160 - 8 = 232.
+        let narrow = L.fieldWidths(fieldMinX: 500, columnMinX: 0, columnMaxX: 400)
+        XCTAssertFalse(narrow.hidden)
+        XCTAssertEqual(narrow.ideal, 400 - L.titleAllowance - L.columnTrailingInset)
+        XCTAssertEqual(narrow.max, narrow.ideal)
+    }
+
+    /// The hidden placeholder, measured further right than the field was,
+    /// in a column that widened again: shown, not left hidden.
+    func testHiddenPlaceholderDoesNotKeepTheFieldHidden() {
+        let narrowColumn = L.fieldWidths(fieldMinX: 210, columnMinX: 0,
+                                         columnMaxX: L.hiddenBelowColumnWidth - 10)
+        XCTAssertTrue(narrowColumn.hidden)
+        // Placeholder's edge right of where a field could fit, column wide again.
+        let wide = L.fieldWidths(fieldMinX: 900, columnMinX: 0, columnMaxX: 950)
+        XCTAssertFalse(wide.hidden)
+        XCTAssertEqual(wide.ideal, L.fieldIdealWidth)
+        // Placeholder's edge in place, column wide again: bounded by the real room.
+        let back = L.fieldWidths(fieldMinX: 210, columnMinX: 0, columnMaxX: 700)
+        XCTAssertFalse(back.hidden)
+        XCTAssertEqual(back.ideal, L.fieldIdealWidth)
+    }
+
+    /// The window away from the screen's origin (another monitor at its
+    /// left, x = 2560, or right, -1920): in screen space every edge carries
+    /// the offset, and the rule gives the same widths as at the origin.
     func testWindowAwayFromTheScreenOriginGivesTheSameWidths() {
         for offset: CGFloat in [0, 200, 2_560, -1_920] {
             // List only: a wide column.

@@ -366,13 +366,23 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(sawShrink, "the field shrank with the list column")
     }
 
-    /// Drags the window by its title bar (the strip above the toolbar's
-    /// items, over the sidebar) by `dx`, `dy`, and checks that it moved.
+    /// Drags the window by an empty point of its title bar (4 pt below the
+    /// top, clear of every control there) by `dx`, `dy`, and checks that it
+    /// moved.
     private func moveWindow(_ app: XCUIApplication, dx: CGFloat, dy: CGFloat, _ when: String) {
         let window = app.windows.firstMatch
         let before = window.frame
+        let y = before.minY + 4
+        let controls = window.descendants(matching: .any).allElementsBoundByIndex
+            .filter { [.button, .textField, .searchField, .staticText, .popUpButton, .menuButton,
+                       .checkBox, .segmentedControl].contains($0.elementType) && $0.exists }
+            .map(\.frame).filter { $0.minY <= y + 6 && $0.maxY >= y - 6 }
+        guard let x = stride(from: before.minX + 90, to: before.maxX - 20, by: 10)
+            .first(where: { x in !controls.contains { $0.insetBy(dx: -6, dy: 0).minX <= x && x <= $0.insetBy(dx: -6, dy: 0).maxX } }) else {
+            return XCTFail("\(when): no empty point in the title bar (controls \(controls))")
+        }
         let grip = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-            .withOffset(CGVector(dx: 140, dy: 4))
+            .withOffset(CGVector(dx: x - before.minX, dy: 4))
         grip.press(forDuration: 0.3, thenDragTo: grip.withOffset(CGVector(dx: dx, dy: dy)))
         XCTAssertTrue(waitUntil(timeout: 5) { window.frame.minX >= before.minX + 200 },
                       "\(when): the window moved right by at least 200 pt (\(before) -> \(window.frame))")
@@ -408,10 +418,9 @@ final class ListSearchFieldUITests: XCTestCase {
         }
     }
 
-    /// The owner's case: the window away from the screen's origin (another
-    /// monitor, the window dragged). On CI the window starts at the screen's
-    /// origin, where window and screen coordinates coincide; moved, any edge
-    /// measured in the wrong space hid the field. Three panes.
+    /// The window away from the screen's origin, as on the owner's Mac where
+    /// #130's field never showed (cause not reproduced): a guard, not a
+    /// proof. On CI the window starts at the origin. Three panes.
     func testFieldShownAfterTheWindowMoves_threePanes() {
         let app = launch(paneHidden: false, threePaneMinWidth: 900)
         XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))

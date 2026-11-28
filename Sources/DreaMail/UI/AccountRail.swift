@@ -255,13 +255,11 @@ struct AccountRailTopBand: View {
 /// a toolbar item, where SwiftUI's own geometry (`GeometryReader`, `.global`)
 /// did not give the real edge.
 ///
-/// `inScreen` is for comparing edges of views that may not share a window:
-/// `convert(_:to: nil)` gives the coordinates of the view's OWN window, and a
-/// toolbar item can be hosted in another window than the content (the
-/// toolbar window of full screen, the titlebar's). Two such values differ by
-/// the windows' offset, which is zero only when both sit at the screen's
-/// origin (CI) and not on a Mac with the window elsewhere. In screen
-/// coordinates they always compare; the window moving re-reports.
+/// `inScreen`: screen coordinates, re-reported when the window moves.
+/// `convert(_:to: nil)` gives the coordinates of the view's OWN window; in
+/// screen space edges compare even if two views were hosted in different
+/// windows (an assumption kept as a guard, not an observed case: the field
+/// hidden on the owner's Mac, #130, was not reproduced).
 struct HorizontalEdgeReader: NSViewRepresentable {
     var edge: HorizontalEdge = .trailing
     var inScreen = false
@@ -277,7 +275,10 @@ struct HorizontalEdgeReader: NSViewRepresentable {
 
     func updateNSView(_ view: EdgeView, context: Context) {
         view.onChange = onChange
-        view.report()
+        // Sent again even if unchanged: the closure may write to state that
+        // was recreated and no longer holds the last value. Callers write
+        // only a changed value, so this re-render does not loop.
+        view.report(force: true)
     }
 
     final class EdgeView: NSView {
@@ -334,12 +335,12 @@ struct HorizontalEdgeReader: NSViewRepresentable {
         override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
         override func layout() { super.layout(); report() }
 
-        func report() {
+        func report(force: Bool = false) {
             guard let window else { return }
             let inWindow = convert(bounds, to: nil)
             let frame = inScreen ? window.convertToScreen(inWindow) : inWindow
             let x = (edge == .leading ? frame.minX : frame.maxX).rounded()
-            guard x != last else { return }
+            guard force || x != last else { return }
             last = x
             DispatchQueue.main.async { [weak self] in self?.onChange?(x) }
         }

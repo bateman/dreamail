@@ -2068,7 +2068,7 @@ struct Sidebar: View {
                     .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
-        .background(HorizontalEdgeReader { store.sidebarTrailingEdge = $0 })
+        .background(HorizontalEdgeReader { if store.sidebarTrailingEdge != $0 { store.sidebarTrailingEdge = $0 } })
         .sheet(item: $newLabel) { request in
             NewLabelSheet(request: request)
         }
