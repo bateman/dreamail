@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Gmail parity batch.** The move-to-Trash action is called "Delete"
+  everywhere (the folder stays "Trash"). Starring a conversation stars
+  only its latest message, as Gmail does; unstarring clears them all. The
+  undo toast stays 10 seconds. "Find emails from" and local search treat
+  `_`, `%` and `*` in addresses as plain characters. CI keeps the test
+  results and crash reports of failed UI runs for 7 days. (#132)
+
 - **The search field fits its column.** With the reading pane open the
   top-bar search field shrinks with the list column and never crosses into
   the reading pane (it hides when there is no room). With the pane closed
