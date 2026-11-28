@@ -366,6 +366,79 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(sawShrink, "the field shrank with the list column")
     }
 
+    /// Drags the window by its title bar (the strip above the toolbar's
+    /// items, over the sidebar) by `dx`, `dy`, and checks that it moved.
+    private func moveWindow(_ app: XCUIApplication, dx: CGFloat, dy: CGFloat, _ when: String) {
+        let window = app.windows.firstMatch
+        let before = window.frame
+        let grip = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: 140, dy: 4))
+        grip.press(forDuration: 0.3, thenDragTo: grip.withOffset(CGVector(dx: dx, dy: dy)))
+        XCTAssertTrue(waitUntil(timeout: 5) { window.frame.minX >= before.minX + 200 },
+                      "\(when): the window moved right by at least 200 pt (\(before) -> \(window.frame))")
+        XCTAssertTrue(waitUntil(timeout: 2) { window.frame.minY >= before.minY + 150 },
+                      "\(when): the window moved down (\(before) -> \(window.frame))")
+        XCTAssertEqual(window.frame.size, before.size, "\(when): moved, not resized")
+        // The field follows a layout pass later.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        print("ListSearchField moved [\(when)]: window \(before) -> \(window.frame)")
+    }
+
+    /// Three panes, the field against the list/pane divider: shown, hittable,
+    /// inside the list column, at least its minimum.
+    private func assertFieldInsideTheListColumn(_ app: XCUIApplication, _ when: String) {
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        XCTAssertTrue(field.appears(timeout: 5), "\(when): the field exists")
+        guard let divider = listPaneDivider(app, row: row) else {
+            return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame), row \(row.frame))")
+        }
+        let f = field.frame
+        let title = titleElement(app, "Inbox")
+        print("ListSearchField [\(when)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), row \(row.frame), title \(title.frame), field \(f)")
+        XCTAssertTrue(field.isHittable, "\(when): the field is hittable (\(f))")
+        XCTAssertGreaterThanOrEqual(f.width, ListHeaderMetrics.minWidth - 1, "\(when): shown at least at its minimum (\(f))")
+        XCTAssertGreaterThanOrEqual(f.minX, row.frame.minX, "\(when): not left of the list column (\(f) vs \(row.frame))")
+        XCTAssertLessThanOrEqual(f.maxX, divider.frame.minX, "\(when): left of the list/pane divider (\(f) vs \(divider.frame))")
+        XCTAssertLessThanOrEqual(title.frame.maxX, f.minX, "\(when): right of the title (title \(title.frame), field \(f))")
+        // A wide list column leaves room for the ideal width: not shrunk for nothing.
+        if divider.frame.minX - f.minX - ListHeaderMetrics.trailingInset >= ListHeaderMetrics.idealWidth {
+            XCTAssertGreaterThanOrEqual(f.width, ListHeaderMetrics.idealWidth - 3,
+                                        "\(when): the ideal width with room for it (\(f), divider \(divider.frame))")
+        }
+    }
+
+    /// The owner's case: the window away from the screen's origin (another
+    /// monitor, the window dragged). On CI the window starts at the screen's
+    /// origin, where window and screen coordinates coincide; moved, any edge
+    /// measured in the wrong space hid the field. Three panes.
+    func testFieldShownAfterTheWindowMoves_threePanes() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        assertFieldInsideTheListColumn(app, "three panes, at the origin")
+        moveWindow(app, dx: 260, dy: 200, "three panes")
+        assertFieldInsideTheListColumn(app, "three panes, moved")
+        assertMouseReach(app, "three panes, moved")
+    }
+
+    /// The same with the list only (no reading pane), where the field stays
+    /// right after the title and the pane buttons at the right end.
+    func testFieldShownAfterTheWindowMoves_listOnly() {
+        let app = launch(paneHidden: true)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        assertFieldInListBar(app, "list only, at the origin")
+        moveWindow(app, dx: 260, dy: 200, "list only")
+        assertFieldInListBar(app, "list only, moved")
+        let box = element(app, "listSearchBox")
+        let title = titleElement(app, "Inbox")
+        let gap = box.frame.minX - title.frame.maxX
+        XCTAssertGreaterThanOrEqual(gap, 0, "moved: field right of the title (title \(title.frame), field \(box.frame))")
+        XCTAssertLessThanOrEqual(gap, 100, "moved: field right after the title (title \(title.frame), field \(box.frame))")
+        XCTAssertGreaterThanOrEqual(box.frame.width, ListHeaderMetrics.idealWidth - 3,
+                                    "moved: the list column is wide, the field keeps its ideal width (\(box.frame))")
+        assertMouseReach(app, "list only, moved")
+    }
+
     /// List only (no reading pane): the pane toggle and the focus button sit
     /// at the window's right end, right of the field, which stays right after
     /// the title.

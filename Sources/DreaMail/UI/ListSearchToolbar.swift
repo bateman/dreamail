@@ -17,11 +17,16 @@ import AppKit
 /// The item is flexible (`ListHeaderLayout`: ideal 260 pt, 140-380 pt), and
 /// bounded by the list column: a `.principal` item is sized to its ideal
 /// width whatever the column's width, so the ideal is the room between the
-/// field's left edge and the column's right edge (both measured in AppKit,
-/// `HorizontalEdgeReader`). The field shrinks with the column and never
-/// crosses into the reading pane; with less room than its minimum it is
-/// hidden. `ListSearchFieldUITests` measures its width and the toolbar's
-/// items at the window's minimum size and against the list/pane divider.
+/// field's left edge and the column's right edge (measured in AppKit,
+/// `HorizontalEdgeReader`, in SCREEN coordinates: the toolbar item and the
+/// column need not share a window, and a window away from the screen's
+/// origin made window-space values disagree, hiding the field for good).
+/// The field shrinks with the column and never crosses into the reading
+/// pane; with less room than its minimum it is hidden. Its left edge is
+/// read from the item's box, which stays mounted while the field is hidden,
+/// so a hidden field is re-measured and comes back. `ListSearchFieldUITests`
+/// measures its width and the toolbar's items at the window's minimum size,
+/// against the list/pane divider, and with the window moved off the origin.
 /// While a conversation fills the window (full-window style, centre peek)
 /// the field is disabled: it must not take focus behind the peek's card
 /// (`/` leaves the conversation first).
@@ -34,14 +39,19 @@ import AppKit
 struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     var trailingButtons: TrailingButtons? = nil
     @Environment(MailStore.self) private var store
-    /// Window x of the field's left edge and of the list column's right edge.
+    /// Screen x of the field's left edge and of the list column's edges.
     @State private var fieldMinX: CGFloat?
+    @State private var columnMinX: CGFloat?
     @State private var columnMaxX: CGFloat?
 
     func body(content: Content) -> some View {
-        let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMaxX: columnMaxX)
+        let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
+                                                  columnMaxX: columnMaxX)
         content
-            .background(HorizontalEdgeReader { columnMaxX = $0 }.accessibilityHidden(true))
+            .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { columnMinX = $0 }
+                .accessibilityHidden(true))
+            .background(HorizontalEdgeReader(inScreen: true) { columnMaxX = $0 }
+                .accessibilityHidden(true))
             // `.principal` + `.editor` role: the item sits in the column's title
             // region, after the title, above the list column. `.navigation`
             // pins to the window's leading edge on macOS 26 (over the sidebar),
@@ -57,8 +67,11 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                         // no field at all, not one across the divider. Hiding
                         // it in place was not enough: the box kept its content
                         // width (CI: 33 pt) and stayed exposed.
+                        // 1 pt, not 0: the item keeps a view in the toolbar, so
+                        // its left edge is still measured (as the root
+                        // toolbar's blank item in ContentView).
                         if widths.hidden {
-                            Color.clear.frame(width: 0, height: 0)
+                            Color.clear.frame(width: 1, height: 1)
                         } else {
                             ToolbarSearchField(
                                 text: Bindable(store).searchText,
@@ -80,11 +93,6 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                                     if store.selectedThreadId == nil { store.moveSelection(1) }
                                 })
                             .frame(minWidth: widths.min, idealWidth: widths.ideal, maxWidth: widths.max)
-                            // Measured only while shown: the last left edge is kept
-                            // while hidden, so the field comes back when the
-                            // column widens.
-                            .background(HorizontalEdgeReader(edge: .leading) { fieldMinX = $0 }
-                                .accessibilityHidden(true))
                             .layoutPriority(1)
                             .disabled(store.threadFocusMode)
                             .help("Search — from: to: subject: label: has:attachment is:unread is:starred after: before:")
@@ -97,6 +105,12 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                             .onDisappear { store.dismissSearchPanel() }
                         }
                     }
+                    // On the box, not the field: still mounted (and still
+                    // reporting) while the field is hidden. Measured only on
+                    // the field, a hidden field kept its last left edge for
+                    // good, so one bad first value hid it for good.
+                    .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { fieldMinX = $0 }
+                        .accessibilityHidden(true))
                 }
                 .pmHideSharedBackground()
                 if let trailingButtons {

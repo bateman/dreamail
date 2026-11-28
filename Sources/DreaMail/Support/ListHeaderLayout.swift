@@ -21,15 +21,23 @@ enum ListHeaderLayout {
     }
 
     /// The field's widths when its left edge is at `fieldMinX` and the list
-    /// column ends at `columnMaxX` (window coordinates; nil while not yet
-    /// measured). A `.principal` toolbar item is sized to its ideal width and
-    /// does not follow the column, so the ideal is bounded by the room left
-    /// of the column's edge: the field never crosses into the reading pane.
-    static func fieldWidths(fieldMinX: CGFloat?, columnMaxX: CGFloat?) -> FieldWidths {
-        guard let fieldMinX, let columnMaxX else {
-            return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
-                               max: fieldMaxWidth, hidden: false)
-        }
+    /// column spans `columnMinX...columnMaxX` (screen coordinates, all three
+    /// in the same space; nil while not yet measured). A `.principal` toolbar
+    /// item is sized to its ideal width and does not follow the column, so
+    /// the ideal is bounded by the room left of the column's edge: the field
+    /// never crosses into the reading pane.
+    ///
+    /// The field sits in the column's title bar, right of its title: its
+    /// left edge is never left of the column's left edge. When the numbers
+    /// say so they do not describe one layout (a stale value, or one from
+    /// another coordinate space): the field keeps its defaults rather than
+    /// disappearing on a bad measurement.
+    static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
+                            columnMaxX: CGFloat?) -> FieldWidths {
+        let defaults = FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
+                                   max: fieldMaxWidth, hidden: false)
+        guard let fieldMinX, let columnMinX, let columnMaxX,
+              fieldMinX >= columnMinX, columnMaxX > columnMinX else { return defaults }
         let room = Swift.max(0, columnMaxX - fieldMinX - columnTrailingInset)
         // Hidden takes no width at all: the box's own content is wider than
         // a few points (CI: 33 pt at 20 pt of room, across the divider).

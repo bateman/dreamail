@@ -250,16 +250,27 @@ struct AccountRailTopBand: View {
 }
 
 /// Reports one horizontal edge (right by default) of the view it backs, in
-/// window coordinates. Measured in AppKit: the sidebar lives in a split-view
-/// column, and the search field in a toolbar item, where SwiftUI's own
-/// geometry (`GeometryReader`, `.global`) did not give the real edge.
+/// window coordinates, or in screen coordinates with `inScreen`. Measured in
+/// AppKit: the sidebar lives in a split-view column, and the search field in
+/// a toolbar item, where SwiftUI's own geometry (`GeometryReader`, `.global`)
+/// did not give the real edge.
+///
+/// `inScreen` is for comparing edges of views that may not share a window:
+/// `convert(_:to: nil)` gives the coordinates of the view's OWN window, and a
+/// toolbar item can be hosted in another window than the content (the
+/// toolbar window of full screen, the titlebar's). Two such values differ by
+/// the windows' offset, which is zero only when both sit at the screen's
+/// origin (CI) and not on a Mac with the window elsewhere. In screen
+/// coordinates they always compare; the window moving re-reports.
 struct HorizontalEdgeReader: NSViewRepresentable {
     var edge: HorizontalEdge = .trailing
+    var inScreen = false
     let onChange: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> EdgeView {
         let view = EdgeView()
         view.edge = edge
+        view.inScreen = inScreen
         view.onChange = onChange
         return view
     }
@@ -272,6 +283,7 @@ struct HorizontalEdgeReader: NSViewRepresentable {
     final class EdgeView: NSView {
         var onChange: ((CGFloat) -> Void)?
         var edge: HorizontalEdge = .trailing
+        var inScreen = false
         private var last: CGFloat?
 
         /// Frame observers on the ancestors: when one moves without resizing
@@ -307,6 +319,15 @@ struct HorizontalEdgeReader: NSViewRepresentable {
                     })
                     ancestor = view.superview
                 }
+                // Screen coordinates change when the window moves, with no
+                // view's frame changing.
+                if inScreen, let window {
+                    observers.append(NotificationCenter.default.addObserver(
+                        forName: NSWindow.didMoveNotification, object: window, queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.report() }
+                    })
+                }
             }
         }
 
@@ -314,8 +335,9 @@ struct HorizontalEdgeReader: NSViewRepresentable {
         override func layout() { super.layout(); report() }
 
         func report() {
-            guard window != nil else { return }
-            let frame = convert(bounds, to: nil)
+            guard let window else { return }
+            let inWindow = convert(bounds, to: nil)
+            let frame = inScreen ? window.convertToScreen(inWindow) : inWindow
             let x = (edge == .leading ? frame.minX : frame.maxX).rounded()
             guard x != last else { return }
             last = x
