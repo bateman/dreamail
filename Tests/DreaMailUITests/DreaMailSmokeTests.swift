@@ -66,7 +66,7 @@ final class DreaMailSmokeTests: XCTestCase {
         let previousSubject = subjectText()
         XCTAssertFalse(previousSubject.isEmpty, "subject text must be readable before trash")
         let trash = app.buttons.matching(
-            NSPredicate(format: "label == 'Trash'")).firstMatch
+            NSPredicate(format: "label == 'Delete'")).firstMatch
         XCTAssertTrue(trash.appears(timeout: 5))
         trash.click()
         XCTAssertFalse(app.staticTexts["Select a conversation"].exists)

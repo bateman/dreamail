@@ -1201,9 +1201,10 @@ extension MailStore {
         } else {
             captureStarNavAnchor(starredIds: [thread.id])
         }
-        mutateThread(thread, remote: .modify(add: starring ? ["STARRED"] : [],
-                                             remove: starring ? [] : ["STARRED"])) {
-            $0.isStarred = starring
+        if starring {
+            starLatestMessages([thread])
+        } else {
+            unstarEveryMessage([thread])
         }
     }
 
@@ -1219,9 +1220,19 @@ extension MailStore {
         } else {
             captureStarNavAnchor(starredIds: Set(targets.map(\.id)))
         }
-        mutateThreads(targets, remote: .modify(add: starring ? ["STARRED"] : [],
-                                               remove: starring ? [] : ["STARRED"]),
-                      local: { $0.isStarred = starring })
+        if starring {
+            starLatestMessages(targets)
+        } else {
+            unstarEveryMessage(targets)
+        }
+    }
+
+    /// Unstar as Gmail: the star comes off every message of each
+    /// conversation. Chained, so it reaches Gmail after a star sent just
+    /// before (`starLatestMessages`, on the same tail).
+    private func unstarEveryMessage(_ targets: [MailThread]) {
+        mutateThreads(targets, remote: .modify(remove: ["STARRED"]), alwaysChained: true,
+                      local: { $0.isStarred = false })
     }
 
     /// Remember pre-star Down/Up neighbors so the next ±1 move stays in the

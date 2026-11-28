@@ -471,7 +471,7 @@ final class MoveToInboxTests: XCTestCase {
         XCTAssertEqual(slot.identifier(movesToInbox: true), "moveToInbox")
         // The other slots do not change.
         XCTAssertEqual(ThreadRowHoverAction.trash.identifier(movesToInbox: true), "trash")
-        XCTAssertEqual(ThreadRowHoverAction.trash.title(isUnread: false, movesToInbox: true), "Trash")
+        XCTAssertEqual(ThreadRowHoverAction.trash.title(isUnread: false, movesToInbox: true), "Delete")
     }
 
     func testPaletteOffersMoveToInboxInPlaceOfArchive() {
@@ -614,13 +614,21 @@ final class MoveToInboxTests: XCTestCase {
             "alex@example.com.", "alex@.example.com",
             "alex@example.com\n", "alex@exa\u{0007}mple.com",
             "alex@example.com\u{202E}moc", "<alex@example.com>", "a,b@example.com",
-            "%@%", "a%@example.com", "a_b@example.com", "*@example.com",  // search wildcards
+            "%@%", "*@example.com", "_a@example.com",  // no leading symbol
+            "a_b@exam_ple.com", "a@exa*mple.com",       // symbols only in the local part
+            "-a@example.com", "a@example", "Ann <a@example.com>", "äb@example.com",
             "\u{0301}alex@example.com",                                   // leading combining mark
             "al\u{3164}ex@example.com",                                   // invisible filler
             "",
         ]
         for raw in crafted {
             XCTAssertNil(SenderSearch.strictAddress(raw), raw.debugDescription)
+        }
+        // `_`, `%` and `*` are literal characters, so such senders are offered.
+        for plain in ["a_b@example.com", "a%b@example.com", "a*b@example.com",
+                      "first.last+tag@mail.example.com"] {
+            XCTAssertEqual(SenderSearch.strictAddress(plain), plain)
+            XCTAssertEqual(SearchQuery.parse(SenderSearch.query(plain)).from, plain)
         }
         // The quoted query stays one token for the search parser.
         XCTAssertEqual(SearchQuery.tokenize(SenderSearch.query("alex@example.com")).count, 1)

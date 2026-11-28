@@ -121,27 +121,11 @@ enum MessageActions {
     }
 
     /// The From address "Filter messages like this" starts from, only when
-    /// it is a plain address: Gmail reads the criterion as search syntax,
-    /// so anything else (quotes, spaces, operators, braces) leaves the
-    /// field empty for the user to fill.
+    /// it is a plain address (`SenderSearch.strictAddress`): Gmail reads the
+    /// criterion as search syntax, so anything else (quotes, spaces,
+    /// operators, braces) leaves the field empty for the user to fill.
     static func filterFromAddress(_ fromHeader: String) -> String {
-        let email = MessageParser.emailAddress(fromHeader)
-        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
-        guard parts.count == 2, !parts[0].isEmpty, parts[1].contains("."),
-              !parts[1].hasPrefix("."), !parts[1].hasSuffix("."), email.count <= 254
-        else { return "" }
-        let local = CharacterSet(charactersIn:
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._%+-")
-        let domain = CharacterSet(charactersIn:
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
-        // A leading "-" would read as Gmail's "not" operator.
-        let alphanumeric = CharacterSet.alphanumerics
-        guard parts[0].unicodeScalars.allSatisfy(local.contains),
-              parts[1].unicodeScalars.allSatisfy(domain.contains),
-              let first = email.unicodeScalars.first, alphanumeric.contains(first),
-              let domainFirst = parts[1].unicodeScalars.first, alphanumeric.contains(domainFirst)
-        else { return "" }
-        return email
+        SenderSearch.strictAddress(MessageParser.emailAddress(fromHeader)) ?? ""
     }
 
     /// Longest file name base "Download message" suggests, in UTF-8 bytes:
@@ -276,6 +260,27 @@ enum MessageActionPlan {
 
         var isTrashed: Bool { TrashedMessages.isTrashed(message) }
         var isDraft: Bool { TrashedMessages.isDraft(message) }
+    }
+
+    /// The message Gmail stars when a conversation is starred from the
+    /// list, its toolbar or the selection: the latest one shown (outside
+    /// the Trash for a live conversation), a draft only when nothing else
+    /// is shown. Unstarring takes the star off every message instead.
+    static func latestToStar(_ messages: [Message], threadInTrash: Bool) -> Message? {
+        let shown = TrashedMessages.shown(messages, threadInTrash: threadInTrash)
+        let notDrafts = shown.filter { !TrashedMessages.isDraft($0) }
+        return (notDrafts.isEmpty ? shown : notDrafts).max { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    /// `latestToStar` for each of `threads`, by thread id: its Gmail
+    /// message id. A conversation with no stored message is absent.
+    static func latestToStarIds(_ db: Database, threads: [MailThread]) throws -> [String: String] {
+        var ids: [String: String] = [:]
+        for thread in threads {
+            let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
+            ids[thread.id] = latestToStar(messages, threadInTrash: thread.inTrash)?.gmailId
+        }
+        return ids
     }
 
     static func toggleStar(_ state: State) -> Edit? {

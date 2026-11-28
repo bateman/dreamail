@@ -59,7 +59,7 @@ final class PaletteCommandsTests: XCTestCase {
         let list = entries(focused: Thread(isStarred: true),
                            checked: [Thread(), Thread(isUnread: true), Thread()])
         XCTAssertEqual(entry("act.archive", in: list)?.title, "Archive 3 Selected Conversations")
-        XCTAssertEqual(entry("act.trash", in: list)?.title, "Trash 3 Selected Conversations")
+        XCTAssertEqual(entry("act.trash", in: list)?.title, "Delete 3 Selected Conversations")
         // Bulk rules, not the focused row: any unstarred → star all; any
         // unread → mark all read.
         XCTAssertEqual(entry("act.star", in: list)?.title, "Star 3 Selected Conversations")

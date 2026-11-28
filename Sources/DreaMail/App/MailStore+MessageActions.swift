@@ -20,6 +20,33 @@ extension MailStore {
         }
     }
 
+    /// Star conversations as Gmail does from the list: only the latest
+    /// message of each (`MessageActionPlan.latestToStar`), through the
+    /// per-message path, so the star shows on that message when the
+    /// conversation opens. One action at a time, as the header star.
+    func starLatestMessages(_ targets: [MailThread]) {
+        guard !isShuttingDown, !targets.isEmpty else { return }
+        let pool = db
+        let previous = messageActionTail
+        messageActionTail = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            let latest = (try? await pool.read { db in
+                try MessageActionPlan.latestToStarIds(db, threads: targets)
+            }) ?? [:]
+            guard let self, !self.isShuttingDown else { return }
+            // No stored message to name (or the read failed): the whole
+            // conversation, as before, rather than no star at all.
+            let unnamed = targets.filter { latest[$0.id] == nil }
+            if !unnamed.isEmpty {
+                self.mutateThreads(unnamed, remote: .modify(add: ["STARRED"]), alwaysChained: true,
+                                   local: { $0.isStarred = true })
+            }
+            let edits = targets.compactMap { row in latest[row.id].map { (row: row, ids: [$0]) } }
+            _ = await self.editMessageLabels(edits, add: ["STARRED"], remove: [],
+                                             foldThreadFlags: true)?.value
+        }
+    }
+
     /// "Delete": to the Trash, this message only. The
     /// conversation stays where it is while another of its messages is
     /// outside the Trash (DEC-081); deleting its last message (with no

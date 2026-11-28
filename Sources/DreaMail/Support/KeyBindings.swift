@@ -112,7 +112,7 @@ final class KeyBindings: ObservableObject {
         .init(command: .archive, title: "Archive", category: .actions, defaultKey: "e"),
         .init(command: .archiveNext, title: "Archive and go to next conversation", category: .actions, defaultKey: "]"),
         .init(command: .archivePrevious, title: "Archive and go to previous conversation", category: .actions, defaultKey: "["),
-        .init(command: .trash, title: "Delete (Trash)", category: .actions, defaultKey: "#"),
+        .init(command: .trash, title: "Delete", category: .actions, defaultKey: "#"),
         .init(command: .toggleStar, title: "Star / Unstar", category: .actions, defaultKey: "s"),
         // Gmail has no single toggle: Shift+I / Shift+U (GmailMarkReadKeys)
         // mark read / unread. The toggle stays bindable, with no default.

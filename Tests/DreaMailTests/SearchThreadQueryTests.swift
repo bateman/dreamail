@@ -185,6 +185,29 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    /// `_` and `%` are literal characters, not LIKE wildcards: the search
+    /// "Find emails from" commits for `a_b@example.com` lists only that sender.
+    func testFromToAndSubjectTreatLikeWildcardsAsLiterals() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "t1", fromDisplay: "A B", fromEmail: "a_b@example.com",
+                     messages: [Msg(from: "A B <a_b@example.com>", to: "c%d@example.com")])
+            try seed(db, "t2", subject: "100% done", fromDisplay: "A X", fromEmail: "axb@example.com",
+                     messages: [Msg(from: "A X <axb@example.com>", to: "cxd@example.com")])
+            try seed(db, "t3", subject: "a\\b", fromDisplay: "Star", fromEmail: "a*b@example.com",
+                     messages: [Msg(from: "Star <a*b@example.com>")])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, SenderSearch.query("a_b@example.com")), ["a:t1"])
+            XCTAssertEqual(try ids(db, SenderSearch.query("a*b@example.com")), ["a:t3"])
+            XCTAssertEqual(try ids(db, "from:%"), [])
+            XCTAssertEqual(try ids(db, "to:c%d@example.com"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "subject:\"100%\""), ["a:t2"])
+            XCTAssertEqual(try ids(db, "subject:0_"), [])
+            XCTAssertEqual(try ids(db, "subject:a\\b"), ["a:t3"], "a backslash is literal too")
+        }
+    }
+
     func testToMatchesToCcAndBcc() throws {
         let q = try makeDB()
         try q.write { db in
