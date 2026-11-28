@@ -1202,6 +1202,7 @@ extension MailStore {
             captureStarNavAnchor(starredIds: [thread.id])
         }
         if starring {
+            showStarOptimistically([thread], starred: true)
             starLatestMessages([thread])
         } else {
             unstarEveryMessage([thread])
@@ -1221,18 +1222,25 @@ extension MailStore {
             captureStarNavAnchor(starredIds: Set(targets.map(\.id)))
         }
         if starring {
+            showStarOptimistically(targets, starred: true)
             starLatestMessages(targets)
         } else {
             unstarEveryMessage(targets)
         }
     }
 
-    /// Unstar as Gmail: the star comes off every message of each
-    /// conversation. Chained, so it reaches Gmail after a star sent just
-    /// before (`starLatestMessages`, on the same tail).
-    private func unstarEveryMessage(_ targets: [MailThread]) {
-        mutateThreads(targets, remote: .modify(remove: ["STARRED"]), alwaysChained: true,
-                      local: { $0.isStarred = false })
+    /// The star as the list shows it at once, before the queued star or
+    /// unstar (`MailStore+MessageActions`) reaches the database: a quick
+    /// second press reads it and undoes the first. The queued action's own
+    /// write and reconciliation then settle the rows.
+    func showStarOptimistically(_ targets: [MailThread], starred: Bool) {
+        for thread in targets where !isPartlyTrashedRow(thread) {
+            let current = liveThread(thread.id) ?? thread
+            var copy = current
+            copy.isStarred = starred
+            applyOptimisticSidebarCountDelta(from: current, to: copy)
+            applyOptimisticThreadUpdate(copy)
+        }
     }
 
     /// Remember pre-star Down/Up neighbors so the next ±1 move stays in the

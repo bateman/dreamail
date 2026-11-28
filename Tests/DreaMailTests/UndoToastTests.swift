@@ -8,10 +8,12 @@ final class UndoToastTests: XCTestCase {
         XCTAssertEqual(UndoToast.displayDuration, UndoToast.seconds)
     }
 
-    /// Undo-send keeps its own window (the actual send delay); the toast
-    /// duration is a separate constant.
-    func testUndoSendWindowIsItsOwnConstant() {
-        XCTAssertEqual(ComposeDrafts.undoSendWindow, 10)
+    /// The latest notice wins: a mailbox action's 10 s toast covers a
+    /// pending "Sending… Undo", as in Gmail, and the send's undo comes
+    /// back when that toast ends while the send is still held.
+    func testTheLatestNoticeCoversAPendingSendUndo() {
+        XCTAssertEqual(UndoToast.visible(mailbox: "Moved to Trash", send: "Sending…"), "Moved to Trash")
+        XCTAssertEqual(UndoToast.visible(mailbox: nil, send: "Sending…"), "Sending…")
     }
 
     /// Animation keys off presence, not identity — nil vs non-nil only.

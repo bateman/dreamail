@@ -616,7 +616,10 @@ final class MoveToInboxTests: XCTestCase {
             "alex@example.com\u{202E}moc", "<alex@example.com>", "a,b@example.com",
             "%@%", "*@example.com", "_a@example.com",  // no leading symbol
             "a_b@exam_ple.com", "a@exa*mple.com",       // symbols only in the local part
-            "-a@example.com", "a@example", "Ann <a@example.com>", "äb@example.com",
+            "-a@example.com", "a@example", "Ann <a@example.com>",
+            "a\u{115F}b@example.com", "a@exa\u{3164}mple.com",   // invisible fillers
+            "a\u{034F}b@example.com",                            // combining grapheme joiner
+            "a@\u{0301}example.com",                             // domain starts with a mark
             "\u{0301}alex@example.com",                                   // leading combining mark
             "al\u{3164}ex@example.com",                                   // invisible filler
             "",
@@ -626,7 +629,8 @@ final class MoveToInboxTests: XCTestCase {
         }
         // `_`, `%` and `*` are literal characters, so such senders are offered.
         for plain in ["a_b@example.com", "a%b@example.com", "a*b@example.com",
-                      "first.last+tag@mail.example.com"] {
+                      "first.last+tag@mail.example.com",
+                      "jörg@example.de", "jo\u{0308}rg@example.de", "zoë@bücher.example"] {
             XCTAssertEqual(SenderSearch.strictAddress(plain), plain)
             XCTAssertEqual(SearchQuery.parse(SenderSearch.query(plain)).from, plain)
         }

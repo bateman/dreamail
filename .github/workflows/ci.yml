@@ -264,7 +264,8 @@ jobs:
           if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
             mv "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/ui-failure/"
           fi
-          ls -R "$RUNNER_TEMP/ui-failure/DiagnosticReports"
+          # A count only: report names stay out of the public log.
+          echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
         if: failure()

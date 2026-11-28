@@ -205,32 +205,44 @@ enum ReservedLabelNames {
 /// it only when it is one plain address, and the search quotes it: a
 /// crafted From must not add search operators or empty the result.
 enum SenderSearch {
-    /// The address when it is one plain ASCII address of at most 254
+    /// The address when it is one plain address of at most 254
     /// characters: one `@`; a local part of letters, digits and `. _ % + - *`;
     /// a domain of letters, digits, `.` and `-` with a dot inside it; both
-    /// parts starting with a letter or digit (a leading `-` would read as
-    /// Gmail's "not" operator). Anything else (whitespace, quotes,
-    /// parentheses, brackets, braces, commas, colons, backslashes, control,
-    /// bidi, invisible or non-ASCII characters) gives nil. `%`, `_` and `*`
-    /// are literal characters to the local search (`SearchThreadQuery`
-    /// escapes them) as they are to Gmail's.
+    /// parts starting with a letter or digit, not a combining mark (a
+    /// leading `-` would read as Gmail's "not" operator). Letters and
+    /// digits beyond ASCII count (`jörg@example.de`), invisible fillers do
+    /// not. Anything else (whitespace, quotes, parentheses, brackets,
+    /// braces, commas, colons, backslashes, control or bidi characters)
+    /// gives nil. `%`, `_` and `*` are literal characters to the local
+    /// search (`SearchThreadQuery` escapes them) as they are to Gmail's.
     static func strictAddress(_ raw: String) -> String? {
         let parts = raw.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, raw.count <= 254,
               let localFirst = parts[0].unicodeScalars.first,
               let domainFirst = parts[1].unicodeScalars.first,
-              alphanumeric.contains(localFirst), alphanumeric.contains(domainFirst),
+              isLetterOrDigit(localFirst), isLetterOrDigit(domainFirst),
+              !CharacterSet.nonBaseCharacters.contains(localFirst),
+              !CharacterSet.nonBaseCharacters.contains(domainFirst),
               parts[1].contains("."), !parts[1].hasSuffix("."),
-              parts[0].unicodeScalars.allSatisfy(localCharacters.contains),
-              parts[1].unicodeScalars.allSatisfy(domainCharacters.contains)
+              parts[0].unicodeScalars.allSatisfy({ isLetterOrDigit($0) || localSymbols.contains($0) }),
+              parts[1].unicodeScalars.allSatisfy({ isLetterOrDigit($0) || domainSymbols.contains($0) })
         else { return nil }
         return raw
     }
 
-    private static let alphanumeric = CharacterSet(charactersIn:
+    private static let asciiAlphanumeric = CharacterSet(charactersIn:
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-    private static let localCharacters = alphanumeric.union(CharacterSet(charactersIn: "._%+-*"))
-    private static let domainCharacters = alphanumeric.union(CharacterSet(charactersIn: ".-"))
+    private static let unicodeLettersAndDigits = CharacterSet.letters.union(.decimalDigits)
+    private static let localSymbols = CharacterSet(charactersIn: "._%+-*")
+    private static let domainSymbols = CharacterSet(charactersIn: ".-")
+
+    /// An ASCII letter or digit, or a letter or digit beyond ASCII that is
+    /// not an invisible filler (`CharacterSet.letters` holds marks and the
+    /// Hangul fillers too).
+    private static func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.isASCII { return asciiAlphanumeric.contains(scalar) }
+        return unicodeLettersAndDigits.contains(scalar) && !invisibleFillers.contains(scalar)
+    }
 
     /// The search the item commits: the address quoted.
     static func query(_ address: String) -> String { "from:\"\(address)\"" }

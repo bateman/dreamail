@@ -45,6 +45,10 @@ final class MessageActionsTests: XCTestCase {
         }
     }
 
+    private func threadRow(_ db: Database) throws -> MailThread {
+        try XCTUnwrap(try MailThread.fetchOne(db, key: threadId))
+    }
+
     private func labels(_ q: DatabaseQueue, _ id: String) throws -> String {
         try XCTUnwrap(try q.read { try Message.fetchOne($0, key: "\(self.account):\(id)") }).labelIds
     }
@@ -280,6 +284,7 @@ final class MessageActionsTests: XCTestCase {
                        "ann.b+news@mail.example.com")
         XCTAssertEqual(MessageActions.filterFromAddress("Ann <a_b%c*d@example.com>"),
                        "a_b%c*d@example.com", "same rule as Find emails from")
+        XCTAssertEqual(MessageActions.filterFromAddress("Jörg <jörg@example.de>"), "jörg@example.de")
         for crafted in ["\"a b\"@example.com", "a@example.com OR from:b@example.com",
                         "{a@example.com b@example.com}", "a(x)@example.com", "-a@example.com",
                         "a@@example.com", "a@example", "@example.com", "a@example.com\"",
@@ -516,12 +521,30 @@ final class MessageActionsTests: XCTestCase {
         for other in ["a", "c", "d"] {
             XCTAssertFalse(SyncEngine.labelIdsContain(try labels(q, other), "STARRED"), other)
         }
+        // Unstar from the list, as `unstarEveryMessage` stores it: the
+        // thread row first, then its state folded into the messages. No
+        // message keeps STARRED, so no header shows a star.
+        try q.write { db in
+            try TrashedMessages.applyMessageEdit(db, thread: try self.threadRow(db), ids: ["a"],
+                                                 add: ["STARRED"], remove: [])
+        }
+        let starred = try thread(q)
+        var unstarred = starred
+        unstarred.isStarred = false
+        try q.write { db in
+            try OptimisticThreadWrite.updateChangedColumns(db, from: starred, to: unstarred)
+            try TrashedMessages.applyMessageEdit(db, thread: unstarred, ids: [], add: [], remove: [])
+        }
+        XCTAssertFalse(try thread(q).isStarred)
+        for id in ["a", "b", "c", "d"] {
+            XCTAssertFalse(SyncEngine.labelIdsContain(try labels(q, id), "STARRED"), id)
+        }
         // A conversation in the Trash: its latest message, trashed or not;
-        // a draft-only conversation: its draft.
+        // a draft-only conversation: none (the caller stars the conversation).
         let trashed = [msg("a", minutesAgo: 60, labels: "TRASH"), msg("b", minutesAgo: 5, labels: "TRASH")]
         XCTAssertEqual(MessageActionPlan.latestToStar(trashed, threadInTrash: true)?.gmailId, "b")
         let drafts = [msg("d", minutesAgo: 5, labels: "DRAFT")]
-        XCTAssertEqual(MessageActionPlan.latestToStar(drafts, threadInTrash: false)?.gmailId, "d")
+        XCTAssertNil(MessageActionPlan.latestToStar(drafts, threadInTrash: false))
         XCTAssertNil(MessageActionPlan.latestToStar([], threadInTrash: false))
     }
 

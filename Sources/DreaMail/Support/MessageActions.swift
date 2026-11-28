@@ -264,16 +264,19 @@ enum MessageActionPlan {
 
     /// The message Gmail stars when a conversation is starred from the
     /// list, its toolbar or the selection: the latest one shown (outside
-    /// the Trash for a live conversation), a draft only when nothing else
-    /// is shown. Unstarring takes the star off every message instead.
+    /// the Trash for a live conversation), never a draft. Nil for a
+    /// conversation of drafts only: a draft's message id changes on every
+    /// save, so the caller stars the conversation instead. Unstarring
+    /// takes the star off every message.
     static func latestToStar(_ messages: [Message], threadInTrash: Bool) -> Message? {
-        let shown = TrashedMessages.shown(messages, threadInTrash: threadInTrash)
-        let notDrafts = shown.filter { !TrashedMessages.isDraft($0) }
-        return (notDrafts.isEmpty ? shown : notDrafts).max { ($0.date, $0.id) < ($1.date, $1.id) }
+        TrashedMessages.shown(messages, threadInTrash: threadInTrash)
+            .filter { !TrashedMessages.isDraft($0) }
+            .max { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
     /// `latestToStar` for each of `threads`, by thread id: its Gmail
-    /// message id. A conversation with no stored message is absent.
+    /// message id. A conversation with none (no stored message, drafts
+    /// only) is absent.
     static func latestToStarIds(_ db: Database, threads: [MailThread]) throws -> [String: String] {
         var ids: [String: String] = [:]
         for thread in threads {
