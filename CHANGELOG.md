@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **The search field fits its column.** With the reading pane open the
+  top-bar search field shrinks with the list column and never crosses into
+  the reading pane (it hides when there is no room). With the pane closed
+  the "Show reading pane" and "Open conversation full window" buttons move
+  to the right end of the window and the field stays right after the view
+  title. (#130)
+
 - **Label colours as in Gmail.** "Label color" offers Gmail's 30
   background/text pairs, each shown as a circle with an "a" in the text
   colour, plus "Add custom color" (pick background and text separately,
