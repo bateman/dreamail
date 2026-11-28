@@ -24,7 +24,7 @@ enum ListHeaderLayout {
     /// padding and the toolbar's gap after it; "Inbox": about 150 pt).
     static let titleAllowance: CGFloat = 160
 
-    /// Narrower than this, the list column has no room for the field.
+    /// With no usable left edge, a column narrower than this hides the field.
     static var hiddenBelowColumnWidth: CGFloat {
         titleAllowance + fieldMinWidth + columnTrailingInset
     }
@@ -36,31 +36,30 @@ enum ListHeaderLayout {
     /// room left of the column's edge: the field never crosses into the
     /// reading pane.
     ///
-    /// Hidden is decided by the column's width alone: both its edges come
-    /// from one view, in one space, and stay measurable whatever the field
-    /// does. The field's left edge (another view, a toolbar item) only bounds
-    /// the width, and only when it lies where the field can be, inside the
-    /// column with room for the minimum; otherwise (stale, the hidden
-    /// placeholder, another space) the defaults apply, bounded by the column.
-    /// No single bad measurement of the field can hide it.
+    /// A left edge inside the column is the item's real place (the box is
+    /// measured while the field is hidden too, so it never goes stale): the
+    /// room after it decides, and less than the minimum hides the field (CI:
+    /// three panes, the field at 486 pt, the divider at 584 pt). A left edge
+    /// outside the column cannot be the item's (a value from another space):
+    /// the defaults apply, bounded by the column, and only a column narrower
+    /// than the title plus the minimum hides the field. No measurement of the
+    /// field from elsewhere can hide it.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
                             columnMaxX: CGFloat?) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
             return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
                                max: fieldMaxWidth, hidden: false)
         }
-        let columnWidth = columnMaxX - columnMinX
-        // Hidden takes no width at all: the box's own content is wider than
-        // a few points (CI: 33 pt at 20 pt of room, across the divider).
-        guard columnWidth >= hiddenBelowColumnWidth else {
-            return FieldWidths(min: 0, ideal: 0, max: 0, hidden: true)
-        }
         let room: CGFloat
-        if let fieldMinX, fieldMinX >= columnMinX,
-           fieldMinX <= columnMaxX - fieldMinWidth - columnTrailingInset {
+        if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMaxX {
             room = columnMaxX - fieldMinX - columnTrailingInset
         } else {
-            room = columnWidth - titleAllowance - columnTrailingInset
+            room = columnMaxX - columnMinX - titleAllowance - columnTrailingInset
+        }
+        // Hidden takes no width at all: the box's own content is wider than
+        // a few points (CI: 33 pt at 20 pt of room, across the divider).
+        guard room >= fieldMinWidth else {
+            return FieldWidths(min: 0, ideal: 0, max: 0, hidden: true)
         }
         return FieldWidths(min: fieldMinWidth, ideal: Swift.min(fieldIdealWidth, room),
                            max: Swift.min(fieldMaxWidth, room), hidden: false)

@@ -368,7 +368,8 @@ final class ListSearchFieldUITests: XCTestCase {
 
     /// Drags the window by an empty point of its title bar (4 pt below the
     /// top, clear of every control there) by `dx`, `dy`, and checks that it
-    /// moved.
+    /// moved by at least 200 pt that way. The point is looked for from the
+    /// side opposite the move, so the pointer stays on the screen.
     private func moveWindow(_ app: XCUIApplication, dx: CGFloat, dy: CGFloat, _ when: String) {
         let window = app.windows.firstMatch
         let before = window.frame
@@ -377,15 +378,16 @@ final class ListSearchFieldUITests: XCTestCase {
             .filter { [.button, .textField, .searchField, .staticText, .popUpButton, .menuButton,
                        .checkBox, .segmentedControl].contains($0.elementType) && $0.exists }
             .map(\.frame).filter { $0.minY <= y + 6 && $0.maxY >= y - 6 }
-        guard let x = stride(from: before.minX + 90, to: before.maxX - 20, by: 10)
+        let xs = Array(stride(from: before.minX + 90, to: before.maxX - 20, by: 10))
+        guard let x = (dx < 0 ? xs.reversed() : xs)
             .first(where: { x in !controls.contains { $0.insetBy(dx: -6, dy: 0).minX <= x && x <= $0.insetBy(dx: -6, dy: 0).maxX } }) else {
             return XCTFail("\(when): no empty point in the title bar (controls \(controls))")
         }
         let grip = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: x - before.minX, dy: 4))
         grip.press(forDuration: 0.3, thenDragTo: grip.withOffset(CGVector(dx: dx, dy: dy)))
-        XCTAssertTrue(waitUntil(timeout: 5) { window.frame.minX >= before.minX + 200 },
-                      "\(when): the window moved right by at least 200 pt (\(before) -> \(window.frame))")
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(window.frame.minX - before.minX) >= 200 },
+                      "\(when): the window moved sideways by at least 200 pt (\(before) -> \(window.frame))")
         XCTAssertTrue(waitUntil(timeout: 2) { window.frame.minY >= before.minY + 150 },
                       "\(when): the window moved down (\(before) -> \(window.frame))")
         XCTAssertEqual(window.frame.size, before.size, "\(when): moved, not resized")
@@ -431,12 +433,14 @@ final class ListSearchFieldUITests: XCTestCase {
     }
 
     /// The same with the list only (no reading pane), where the field stays
-    /// right after the title and the pane buttons at the right end.
+    /// right after the title and the pane buttons at the right end. Moved
+    /// LEFT (a monitor at the left, negative x): moved right, the buttons at
+    /// the window's right end left the 1024 pt CI screen (run 46202208472).
     func testFieldShownAfterTheWindowMoves_listOnly() {
         let app = launch(paneHidden: true)
         XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
         assertFieldInListBar(app, "list only, at the origin")
-        moveWindow(app, dx: 260, dy: 200, "list only")
+        moveWindow(app, dx: -260, dy: 200, "list only")
         assertFieldInListBar(app, "list only, moved")
         let box = element(app, "listSearchBox")
         let title = titleElement(app, "Inbox")
