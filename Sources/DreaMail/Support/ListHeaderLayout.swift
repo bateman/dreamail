@@ -12,6 +12,17 @@ enum ListHeaderLayout {
     /// Room kept between the field and the list column's right edge.
     static let columnTrailingInset: CGFloat = 8
 
+    /// Room the pane buttons need after the field when they share its item.
+    static let trailingButtonsWidth: CGFloat = 100
+
+    /// The field's item with the pane buttons after it: from the field's
+    /// left edge to the list column's right edge, less the inset. Nil while
+    /// not yet measured (the item then takes its content's width).
+    static func rowWidth(fieldMinX: CGFloat?, columnMaxX: CGFloat?) -> CGFloat? {
+        guard let fieldMinX, let columnMaxX else { return nil }
+        return Swift.max(0, columnMaxX - fieldMinX - columnTrailingInset)
+    }
+
     struct FieldWidths: Equatable {
         var min: CGFloat
         var ideal: CGFloat
