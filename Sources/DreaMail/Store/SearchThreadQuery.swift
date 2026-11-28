@@ -47,13 +47,14 @@ enum SearchThreadQuery {
         }
         if let to = parsed.to {
             // Recipient headers live on messages, so match via EXISTS.
+            let pattern = containsPattern(to)
             q = q.filter(sql: """
                 EXISTS (SELECT 1 FROM message
                         WHERE message.threadId = thread.id
                           AND (message.toHeader LIKE ? ESCAPE '\\'
                                OR message.ccHeader LIKE ? ESCAPE '\\'
                                OR message.bccHeader LIKE ? ESCAPE '\\'))
-                """, arguments: Array(repeating: containsPattern(to), count: 3))
+                """, arguments: [pattern, pattern, pattern])
         }
         if let subject = parsed.subject {
             q = q.filter(sql: "subject LIKE ? ESCAPE '\\'",
