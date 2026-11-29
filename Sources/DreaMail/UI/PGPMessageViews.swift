@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The OpenPGP indicator in an open message's header, Gmail S/MIME style: a
@@ -204,5 +205,91 @@ struct PGPEncryptedPartView: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
         .accessibilityIdentifier("messagePGPDecryptedPart")
+    }
+}
+
+/// The attachments inside a decrypted message: name, size and a Save button,
+/// nothing else. No preview, Quick Look, thumbnail or "Open": the bytes are
+/// decrypted again and written only when the user picks a file in the save
+/// panel (`PGPCenter.saveAttachment`). The icon is generic, never drawn
+/// from the content.
+struct PGPDecryptedAttachmentsView: View {
+    @Environment(MailStore.self) private var store
+    let attachments: [PGPDecryptedAttachment]
+    let message: Message
+    let fontScale: Double
+    @State private var saving: Set<Int> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Attachments in the encrypted message", systemImage: "lock")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(attachments) { attachment in
+                        chip(attachment)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("messagePGPAttachments")
+    }
+
+    private func chip(_ attachment: PGPDecryptedAttachment) -> some View {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file)
+        return Button {
+            save(attachment)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "doc")
+                    .font(.system(size: 18 * fontScale))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(attachment.filename)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                    Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(!attachment.canBeSaved || saving.contains(attachment.index))
+        .help(attachment.canBeSaved ? "Save As… (you choose where)"
+                                    : PGPAttachmentError.tooLarge.errorDescription ?? "")
+        .accessibilityLabel("Save \(attachment.filename), \(size)")
+        .accessibilityIdentifier("messagePGPAttachment")
+    }
+
+    /// The save panel first; only a file chosen there is written.
+    @MainActor
+    private func save(_ attachment: PGPDecryptedAttachment) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = attachment.filename
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        let center = store.openPGP
+        let client = store.client(for: message.accountId)
+        let message = message
+        saving.insert(attachment.index)
+        Task { @MainActor in
+            defer { saving.remove(attachment.index) }
+            do {
+                try await center.saveAttachment(attachment, of: message, to: destination,
+                                                fetchRaw: { try await client.getRawMessage(id: $0) })
+            } catch {
+                store.lastError = (error as? LocalizedError)?.errorDescription
+                    ?? PGPAttachmentError.unavailable.errorDescription
+            }
+        }
     }
 }

@@ -24,6 +24,18 @@ final class PGPCenter {
         /// The text of an encrypted part decrypted on request.
         let separatePart: String?
         let signatures: [PGPSignatureLine]
+        /// The attachments inside a message decrypted whole, names and sizes
+        /// only (`PGPAttachments`): saved one at a time, on request.
+        let attachments: [PGPDecryptedAttachment]
+
+        init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
+             signatures: [PGPSignatureLine], attachments: [PGPDecryptedAttachment] = []) {
+            self.indicator = indicator
+            self.body = body
+            self.separatePart = separatePart
+            self.signatures = signatures
+            self.attachments = attachments
+        }
 
         /// Built off the main actor: the plaintext can be tens of MiB.
         /// `displayedFrom` is the From the message card shows: the signed
@@ -35,7 +47,18 @@ final class PGPCenter {
             return Reading(indicator: indicator,
                            body: PGPDisplay.body(for: security, indicator: indicator),
                            separatePart: PGPDisplay.separatePart(for: security),
-                           signatures: PGPDisplay.signatureLines(security))
+                           signatures: PGPDisplay.signatureLines(security),
+                           attachments: Self.attachments(security, indicator: indicator))
+        }
+
+        /// Only for a message decrypted whole and shown in place: the
+        /// attachments of a part decrypted on request, or of a message whose
+        /// content is withheld, are not listed.
+        static func attachments(_ security: PGPMessageSecurity,
+                                indicator: PGPIndicator) -> [PGPDecryptedAttachment] {
+            guard case .decrypted(let result, true) = security.encryption,
+                  indicator.render.decryptedContent == .inline else { return [] }
+            return PGPAttachments.list(inEntity: result.plaintext)
         }
     }
 
@@ -198,6 +221,46 @@ final class PGPCenter {
 
     /// Checks restarted because keys or a passphrase changed meanwhile.
     private static let maxAttempts = 3
+
+    /// Saves one attachment the pane listed for `message` to `destination`,
+    /// which the user chose in a save panel just now. Nothing is kept from
+    /// the first decryption: the message is fetched and decrypted again, and
+    /// only the bytes of that attachment (same position, size and SHA-256)
+    /// are written, to that file only, quarantined like any saved
+    /// attachment. Never previewed or opened. Throws with the switch off,
+    /// for an attachment not listed now, and when the message no longer
+    /// decrypts to it.
+    func saveAttachment(_ attachment: PGPDecryptedAttachment, of message: Message, to destination: URL,
+                        fetchRaw: (String) async throws -> Data) async throws {
+        guard enabled, readings[message.id]?.attachments.contains(attachment) == true else {
+            throw PGPAttachmentError.unavailable
+        }
+        guard attachment.canBeSaved else { throw PGPAttachmentError.tooLarge }
+        let raw: Data
+        do {
+            raw = try await fetchRaw(message.gmailId)
+        } catch {
+            throw PGPAttachmentError.unavailable
+        }
+        let security = await PGPInspection.security(ofRaw: raw, engine: engine(accountId: message.accountId),
+                                                    enabled: enabled)
+        guard let security, case .decrypted(let result, true) = security.encryption,
+              PGPSecurityRules.indicator(for: security).render.decryptedContent == .inline else {
+            throw PGPAttachmentError.unavailable
+        }
+        // The screen locked, the keys or the account changed meanwhile: the
+        // pane no longer lists it, so nothing is written.
+        guard readings[message.id]?.attachments.contains(attachment) == true else {
+            throw PGPAttachmentError.unavailable
+        }
+        try await Task.detached(priority: .userInitiated) {
+            guard let data = PGPAttachments.data(of: attachment, inEntity: result.plaintext) else {
+                throw PGPAttachmentError.changed
+            }
+            try PGPAttachments.write(data, to: destination)
+        }.value
+        MailStore.markQuarantined(destination)
+    }
 
     /// Remote content stays blocked for a message that may be OpenPGP
     /// until it is checked, and after, whenever the rules say so (EFAIL).
