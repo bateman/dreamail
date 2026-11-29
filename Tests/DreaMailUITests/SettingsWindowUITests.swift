@@ -95,6 +95,7 @@ final class SettingsWindowUITests: XCTestCase {
     private func attachSidebar(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = name
+        shot.lifetime = .deleteOnSuccess
         add(shot)
     }
 
