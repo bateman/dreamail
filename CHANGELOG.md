@@ -7,6 +7,15 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Labels with an old Gmail colour.** Gmail refuses any change to a label
+  whose colour is no longer in its palette; the app now says so and asks
+  to choose a new colour first, instead of showing the raw API error. The
+  "Add custom color" preview shows exactly the chosen background and text
+  colours. (#134)
+
+- **Reverted #130** (search field width and pane buttons): the field never
+  showed on some Macs. Redone in #133.
+
 - **Gmail parity batch.** The move-to-Trash action is called "Delete"
   everywhere (the folder stays "Trash"). Starring a conversation stars
   only its latest message, as Gmail does; unstarring clears them all. The
