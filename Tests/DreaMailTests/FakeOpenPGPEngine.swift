@@ -39,7 +39,7 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     // without keys would.
     var capabilitiesResult: Result<PGPCapabilities, PGPOutboundError> = .failure(.unavailable)
     var generated: Result<PGPGeneratedKey, PGPOutboundError> = .failure(.internalFailure)
-    var signature: Result<Data, PGPOutboundError> = .failure(.noSecretKey)
+    var signature: Result<PGPDetachedSignature, PGPOutboundError> = .failure(.noSecretKey)
     var plan: Result<PGPEncryptionPlan, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
     var encrypted: Result<PGPEncryptedMessage, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
 
@@ -111,7 +111,7 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
         return try generated.get()
     }
 
-    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data {
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature {
         record(.signDetached(data, signer: signer))
         return try signature.get()
     }

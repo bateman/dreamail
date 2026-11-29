@@ -68,8 +68,9 @@ protocol OpenPGPEngine: Sendable {
 
     // MARK: Outbound (scope C)
     //
-    // Every outbound call throws `PGPOutboundError` only, and fails closed:
-    // an error returns no bytes, and nothing is ever retried unprotected.
+    // Every outbound call throws `PGPOutboundError` (or `CancellationError`)
+    // only, and fails closed: an error returns no bytes, and nothing is ever
+    // retried unprotected.
 
     /// What the library offers outbound: policy, profiles, limits and the
     /// defaults it recommends to the app. No keys are read.
@@ -80,12 +81,12 @@ protocol OpenPGPEngine: Sendable {
     /// before it stores the key: the library cannot export it later.
     func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey
 
-    /// An armored detached signature over `data`, exactly as given (for
+    /// A detached signature over `data`, exactly as given (for
     /// PGP/MIME, the canonical MIME entity that is sent), by the signing
     /// subkey of `signer`, whose secret key must be stored. The passphrase
     /// comes from the store; none, or a wrong one, throws
     /// `.passphraseRequired` or `.badPassphrase`.
-    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature
 
     /// Whether `request` can be encrypted, without encrypting: every
     /// recipient and the sender, with the subkey and cipher chosen. One
@@ -211,7 +212,7 @@ struct UnavailableOpenPGPEngine: OpenPGPEngine {
     func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey {
         throw PGPOutboundError.unavailable
     }
-    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data {
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature {
         throw PGPOutboundError.unavailable
     }
     func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {

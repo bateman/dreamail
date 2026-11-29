@@ -50,6 +50,8 @@ struct PGPKeyGenerationRequest: Sendable, Equatable {
 /// A key just made, held only by the caller. `secretKey` and `revocation`
 /// are secrets: they go to the user's backup, the secret key also to the
 /// Keychain; never to a log, the database or a file the user did not pick.
+/// Its descriptions and mirror name the profile and byte counts only, so a
+/// dump or the debugger never prints the key.
 struct PGPGeneratedKey: Sendable, Equatable {
     let summary: PGPKeySummary
     let profile: PGPKeyProfile
@@ -61,6 +63,29 @@ struct PGPGeneratedKey: Sendable, Equatable {
     /// An armored certificate carrying the key's revocation: whoever holds
     /// it can revoke the key. Backup only.
     let revocation: Data
+}
+
+extension PGPGeneratedKey: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    var description: String {
+        "PGPGeneratedKey(\(summary.key.fingerprint), \(profile.rawValue), public \(publicKey.count) bytes, "
+            + "secret \(secretKey.count) bytes, revocation \(revocation.count) bytes)"
+    }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["description": description], displayStyle: .struct) }
+}
+
+/// A detached signature, armored (`BEGIN PGP SIGNATURE`).
+struct PGPDetachedSignature: Sendable, Equatable {
+    enum Hash: String, Sendable, Equatable {
+        /// The only hash the library signs with today (policy v1).
+        case sha256
+
+        /// The `micalg` parameter of `multipart/signed` (RFC 3156).
+        var micalg: String { "pgp-\(rawValue)" }
+    }
+
+    let armored: Data
+    let hash: Hash
 }
 
 /// Who a message is encrypted to. The fingerprints are the app's decision

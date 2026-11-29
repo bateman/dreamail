@@ -348,32 +348,24 @@ final class RPGPLinkedTests: XCTestCase {
 
     /// A key made by the library and imported into `engine`'s store, as a
     /// secret key from a file is. rPGP 0.21.1 refuses about one Ed25519
-    /// key in 256 when it reads one back (a seed starting with 0x00): if
-    /// that happens here, the key is made again, twice at most, so the
-    /// defect does not make these tests fail. A failure that is not that
-    /// defect fails three times and is reported.
+    /// key in 256 when it reads one back (a seed starting with 0x00, which
+    /// the import reports as `.malformed`): only then is a new key made,
+    /// twice at most, so the defect does not make these tests fail. Every
+    /// other failure, of the generation or of the import, fails at once.
     private func generatedKey(_ userID: String, passphrase: Data,
                               into engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        var failure: Error?
-        for _ in 0..<3 {
-            let key: PGPGeneratedKey
-            do {
-                key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
-            } catch {
-                failure = error
-                continue
-            }
+        for attempt in 1...3 {
+            let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
             do {
                 let imported = try await engine.importSecretKeys(key.secretKey)
                 XCTAssertEqual(imported.map(\.key), [key.summary.key])
                 return key
-            } catch {
+            } catch PGPEngineError.malformed where attempt < 3 {
                 // Nothing of the refused key stays behind.
                 try? await engine.deleteKey(key.summary.key)
-                failure = error
             }
         }
-        throw try XCTUnwrap(failure)
+        preconditionFailure("the last attempt returns or throws")
     }
 
     func testAGeneratedKeySignsAndItsSignatureVerifies() async throws {
@@ -410,7 +402,9 @@ final class RPGPLinkedTests: XCTestCase {
         passphrases.set(Data("wrong".utf8), accountId: account)
         await assertOutbound(.badPassphrase) { _ = try await engine.signDetached(entity, signer: alice.summary.key) }
         passphrases.set(alicePassphrase, accountId: account)
-        let signature = try await engine.signDetached(entity, signer: alice.summary.key)
+        let signed = try await engine.signDetached(entity, signer: alice.summary.key)
+        XCTAssertEqual(signed.hash, .sha256)
+        let signature = signed.armored
         XCTAssertTrue(String(decoding: signature, as: UTF8.self).hasPrefix("-----BEGIN PGP SIGNATURE-----"))
 
         let verified = try await engine.verifyDetached(signedData: entity, signature: signature)
@@ -440,25 +434,28 @@ final class RPGPLinkedTests: XCTestCase {
 
         let body = Data("Content-Type: text/plain\r\n\r\nThe plan\r\n".utf8)
         let message = try await aliceEngine.encrypt(body, request)
-        XCTAssertEqual(message.plan, plan)
-        XCTAssertFalse(String(decoding: message.armored, as: UTF8.self).contains("The plan"))
-        let atBob = try await bobEngine.decrypt(message.armored)
-        XCTAssertEqual(atBob.plaintext, body)
-        XCTAssertEqual(atBob.signatures, [])
-        // Encrypted to self: the sender can read her own sent message.
-        let atAlice = try await aliceEngine.decrypt(message.armored)
-        XCTAssertEqual(atAlice.plaintext, body)
-
         let signed = try await aliceEngine.signEncrypt(body, request)
+        XCTAssertEqual(message.plan, plan)
         XCTAssertEqual(signed.plan, plan)
-        let signedAtBob = try await bobEngine.decrypt(signed.armored)
-        XCTAssertEqual(signedAtBob.plaintext, body)
-        guard signedAtBob.signatures.count == 1, case .good(let signer) = signedAtBob.signatures.first else {
-            return XCTFail("\(signedAtBob.signatures)")
+        XCTAssertFalse(String(decoding: message.armored, as: UTF8.self).contains("The plan"))
+        XCTAssertFalse(String(decoding: signed.armored, as: UTF8.self).contains("The plan"))
+
+        // Every planned recipient, the sender included (encrypted to self),
+        // reads both messages with its own key; the signed one verifies.
+        let holders = [alice.summary.key: aliceEngine, bob.summary.key: bobEngine]
+        for recipient in plan.recipients {
+            let engine = try XCTUnwrap(holders[recipient.key], "\(recipient.key)")
+            let plain = try await engine.decrypt(message.armored)
+            XCTAssertEqual(plain.plaintext, body)
+            XCTAssertEqual(plain.signatures, [])
+            let opened = try await engine.decrypt(signed.armored)
+            XCTAssertEqual(opened.plaintext, body)
+            guard opened.signatures.count == 1, case .good(let signer) = opened.signatures.first else {
+                XCTFail("\(recipient.key): \(opened.signatures)")
+                continue
+            }
+            XCTAssertEqual(signer.key, alice.summary.key)
         }
-        XCTAssertEqual(signer.key, alice.summary.key)
-        let signedAtAlice = try await aliceEngine.decrypt(signed.armored)
-        XCTAssertEqual(signedAtAlice.plaintext, body)
     }
 
     /// The library's refusals reach the caller as their own cases, and none

@@ -272,6 +272,16 @@ final class PGPCenterTests: XCTestCase {
         func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] { throw error }
         func keys() async throws -> [PGPKeySummary] { throw error }
         func deleteKey(_ key: PGPKeyReference) async throws { throw error }
+        func capabilities() async throws -> PGPCapabilities { throw error }
+        func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey {
+            throw error
+        }
+        func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature { throw error }
+        func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan { throw error }
+        func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage { throw error }
+        func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+            throw error
+        }
     }
 
     /// P1: unreadable keys are not the engine's verdict: nothing is cached
@@ -357,6 +367,22 @@ final class PGPCenterTests: XCTestCase {
         func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] { [] }
         func keys() async throws -> [PGPKeySummary] { [] }
         func deleteKey(_ key: PGPKeyReference) async throws {}
+        func capabilities() async throws -> PGPCapabilities { throw PGPOutboundError.unavailable }
+        func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey {
+            throw PGPOutboundError.unavailable
+        }
+        func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature {
+            throw PGPOutboundError.unavailable
+        }
+        func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
+            throw PGPOutboundError.unavailable
+        }
+        func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+            throw PGPOutboundError.unavailable
+        }
+        func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+            throw PGPOutboundError.unavailable
+        }
     }
 
     /// A check in flight when the screen locks never stores what it

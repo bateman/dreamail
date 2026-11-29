@@ -464,8 +464,18 @@ final class RPGPEngineTests: XCTestCase {
         let (engine, canned) = engine(#"{"ok":true,"hash":"sha256","policy_version":1}"#,
                                       data: signatureArmor, store: outboundStore())
         let signature = try await engine.signDetached(Data("entity".utf8), signer: alice)
-        XCTAssertEqual(signature, signatureArmor)
-        XCTAssertEqual(canned.calls, ["signDetached"])
+        XCTAssertEqual(signature, PGPDetachedSignature(armored: signatureArmor, hash: .sha256))
+        XCTAssertEqual(signature.hash.micalg, "pgp-sha256")
+
+        // A hash this build does not know, or none: no signature to send.
+        for json in [#"{"ok":true,"hash":"sha1"}"#, #"{"ok":true}"#] {
+            canned.reply = RPGPRawReply(json: Data(json.utf8), data: signatureArmor)
+            await assertOutbound(.malformed) { _ = try await engine.signDetached(Data("entity".utf8), signer: self.alice) }
+        }
+        canned.reply = RPGPRawReply(json: Data(#"{"ok":true,"hash":"sha256","policy_version":1}"#.utf8),
+                                    data: signatureArmor)
+        _ = try await engine.signDetached(Data("entity".utf8), signer: alice)
+        XCTAssertEqual(canned.calls, Array(repeating: "signDetached", count: 4))
         XCTAssertEqual(canned.last, ["data": Data("entity".utf8), "certs": Data("alice cert\n".utf8),
                                      "secret": Data("alice secret".utf8), "passphrase": Data("pw".utf8),
                                      "options": Data("{}".utf8)])
@@ -533,7 +543,8 @@ final class RPGPEngineTests: XCTestCase {
             .init(key: bob, encryptionKey: PGPKeyReference(fingerprint: "BBBB1111EE"))]))
         XCTAssertEqual(canned.last["certs"], Data("alice cert\nbob cert\n".utf8))
         XCTAssertEqual(json(canned.last["options"]), ["schema_version": 1, "sender_fingerprint": "AAAA0000",
-                                                      "recipient_fingerprints": ["BBBB1111", "AAAA0000", "BBBB1111"]])
+                                                      "recipient_fingerprints": ["BBBB1111"]],
+                       "each recipient once, the sender only as sender")
 
         let message = try await engine.encrypt(Data("entity".utf8), request)
         XCTAssertEqual(message, PGPEncryptedMessage(armored: messageArmor, plan: plan))
@@ -548,6 +559,12 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(canned.last["passphrase"], Data("pw".utf8))
         XCTAssertEqual(canned.last["signingOptions"], Data("{}".utf8))
         XCTAssertEqual(canned.calls, ["planEncryption", "encrypt", "signEncrypt"])
+
+        // Only to the sender: the library needs one recipient, the sender.
+        canned.reply = RPGPRawReply(json: Data(#"{"ok":true,"plan":\#(planJSON(["AAAA0000"]))}"#.utf8), data: Data())
+        _ = try await engine.planEncryption(PGPEncryptionRequest(sender: alice, recipients: [alice]))
+        XCTAssertEqual(json(canned.last["options"]), ["schema_version": 1, "sender_fingerprint": "AAAA0000",
+                                                      "recipient_fingerprints": ["AAAA0000"]])
     }
 
     /// A plan that is not exactly what was asked, or an output that is not

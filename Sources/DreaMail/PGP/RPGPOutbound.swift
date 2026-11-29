@@ -41,7 +41,7 @@ extension RPGPEngine {
                                secretKey: material.secretKey, revocation: material.revocation)
     }
 
-    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data {
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature {
         guard data.count <= Self.maxInputBytes else { throw PGPOutboundError.tooLarge }
         let (secret, passphrase) = try await unlockable(signer)
         let certificate = try await stored { try await store.certificate(signer) } ?? Data()
@@ -50,10 +50,11 @@ extension RPGPEngine {
             $0.signDetached(data, certificate, secret, passphrase, RPGPOutboundOptions.signing, now)
         }
         let decoded = try RPGPOutboundReply.decode(reply.json)
-        guard decoded.hash == "sha256", RPGPOutboundReply.isArmor(reply.data, "SIGNATURE") else {
+        guard let hash = decoded.hash.flatMap(PGPDetachedSignature.Hash.init(rawValue:)),
+              RPGPOutboundReply.isArmor(reply.data, "SIGNATURE") else {
             throw PGPOutboundError.malformed
         }
-        return reply.data
+        return PGPDetachedSignature(armored: reply.data, hash: hash)
     }
 
     func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
@@ -125,12 +126,22 @@ extension RPGPEngine {
 }
 
 /// What `dm_pgp_generate_key` returns: four buffers, copied out of the
-/// library's before it frees (and zeroes) them.
+/// library's before it frees (and zeroes) them. Described by byte counts
+/// only, as `PGPGeneratedKey`.
 struct RPGPKeyMaterial: Sendable, Equatable {
     let json: Data
     let publicKey: Data
     let secretKey: Data
     let revocation: Data
+}
+
+extension RPGPKeyMaterial: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    var description: String {
+        "RPGPKeyMaterial(json \(json.count) bytes, public \(publicKey.count) bytes, "
+            + "secret \(secretKey.count) bytes, revocation \(revocation.count) bytes)"
+    }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["description": description], displayStyle: .struct) }
 }
 
 /// The JSON options of the outbound calls (schema version 1). Never a
@@ -164,8 +175,14 @@ enum RPGPOutboundOptions {
         let recipientFingerprints: [String]
         let senderFingerprint: String
 
+        /// Each recipient once and without the sender, whom the library
+        /// always adds: its recipient limit then counts each key once. A
+        /// message only to the sender names the sender, as the library
+        /// needs one recipient.
         init(_ request: PGPEncryptionRequest) {
-            recipientFingerprints = request.recipients.map(\.fingerprint)
+            var seen: Set<PGPKeyReference> = [request.sender]
+            let others = request.recipients.filter { seen.insert($0).inserted }
+            recipientFingerprints = (others.isEmpty ? [request.sender] : others).map(\.fingerprint)
             senderFingerprint = request.sender.fingerprint
         }
 
