@@ -27,13 +27,11 @@ final class PGPSigningPassphrases: @unchecked Sendable {
     /// `now` and `after` are for tests.
     init(now: @escaping @Sendable () -> Date = { Date() },
          after: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
-            = PGPSigningPassphrases.afterDelay) {
+            = { seconds, work in
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
+            }) {
         self.now = now
         self.after = after
-    }
-
-    static func afterDelay(_ seconds: TimeInterval, _ work: @escaping @Sendable () -> Void) {
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     /// The passphrase, if used less than `lifetime` ago; the use starts the
