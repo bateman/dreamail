@@ -2328,7 +2328,7 @@ struct ThreadRow: View, Equatable {
         return marker + Text(", ").foregroundColor(inked(.secondary, emphasis: 0.8)) + names
     }
 
-    /// Label chip in the label's Gmail color, solid, with readable text.
+    /// Label chip in the label's Gmail color, solid, with the label's own text color.
     /// The surface it sits on (plain, the read-row wash, the selection
     /// highlight) decides whether it needs an outline. Never dimmed with the
     /// read row's text.
