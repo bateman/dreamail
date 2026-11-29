@@ -596,4 +596,27 @@ final class LabelColorStyleTests: XCTestCase {
             XCTAssertNil(GmailLabelColor(background: pair.background, text: pair.text), "\(pair)")
         }
     }
+
+    /// The custom color dialog's preview draws the chosen pair as it is, as
+    /// Gmail does; every other chip keeps the contrast rule.
+    func testExactTextKeepsALowContrastChoice() {
+        // Light grey text on orange: under 4.5:1.
+        let colors = LabelColors(background: "#ffad47", text: "#efefef")
+        let own = LabelRGB(hexString: "#efefef")!
+        let fill = LabelRGB(hexString: "#ffad47")!
+        XCTAssertLessThan(own.contrast(with: fill), LabelPillStyle.minimumTextContrast)
+        for appearance in LabelPillStyle.Appearance.allCases {
+            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true).text, own)
+            XCTAssertNotEqual(LabelPillStyle.resolve(colors, appearance: appearance).text, own)
+            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true).fill, fill)
+        }
+    }
+
+    func testExactTextChangesNothingForAReadablePair() {
+        let colors = LabelColors(background: "#16a766", text: "#ffffff")
+        for appearance in LabelPillStyle.Appearance.allCases {
+            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true),
+                           LabelPillStyle.resolve(colors, appearance: appearance))
+        }
+    }
 }
