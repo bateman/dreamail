@@ -11,7 +11,8 @@ minor versions may still change behavior.
   switch): dreamail-openpgp 0.3.0 integrated (#137); a builder for RFC 3156
   signed and encrypted messages (#138); the outbound engine API: key
   generation, signing and encryption (#139); a padlock in the list for
-  encrypted messages (#140); key generation with mandatory backup (#141). Plan and decisions:
+  encrypted messages (#140); key generation with mandatory backup (#141); a notice for keys that
+  can't sign or receive encrypted mail (#142). Plan and decisions:
   `docs/openpgp-integration-analysis.md` (#136).
 
 - The OpenPGP library moves to v0.3.0 (rPGP `pgp` 0.21.1);
