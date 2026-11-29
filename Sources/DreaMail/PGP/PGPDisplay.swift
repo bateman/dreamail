@@ -277,7 +277,13 @@ enum PGPDisplay {
         return .none
     }
 
-    private static func firstLeaf(_ part: RawMIMEPart, type: String) -> RawMIMEPart? {
+    /// The part `readableText` shows as the body: the first `text/plain`
+    /// leaf that is not an attachment, else the first such `text/html`.
+    static func bodyPart(of root: RawMIMEPart) -> RawMIMEPart? {
+        firstLeaf(root, type: "text/plain") ?? firstLeaf(root, type: "text/html")
+    }
+
+    static func firstLeaf(_ part: RawMIMEPart, type: String) -> RawMIMEPart? {
         if part.children.isEmpty {
             let attachment = part.header("content-disposition")?.lowercased()
                 .trimmingCharacters(in: .whitespaces).hasPrefix("attachment") ?? false

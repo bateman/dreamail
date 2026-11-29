@@ -3043,6 +3043,9 @@ struct MessageCard: View {
         if let part = pgpReading?.separatePart {
             PGPEncryptedPartView(text: part, fontScale: fontScale)
         }
+        if let decrypted = pgpReading?.attachments, !decrypted.shown.isEmpty {
+            PGPDecryptedAttachmentsView(listing: decrypted, message: message, fontScale: fontScale)
+        }
         if hasQuotedTrail, pgpBody == nil {
             // Same pill as the compose card: the trail is one click
             // away, and one more click tucks it back.
