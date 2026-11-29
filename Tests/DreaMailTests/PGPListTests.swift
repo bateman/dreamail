@@ -1,6 +1,5 @@
 import GRDB
 import XCTest
-@testable import DreaMail
 
 /// The message list's padlock and snippet (OpenPGP, plan item 10): decided
 /// from the MIME structure alone. Never a signature verdict in the list.
