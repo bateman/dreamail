@@ -9,6 +9,9 @@ final class ComposeBodyFormatTarget {
     /// Rewrites the body as one undoable edit (only the changed span is
     /// replaced) and parks the caret. False when no editor is mounted yet.
     var replaceText: ((String, Int) -> Bool)?
+    /// Forgets the editor's undo history: after text was removed that ⌘Z
+    /// must not bring back (decrypted text, before a save to Gmail).
+    var forgetUndo: (() -> Void)?
 }
 
 /// Markdown-aware compose body editor.
@@ -276,6 +279,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
             }
             formatTarget?.replaceText = { [weak self] newText, caret in
                 self?.replaceUndoably(with: newText, caretUTF16: caret) ?? false
+            }
+            formatTarget?.forgetUndo = { [weak self] in
+                self?.textView?.undoManager?.removeAllActions()
             }
         }
 
