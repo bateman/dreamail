@@ -207,6 +207,7 @@ icon:
 	@scripts/gen-icon.sh
 
 gen: icon
+	@scripts/refresh-module-cache.sh $(DD)
 	@# Worktrees lack the git-ignored Config/Local.xcconfig (personal signing
 	@# identity), so their Debug builds fall back to ad-hoc signing — and every
 	@# ad-hoc rebuild is a "new app" to the Keychain, which re-prompts for the
