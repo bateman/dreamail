@@ -61,14 +61,6 @@ struct ContentView: View {
     @State private var sidebarDisclosure = SidebarDisclosureModel()
     /// Measured frames for PreferenceKey-aligned inline compose.
     @State private var readingPaneFrame: CGRect = .zero
-    /// Window x of the pane buttons' edges in the reading pane's toolbar,
-    /// their distance from the pane's start while the pane is empty, and
-    /// the blank after them while a conversation is open, with the
-    /// conversation and pane width it was found for (`EmptyPaneToolbar`).
-    @State private var paneButtonsMinX: CGFloat?
-    @State private var paneButtonsMaxX: CGFloat?
-    @State private var paneButtonsInset: CGFloat = EmptyPaneToolbar.defaultInset
-    @State private var openPaneFiller: (key: String, width: CGFloat) = ("", 0)
     @State private var composeHostFrame: CGRect = .zero
     @State private var detailSelectionTask: Task<Void, Never>?
     /// Last browse keyDown's auto-repeat flag — single presses open at 0 ms;
@@ -272,8 +264,6 @@ struct ContentView: View {
 
     private var interactionLayer: some View {
         baseLayout
-        .onChange(of: paneButtonsMinX) { alignPaneButtons() }
-        .onChange(of: readingPaneFrame) { alignPaneButtons() }
         .onPreferenceChange(ReadingPaneFrameKey.self) { frame in
             readingPaneFrame = frame
             // Pathological short panes: float compose instead of a 0-height dock.
@@ -774,46 +764,12 @@ struct ContentView: View {
                     .navigationTitle(store.selectedView.title)
                     .toolbarRole(.editor)
                     .toolbar {
-                        // One item: the buttons in their own capsule, then a
-                        // blank of the rest of the column while the pane is
-                        // empty. Alone in the empty pane the buttons were
-                        // centred (CI); as separate principal items with a
-                        // blank after them they went to the column's far right
-                        // on macOS 27 (owner's screenshot). In one item their
-                        // order and the blank's cannot be rearranged: the
-                        // buttons start the item, the item spans the column.
-                        // The same item with no blank holds them while a
-                        // conversation is open, so both states look alike.
-                        // Declared here, not inside the empty pane: there a
-                        // blank item cost the search field its focus (CI run
-                        // 46246836419).
-                        // The item is centred in the column on both systems;
-                        // its width puts the buttons `paneButtonsInset` after
-                        // the column's start: the inset measured while a
-                        // conversation is open (where its own toolbar places
-                        // them), so both states match on any macOS version.
-                        ToolbarItem(placement: .principal) {
-                            HStack(spacing: 0) {
-                                HStack(spacing: 0) { paneButtons }
-                                    .modifier(ToolbarCapsule())
-                                    .background(HorizontalEdgeReader(edge: .leading) { x in
-                                        if paneButtonsMinX != x { paneButtonsMinX = x }
-                                    }.accessibilityHidden(true))
-                                    .background(HorizontalEdgeReader { x in
-                                        if paneButtonsMaxX != x { paneButtonsMaxX = x }
-                                    }.accessibilityHidden(true))
-                                Color.clear
-                                    .frame(width: readingPaneIsEmptyColumn
-                                           ? EmptyPaneToolbar.fillerWidth(
-                                               paneWidth: readingPaneFrame.width,
-                                               buttonsWidth: paneButtonsWidth,
-                                               inset: EmptyPaneToolbar.defaultInset)
-                                           : openPaneFillerWidth,
-                                           height: 1)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .pmHideSharedBackground()
+                        // Leading items of this column: the toolbar keeps
+                        // them at the column's start, with or without a
+                        // conversation, while the divider moves. A centred
+                        // item moved by a measured blank jumped at every
+                        // drag (owner's report) and overflowed on macOS 26.
+                        ToolbarItemGroup(placement: .navigation) { paneButtons }
                     }
             }
         case .threadFocus:
@@ -1033,50 +989,6 @@ struct ContentView: View {
         } else {
             ThreadListView()
         }
-    }
-
-    /// The reading pane shows "Select a conversation" (`DetailPaneHost`'s own
-    /// test): no opened thread, or one no longer in the list (another
-    /// mailbox since: CI run 46279425039).
-    private var readingPaneIsEmptyColumn: Bool {
-        store.openedThreadId.flatMap { id in store.threads.first(where: { $0.id == id }) } == nil
-    }
-
-    private var paneButtonsWidth: CGFloat {
-        guard let paneButtonsMinX, let paneButtonsMaxX, paneButtonsMaxX > paneButtonsMinX
-        else { return EmptyPaneToolbar.defaultButtonsWidth }
-        return paneButtonsMaxX - paneButtonsMinX
-    }
-
-    /// The conversation and pane width the open pane's blank is found for:
-    /// another of either starts it again from nothing.
-    private var openPaneFillerKey: String {
-        "\(store.openedThreadId ?? "")|\(Int(readingPaneFrame.width))"
-    }
-
-    private var openPaneFillerWidth: CGFloat {
-        openPaneFiller.key == openPaneFillerKey ? openPaneFiller.width : 0
-    }
-
-    /// The empty pane's buttons sit where its toolbar can put them (centred
-    /// item, `EmptyPaneToolbar.fillerWidth`): remembered there. With a
-    /// conversation open its toolbar centres the buttons with Previous/Next
-    /// and pushes them toward its own items, far from the pane's start on a
-    /// wide pane (macOS 27): the blank after them grows until they sit where
-    /// they sat in the empty pane.
-    private func alignPaneButtons() {
-        guard let paneButtonsMinX else { return }
-        let inset = (paneButtonsMinX - readingPaneFrame.minX).rounded()
-        guard inset >= 0, inset < readingPaneFrame.width else { return }
-        if readingPaneIsEmptyColumn {
-            if inset != paneButtonsInset { paneButtonsInset = inset }
-            return
-        }
-        let width = EmptyPaneToolbar.openFiller(current: openPaneFillerWidth, inset: inset,
-                                                target: paneButtonsInset,
-                                                paneWidth: readingPaneFrame.width,
-                                                buttonsWidth: paneButtonsWidth)
-        if width != openPaneFillerWidth { openPaneFiller = (openPaneFillerKey, width) }
     }
 
     private var listColumnWithSearch: some View {
@@ -2855,21 +2767,6 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
                 v.subviews.forEach(visit)
             }
             visit(frameView)
-        }
-    }
-}
-
-/// The capsule a toolbar group draws around its buttons (macOS 26 glass),
-/// for buttons laid out inside one toolbar item whose shared background is
-/// hidden. Earlier systems draw no capsule.
-private struct ToolbarCapsule: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content
-                .padding(.horizontal, 4)
-                .glassEffect(.regular, in: Capsule())
-        } else {
-            content
         }
     }
 }

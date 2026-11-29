@@ -76,35 +76,3 @@ enum ListHeaderLayout {
                            max: Swift.min(fieldMaxWidth, room), hidden: false)
     }
 }
-
-/// The empty reading pane's toolbar. The pane buttons and a blank after them
-/// form one item, which the toolbar centres in the column; the blank's width
-/// makes the item span the column but `inset` at each end, so the buttons
-/// start `defaultInset` after the column's start. With a conversation open,
-/// a blank after the buttons brings them to the same place (`openFiller`).
-enum EmptyPaneToolbar {
-    /// At 16 the item was too wide for a 271 pt pane on macOS 26 and went to
-    /// the overflow menu (CI run 46297403834); 24 leaves it room.
-    static let defaultInset: CGFloat = 24
-    /// Two toolbar buttons in their capsule (CI: 45 + 41 pt, 4 pt padding).
-    static let defaultButtonsWidth: CGFloat = 94
-
-    static func fillerWidth(paneWidth: CGFloat, buttonsWidth: CGFloat, inset: CGFloat) -> CGFloat {
-        max(0, (paneWidth - 2 * inset - buttonsWidth).rounded(.down))
-    }
-
-    /// The blank after the buttons that moves them from `inset` toward
-    /// `target` (both from the pane's start). Half the distance per pass, as
-    /// the toolbar may move them by all of it or by half; past the target,
-    /// the conversation's own items went to the overflow menu: 16 pt back.
-    /// Never wider than the empty pane's blank.
-    static func openFiller(current: CGFloat, inset: CGFloat, target: CGFloat,
-                           paneWidth: CGFloat, buttonsWidth: CGFloat) -> CGFloat {
-        let next: CGFloat
-        if inset < target - 1 { next = current - 16 }
-        else if inset > target + 2 { next = current + ((inset - target) / 2).rounded(.down) }
-        else { return current }
-        let limit = fillerWidth(paneWidth: paneWidth, buttonsWidth: buttonsWidth, inset: defaultInset)
-        return min(limit, max(0, next))
-    }
-}

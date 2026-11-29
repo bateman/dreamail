@@ -156,27 +156,3 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertEqual(listOnly.max, L.fieldMaxWidth)
     }
 }
-
-final class EmptyPaneToolbarTests: XCTestCase {
-    /// The blank makes the item span the column but the inset at each end.
-    func testFillerWidth() {
-        let e = EmptyPaneToolbar.self
-        XCTAssertEqual(e.fillerWidth(paneWidth: 272, buttonsWidth: 94, inset: 56), 272 - 112 - 94)
-        XCTAssertEqual(e.fillerWidth(paneWidth: 855, buttonsWidth: 100, inset: 16), 855 - 32 - 100)
-        // Not measured yet, or narrower than the buttons: nothing.
-        XCTAssertEqual(e.fillerWidth(paneWidth: 0, buttonsWidth: 94, inset: 16), 0)
-        XCTAssertEqual(e.fillerWidth(paneWidth: 100, buttonsWidth: 94, inset: 16), 0)
-    }
-
-    /// The blank grows by half the buttons' distance past the target,
-    /// stays near it, steps back when they went before it, and stays
-    /// between nothing and the empty pane's blank.
-    func testOpenFiller() {
-        let e = EmptyPaneToolbar.self
-        XCTAssertEqual(e.openFiller(current: 0, inset: 196, target: 24, paneWidth: 648, buttonsWidth: 94), 86)
-        XCTAssertEqual(e.openFiller(current: 170, inset: 25.5, target: 24, paneWidth: 648, buttonsWidth: 94), 170)
-        XCTAssertEqual(e.openFiller(current: 170, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 154)
-        XCTAssertEqual(e.openFiller(current: 10, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 0)
-        XCTAssertEqual(e.openFiller(current: 500, inset: 500, target: 24, paneWidth: 648, buttonsWidth: 94), 648 - 48 - 94)
-    }
-}
