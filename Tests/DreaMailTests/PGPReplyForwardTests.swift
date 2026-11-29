@@ -285,7 +285,7 @@ final class PGPReplyForwardTests: XCTestCase {
     /// Expanded and untouched, the exact quote goes; what the user wrote
     /// above and below it stays.
     func testTheExpandedQuoteIsRemovedOnlyAsItWasPutIn() {
-        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: "Secret plan\nLine two"],
+        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: Self.secret],
                                         forward: false, isEncrypted: isEncrypted)
         let expanded = "Thanks" + "\n\n" + quote
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: expanded, quotedTail: ""),
@@ -297,7 +297,7 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: expanded + ", and my comment", quotedTail: ""),
                        .kept(body: "Thanks\n\n, and my comment", quotedTail: ""))
         // Edited inside: refused, nothing removed, Encrypt stays on.
-        let edited = expanded.replacingOccurrences(of: "> Secret plan", with: "> Secret plan (my note)")
+        let edited = expanded.replacingOccurrences(of: "> The secret plan", with: "> The secret plan (my note)")
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: edited, quotedTail: ""), .refused)
         // The attribution line changed: refused too, no guess at a boundary.
         let noAttribution = expanded.replacingOccurrences(of: " wrote:", with: " said:")
@@ -308,6 +308,27 @@ final class PGPReplyForwardTests: XCTestCase {
         // Deleted by the user: nothing decrypted is left, so it may go off.
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks", quotedTail: ""),
                        .kept(body: "Thanks", quotedTail: ""))
+    }
+
+    private static let secret = "The secret plan is attached\nMeet at the north gate"
+
+    /// Decrypted text that is no longer the exact quote still counts: the
+    /// lines reflowed, every line changed a little, a sentence copied out of
+    /// the quote (the exact quote itself then goes, the copy keeps it on).
+    func testDecryptedTextLeftInAnyFormRefusesTheRemoval() {
+        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: Self.secret],
+                                        forward: false, isEncrypted: isEncrypted)
+        let reflowed = "Thanks\n\n> The secret plan is attached Meet at\n> the north gate"
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: reflowed, quotedTail: ""), .refused)
+        let everyLine = "Thanks\n\n> The secret plan is attachex\n> Meet at the north gatx"
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: everyLine, quotedTail: ""), .refused)
+        let copied = "Thanks, so meet at the NORTH gate then"
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: copied, quotedTail: quote), .refused)
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: copied + "\n\n" + quote, quotedTail: ""), .refused)
+        // The attribution alone is not decrypted text.
+        XCTAssertFalse(PGPReplyQuote.keepsDecryptedText(of: quote, in: ReplyComposer.attribution(for: message())))
+        XCTAssertTrue(PGPReplyQuote.keepsDecryptedText(of: quote, in: "the secret plan"))
+        XCTAssertFalse(PGPReplyQuote.keepsDecryptedText(of: quote, in: "the secret"))
     }
 
     /// A sender name with a line separator (which `ComposeQuote.quoteStart`
@@ -344,6 +365,25 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertEqual(back?.decryptedQuote, "\nOn x wrote:\n> Secret plan")
         let columns = try await database.read { db in try db.columns(in: EncryptedDraft.databaseTableName).map(\.name) }
         XCTAssertTrue(columns.contains("decryptedQuote"))
+    }
+
+    /// A draft saved before v76 reads back with no decrypted quote.
+    func testADraftSavedBeforeV76ReadsBack() async throws {
+        let database = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(database, upTo: "v75")
+        try await database.write { db in
+            try Account(id: "a@x.com", displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            try db.execute(sql: """
+                INSERT INTO encryptedDraft (accountId, fromEmail, toHeader, ccHeader, bccHeader, subject, body,
+                    replyToMessageId, forward, forwardAll, attachmentsJSON, signatureStyle, signed, createdAt, updatedAt)
+                VALUES ('a@x.com', '', 'bob@example.net', '', '', 'Re: Plan', 'Thanks', NULL, 0, 0, ?, NULL, 1,
+                    '2027-01-01 00:00:00.000', '2027-01-01 00:00:00.000')
+                """, arguments: [ScheduledSend.encodeAttachments([])])
+        }
+        try AppDatabase.migrator.migrate(database)
+        let drafts = try await database.read { db in try EncryptedDraft.fetchAll(db) }
+        XCTAssertEqual(drafts.map(\.body), ["Thanks"])
+        XCTAssertEqual(drafts.map(\.decryptedQuote), [nil])
     }
 
     // MARK: - The compose window
@@ -412,6 +452,13 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertTrue(forward.contains("let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
         XCTAssertTrue(forward.contains("restoredAttachments.append(contentsOf: kept)"))
         XCTAssertFalse(forward.contains("restoredAttachments.append(contentsOf: collected)"))
+        // A reopened Gmail draft encrypted by another client: its decrypted
+        // files come in only while Encrypt is on.
+        let draftFiles = try section(compose, from: "private func prefillAttachments(of messages: [Message]) {",
+                                     to: "private func prefillAttachments(of message: Message) {")
+        XCTAssertTrue(draftFiles.contains("let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
+        XCTAssertTrue(draftFiles.contains("restoredAttachments.append(contentsOf: kept)"))
+        XCTAssertFalse(draftFiles.contains("restoredAttachments.append(contentsOf: collected)"))
         // Kept with the draft on this Mac and with an undone send.
         let persist = try section(compose, from: "private func performEncryptedPersist(silent: Bool) async {",
                                   to: "private func retireEncryptedDraft() {")
@@ -444,7 +491,8 @@ final class PGPReplyForwardTests: XCTestCase {
         let button = try section(compose, from: "private var encryptButton: some View {", to: "private var holdsDecryptedContent: Bool {")
         XCTAssertTrue(button.contains("Button {\n            requestEncryptToggle()\n        } label: {"))
         XCTAssertTrue(button.contains(".keyboardShortcut(\"e\", modifiers: [.command, .option])"))
-        XCTAssertTrue(button.contains("Button(PGPReplyQuote.encryptOffConfirm, role: .destructive) { turnOffEncryptionConfirmed() }"))
+        XCTAssertTrue(button.contains("Button(holdsDecryptedContent ? PGPReplyQuote.encryptOffConfirm : PGPReplyQuote.encryptOffPlainConfirm,\n                   role: .destructive) { turnOffEncryptionConfirmed() }"))
+        XCTAssertTrue(button.contains("Text(holdsDecryptedContent ? PGPReplyQuote.encryptOffMessage : PGPReplyQuote.encryptOffNothingToRemove)"))
         XCTAssertTrue(button.contains("Button(\"Cancel\", role: .cancel) { }"))
         XCTAssertTrue(compose.contains("if encryptOn && (encryptedOriginal || holdsDecryptedContent) {\n                        encryptOffAfterPopover = true\n                        showingEncryptionPopover = false"))
         // toggleEncrypt is reached only from these places: the asking path,
@@ -479,7 +527,7 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertEqual(PGPReplyQuote.encryptOffTitle(forward: true), "Forward this message unencrypted?")
         XCTAssertTrue(PGPReplyQuote.encryptOffMessage.contains("attachments taken from the encrypted message will be removed"))
         XCTAssertTrue(PGPReplyQuote.encryptOffMessage.contains("the whole quoted conversation"))
-        XCTAssertTrue(compose.contains("Text(PGPReplyQuote.encryptOffMessage)"))
+        XCTAssertFalse(PGPReplyQuote.encryptOffNothingToRemove.contains("removed"))
     }
 
     private func rowCounts(_ database: DatabaseQueue) throws -> [String: Int] {

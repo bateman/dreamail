@@ -2660,7 +2660,11 @@ struct ComposeView: View {
                 }
             }
             await MainActor.run {
-                restoredAttachments.append(contentsOf: collected)
+                // A Gmail draft encrypted by another client is decrypted by
+                // `MailStore.loadAttachments`: its files come in only while
+                // Encrypt is on, never into a save to Gmail.
+                let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
+                restoredAttachments.append(contentsOf: kept)
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
                 // one bad attachment should not look like a clean success.
@@ -3694,10 +3698,12 @@ struct ComposeView: View {
         .accessibilityIdentifier("compose.encrypt")
         .confirmationDialog(PGPReplyQuote.encryptOffTitle(forward: request.forward),
                             isPresented: $confirmingEncryptOff) {
-            Button(PGPReplyQuote.encryptOffConfirm, role: .destructive) { turnOffEncryptionConfirmed() }
+            Button(holdsDecryptedContent ? PGPReplyQuote.encryptOffConfirm : PGPReplyQuote.encryptOffPlainConfirm,
+                   role: .destructive) { turnOffEncryptionConfirmed() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text(PGPReplyQuote.encryptOffMessage)
+            // A removal is promised only when there is something to remove.
+            Text(holdsDecryptedContent ? PGPReplyQuote.encryptOffMessage : PGPReplyQuote.encryptOffNothingToRemove)
         }
     }
 

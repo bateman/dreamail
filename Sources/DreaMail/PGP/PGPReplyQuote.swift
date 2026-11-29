@@ -41,6 +41,12 @@ enum PGPReplyQuote {
 
     static let encryptOffConfirm = "Remove and Turn Off Encryption"
 
+    /// The same question when the message holds nothing decrypted (its
+    /// quote was left out, or a draft saved before this was recorded).
+    static let encryptOffNothingToRemove = "The message you’re replying to or forwarding was encrypted. "
+        + "This message will be sent unencrypted, and the draft is then saved to Gmail."
+    static let encryptOffPlainConfirm = "Turn Off Encryption"
+
     /// The decrypted quote can't be told apart from the user's text any
     /// more: Encrypt stays on, nothing is removed.
     static let cannotRemove = "The decrypted text was changed, so it can’t be removed safely. "
@@ -54,7 +60,7 @@ enum PGPReplyQuote {
 
     /// Files inside the decrypted message that could not be carried along.
     static func attachmentsOmitted(_ count: Int) -> String {
-        "Some attachments couldn't be loaded: \(count) inside the encrypted message couldn’t be read."
+        "Some attachments couldn’t be loaded: \(count) inside the encrypted message couldn’t be read."
     }
 
     /// The quote of a reply or forward of `sources` (the original, or a
@@ -92,34 +98,60 @@ enum PGPReplyQuote {
     /// The text without `quote`, the decrypted quote put in the message
     /// (nil: none). Only that exact text is removed, collapsed or inline,
     /// with the blank lines around it: no guess at where a quote starts.
-    /// When it is not there verbatim, the text is left as it is only if no
-    /// line of it is left either (the user deleted it); otherwise refused.
+    /// Whatever is left (all of it, when the quote is not there as it was
+    /// put in) must hold none of its decrypted text
+    /// (`keepsDecryptedText`), or the removal is refused.
     static func removing(_ quote: String?, body: String, quotedTail: String) -> Removal {
         guard let quote, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .kept(body: body, quotedTail: quotedTail)
         }
         let full = quotedTail.isEmpty ? body : body + "\n\n" + quotedTail
-        if quotedTail == quote { return .kept(body: body, quotedTail: "") }
-        if let range = full.range(of: quote, options: .backwards) {
+        let rest: String
+        if quotedTail == quote {
+            rest = body
+        } else if let range = full.range(of: quote, options: .backwards) {
             var head = String(full[..<range.lowerBound])
             while head.last?.isNewline == true { head.removeLast() }
             var tail = String(full[range.upperBound...])
             while tail.first?.isNewline == true { tail.removeFirst() }
-            let rest = tail.isEmpty ? head : (head.isEmpty ? tail : head + "\n\n" + tail)
-            return .kept(body: rest, quotedTail: "")
+            rest = tail.isEmpty ? head : (head.isEmpty ? tail : head + "\n\n" + tail)
+        } else {
+            // Not there as it was put in: changed, or deleted by the user.
+            rest = full
         }
-        // Not there as it was put in: changed, or deleted by the user.
-        return keepsLines(of: quote, in: full) ? .refused : .kept(body: full, quotedTail: "")
+        return keepsDecryptedText(of: quote, in: rest) ? .refused : .kept(body: rest, quotedTail: "")
     }
 
-    /// Whether a line of `quote` (without its "> " marks, four characters
-    /// at least) is still in `text`.
-    static func keepsLines(of quote: String, in text: String) -> Bool {
-        quote.components(separatedBy: .newlines).contains { line in
-            let content = line.drop(while: { $0 == ">" || $0.isWhitespace })
-                .trimmingCharacters(in: .whitespaces)
-            return content.count >= 4 && text.contains(content)
+    /// Whether `text` still holds some of the quoted text of `quote`: any
+    /// three words in a row of it (all of them, if fewer), compared without
+    /// "> " marks, line breaks, runs of spaces or case, so a reflowed,
+    /// lightly edited or copied passage still counts. The attribution and
+    /// the forwarded-message headers are not compared. A false match only
+    /// refuses the removal, which is the safe side.
+    static func keepsDecryptedText(of quote: String, in text: String) -> Bool {
+        let content = quote.components(separatedBy: .newlines).filter { !isHeaderLine($0) }
+        let quoted = words(content.joined(separator: "\n"))
+        guard !quoted.isEmpty else { return false }
+        let haystack = " " + words(text).joined(separator: " ") + " "
+        let length = min(3, quoted.count)
+        return (0...(quoted.count - length)).contains { start in
+            haystack.contains(" " + quoted[start..<(start + length)].joined(separator: " ") + " ")
         }
+    }
+
+    /// The words of `text`, lower case, without "> " marks at line starts.
+    static func words(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines).flatMap { line in
+            line.drop(while: { $0 == ">" || $0.isWhitespace }).lowercased()
+                .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        }
+    }
+
+    /// A reply's attribution or a forwarded message's header line.
+    private static func isHeaderLine(_ line: String) -> Bool {
+        if line == ForwardComposer.marker { return true }
+        if ["From: ", "Date: ", "Subject: ", "To: ", "Cc: "].contains(where: { line.hasPrefix($0) }) { return true }
+        return line.hasPrefix("On ") && line.hasSuffix(" wrote:")
     }
 
     /// A copy of `message` with `text` as its body and no HTML: what the
@@ -162,9 +194,10 @@ enum PGPReplyQuote {
 
 extension PGPCenter {
     /// Whether a reply to or forward of `message` starts with Encrypt on:
-    /// the whole message is OpenPGP-encrypted, by its MIME structure, or,
-    /// for one synced before that was recorded (v72) or with the switch
-    /// off, by the reading pane's check of it. False with the switch off.
+    /// the whole message is OpenPGP-encrypted, by its MIME structure as
+    /// recorded at sync, or, for one whose structure was not recorded
+    /// (synced before v72, or by a build with OpenPGP off), by the reading
+    /// pane's check of it now. Always false with the switch off.
     func isEncryptedOriginal(_ message: Message) -> Bool {
         guard enabled else { return false }
         if message.isEncrypted == true { return true }
