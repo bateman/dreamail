@@ -240,6 +240,7 @@ final class PGPInspectionTests: XCTestCase {
             "MailStore.swift", "MailStore+Accounts.swift",
             "ThreadDetailView.swift", "SettingsView.swift",
             "PGPMessageViews.swift", "PGPKeySettings.swift",
+            "ComposeView.swift", "MailStore+Compose.swift",
         ])
         // Gated where they start: the message card's candidate check and the
         // Settings pane read the switch; the views draw only what
@@ -251,6 +252,11 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertEqual(users["SettingsView.swift"]?.components(separatedBy: "PGPFeatures.isEnabled").count, 3)
         XCTAssertTrue(users["MailStore.swift"]?.contains("PGPCenter(database: AppDatabase.shared.dbPool)") ?? false,
                       "the app's center takes the build's switch")
+        // Compose signs only with the switch on, through the center, which
+        // refuses with it off (`PGPComposeSigningTests`).
+        XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && signOn") ?? false)
+        XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && (signKey != nil || signOn)") ?? false)
+        XCTAssertTrue(users["MailStore+Compose.swift"]?.contains("openPGP.signedMessage(") ?? false)
     }
 
     /// The corpus and the sources carry no private-key block.
