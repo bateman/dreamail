@@ -177,6 +177,6 @@ final class EmptyPaneToolbarTests: XCTestCase {
         XCTAssertEqual(e.openFiller(current: 170, inset: 25.5, target: 24, paneWidth: 648, buttonsWidth: 94), 170)
         XCTAssertEqual(e.openFiller(current: 170, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 154)
         XCTAssertEqual(e.openFiller(current: 10, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 0)
-        XCTAssertEqual(e.openFiller(current: 500, inset: 500, target: 24, paneWidth: 648, buttonsWidth: 94), 648 - 32 - 94)
+        XCTAssertEqual(e.openFiller(current: 500, inset: 500, target: 24, paneWidth: 648, buttonsWidth: 94), 648 - 48 - 94)
     }
 }

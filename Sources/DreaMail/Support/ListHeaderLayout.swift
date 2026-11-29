@@ -83,7 +83,9 @@ enum ListHeaderLayout {
 /// start `defaultInset` after the column's start. With a conversation open,
 /// a blank after the buttons brings them to the same place (`openFiller`).
 enum EmptyPaneToolbar {
-    static let defaultInset: CGFloat = 16
+    /// At 16 the item was too wide for a 271 pt pane on macOS 26 and went to
+    /// the overflow menu (CI run 46297403834); 24 leaves it room.
+    static let defaultInset: CGFloat = 24
     /// Two toolbar buttons in their capsule (CI: 45 + 41 pt, 4 pt padding).
     static let defaultButtonsWidth: CGFloat = 94
 
