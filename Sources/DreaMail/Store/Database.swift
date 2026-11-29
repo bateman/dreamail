@@ -3059,8 +3059,9 @@ final class AppDatabase: @unchecked Sendable {
         // the thread whose newest message does. Rows from before stay false
         // until their message is fetched again.
         m.registerMigration("v72") { db in
+            // Nullable: nil is "not recorded", as for the other late message columns.
             try db.alter(table: "message") { t in
-                t.add(column: "isEncrypted", .boolean).notNull().defaults(to: false)
+                t.add(column: "isEncrypted", .boolean)
             }
             try db.alter(table: "thread") { t in
                 t.add(column: "isEncrypted", .boolean).notNull().defaults(to: false)
