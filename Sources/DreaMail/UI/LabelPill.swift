@@ -14,7 +14,7 @@ extension LabelPillStyle.Appearance {
 }
 
 /// A label as a Gmail-style chip: a rounded rectangle in the label's Gmail
-/// color with readable text, and no outline unless the fill would vanish
+/// color with the label's own text color, and no outline unless the fill would vanish
 /// into the surface. Shape from `LabelChipMetrics`, colors from
 /// `LabelPillStyle.resolve`.
 struct LabelPill<Trailing: View>: View {
@@ -27,8 +27,6 @@ struct LabelPill<Trailing: View>: View {
     let minHeight: CGFloat
     let cornerRadius: CGFloat
     let maxWidth: CGFloat?
-    /// The label's own text color, with no contrast correction.
-    let exactText: Bool
     let trailing: () -> Trailing
     @Environment(\.colorScheme) private var colorScheme
     /// On the selection the chip sits on the accent in effect.
@@ -39,20 +37,20 @@ struct LabelPill<Trailing: View>: View {
     /// A name too long for `maxWidth` is truncated with an ellipsis.
     init(name: String, colors: LabelColors,
          surface: LabelPillStyle.Surface = .content,
-         fontSize: CGFloat, maxWidth: CGFloat? = nil, exactText: Bool = false,
+         fontSize: CGFloat, maxWidth: CGFloat? = nil,
          @ViewBuilder trailing: @escaping () -> Trailing) {
         let metrics = LabelChipMetrics(fontSize: Double(fontSize))
         self.init(name: name, colors: colors, surface: surface,
                   font: .system(size: fontSize, weight: .medium),
                   horizontalPadding: metrics.horizontalPadding, verticalPadding: 0,
                   minHeight: metrics.height, cornerRadius: metrics.cornerRadius,
-                  maxWidth: maxWidth, exactText: exactText, trailing: trailing)
+                  maxWidth: maxWidth, trailing: trailing)
     }
 
     private init(name: String, colors: LabelColors, surface: LabelPillStyle.Surface,
                  font: Font, horizontalPadding: Double, verticalPadding: CGFloat,
                  minHeight: Double, cornerRadius: Double, maxWidth: CGFloat?,
-                 exactText: Bool, trailing: @escaping () -> Trailing) {
+                 trailing: @escaping () -> Trailing) {
         self.name = name
         self.colors = colors
         self.surface = surface
@@ -62,14 +60,12 @@ struct LabelPill<Trailing: View>: View {
         self.minHeight = CGFloat(minHeight)
         self.cornerRadius = CGFloat(cornerRadius)
         self.maxWidth = maxWidth
-        self.exactText = exactText
         self.trailing = trailing
     }
 
     var body: some View {
         let style = LabelPillStyle.resolve(colors, appearance: .init(colorScheme), surface: surface,
-                                           selectionFill: accent.paintsSelection ? accent.custom : nil,
-                                           exactText: exactText)
+                                           selectionFill: accent.paintsSelection ? accent.custom : nil)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         CappedWidth(maxWidth: maxWidth ?? .infinity) {
             HStack(spacing: 4) {
@@ -120,9 +116,9 @@ private struct CappedWidth: Layout {
 extension LabelPill where Trailing == EmptyView {
     init(name: String, colors: LabelColors,
          surface: LabelPillStyle.Surface = .content, fontSize: CGFloat,
-         maxWidth: CGFloat? = nil, exactText: Bool = false) {
+         maxWidth: CGFloat? = nil) {
         self.init(name: name, colors: colors, surface: surface, fontSize: fontSize,
-                  maxWidth: maxWidth, exactText: exactText, trailing: { EmptyView() })
+                  maxWidth: maxWidth, trailing: { EmptyView() })
     }
 }
 

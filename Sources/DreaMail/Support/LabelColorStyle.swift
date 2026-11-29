@@ -226,9 +226,11 @@ struct LabelPillStyle: Equatable, Sendable {
     ///
     /// - Fill: the label's background color, solid; neutral grey when it
     ///   has none (or it is malformed).
-    /// - Text: the label's own text color when it reaches 4.5:1 on the
-    ///   fill, else black or white, whichever contrasts more (one of the
-    ///   two always reaches 4.58:1). The neutral chip uses `neutralText`.
+    /// - Text: the label's own text color, exactly as Gmail has it, with
+    ///   no contrast correction (white on #2da2bb stays white). Only a
+    ///   colored label with no (or a malformed) text color gets black or
+    ///   white, whichever contrasts more. The neutral chip uses
+    ///   `neutralText`.
     /// - Border: only when the fill is practically invisible on the
     ///   surface (`fillStandsOut` fails for any of its colors), a neutral
     ///   outline (`borderColor`): 3:1 against every color of the surface
@@ -236,24 +238,18 @@ struct LabelPillStyle: Equatable, Sendable {
     ///   (a light custom accent and the dark inactive grey, say) leave no
     ///   neutral at 3:1 on both, the black or white with the better worst
     ///   case.
-    ///
-    /// `exactText` (the custom color dialog's preview, as in Gmail) draws the
-    /// label's own text color whatever its contrast, so the user sees the
-    /// pair they chose; the fallback to black or white applies otherwise.
     static func resolve(_ colors: LabelColors,
                         appearance: Appearance,
                         surface: Surface = .content,
                         shape: Shape = .chip,
-                        selectionFill: LabelRGB? = nil,
-                        exactText: Bool = false) -> LabelPillStyle {
+                        selectionFill: LabelRGB? = nil) -> LabelPillStyle {
         let ownFill = LabelRGB(hexString: colors.background)
         let fill = ownFill ?? neutralFill(appearance)
         let text: LabelRGB
         // The label's text color only belongs with its own background.
         if ownFill == nil {
             text = neutralText(appearance)
-        } else if let own = LabelRGB(hexString: colors.text),
-                  exactText || own.contrast(with: fill) >= minimumTextContrast {
+        } else if let own = LabelRGB(hexString: colors.text) {
             text = own
         } else {
             text = fill.contrast(with: .black) >= fill.contrast(with: .white) ? .black : .white

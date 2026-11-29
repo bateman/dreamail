@@ -456,8 +456,7 @@ final class LabelColorPresetTests: XCTestCase {
                                       "\(name) \(surface)")
                     }
                 }
-                XCTAssertGreaterThanOrEqual(pill.text.contrast(with: pill.fill),
-                                            LabelPillStyle.minimumTextContrast, name)
+                XCTAssertEqual(pill.text, LabelRGB(hexString: color.colors.text), name)
             }
         }
         let white = try XCTUnwrap(GmailLabelColorPreset.colors["WHITE"])
