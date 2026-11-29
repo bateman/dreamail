@@ -338,6 +338,49 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         }
     }
 
+    /// A key just made, kept once its backup is saved: the secret key into
+    /// the Keychain first, then, in one transaction, its row (flagged) and
+    /// the identity that makes it the key for `address`. A failed write puts
+    /// back what the Keychain held and leaves no row, so the list never
+    /// names a key that is not stored and the Keychain keeps nothing the
+    /// list does not show.
+    func addGeneratedKey(_ key: PGPGeneratedKey, address: String) async throws {
+        try await PGPSecretKeyLock.shared.run { try await self.addGeneratedKeyLocked(key, address: address) }
+    }
+
+    private func addGeneratedKeyLocked(_ key: PGPGeneratedKey, address: String) async throws {
+        let reference = key.summary.key
+        let owner = owner(reference)
+        let before = try secrets.secretKey(of: owner)
+        func rollBack() {
+            if let before {
+                try? secrets.setSecretKey(before, of: owner)
+            } else {
+                try? secrets.deleteSecretKey(of: owner)
+            }
+        }
+        do {
+            try secrets.setSecretKey(key.secretKey, of: owner)
+        } catch {
+            rollBack()
+            throw error
+        }
+        let account = accountId
+        let certificate = key.publicKey
+        do {
+            try await database.write { db in
+                try db.execute(sql: """
+                    INSERT INTO pgpKey (accountId, fingerprint, certificate, hasSecretKey, addedAt)
+                    VALUES (?, ?, ?, 1, ?)
+                    """, arguments: [account, reference.fingerprint, certificate, Date()])
+                try PGPIdentityTable.set(db, accountId: account, address: address, key: reference)
+            }
+        } catch {
+            rollBack()
+            throw error
+        }
+    }
+
     /// DEC-019: the secret half (Keychain) first, then the row. A Keychain
     /// that refuses the delete fails the call with the key still listed, so
     /// the user can try again; nothing is left that the list does not show.
@@ -349,6 +392,7 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         try secrets.deleteSecretKey(of: owner(key))
         let account = accountId
         try await database.write { db in
+            try PGPIdentityTable.forget(db, accountId: account, key: key)
             _ = try PGPKeyRecord.filter(Column("accountId") == account
                                             && Column("fingerprint") == key.fingerprint).deleteAll(db)
         }

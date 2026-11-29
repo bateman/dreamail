@@ -1,10 +1,12 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
 /// Settings → OpenPGP keys (step 4B, scope B): each account's keys. Import
 /// public keys (your correspondents') and your own secret keys from a file,
-/// see each key's fingerprint, user IDs and expiry, delete it. Shown only
-/// when the build turns OpenPGP on.
+/// see each key's fingerprint, user IDs and expiry, delete it. Scope C
+/// (DEC-097): generate a key for a sending address, kept only once its
+/// backup is saved. Shown only when the build turns OpenPGP on.
 ///
 /// Public keys are kept in the encrypted database, secret keys in the
 /// Keychain on this Mac only. Deleting a key removes both, at once.
@@ -15,6 +17,9 @@ struct PGPKeySettings: View {
     @State private var loadError: String?
     @State private var importing: ImportKind?
     @State private var importResult: String?
+    /// Sending address → its key (v73).
+    @State private var identities: [String: PGPKeyReference] = [:]
+    @State private var generating = false
     @State private var deleting: PGPKeySummary?
     @State private var expanded: Set<PGPKeyReference> = []
     /// A file read and inspected, waiting for the user to confirm.
@@ -60,6 +65,8 @@ struct PGPKeySettings: View {
                             .accessibilityIdentifier("settings.openPGP.account")
                         }
                         HStack {
+                            Button("Generate key…") { generating = true }
+                                .accessibilityIdentifier("settings.openPGP.generate")
                             Button("Import public key…") { importing = .publicKeys }
                                 .accessibilityIdentifier("settings.openPGP.importPublic")
                             Button("Import your secret key…") { importing = .secretKeys }
@@ -89,6 +96,12 @@ struct PGPKeySettings: View {
             let kind = importing ?? .publicKeys
             importing = nil
             if case .success(let url) = result { Task { await importFile(url, kind: kind) } }
+        }
+        .sheet(isPresented: $generating) {
+            PGPKeyGenerationSheet(accountId: accountId,
+                                  identities: store.sendIdentities.filter { $0.accountId == accountId },
+                                  existing: identities,
+                                  onClose: { generating = false })
         }
         .sheet(item: $reviewing) { pending in
             PGPImportReviewSheet(pending: pending,
@@ -157,6 +170,11 @@ struct PGPKeySettings: View {
                 if key.hasSecretKey {
                     Text("Your key").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
+                let addresses = identities.filter { $0.value == key.key }.keys.sorted()
+                if !addresses.isEmpty {
+                    Text("For \(addresses.joined(separator: ", "))")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                }
                 Text(Self.validityText(key))
                     .font(.system(size: 11))
                     .foregroundStyle(key.validity == .valid ? Color.secondary : Color.orange)
@@ -206,12 +224,14 @@ struct PGPKeySettings: View {
     }
 
     private func reload() async {
-        guard !accountId.isEmpty else { keys = []; return }
+        guard !accountId.isEmpty else { keys = []; identities = [:]; return }
         do {
             keys = try await store.openPGP.keys(accountId: accountId)
+            identities = try await store.openPGP.identities(accountId: accountId)
             loadError = nil
         } catch {
             keys = []
+            identities = [:]
             loadError = Self.message(error)
         }
     }
@@ -330,5 +350,263 @@ private struct PGPImportReviewSheet: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+}
+
+/// Generate key…: the sending address, a name, and a passphrase typed
+/// twice; then the backup, the secret key and the revocation certificate,
+/// each to a file the user picks. The key is kept only once both are saved;
+/// cancelling at any step keeps nothing. The passphrase leaves the text
+/// fields as soon as generation starts and is never stored or logged.
+@MainActor
+private struct PGPKeyGenerationSheet: View {
+    @Environment(MailStore.self) private var store
+    let accountId: String
+    let identities: [SendIdentity]
+    /// Address → the key it uses now.
+    let existing: [String: PGPKeyReference]
+    let onClose: () -> Void
+
+    @State private var address = ""
+    @State private var name = ""
+    @State private var passphrase = ""
+    @State private var confirmation = ""
+    @State private var working = false
+    @State private var error: String?
+    /// The key made, held only until it is kept or discarded.
+    @State private var generated: PGPGeneratedKey?
+    @State private var backup = PGPKeyBackup()
+    @State private var task: Task<Void, Never>?
+
+    /// The account's sending addresses, primary first as Gmail lists them;
+    /// the account's own address when none are known yet.
+    private var addresses: [String] {
+        var seen: Set<String> = []
+        let list = identities.map { PGPIdentityTable.normalized($0.email) }.filter { seen.insert($0).inserted }
+        return list.isEmpty ? [PGPIdentityTable.normalized(accountId)] : list
+    }
+
+    private var problem: PGPKeyGeneration.PassphraseProblem? {
+        PGPKeyGeneration.problem(passphrase: passphrase, confirmation: confirmation)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let generated { backupStep(generated) } else { form }
+            if let error {
+                Text(error).font(.system(size: 11)).foregroundStyle(.red)
+                    .accessibilityIdentifier("settings.openPGP.generate.error")
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .interactiveDismissDisabled(working)
+        .onAppear {
+            guard address.isEmpty else { return }
+            address = addresses.first ?? ""
+            name = displayName(for: address)
+        }
+        .onChange(of: address) { name = displayName(for: address) }
+        .onDisappear(perform: discard)
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Generate an OpenPGP key").font(.headline)
+            if addresses.count > 1 {
+                Picker("Address", selection: $address) {
+                    ForEach(addresses, id: \.self) { Text($0).tag($0) }
+                }
+                .accessibilityIdentifier("settings.openPGP.generate.address")
+            } else {
+                LabeledContent("Address", value: address)
+            }
+            TextField("Name", text: $name)
+                .accessibilityIdentifier("settings.openPGP.generate.name")
+            SecureField("Passphrase", text: $passphrase)
+                .accessibilityIdentifier("settings.openPGP.generate.passphrase")
+            SecureField("Confirm passphrase", text: $confirmation)
+                .accessibilityIdentifier("settings.openPGP.generate.confirmation")
+            if let hint = passphraseHint {
+                Text(hint).font(.system(size: 11)).foregroundStyle(.orange)
+            }
+            Text("The passphrase protects the key on this Mac and in its backup. DreaMail can’t recover it if you forget it.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            if let current = existing[address] {
+                Text("The new key replaces \(PGPDisplay.grouped(current.fingerprint)) as the key for \(address). That key stays, to read mail encrypted to it.")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+            }
+            HStack {
+                if working {
+                    ProgressView().controlSize(.small)
+                    Text("Generating…").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Generate", action: generate)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || problem != nil || address.isEmpty)
+                    .accessibilityIdentifier("settings.openPGP.generate.start")
+            }
+        }
+    }
+
+    private var passphraseHint: String? {
+        switch problem {
+        case .tooShort? where !passphrase.isEmpty:
+            return "Use at least \(PGPKeyGeneration.minimumPassphraseLength) characters."
+        case .mismatch? where !confirmation.isEmpty:
+            return "The two passphrases don’t match."
+        default:
+            return nil
+        }
+    }
+
+    private func backupStep(_ key: PGPGeneratedKey) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Back up your new key").font(.headline)
+            Text(PGPDisplay.grouped(key.summary.key.fingerprint))
+                .font(.system(size: 12).monospaced())
+                .textSelection(.enabled)
+            Text("DreaMail keeps the key only once both files are saved: it can’t export the secret key later. Keep them somewhere safe, away from this Mac. The secret key stays under your passphrase. The revocation certificate lets you revoke the key if it is lost or someone else gets it; DreaMail doesn’t keep it. Cancel keeps nothing; delete any file you saved.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            backupRow("Save secret key…", saved: backup.secretKeySaved, id: "secretKey") { save(.secretKey, of: key) }
+            backupRow("Save revocation certificate…", saved: backup.revocationSaved, id: "revocation") {
+                save(.revocation, of: key)
+            }
+            HStack {
+                if working { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel", role: .cancel, action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(working)
+                Button("Done") { finish(key) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working || !backup.isComplete)
+                    .accessibilityIdentifier("settings.openPGP.generate.done")
+            }
+        }
+    }
+
+    private func backupRow(_ title: String, saved: Bool, id: String, action: @escaping () -> Void) -> some View {
+        HStack {
+            Button(title, action: action)
+                .disabled(working)
+                .accessibilityIdentifier("settings.openPGP.generate.save.\(id)")
+            if saved {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Saved")
+            }
+        }
+    }
+
+    private func displayName(for address: String) -> String {
+        identities.first { PGPIdentityTable.normalized($0.email) == address }?.displayName ?? ""
+    }
+
+    private func generate() {
+        guard problem == nil, !working else { return }
+        let typed = passphrase
+        passphrase = ""
+        confirmation = ""
+        let account = accountId, chosen = address, typedName = name
+        working = true
+        error = nil
+        task = Task { @MainActor in
+            // Best effort, as `PGPPassphrases.wipe`: these bytes are zeroed
+            // once the library has them; the text fields' `String`s, the
+            // `@State` copies, `typed` and the secure field's own buffer
+            // cannot be zeroed from Swift and go when they are released.
+            var secret = Data(typed.utf8)
+            defer { secret.resetBytes(in: 0..<secret.count) }
+            do {
+                let key = try await store.openPGP.generateKey(accountId: account, name: typedName, address: chosen,
+                                                              passphrase: secret)
+                guard !Task.isCancelled else { return }
+                backup = PGPKeyBackup()
+                generated = key
+            } catch {
+                if !Task.isCancelled { self.error = Self.message(error) }
+            }
+            working = false
+        }
+    }
+
+    private func save(_ part: PGPKeyBackup.Part, of key: PGPGeneratedKey) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = PGPKeyGeneration.backupFileName(address: address, part)
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try backup.save(part, of: key, to: url)
+            error = nil
+        } catch {
+            self.error = "That file couldn’t be saved. Choose another place or name."
+        }
+    }
+
+    private func finish(_ key: PGPGeneratedKey) {
+        guard !working else { return }
+        // A file deleted, replaced or overwritten since it was saved must be
+        // saved again; its checkmark goes.
+        backup.recheck(of: key)
+        guard backup.isComplete else {
+            error = Self.backupChanged
+            return
+        }
+        working = true
+        let account = accountId, chosen = address, saved = backup
+        Task { @MainActor in
+            do {
+                try await store.openPGP.keep(key, backup: saved, accountId: account, address: chosen)
+                discard()
+                onClose()
+            } catch is KeychainError {
+                // The backup is saved: Done can be tried again.
+                self.error = "The key couldn’t be stored in the Keychain, so it wasn’t kept. Unlock your Mac and try again."
+            } catch PGPKeyGenerationError.backupMissing {
+                backup.recheck(of: key)
+                self.error = Self.backupChanged
+            } catch {
+                self.error = "The key couldn’t be stored, so it wasn’t kept. Try again."
+            }
+            working = false
+        }
+    }
+
+    private func cancel() {
+        task?.cancel()
+        discard()
+        onClose()
+    }
+
+    /// Drops the key made and empties the passphrase fields; nothing of the
+    /// key was stored. Dropping is not zeroing: the key's bytes and the
+    /// typed `String`s stay in memory until Swift reuses it.
+    private func discard() {
+        task?.cancel()
+        task = nil
+        generated = nil
+        backup = PGPKeyBackup()
+        passphrase = ""
+        confirmation = ""
+        working = false
+    }
+
+    static let backupChanged = "A backup file was changed or removed after it was saved. Save it again."
+
+    static func message(_ error: Error) -> String {
+        switch error as? PGPOutboundError {
+        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
+        case .passphraseRequired?, .badPassphrase?: return "Choose a passphrase for the key."
+        case .invalidOptions?: return "DreaMail can’t make a key for that name and address. Check the name."
+        default: return "DreaMail couldn’t make the key. Nothing was stored. Try again."
+        }
     }
 }
