@@ -281,7 +281,8 @@ final class PGPLocalDraftsTests: XCTestCase {
         // As stored.
         let q = try makeDB()
         try await q.write { db in try row.insert(db) }
-        let stored = try await q.read { db in
+        // `Row` is not Sendable: read synchronously.
+        let stored = try q.read { db in
             try Row.fetchOne(db, sql: "SELECT toHeader, ccHeader, bccHeader, body, attachmentsJSON FROM scheduledSend")
         }
         XCTAssertEqual(stored?["toHeader"], "")
