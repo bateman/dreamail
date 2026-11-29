@@ -19,7 +19,13 @@ final class PGPKeyGenerationTests: XCTestCase {
                         profile: .modern,
                         publicKey: Data("CERT \(fingerprint)\n".utf8),
                         secretKey: Data((secret ?? "SECRET \(fingerprint)").utf8),
-                        revocation: Data("REVOCATION \(fingerprint)\n".utf8))
+                        revocation: Data("""
+                            -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+                            REVOCATION \(fingerprint)
+                            -----END PGP PUBLIC KEY BLOCK-----
+
+                            """.utf8))
     }
 
     private func makeDB() throws -> DatabaseQueue {
@@ -368,9 +374,16 @@ final class PGPKeyGenerationTests: XCTestCase {
         XCTAssertTrue(backup.isComplete)
 
         XCTAssertEqual(try Data(contentsOf: secretURL), key.secretKey)
-        let revocation = try Data(contentsOf: revocationURL)
-        XCTAssertTrue(revocation.starts(with: Data("This is the revocation certificate".utf8)))
-        XCTAssertTrue(revocation.reversed().starts(with: key.revocation.reversed()))
+        // Neutralized as GnuPG does it: no armor an importer would see, and
+        // the certificate back, byte for byte, once the colon is removed.
+        let revocation = String(decoding: try Data(contentsOf: revocationURL), as: UTF8.self)
+        XCTAssertTrue(revocation.hasPrefix("This is the revocation certificate"))
+        XCTAssertTrue(revocation.contains("Remove this colon"))
+        XCTAssertFalse(revocation.split(separator: "\n").contains { $0.hasPrefix("-----BEGIN") })
+        XCTAssertEqual(PGPArmorBlocks.split(Data(revocation.utf8)), [])
+        XCTAssertTrue(revocation.contains("\n:-----BEGIN PGP PUBLIC KEY BLOCK-----\n"))
+        let restored = revocation.replacingOccurrences(of: ":-----BEGIN ", with: "-----BEGIN ")
+        XCTAssertTrue(restored.hasSuffix(String(decoding: key.revocation, as: UTF8.self)))
         for url in [secretURL, revocationURL] {
             let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
             XCTAssertEqual(mode, 0o600)

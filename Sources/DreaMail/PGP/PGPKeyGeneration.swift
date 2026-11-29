@@ -128,22 +128,35 @@ struct PGPKeyBackup: Equatable {
 
     var isComplete: Bool { secretKeySaved && revocationSaved }
 
-    /// The bytes written for `part`. The revocation certificate is preceded
-    /// by a line that says what it is (text before the armor is ignored by
-    /// importers).
+    /// The bytes written for `part`. The revocation certificate is
+    /// neutralized as GnuPG does it: a colon before the armor's BEGIN line,
+    /// so importing the file as it is revokes nothing (the armor is not
+    /// recognized), and a text that says how to use it.
     static func contents(_ part: Part, of key: PGPGeneratedKey) -> Data {
         switch part {
         case .secretKey:
             return key.secretKey
         case .revocation:
-            var data = Data("""
-                This is the revocation certificate of the OpenPGP key \(key.summary.key.fingerprint).
-                Importing it revokes the key, for good. Keep it apart from the secret key, and use it only
-                if the key is lost or someone else may have it.
+            var text = """
+                This is the revocation certificate of the OpenPGP key
+                \(key.summary.key.fingerprint).
 
-                """.utf8)
-            data.append(key.revocation)
-            return data
+                Importing it revokes the key, for good. Use it only if the key is lost
+                or someone else may have it. Keep it apart from the secret key.
+
+                To avoid an accidental use of this file, a colon has been inserted
+                before the 5 dashes below. Remove this colon with a text editor
+                before importing and publishing this revocation certificate.
+
+
+                """
+            for line in String(decoding: key.revocation, as: UTF8.self)
+                .split(separator: "\n", omittingEmptySubsequences: false) {
+                let mark = line.hasPrefix("-----BEGIN ") ? ":" : ""
+                text += mark + String(line) + "\n"
+            }
+            if text.hasSuffix("\n\n") { text.removeLast() }
+            return Data(text.utf8)
         }
     }
 
