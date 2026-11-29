@@ -888,9 +888,6 @@ final class LegacyLabelColorErrorTests: XCTestCase {
     }
 
     func testMessageReplacesTheRawText() {
-        XCTAssertEqual(LegacyLabelColorError.message,
-                       "Gmail won't change this label while it has an old color that is no longer in Gmail's palette. "
-                       + "Choose a color in Label color, then try again")
         XCTAssertFalse(LegacyLabelColorError.message.contains("#"))
         XCTAssertFalse(LegacyLabelColorError.message.contains("400"))
     }

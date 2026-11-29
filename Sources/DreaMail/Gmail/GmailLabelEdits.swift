@@ -36,7 +36,7 @@ enum LegacyLabelColorError {
     /// What a label edit shows instead of the raw API text. No final period:
     /// callers add their own.
     static let message = "Gmail won't change this label while it has an old color that is no longer "
-        + "in Gmail's palette. Choose a color in Label color, then try again"
+        + "in Gmail's palette. Choose a new one under Label color > Choose color…, then try again"
 
     /// 400, reason `invalidArgument`, and a message saying the color is not
     /// on the allowed palette. Never matched on the hex value.
@@ -49,6 +49,8 @@ enum LegacyLabelColorError {
               text.localizedCaseInsensitiveContains("allowed color palette") else { return false }
         let items = (err["errors"] as? [[String: Any]] ?? []) + (err["details"] as? [[String: Any]] ?? [])
         let reasons = items.compactMap { $0["reason"] as? String } + [err["status"] as? String].compactMap { $0 }
+        // Gmail's REST error carries the camelCase reason in `errors`, the
+        // upper-case canonical code in `status`: either may be the one present.
         return reasons.contains { $0.caseInsensitiveCompare("invalidArgument") == .orderedSame
             || $0.caseInsensitiveCompare("INVALID_ARGUMENT") == .orderedSame }
     }
