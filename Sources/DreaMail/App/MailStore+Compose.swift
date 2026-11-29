@@ -32,10 +32,11 @@ extension MailStore {
         /// Nil: none recorded (a row from an earlier build; MCP reads the
         /// draft's own marker instead).
         var signatureStyle: ComposeSignatureStyle? = nil
-        /// The final message, already OpenPGP-signed before the undo window
-        /// started (DEC-097): sent exactly as it is, by the undo window, a
-        /// scheduled send or a replay, with no passphrase asked again. Nil:
-        /// the message is built from the fields above at send time.
+        /// The final message, already OpenPGP-signed or encrypted before the
+        /// undo window started (DEC-097): sent exactly as it is, by the undo
+        /// window, a scheduled send or a replay, with no passphrase asked
+        /// again. Nil: the message is built from the fields above at send
+        /// time.
         var rawMessage: Data? = nil
 
         /// Effective From identity email.
@@ -562,8 +563,8 @@ extension MailStore {
             requested: accountId,
             replyAccountId: threadParent?.accountId,
             draftAccountId: draft?.accountId)
-        // A signed message goes out as it was signed: nothing is rebuilt
-        // (or changed) after signing.
+        // A signed or encrypted message goes out as it was made: nothing is
+        // rebuilt (or changed) after signing or encrypting.
         let raw = PGPComposeSigning.outgoingRaw(signed: rawMessage) {
             let built = outgoingMessage(
                 from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
@@ -653,6 +654,25 @@ extension MailStore {
                                                accountId: built.apiAccountId,
                                                address: built.identityEmail,
                                                passphrase: passphrase)
+    }
+
+    /// `p` as an OpenPGP-encrypted message (RFC 3156), built and encrypted
+    /// now, before the undo window starts, to its To and Cc recipients and
+    /// the sender, and with `sign` signed inside by the key of the address
+    /// it is sent from (DEC-097). `passphrase` (for `sign`) nil: the one
+    /// remembered for signing. Throws, with nothing sent or stored, when it
+    /// cannot be encrypted (a recipient without a usable key, any Bcc); the
+    /// caller keeps the message in compose and never sends it unencrypted.
+    func encryptedRawMessage(for p: PendingSend, sign: Bool, passphrase: Data?) async throws -> Data {
+        let built = outgoingMessage(
+            from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
+            subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
+            attachments: p.attachments, replacingDraft: p.replacingDraft,
+            messageId: p.messageId, signatureStyle: p.signatureStyle)
+        return try await openPGP.encryptedMessage(built.envelope, built.content,
+                                                  accountId: built.apiAccountId,
+                                                  address: built.identityEmail,
+                                                  sign: sign, passphrase: passphrase)
     }
 
     private enum SentCheck {

@@ -45,6 +45,9 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     var signature: Result<PGPDetachedSignature, PGPOutboundError> = .failure(.noSecretKey)
     var plan: Result<PGPEncryptionPlan, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
     var encrypted: Result<PGPEncryptedMessage, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
+    /// Per-request answers, used before `plan` and `encrypted` when set.
+    var planFor: ((PGPEncryptionRequest) -> Result<PGPEncryptionPlan, PGPOutboundError>)?
+    var encryptedFor: ((PGPEncryptionRequest) -> Result<PGPEncryptedMessage, PGPOutboundError>)?
 
     var calls: [Call] { locked { recorded } }
 
@@ -127,17 +130,17 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
 
     func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
         record(.planEncryption(request))
-        return try plan.get()
+        return try (planFor?(request) ?? plan).get()
     }
 
     func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
         record(.encrypt(data, request))
-        return try encrypted.get()
+        return try (encryptedFor?(request) ?? encrypted).get()
     }
 
     func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
         record(.signEncrypt(data, request))
-        return try encrypted.get()
+        return try (encryptedFor?(request) ?? encrypted).get()
     }
 
     // MARK: - Test keys (summaries only; no key material exists)
