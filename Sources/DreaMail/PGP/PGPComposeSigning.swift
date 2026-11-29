@@ -121,6 +121,14 @@ final class PGPSigningPassphrases: @unchecked Sendable {
 /// What the compose window says when a message cannot be signed. In every
 /// case nothing was sent and the message stays in the window.
 enum PGPComposeSigning {
+    /// The bytes `MailStore.send` hands to Gmail: the signed message when
+    /// there is one, exactly as signed (`build` is not called); otherwise
+    /// `build`'s.
+    static func outgoingRaw(signed: Data?, build: () -> Data) -> Data {
+        if let signed { return signed }
+        return build()
+    }
+
     /// The signing errors that are answered by asking the passphrase again.
     static func asksForPassphrase(_ error: Error) -> Bool {
         switch error as? PGPOutboundError {

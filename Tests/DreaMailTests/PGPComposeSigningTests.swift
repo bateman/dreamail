@@ -315,10 +315,10 @@ final class PGPComposeSigningTests: XCTestCase {
     func testASignedMessageGoesOutAsSignedAndIsNeverRebuilt() {
         let signed = Data("signed".utf8)
         var built = 0
-        let out = MailStore.outgoingRaw(signed: signed) { built += 1; return Data("plain".utf8) }
+        let out = PGPComposeSigning.outgoingRaw(signed: signed) { built += 1; return Data("plain".utf8) }
         XCTAssertEqual(out, signed)
         XCTAssertEqual(built, 0)
-        XCTAssertEqual(MailStore.outgoingRaw(signed: nil) { Data("plain".utf8) }, Data("plain".utf8))
+        XCTAssertEqual(PGPComposeSigning.outgoingRaw(signed: nil) { Data("plain".utf8) }, Data("plain".utf8))
     }
 
     /// With Sign on, both ways out of the compose window (send and
@@ -359,14 +359,17 @@ final class PGPComposeSigningTests: XCTestCase {
     func testAScheduledSignedMessageKeepsTheExactSignedBytes() async throws {
         let f = try await makeFixture()
         let raw = try await sign(f, passphrase: pw)
-        var pending = MailStore.PendingSend(accountId: account, to: "bob@example.net", cc: "", bcc: "",
-                                            subject: "Hello", body: "Hi Bob\n", replyTo: nil, forward: false,
-                                            attachments: [], replacingDraft: nil,
-                                            messageId: "<1@example.org>")
-        pending.rawMessage = raw
-        XCTAssertNotNil(pending.restoredCompose.restore?.rawMessage, "undo brings it back signed")
-        let row = pending.scheduled(at: Date(timeIntervalSince1970: 1_900_000_000))
-        try await f.db.write { db in try row.insert(db) }
+        // `MailStore` is app-only: the row as `PendingSend.scheduled` makes it.
+        func row(raw: Data?) -> ScheduledSend {
+            ScheduledSend(id: nil, accountId: account, fromEmail: account, toHeader: "bob@example.net",
+                          ccHeader: "", bccHeader: "", subject: "Hello", body: "Hi Bob\n",
+                          sendAt: Date(timeIntervalSince1970: 1_900_000_000), replyToMessageId: nil,
+                          forward: false, replacingDraftId: nil,
+                          attachmentsJSON: ScheduledSend.encodeAttachments([]), createdAt: Date(),
+                          messageId: "<1@example.org>", signatureStyle: nil, rawMessage: raw)
+        }
+        let signedRow = row(raw: raw)
+        try await f.db.write { db in try signedRow.insert(db) }
         // Later, with the passphrase long forgotten: the row alone carries
         // what goes out.
         f.center.lockedOrAsleep()
@@ -374,11 +377,13 @@ final class PGPComposeSigningTests: XCTestCase {
         XCTAssertEqual(stored?.rawMessage, raw)
         XCTAssertEqual(stored?.messageId, "<1@example.org>")
 
-        // An unsigned message keeps no raw bytes.
-        let plain = MailStore.PendingSend(accountId: account, to: "bob@example.net", cc: "", bcc: "",
-                                          subject: "Hello", body: "Hi", replyTo: nil, forward: false,
-                                          attachments: [], replacingDraft: nil)
-        XCTAssertNil(plain.scheduled(at: Date()).rawMessage)
+        // What the send hands to Gmail is the stored signed message as it is.
+        XCTAssertEqual(PGPComposeSigning.outgoingRaw(signed: stored?.rawMessage) { Data() }, raw)
+        // A row without one (unsigned, or from before v74) reads back nil.
+        let plainRow = row(raw: nil)
+        try await f.db.write { db in try plainRow.insert(db) }
+        let plain = try await f.db.read { try ScheduledSend.filter(Column("rawMessage") == nil).fetchOne($0) }
+        XCTAssertNotNil(plain)
     }
 
     /// With Sign off the message is built exactly as before.

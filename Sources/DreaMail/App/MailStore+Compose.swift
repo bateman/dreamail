@@ -564,7 +564,7 @@ extension MailStore {
             draftAccountId: draft?.accountId)
         // A signed message goes out as it was signed: nothing is rebuilt
         // (or changed) after signing.
-        let raw = Self.outgoingRaw(signed: rawMessage) {
+        let raw = PGPComposeSigning.outgoingRaw(signed: rawMessage) {
             let built = outgoingMessage(
                 from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
                 subject: subject, body: body, replyTo: message, forward: forward,
@@ -596,13 +596,6 @@ extension MailStore {
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
         Task { await self.sync(accountId: apiAccountId) }
-    }
-
-    /// The bytes `send` hands to Gmail: the signed message when there is
-    /// one, exactly as signed (`build` is not called); otherwise `build`'s.
-    static func outgoingRaw(signed: Data?, build: () -> Data) -> Data {
-        if let signed { return signed }
-        return build()
     }
 
     /// The message `send` builds from these fields, as envelope and
