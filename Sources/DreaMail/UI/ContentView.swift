@@ -764,7 +764,11 @@ struct ContentView: View {
                         // spacer did not move them). Declared here, not inside
                         // the empty pane: there a blank item cost the search
                         // field its focus (CI run 46246836419).
-                        if store.openedThreadId == nil {
+                        // The pane's own test (`DetailPaneHost`): an opened id
+                        // whose thread is not in the list (another mailbox
+                        // since) also shows the empty pane (CI run 46279425039).
+                        if store.openedThreadId.flatMap({ id in
+                            store.threads.first(where: { $0.id == id }) }) == nil {
                             ToolbarItem(placement: .automatic) {
                                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                             }
