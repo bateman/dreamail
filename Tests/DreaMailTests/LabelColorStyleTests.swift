@@ -613,7 +613,9 @@ final class LabelColorStyleTests: XCTestCase {
     }
 
     func testExactTextChangesNothingForAReadablePair() {
-        let colors = LabelColors(background: "#16a766", text: "#ffffff")
+        let colors = LabelColors(background: "#285bac", text: "#ffffff")
+        XCTAssertGreaterThanOrEqual(LabelRGB(hexString: "#ffffff")!.contrast(with: LabelRGB(hexString: "#285bac")!),
+                                    LabelPillStyle.minimumTextContrast)
         for appearance in LabelPillStyle.Appearance.allCases {
             XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true),
                            LabelPillStyle.resolve(colors, appearance: appearance))
