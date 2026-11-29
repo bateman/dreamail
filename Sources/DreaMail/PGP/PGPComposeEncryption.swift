@@ -105,6 +105,13 @@ enum PGPComposeEncryption {
     /// library has no protected headers.
     static let subjectWarning = "The subject is not encrypted."
 
+    /// The draft status while Encrypt is on: no draft is saved to Gmail
+    /// or the Outbox (DEC-097, analysis 6.5) until encrypted local drafts
+    /// exist (plan item 8).
+    static let draftNotSavedLabel = "Not saved"
+    static let draftNotSavedExplanation = "Encrypted messages aren’t saved as drafts yet, so nothing of this "
+        + "message is saved to Gmail. A draft saved before you turned on encryption stays in Drafts."
+
     /// Shown when Encrypt is on and there are Bcc recipients (DEC-097:
     /// refused for now, separate copies later).
     static let bccRefused = "Bcc can't be used with an encrypted message: everyone would see who got a copy. "

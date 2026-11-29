@@ -143,6 +143,7 @@ struct ComposeView: View {
     /// worked out for (`encryptionCheckID` at that time).
     @State private var encryptReadiness: (checkID: String, readiness: PGPEncryptionReadiness)?
     @State private var showingEncryptionPopover = false
+    @State private var showingEncryptedCloseConfirmation = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
         case idle, loading([String]), ready([String]), failed(String), dismissed
@@ -456,6 +457,9 @@ struct ComposeView: View {
         autosaveTask?.cancel()
         autosaveTask = nil
         guard !didFinish, !isSigning else { return }
+        // Encrypt on: no draft goes to Gmail or the Outbox (DEC-097,
+        // analysis 6.5); encrypted local drafts come later (plan item 8).
+        guard !encryptsOutgoing else { return }
         // Demo has nowhere to persist; don't claim "Draft saved".
         guard !store.demoMode else {
             draftStatus = .idle
@@ -505,6 +509,9 @@ struct ComposeView: View {
     /// so overlapping runs stay serial.
     @MainActor
     private func performPersist(silent: Bool, syncAfter: Bool) async {
+        // Encrypt on: nothing is written to Gmail or the Outbox, whatever
+        // asked for the save (autosave, close, unmount, a chained re-save).
+        guard !encryptsOutgoing else { return }
         // Typed-but-uncommitted addresses count too — on the close path only.
         // A silent autosave fires while the user may still be typing one, so
         // it leaves the address fields alone and saves the chips as they are.
@@ -564,6 +571,11 @@ struct ComposeView: View {
         }
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
+        // Encrypt turned on while the attachments loaded: nothing is written.
+        guard !encryptsOutgoing else {
+            draftStatus = .idle
+            return
+        }
         // Demo: never claim "Draft saved" — close uses non-silent for the notice.
         if store.demoMode {
             if !silent {
@@ -655,7 +667,13 @@ struct ComposeView: View {
     /// Close and keep the work: unsent content becomes a real Gmail draft.
     /// Awaits the save so offline failure still surfaces via lastError, and
     /// always syncs after a silent autosave so the Drafts list is fresh.
-    private func saveAndClose() {
+    private func saveAndClose(confirmed: Bool = false) {
+        // Encrypt on: there is no draft to keep yet (plan item 8), so the
+        // user says whether to close and lose the text.
+        if encryptsOutgoing && hasContent && !confirmed {
+            showingEncryptedCloseConfirmation = true
+            return
+        }
         guard beginFinish(.saveAndClose) else { return }
         Task { @MainActor in
             await enqueuePersist(silent: false, syncAfter: true)
@@ -740,6 +758,17 @@ struct ComposeView: View {
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("This deletes the saved draft from Gmail and closes compose.")
+        }
+        .confirmationDialog(
+            "Close without saving?",
+            isPresented: $showingEncryptedCloseConfirmation
+        ) {
+            Button("Close Without Saving", role: .destructive) {
+                saveAndClose(confirmed: true)
+            }
+            Button("Keep Editing", role: .cancel) { }
+        } message: {
+            Text(PGPComposeEncryption.draftNotSavedExplanation)
         }
         .onAppear {
             // Seed the replace chain before prefill so undo-send restores any
@@ -1077,7 +1106,7 @@ struct ComposeView: View {
 
     private var closeButton: some View {
         // Split uses Esc to exit side by side. Minimized compose yields Esc to the mailbox.
-        Button(action: saveAndClose) { closeGlyph }
+        Button { saveAndClose() } label: { closeGlyph }
             .buttonStyle(.plain)
             .keyboardShortcut(isMinimized || isSplit ? nil : .cancelAction)
             .help(hasContent ? "Save draft & close" : "Close")
@@ -1099,6 +1128,14 @@ struct ComposeView: View {
                 .hidden()
                 .accessibilityHidden(true)
 
+            if encryptsOutgoing && hasContent {
+                Text(PGPComposeEncryption.draftNotSavedLabel)
+                    .font(.system(size: ComposeDraftStatusLayout.fontSize))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(PGPComposeEncryption.draftNotSavedExplanation)
+                    .accessibilityIdentifier("draftStatusNotSavedEncrypted")
+            } else {
             switch draftStatus {
             case .idle:
                 EmptyView()
@@ -1127,6 +1164,7 @@ struct ComposeView: View {
                     .lineLimit(1)
                     .help("No network — this draft is in the Outbox and uploads to Gmail Drafts when you're back online.")
                     .accessibilityIdentifier("draftStatusSavedOffline")
+            }
             }
         }
         .frame(height: ComposeDraftStatusLayout.rowHeight)
@@ -3327,8 +3365,16 @@ struct ComposeView: View {
     /// library's default, analysis 5.1); Sign can then be turned off by hand.
     private func toggleEncrypt() {
         encryptOn.toggle()
-        if encryptOn, signKey != nil { signOn = true }
-        if encryptOn { error = nil }
+        if encryptOn {
+            // A save waiting on its debounce does not go out now.
+            autosaveTask?.cancel()
+            autosaveTask = nil
+            if signKey != nil { signOn = true }
+            error = nil
+        } else if hasContent {
+            // Drafts are saved again as usual.
+            scheduleAutosave()
+        }
     }
 
     /// The padlock on the recipients row: grey with Encrypt off, green when

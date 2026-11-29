@@ -434,6 +434,43 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertTrue(compose.contains("Text(PGPComposeEncryption.subjectWarning)"))
     }
 
+    /// With Encrypt on no draft is written to Gmail or the Outbox (DEC-097,
+    /// analysis 6.5; local encrypted drafts are plan item 8): every save in
+    /// the compose window goes through `performPersist`, which returns first,
+    /// and checks again after its last await, right before the write; the
+    /// debounce is not armed and a pending one is cancelled when Encrypt
+    /// goes on. Off again, autosave resumes.
+    func testWithEncryptOnNoDraftIsWrittenAnywhere() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        // The only writers: Gmail drafts (create/update, offline Outbox
+        // fallback inside `persistDraft`) and the demo's saveDraft.
+        for writer in ["store.persistDraft(", "store.saveDraft("] {
+            XCTAssertEqual(compose.components(separatedBy: writer).count - 1, 1, writer)
+        }
+        let start = try XCTUnwrap(compose.range(of: "private func performPersist(silent: Bool, syncAfter: Bool) async {"))
+        let end = try XCTUnwrap(compose.range(of: "private func saveDraftIfNeeded()", range: start.upperBound..<compose.endIndex))
+        let body = String(compose[start.upperBound..<end.lowerBound])
+        let first = try XCTUnwrap(body.range(of: "guard !encryptsOutgoing else { return }"))
+        XCTAssertLessThan(body.distance(from: body.startIndex, to: first.lowerBound), 300,
+                          "the first thing performPersist does")
+        let late = try XCTUnwrap(body.range(of: "// Encrypt turned on while the attachments loaded: nothing is written.\n        guard !encryptsOutgoing else {"))
+        for writer in ["store.persistDraft(", "store.saveDraft("] {
+            let at = try XCTUnwrap(body.range(of: writer), writer)
+            XCTAssertLessThan(late.lowerBound, at.lowerBound, writer)
+            // No await between the late check and the write.
+            XCTAssertFalse(body[late.upperBound..<at.lowerBound].contains("await "), writer)
+        }
+        let autosave = try XCTUnwrap(compose.range(of: "private func scheduleAutosave() {"))
+        XCTAssertTrue(compose[autosave.upperBound...].prefix(700).contains("guard !encryptsOutgoing else { return }"))
+        let toggle = try XCTUnwrap(compose.range(of: "private func toggleEncrypt() {"))
+        let toggleBody = compose[toggle.upperBound...].prefix(600)
+        XCTAssertTrue(toggleBody.contains("autosaveTask?.cancel()"))
+        XCTAssertTrue(toggleBody.contains("} else if hasContent {\n            // Drafts are saved again as usual.\n            scheduleAutosave()"))
+        // Closing with Encrypt on asks first; it never saves.
+        XCTAssertTrue(compose.contains("if encryptsOutgoing && hasContent && !confirmed {\n            showingEncryptedCloseConfirmation = true"))
+        XCTAssertEqual(PGPComposeEncryption.draftNotSavedLabel, "Not saved")
+    }
+
     /// With Encrypt and Sign off the message is built exactly as before.
     func testSwitchedOffThePlainMessageIsUnchanged() {
         let e = envelope(cc: "")
