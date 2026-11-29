@@ -143,7 +143,6 @@ struct ComposeView: View {
     /// worked out for (`encryptionCheckID` at that time).
     @State private var encryptReadiness: (checkID: String, readiness: PGPEncryptionReadiness)?
     @State private var showingEncryptionPopover = false
-    @State private var showingEncryptedCloseConfirmation = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
         case idle, loading([String]), ready([String]), failed(String), dismissed
@@ -190,6 +189,14 @@ struct ComposeView: View {
     /// Outbox row this compose owns (saved while offline). Autosave updates
     /// it in place; the first save that reaches Gmail deletes it.
     @State private var localDraft: LocalDraft?
+    /// Encrypted draft this compose owns, on this Mac only (DEC-097).
+    /// Autosave updates it in place while Encrypt is on; a send, schedule
+    /// or discard deletes it, and so does a save to Gmail once Encrypt is
+    /// turned off.
+    @State private var encryptedDraft: EncryptedDraft?
+    /// The Gmail draft this compose started from was deleted when the
+    /// message was saved on this Mac (Encrypt on): nothing refers to it.
+    @State private var serverDraftGone = false
     /// Cached warmness of the reply target (Hey vs Hi vs Hello). Computed once
     /// in `prefill` — not on every body keystroke (stripping HTML is not free).
     @State private var greetingTone: GreetingAutocomplete.Tone = .neutral
@@ -209,6 +216,8 @@ struct ComposeView: View {
         case failed
         /// Kept locally (no network); uploads when back online.
         case savedOffline
+        /// Encrypt on: saved on this Mac only, never to Gmail.
+        case savedOnThisMac
     }
 
     private var isInline: Bool { request.presentation == .inline }
@@ -217,7 +226,21 @@ struct ComposeView: View {
     /// request stays `.floating` so minimize / Gmail card chrome still apply.
 
     /// Draft id chain for replace / send / discard (autosave may have moved it).
-    private var liveDraft: Message? { replacingDraft ?? editingDraft }
+    private var liveDraft: Message? { replacingDraft ?? (serverDraftGone ? nil : editingDraft) }
+
+    /// The last save is where this content belongs now: on this Mac only
+    /// with Encrypt on, with Sign as it is now and no Gmail draft or Outbox
+    /// copy left to retire; on Gmail or in the Outbox with it off.
+    private var lastSaveMatchesEncryption: Bool {
+        encryptsOutgoing
+            ? (encryptedDraft?.signed == signsOutgoing && liveDraft == nil && localDraft == nil)
+            : encryptedDraft == nil
+    }
+
+    /// The status for content that is already saved where it belongs.
+    private var savedStatus: DraftSaveStatus {
+        encryptsOutgoing ? .savedOnThisMac : (localDraft != nil ? .savedOffline : .saved)
+    }
 
     /// Claim the finish path immediately (before any await) so Send / Esc /
     /// Discard / Schedule can't re-enter and double-queue. Returns false if
@@ -273,7 +296,7 @@ struct ComposeView: View {
 
     /// Title shown in the header and minimized strip.
     private var headerTitle: String {
-        if liveDraft != nil {
+        if liveDraft != nil || encryptedDraft != nil {
             return "Draft: \(subject.isEmpty ? "(no subject)" : subject)"
         }
         return subject.isEmpty ? "New Message" : subject
@@ -457,9 +480,6 @@ struct ComposeView: View {
         autosaveTask?.cancel()
         autosaveTask = nil
         guard !didFinish, !isSigning else { return }
-        // Encrypt on: no draft goes to Gmail or the Outbox (DEC-097,
-        // analysis 6.5); encrypted local drafts come later (plan item 8).
-        guard !encryptsOutgoing else { return }
         // Demo has nowhere to persist; don't claim "Draft saved".
         guard !store.demoMode else {
             draftStatus = .idle
@@ -469,12 +489,13 @@ struct ComposeView: View {
             draftStatus = .idle
             return
         }
-        // Already saved this exact content.
-        if contentFingerprint == lastSavedFingerprint {
-            draftStatus = localDraft != nil ? .savedOffline : .saved
+        // Already saved this exact content, where it belongs.
+        if contentFingerprint == lastSavedFingerprint && lastSaveMatchesEncryption {
+            draftStatus = savedStatus
             return
         }
-        draftStatus = (draftStatus == .saved || draftStatus == .savedOffline) ? .idle : draftStatus
+        draftStatus = ([.saved, .savedOffline, .savedOnThisMac] as [DraftSaveStatus]).contains(draftStatus)
+            ? .idle : draftStatus
         autosaveTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
@@ -509,9 +530,6 @@ struct ComposeView: View {
     /// so overlapping runs stay serial.
     @MainActor
     private func performPersist(silent: Bool, syncAfter: Bool) async {
-        // Encrypt on: nothing is written to Gmail or the Outbox, whatever
-        // asked for the save (autosave, close, unmount, a chained re-save).
-        guard !encryptsOutgoing else { return }
         // Typed-but-uncommitted addresses count too — on the close path only.
         // A silent autosave fires while the user may still be typing one, so
         // it leaves the address fields alone and saves the chips as they are.
@@ -525,8 +543,12 @@ struct ComposeView: View {
             draftStatus = .idle
             return
         }
+        // Encrypt on: saved on this Mac only, never to Gmail or the Outbox,
+        // whatever asked for the save (autosave, close, unmount, a chained
+        // re-save).
+        if encryptsOutgoing { return await performEncryptedPersist(silent: silent) }
         let fingerprint = contentFingerprint
-        if fingerprint == lastSavedFingerprint {
+        if fingerprint == lastSavedFingerprint && lastSaveMatchesEncryption {
             draftStatus = localDraft != nil ? .savedOffline : .saved
             // Already on the server — still sync on dismiss so Drafts/thread UI
             // pick up a silent autosave that never called sync().
@@ -540,22 +562,7 @@ struct ComposeView: View {
         draftStatus = .saving
         // Best effort on the files: an unreadable pick shouldn't lose the text.
         let attachments = (try? collectAttachments()) ?? restoredAttachments
-        // Closed while the prefilled files were still downloading: their
-        // chips aren't in yet, so re-fetch them before saving — otherwise
-        // the re-saved draft would silently drop them.
-        let pendingSources: [Message] = {
-            guard loadingAttachments else { return [] }
-            if let draft = liveDraft { return [draft] }
-            if request.forward, let original {
-                if request.forwardAll {
-                    let thread = ForwardComposer.forwardableMessages(
-                        store.messages(inThread: original.threadId))
-                    return thread.isEmpty ? [original] : thread
-                }
-                return [original]
-            }
-            return []
-        }()
+        let pendingSources = attachmentSourcesStillLoading
         let (apiAccount, identity, to, cc, bcc, subj, body, old) =
             (fromAccountId, fromEmail,
              toTokens.joined(separator: ", "), ccTokens.joined(separator: ", "),
@@ -565,13 +572,12 @@ struct ComposeView: View {
         // Like the send path, a forward's original rides along so the
         // draft keeps its HTML formatting (it won't thread the draft).
         let (reply, isForward) = (request.replyTo, request.forward)
-        var atts = attachments
-        for source in pendingSources {
-            atts = ((try? await store.loadAttachments(for: source)) ?? []) + atts
-        }
+        let atts = await withLoadedAttachments(attachments, loading: pendingSources)
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
-        // Encrypt turned on while the attachments loaded: nothing is written.
+        // Encrypt turned on while the attachments loaded: nothing goes to
+        // Gmail or the Outbox (the save that turning it on asked for writes
+        // it on this Mac).
         guard !encryptsOutgoing else {
             draftStatus = .idle
             return
@@ -611,6 +617,8 @@ struct ComposeView: View {
             if store.composeRequest?.id == request.id {
                 store.composingLocalDraftId = row.id
             }
+            // Encrypt was turned off: the copy on this Mac is superseded.
+            if !encryptsOutgoing { retireEncryptedDraft() }
             lastSavedFingerprint = fingerprint
             if silent { didSilentSave = true }
             draftStatus = .savedOffline
@@ -636,6 +644,8 @@ struct ComposeView: View {
                 return
             }
             replacingDraft = saved
+            // Encrypt was turned off: the copy on this Mac is superseded.
+            if !encryptsOutgoing { retireEncryptedDraft() }
             // Autosave moved the draft to a new id — keep the card hidden.
             // Only claim while *this* request is still the open compose; a
             // fire-and-forget save after onDisappear must not resurrect a
@@ -656,6 +666,125 @@ struct ComposeView: View {
         }
     }
 
+    /// Closed while the prefilled files were still downloading: their
+    /// chips aren't in yet, so they are fetched again before saving —
+    /// otherwise the re-saved draft would silently drop them.
+    private var attachmentSourcesStillLoading: [Message] {
+        guard loadingAttachments else { return [] }
+        if let draft = liveDraft { return [draft] }
+        if request.forward, let original {
+            if request.forwardAll {
+                let thread = ForwardComposer.forwardableMessages(
+                    store.messages(inThread: original.threadId))
+                return thread.isEmpty ? [original] : thread
+            }
+            return [original]
+        }
+        return []
+    }
+
+    /// `attachments` with the files of `sources` fetched again in front.
+    private func withLoadedAttachments(_ attachments: [MIMEBuilder.Attachment],
+                                       loading sources: [Message]) async -> [MIMEBuilder.Attachment] {
+        var atts = attachments
+        for source in sources {
+            atts = ((try? await store.loadAttachments(for: source)) ?? []) + atts
+        }
+        return atts
+    }
+
+    /// One save with Encrypt on: on this Mac only, in the encrypted
+    /// database (DEC-097, analysis 6.5), never to Gmail or the Outbox. Once
+    /// it is saved, the Gmail draft and the Outbox copy the message had are
+    /// retired (`MailStore.persistEncryptedDraft`). Call only through
+    /// `performPersist`.
+    @MainActor
+    private func performEncryptedPersist(silent: Bool) async {
+        // Demo: nowhere to save, and nothing claims it is saved.
+        guard !store.demoMode else {
+            draftStatus = .idle
+            return
+        }
+        let fingerprint = contentFingerprint
+        if fingerprint == lastSavedFingerprint && lastSaveMatchesEncryption {
+            draftStatus = .savedOnThisMac
+            return
+        }
+        draftStatus = .saving
+        let attachments = (try? collectAttachments()) ?? restoredAttachments
+        let pendingSources = attachmentSourcesStillLoading
+        let now = Date()
+        var row = encryptedDraft ?? EncryptedDraft(
+            id: nil, accountId: fromAccountId, fromEmail: fromEmail,
+            toHeader: "", ccHeader: "", bccHeader: "", subject: "", body: "",
+            replyToMessageId: nil, forward: false, forwardAll: false,
+            attachmentsJSON: ScheduledSend.encodeAttachments([]), signatureStyle: nil, signed: true,
+            createdAt: now, updatedAt: now)
+        row.accountId = fromAccountId
+        row.fromEmail = fromEmail
+        row.toHeader = toTokens.joined(separator: ", ")
+        row.ccHeader = ccTokens.joined(separator: ", ")
+        row.bccHeader = bccTokens.joined(separator: ", ")
+        row.subject = subject
+        row.body = outgoingBody
+        row.replyToMessageId = request.replyTo?.id
+        row.forward = request.forward
+        row.forwardAll = request.forwardAll
+        row.signatureStyle = outgoingSignatureStyle.storageValue
+        row.signed = signsOutgoing
+        row.updatedAt = now
+        let (server, outbox) = (liveDraft, localDraft)
+        row.attachmentsJSON = ScheduledSend.encodeAttachments(
+            await withLoadedAttachments(attachments, loading: pendingSources))
+        // Send, schedule, or discard can claim this draft while attachments load.
+        if ComposeFinish.dropsLateDraftSave(finish) { return }
+        // Encrypt turned off while the attachments loaded: the save that
+        // turning it off asked for writes it to Gmail.
+        guard encryptsOutgoing else {
+            draftStatus = .idle
+            return
+        }
+        guard let saved = await store.persistEncryptedDraft(row, server: server, outboxCopy: outbox,
+                                                            silent: silent) else {
+            draftStatus = .failed
+            return
+        }
+        if ComposeFinish.dropsLateDraftSave(finish) {
+            store.deleteEncryptedDraft(saved, silent: true)
+            return
+        }
+        encryptedDraft = saved
+        if store.composeRequest?.id == request.id { store.composingEncryptedDraftId = saved.id }
+        // The Outbox copy is gone (it would have uploaded the text to Gmail).
+        if let outbox, localDraft?.id == outbox.id {
+            localDraft = nil
+            if store.composingLocalDraftId == outbox.id { store.composingLocalDraftId = nil }
+        }
+        // The Gmail draft is recorded for deletion with the save: from now
+        // on that record, not this card, deletes it (now, or once the
+        // network is back).
+        if let server, liveDraft?.id == server.id {
+            replacingDraft = nil
+            serverDraftGone = true
+        }
+        lastSavedFingerprint = fingerprint
+        if silent { didSilentSave = true }
+        draftStatus = .savedOnThisMac
+        // Content may have changed meanwhile: one more silent save.
+        if silent, !didFinish, hasContent,
+           contentFingerprint != lastSavedFingerprint {
+            await performPersist(silent: true, syncAfter: false)
+        }
+    }
+
+    /// The copy on this Mac is superseded: the message was sent or
+    /// scheduled, or saved to Gmail with Encrypt off.
+    private func retireEncryptedDraft() {
+        guard let encryptedDraft else { return }
+        store.deleteEncryptedDraft(encryptedDraft, silent: true)
+        self.encryptedDraft = nil
+    }
+
     /// Fire-and-forget save for unmount when another compose replaced us.
     private func saveDraftIfNeeded() {
         autosaveTask?.cancel()
@@ -667,22 +796,9 @@ struct ComposeView: View {
     /// Close and keep the work: unsent content becomes a real Gmail draft.
     /// Awaits the save so offline failure still surfaces via lastError, and
     /// always syncs after a silent autosave so the Drafts list is fresh.
-    private func saveAndClose(confirmed: Bool = false) {
-        // Encrypt on: there is no draft to keep yet (plan item 8), so the
-        // user says whether to close and lose the text.
-        if encryptsOutgoing && hasContent && !confirmed {
-            showingEncryptedCloseConfirmation = true
-            return
-        }
+    /// With Encrypt on the draft is kept on this Mac only.
+    private func saveAndClose() {
         guard beginFinish(.saveAndClose) else { return }
-        if encryptsOutgoing {
-            // Nothing to save; a save already on its way finishes first.
-            Task { @MainActor in
-                await awaitPersistIdle()
-                close()
-            }
-            return
-        }
         Task { @MainActor in
             await enqueuePersist(silent: false, syncAfter: true)
             if draftStatus == .failed, store.composeRequest?.id == request.id {
@@ -717,6 +833,9 @@ struct ComposeView: View {
             await awaitPersistIdle()
             if let localDraft {
                 store.deleteLocalDraft(localDraft, silent: true)
+            }
+            if let encryptedDraft {
+                store.deleteEncryptedDraft(encryptedDraft, silent: liveDraft != nil)
             }
             if let draft = liveDraft {
                 await store.deleteUnderlyingDraft(draft)
@@ -765,18 +884,9 @@ struct ComposeView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This deletes the saved draft from Gmail and closes compose.")
-        }
-        .confirmationDialog(
-            "Close without saving?",
-            isPresented: $showingEncryptedCloseConfirmation
-        ) {
-            Button("Close Without Saving", role: .destructive) {
-                saveAndClose(confirmed: true)
-            }
-            Button("Keep Editing", role: .cancel) { }
-        } message: {
-            Text(PGPComposeEncryption.draftNotSavedExplanation)
+            Text(liveDraft == nil && encryptedDraft != nil
+                 ? "This deletes the draft saved on this Mac and closes compose."
+                 : "This deletes the saved draft from Gmail and closes compose.")
         }
         .onAppear {
             // Seed the replace chain before prefill so undo-send restores any
@@ -784,6 +894,8 @@ struct ComposeView: View {
             replacingDraft = editingDraft ?? request.restore?.replacingDraft
             localDraft = request.localDraft
             store.composingLocalDraftId = request.localDraft?.id
+            encryptedDraft = request.encryptedDraft
+            store.composingEncryptedDraftId = request.encryptedDraft?.id
             // Hide this draft's in-thread card while its editor is open.
             store.noteComposingDraft(editingDraft?.id, requestId: request.id)
             store.noteComposingDraft(replacingDraft?.id, requestId: request.id)
@@ -795,7 +907,12 @@ struct ComposeView: View {
             // has the last-autosaved body; anything typed in the ≤1.5s before
             // Send lives only in restore.body. Treating that as clean loses
             // the tail on Esc (H4 residual).
-            if request.localDraft != nil {
+            if request.encryptedDraft != nil {
+                // Reopened from Drafts (on this Mac): what's on screen is
+                // what's saved.
+                lastSavedFingerprint = contentFingerprint
+                draftStatus = lastSaveMatchesEncryption ? .savedOnThisMac : .idle
+            } else if request.localDraft != nil {
                 // Reopened from the Outbox: what's on screen is what's saved.
                 lastSavedFingerprint = contentFingerprint
                 draftStatus = .savedOffline
@@ -826,6 +943,9 @@ struct ComposeView: View {
             store.endComposingDrafts(requestId: request.id)
             if let id = localDraft?.id, store.composingLocalDraftId == id {
                 store.composingLocalDraftId = nil
+            }
+            if let id = encryptedDraft?.id, store.composingEncryptedDraftId == id {
+                store.composingEncryptedDraftId = nil
             }
             if store.composeUnsavedEncryptedRequestId == request.id {
                 store.composeUnsavedEncryptedRequestId = nil
@@ -1148,14 +1268,6 @@ struct ComposeView: View {
                 .hidden()
                 .accessibilityHidden(true)
 
-            if encryptsOutgoing && hasContent {
-                Text(PGPComposeEncryption.draftNotSavedLabel)
-                    .font(.system(size: ComposeDraftStatusLayout.fontSize))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .help(PGPComposeEncryption.draftNotSavedExplanation)
-                    .accessibilityIdentifier("draftStatusNotSavedEncrypted")
-            } else {
             switch draftStatus {
             case .idle:
                 EmptyView()
@@ -1184,7 +1296,13 @@ struct ComposeView: View {
                     .lineLimit(1)
                     .help("No network — this draft is in the Outbox and uploads to Gmail Drafts when you're back online.")
                     .accessibilityIdentifier("draftStatusSavedOffline")
-            }
+            case .savedOnThisMac:
+                Text(EncryptedDraft.savedLabel)
+                    .font(.system(size: ComposeDraftStatusLayout.fontSize))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(EncryptedDraft.savedExplanation)
+                    .accessibilityIdentifier("draftStatusSavedOnThisMac")
             }
         }
         .frame(height: ComposeDraftStatusLayout.rowHeight)
@@ -1665,6 +1783,9 @@ struct ComposeView: View {
                     if PGPFeatures.isEnabled && (signKey != nil || signOn) {
                         Button {
                             signOn.toggle()
+                            // An encrypted draft keeps Sign as it is
+                            // (`lastSaveMatchesEncryption`).
+                            scheduleAutosave()
                         } label: {
                             Image(systemName: signOn ? "checkmark.seal.fill" : "checkmark.seal")
                                 .font(.system(size: 12, weight: .medium))
@@ -1710,8 +1831,8 @@ struct ComposeView: View {
                         Image(systemName: "trash").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help(liveDraft != nil ? "Discard (deletes this draft)" : "Discard without saving")
-                    .accessibilityLabel(liveDraft != nil ? "Discard draft" : "Discard without saving")
+                    .help(liveDraft != nil || encryptedDraft != nil ? "Discard (deletes this draft)" : "Discard without saving")
+                    .accessibilityLabel(liveDraft != nil || encryptedDraft != nil ? "Discard draft" : "Discard without saving")
 
                     // Split send button: Send now | schedule menu. Drawn by hand
                     // so both halves match; the presets are a native menu (a
@@ -1982,6 +2103,11 @@ struct ComposeView: View {
             signOn = PGPFeatures.isEnabled && r.rawMessage != nil && (r.rawMessageSigned ?? true)
             encryptOn = PGPFeatures.isEnabled
                 && r.rawMessage.map(PGPComposeEncryption.isEncrypted(raw:)) == true
+            // An encrypted draft reopens with Encrypt on, and Sign as it was.
+            if PGPFeatures.isEnabled, let local = request.encryptedDraft {
+                encryptOn = true
+                signOn = local.signed
+            }
             initialBody = ""   // an undone send always counts as content
             focusBody()
             return
@@ -3297,6 +3423,7 @@ struct ComposeView: View {
             return
         }
         retireLocalDraft()
+        retireEncryptedDraft()
         store.queueSend(pending)
         close()
     }
@@ -3310,8 +3437,12 @@ struct ComposeView: View {
     /// sent; never sent unencrypted instead.
     private var encryptsOutgoing: Bool { PGPFeatures.isEnabled && encryptOn }
 
-    /// Encrypt is on and the card holds text: it is saved nowhere.
-    private var holdsUnsavedEncryptedText: Bool { encryptsOutgoing && hasContent && !didFinish }
+    /// Encrypt is on and the card holds text that could not be saved on
+    /// this Mac (the save failed, or the demo, which saves nothing). Any
+    /// other card is saved as it goes, and on unmount, like a Gmail draft.
+    private var holdsUnsavedEncryptedText: Bool {
+        encryptsOutgoing && hasContent && !didFinish && (store.demoMode || draftStatus == .failed)
+    }
 
     /// Sign or Encrypt is on: the message is protected before it is queued.
     private var protectsOutgoing: Bool { signsOutgoing || encryptsOutgoing }
@@ -3403,8 +3534,14 @@ struct ComposeView: View {
             showAIInstructions = false
             if signKey != nil { signOn = true }
             error = nil
+            // Saved on this Mac now; then the Gmail draft and the Outbox
+            // copy it had are deleted (DEC-097). A save already on its way
+            // to Gmail finishes first, and is retired the same way.
+            if hasContent {
+                Task { @MainActor in await enqueuePersist(silent: true, syncAfter: false) }
+            }
         } else if hasContent {
-            // Drafts are saved again as usual.
+            // Drafts are saved to Gmail again as usual.
             scheduleAutosave()
         }
     }
@@ -3591,13 +3728,16 @@ struct ComposeView: View {
             switch kind {
             case .send:
                 retireLocalDraft()
+                retireEncryptedDraft()
                 store.queueSend(pending)
             case .schedule(let date):
-                guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id) else {
+                guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
+                                         retiringEncryptedID: encryptedDraft?.id) else {
                     abortFinish()
                     return
                 }
                 localDraft = nil
+                encryptedDraft = nil
             }
             close()
         }
@@ -3665,11 +3805,13 @@ struct ComposeView: View {
         if protectsOutgoing { return requestProtection(.schedule(date)) }
         guard beginFinish(.schedule) else { return }
         guard let pending = buildPendingSend(),
-              store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id) else {
+              store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
+                                 retiringEncryptedID: encryptedDraft?.id) else {
             abortFinish()
             return
         }
         localDraft = nil
+        encryptedDraft = nil
         close()
     }
 }

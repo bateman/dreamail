@@ -105,14 +105,6 @@ enum PGPComposeEncryption {
     /// library has no protected headers.
     static let subjectWarning = "The subject is not encrypted."
 
-    /// The draft status while Encrypt is on: no draft is saved to Gmail
-    /// or the Outbox (DEC-097, analysis 6.5) until encrypted local drafts
-    /// exist (plan item 8).
-    static let draftNotSavedLabel = "Not saved"
-    static let draftNotSavedExplanation = "Encrypted messages aren’t saved as drafts yet: nothing you write "
-        + "from now on is saved to Gmail. A draft saved before you turned on encryption, a save that was "
-        + "already under way, or an offline copy from before can still reach Gmail Drafts."
-
     /// Whether a queued message (`raw`, its final bytes) may come back into
     /// the compose window: never an encrypted one in a build without
     /// OpenPGP, where compose could not encrypt it again and would save and
@@ -122,11 +114,20 @@ enum PGPComposeEncryption {
         return pgpEnabled || !isEncrypted(raw: raw)
     }
 
-    static let cannotEditEncryptedNotice = "This message is encrypted and can’t be edited in this build. "
-        + "Send it now or delete it."
+    /// Whether a scheduled row may come back into the compose window: not
+    /// an encrypted one, which keeps only its encrypted bytes (analysis
+    /// 6.5), in any build.
+    static func canReopenInCompose(row: ScheduledSend, pgpEnabled: Bool) -> Bool {
+        !row.holdsEncryptedRaw && canReopenInCompose(raw: row.rawMessage, pgpEnabled: pgpEnabled)
+    }
+
+    /// A queued encrypted message keeps only its encrypted bytes (analysis
+    /// 6.5), so there is nothing to reopen: it is sent now or deleted.
+    static let cannotEditEncryptedNotice = "Only the encrypted copy of this message is kept, "
+        + "so it can’t be edited. Send it now or delete it."
     static let keptInScheduledNotice = "The unsent message is kept in Scheduled."
     static let undoneWaitsNotice = "Not sent. It opens when you close the encrypted message."
-    static let composeBusyNotice = "Send or close the encrypted message first: it isn’t saved as a draft."
+    static let composeBusyNotice = "Send or close the encrypted message first: it couldn’t be saved on this Mac."
 
     /// Shown when Encrypt is on and there are Bcc recipients (DEC-097:
     /// refused for now, separate copies later).

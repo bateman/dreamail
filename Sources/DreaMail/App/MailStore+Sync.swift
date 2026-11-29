@@ -191,6 +191,7 @@ extension MailStore {
         // is fetched. Each stops at the first connectivity failure.
         await flushPendingThreadOps()
         await flushLocalDrafts()
+        await retryServerDraftDeletions()
         await fireDueScheduledSends()
         // A background pass leaves out accounts that need reauthorization;
         // signing in again clears the flag and they rejoin the next poll.
