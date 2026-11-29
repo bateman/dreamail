@@ -37,6 +37,10 @@ import AppKit
 /// window's root toolbar sat between the title and the field.
 struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     var trailingButtons: TrailingButtons? = nil
+    /// Three panes: the field reaches the list column's end (up to
+    /// `ListHeaderLayout.fieldFillMaxWidth`) and follows its width. With the
+    /// list only, the pane buttons share the row: the usual widths.
+    var fillsColumn = false
     @Environment(MailStore.self) private var store
     /// Screen x of the field's left edge and of the list column's edges.
     @State private var fieldMinX: CGFloat?
@@ -45,7 +49,7 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
-                                                  columnMaxX: columnMaxX)
+                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn)
         content
             .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
                 .accessibilityHidden(true))

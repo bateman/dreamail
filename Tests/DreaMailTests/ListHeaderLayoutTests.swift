@@ -132,4 +132,27 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: nil, columnMaxX: 1_200), defaults)
         XCTAssertEqual(L.fieldWidths(fieldMinX: 180, columnMinX: 100, columnMaxX: 100), defaults)
     }
+
+    /// Three panes: the field fills the room up to the column's end, follows
+    /// its width, and stops at `fieldFillMaxWidth`.
+    func testThreePanesFillTheListColumn() {
+        // Owner's three panes: list column 290...1040, field at 340.
+        let wide = L.fieldWidths(fieldMinX: 340, columnMinX: 290, columnMaxX: 1_040, fillsColumn: true)
+        XCTAssertEqual(wide, .init(min: L.fieldMinWidth, ideal: 1_040 - 340 - L.columnTrailingInset,
+                                   max: 1_040 - 340 - L.columnTrailingInset, hidden: false))
+        // The divider dragged left: narrower, still to the column's end.
+        let narrower = L.fieldWidths(fieldMinX: 340, columnMinX: 290, columnMaxX: 800, fillsColumn: true)
+        XCTAssertEqual(narrower.ideal, 800 - 340 - L.columnTrailingInset)
+        XCTAssertEqual(narrower.max, narrower.ideal)
+        // A very wide column: capped.
+        let capped = L.fieldWidths(fieldMinX: 340, columnMinX: 290, columnMaxX: 2_000, fillsColumn: true)
+        XCTAssertEqual(capped.ideal, L.fieldFillMaxWidth)
+        XCTAssertEqual(capped.max, L.fieldFillMaxWidth)
+        // Too little room: hidden, as without filling.
+        XCTAssertTrue(L.fieldWidths(fieldMinX: 486, columnMinX: 112, columnMaxX: 584, fillsColumn: true).hidden)
+        // Not filling (list only): the usual ideal and maximum.
+        let listOnly = L.fieldWidths(fieldMinX: 340, columnMinX: 290, columnMaxX: 2_000)
+        XCTAssertEqual(listOnly.ideal, L.fieldIdealWidth)
+        XCTAssertEqual(listOnly.max, L.fieldMaxWidth)
+    }
 }

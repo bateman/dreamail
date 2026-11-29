@@ -9,6 +9,9 @@ enum ListHeaderLayout {
     static let fieldMinWidth: CGFloat = 140
     static let fieldIdealWidth: CGFloat = 260
     static let fieldMaxWidth: CGFloat = 380
+    /// Three panes: the field fills the list column up to this (Gmail's
+    /// search bar stops at about 720 pt).
+    static let fieldFillMaxWidth: CGFloat = 720
     /// Room kept between the field and the list column's right edge.
     static let columnTrailingInset: CGFloat = 8
 
@@ -44,8 +47,12 @@ enum ListHeaderLayout {
     /// gives the defaults bounded by the column, hidden only below
     /// `hiddenBelowColumnWidth`: in a column at least that wide no wrong
     /// measurement of the field can hide it.
+    ///
+    /// `fillsColumn` (three panes): ideal and maximum are the whole room, up
+    /// to `fieldFillMaxWidth`, so the field reaches the column's end and
+    /// widens and narrows with it.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
-                            columnMaxX: CGFloat?) -> FieldWidths {
+                            columnMaxX: CGFloat?, fillsColumn: Bool = false) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
             return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
                                max: fieldMaxWidth, hidden: false)
@@ -60,6 +67,10 @@ enum ListHeaderLayout {
         // a few points (CI: 33 pt at 20 pt of room, across the divider).
         guard room >= fieldMinWidth else {
             return FieldWidths(min: 0, ideal: 0, max: 0, hidden: true)
+        }
+        if fillsColumn {
+            let fill = Swift.min(fieldFillMaxWidth, room)
+            return FieldWidths(min: fieldMinWidth, ideal: fill, max: fill, hidden: false)
         }
         return FieldWidths(min: fieldMinWidth, ideal: Swift.min(fieldIdealWidth, room),
                            max: Swift.min(fieldMaxWidth, room), hidden: false)

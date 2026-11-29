@@ -413,11 +413,66 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(f.minX, row.frame.minX, "\(when): not left of the list column (\(f) vs \(row.frame))")
         XCTAssertLessThanOrEqual(f.maxX, divider.frame.minX, "\(when): left of the list/pane divider (\(f) vs \(divider.frame))")
         XCTAssertLessThanOrEqual(title.frame.maxX, f.minX, "\(when): right of the title (title \(title.frame), field \(f))")
-        // A wide list column leaves room for the ideal width: not shrunk for nothing.
-        if divider.frame.minX - f.minX - ListHeaderMetrics.trailingInset >= ListHeaderMetrics.idealWidth {
-            XCTAssertGreaterThanOrEqual(f.width, ListHeaderMetrics.idealWidth - 3,
-                                        "\(when): the ideal width with room for it (\(f), divider \(divider.frame))")
+        // Three panes: the field reaches the list column's end (owner's
+        // request), up to the fill cap.
+        let room = divider.frame.minX - f.minX - ListHeaderMetrics.trailingInset
+        XCTAssertGreaterThanOrEqual(f.width, min(ListHeaderMetrics.fillMaxWidth, room) - 4,
+                                    "\(when): the field fills the list column (\(f), divider \(divider.frame))")
+    }
+
+    /// The pane toggle and the focus button sit in the reading pane's
+    /// column, right of the list/pane divider, never in the list column
+    /// before the field: with nothing selected (the owner's report: they
+    /// went before the field) and with a conversation open.
+    private func assertPaneButtonsInTheReadingPane(_ app: XCUIApplication, _ when: String) {
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let focus = app.toolbars.buttons.matching(NSPredicate(format: "label == 'Focus Conversation' OR label == 'Exit Focus'")).firstMatch
+        XCTAssertTrue(toggle.appears(timeout: 5), "\(when): the pane toggle")
+        XCTAssertTrue(focus.appears(timeout: 5), "\(when): the focus button")
+        guard let divider = listPaneDivider(app, row: row) else {
+            return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame))")
         }
+        print("ListSearchField [\(when)]: divider \(divider.frame), field \(field.frame), toggle \(toggle.frame), focus \(focus.frame)")
+        for (name, button) in [("pane toggle", toggle), ("focus button", focus)] {
+            XCTAssertGreaterThanOrEqual(button.frame.minX, divider.frame.maxX,
+                                        "\(when): \(name) in the reading pane's column (\(button.frame), divider \(divider.frame))")
+            XCTAssertGreaterThan(button.frame.minX, field.frame.maxX,
+                                 "\(when): \(name) right of the field (\(button.frame), field \(field.frame))")
+            XCTAssertLessThanOrEqual(button.frame.minX, divider.frame.maxX + 160,
+                                     "\(when): \(name) at the start of the reading pane's column (\(button.frame), divider \(divider.frame))")
+        }
+        XCTAssertTrue(toggle.isHittable, "\(when): the pane toggle is hittable")
+    }
+
+    /// Three panes, nothing selected (the reading pane shows "Select a
+    /// conversation"), then a conversation open: the field in the list
+    /// column, filling it, and the pane buttons at the start of the reading
+    /// pane's column.
+    func testThreePanesNothingSelected_buttonsInTheReadingPane() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900)
+        let row = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(row.appears(timeout: 10))
+        if !element(app, "sidebar.inbox").exists {
+            app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        }
+        let inbox = element(app, "sidebar.inbox"), starred = element(app, "sidebar.starred")
+        XCTAssertTrue(starred.appears(timeout: 5), "the sidebar is shown")
+        // Another mailbox and back: the selection is cleared, as for the
+        // owner switching to Starred.
+        starred.click()
+        inbox.click()
+        XCTAssertTrue(row.appears(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Select a conversation"].appears(timeout: 5),
+                      "nothing selected: the reading pane is empty")
+        assertFieldInsideTheListColumn(app, "three panes, nothing selected")
+        assertPaneButtonsInTheReadingPane(app, "three panes, nothing selected")
+        row.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.appears(timeout: 5),
+                      "a conversation is open")
+        assertFieldInsideTheListColumn(app, "three panes, conversation open")
+        assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
     }
 
     /// The window away from the screen's origin, as on the owner's Mac where
@@ -513,6 +568,7 @@ final class ListSearchFieldUITests: XCTestCase {
 
 /// The field's sizes, as the test sees them (kept equal to `ListHeaderLayout`).
 private enum ListHeaderMetrics {
+    static let fillMaxWidth: CGFloat = 720
     static let minWidth: CGFloat = 140
     static let idealWidth: CGFloat = 260
     static let maxWidth: CGFloat = 380

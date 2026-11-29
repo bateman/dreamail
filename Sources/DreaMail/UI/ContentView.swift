@@ -961,7 +961,8 @@ struct ContentView: View {
 
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
-            trailingButtons: layoutMode == .list ? paneButtons : nil))
+            trailingButtons: layoutMode == .list ? paneButtons : nil,
+            fillsColumn: layoutMode == .threePane))
     }
 
     @ViewBuilder
@@ -1112,6 +1113,18 @@ private struct DetailPaneHost: View, Equatable {
                 Text("Select a conversation")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .foregroundStyle(.secondary)
+                    // The empty pane keeps a toolbar of its own, as an open
+                    // conversation has (`ThreadDetailToolbar`). With none, the
+                    // window's pane toggle and focus button had no column to
+                    // join and went to the list column, before the search
+                    // field (three panes, nothing selected: owner's report).
+                    .toolbarRole(.editor)
+                    .toolbar {
+                        ToolbarItem(placement: .principal) {
+                            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                        }
+                        .pmHideSharedBackground()
+                    }
             }
         }
         .background(Color.mailContent)
