@@ -530,6 +530,96 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
+    /// Compose encryption end to end (plan item 7): `PGPCenter` picks each
+    /// To and Cc recipient's stored key, encrypts (and with Sign, signs
+    /// inside) through the linked library, and the message each recipient
+    /// and the sender receive reads back through `PGPInspection` with their
+    /// own key. A recipient without a key gets nothing encrypted.
+    @MainActor
+    func testComposeEncryptionReadsBackForEveryRecipientAndTheSender() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) })
+        let from = "alice@example.org"
+        let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
+                                                 passphrase: alicePassphrase)
+        try await DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets,
+                                      passphrases: PGPPassphrases())
+            .addGeneratedKey(alice, address: from)
+
+        let carolPassphrase = Data("carol's passphrase".utf8)
+        let (bobEngine, _, bobPassphrases, _) = try makeEngine()
+        let (carolEngine, _, carolPassphrases, _) = try makeEngine()
+        let bob = try await generatedKey("Bob <bob@example.org>", passphrase: bobPassphrase, into: bobEngine)
+        let carol = try await generatedKey("Carol <carol@example.org>", passphrase: carolPassphrase,
+                                           into: carolEngine)
+        _ = try await center.importKeys(bob.publicKey, accountId: account, secret: false)
+        _ = try await center.importKeys(carol.publicKey, accountId: account, secret: false)
+        for engine in [bobEngine, carolEngine] { _ = try await engine.importKeys(alice.publicKey) }
+        bobPassphrases.set(bobPassphrase, accountId: account)
+        carolPassphrases.set(carolPassphrase, accountId: account)
+        let alicePassphrases = PGPPassphrases()
+        alicePassphrases.set(alicePassphrase, accountId: account)
+        let aliceReader = RPGPEngine(bindings: LinkedRPGPBindings(),
+                                     store: DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets,
+                                                                passphrases: alicePassphrases))
+
+        let readiness = await center.encryptionReadiness(
+            accountId: account, address: from,
+            recipients: ["bob@example.org", "carol@example.org", "dave@example.org"])
+        XCTAssertEqual(readiness?.sender, .ready(alice.summary.key))
+        XCTAssertEqual(readiness?.recipients.map(\.state),
+                       [.ready(bob.summary.key), .ready(carol.summary.key), .noKey])
+
+        let envelope = MIMEBuilder.Envelope(from: "Alice Example <alice@example.org>", to: "Bob <bob@example.org>",
+                                            cc: "carol@example.org", subject: "Plan", messageId: "<1@example.org>")
+        let content = MIMEBuilder.Content(bodyText: "The plan\n")
+        for sign in [false, true] {
+            let raw = try await center.encryptedMessage(envelope, content, accountId: account, address: from,
+                                                        sign: sign, passphrase: sign ? alicePassphrase : nil)
+            XCTAssertTrue(PGPComposeEncryption.isEncrypted(raw: raw))
+            XCTAssertFalse(String(decoding: raw, as: UTF8.self).contains("VGhlIHBsYW4"), "no cleartext body")
+            XCTAssertEqual(RawMIME.parse(raw).header("subject"), "Plan")
+            for (name, engine) in [("alice", aliceReader), ("bob", bobEngine), ("carol", carolEngine)] {
+                let checked = await PGPInspection.security(ofRaw: raw, engine: engine, enabled: true)
+                guard case .decrypted(let result, coversWholeMessage: true)? = checked?.encryption else {
+                    XCTFail("\(name), sign \(sign): \(String(describing: checked))")
+                    continue
+                }
+                let part = RawMIME.parse(result.plaintext)
+                XCTAssertEqual(part.header("content-type"), "text/plain; charset=UTF-8", name)
+                XCTAssertEqual(String(decoding: RawMIME.decodedBody(part, in: result.plaintext), as: UTF8.self),
+                               "The plan\r\n", name)
+                if sign {
+                    guard result.signatures.count == 1, case .good(let signer) = result.signatures.first else {
+                        XCTFail("\(name): \(result.signatures)")
+                        continue
+                    }
+                    XCTAssertEqual(signer.key, alice.summary.key, name)
+                } else {
+                    XCTAssertEqual(result.signatures, [], name)
+                }
+            }
+        }
+
+        // Dave has no key: refused before anything is encrypted.
+        var toDave = envelope
+        toDave.cc = "dave@example.org"
+        do {
+            _ = try await center.encryptedMessage(toDave, content, accountId: account, address: from,
+                                                  sign: true, passphrase: alicePassphrase)
+            XCTFail("a recipient without a key must block the message")
+        } catch {
+            XCTAssertEqual(error as? PGPComposeEncryptionError, .recipientsNotReady(["dave@example.org"]))
+        }
+    }
+
     /// The library's refusals reach the caller as their own cases, and none
     /// of them comes with output.
     func testOutboundErrorsFromTheLinkedLibrary() async throws {

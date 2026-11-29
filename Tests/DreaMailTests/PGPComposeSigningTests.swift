@@ -325,13 +325,15 @@ final class PGPComposeSigningTests: XCTestCase {
     /// schedule) go through signing, and only the signed message is queued.
     func testComposeSendsAndSchedulesOnlyTheSignedMessage() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("private var protectsOutgoing: Bool { signsOutgoing || encryptsOutgoing }"))
         for kind in [".send", ".schedule(date)"] {
-            XCTAssertTrue(compose.contains("if signsOutgoing { return requestSignature(\(kind)) }"), kind)
+            XCTAssertTrue(compose.contains("if protectsOutgoing { return requestProtection(\(kind)) }"), kind)
         }
-        let start = try XCTUnwrap(compose.range(of: "private func finishSigned("))
+        let start = try XCTUnwrap(compose.range(of: "private func finishProtected("))
         let end = try XCTUnwrap(compose.range(of: "private func signPassphraseSheet(", range: start.upperBound..<compose.endIndex))
         let body = String(compose[start.upperBound..<end.lowerBound])
         let signing = try XCTUnwrap(body.range(of: "pending.rawMessage = try await store.signedRawMessage("))
+        XCTAssertNotNil(body.range(of: "pending.rawMessage = try await store.encryptedRawMessage("))
         for queued in ["store.queueSend(pending)", "store.scheduleSend(pending,"] {
             let at = try XCTUnwrap(body.range(of: queued), queued)
             XCTAssertLessThan(signing.lowerBound, at.lowerBound, queued)

@@ -477,11 +477,28 @@ final class PGPCenter {
         guard let key = await signingKey(accountId: accountId, address: address) else {
             throw PGPOutboundError.noSecretKey
         }
+        return try await withSigningPassphrase(accountId: accountId, key: key, passphrase: passphrase) { engine in
+            let entity = try PGPMIMEBuilder.entity(content)
+            let signature = try await engine.signDetached(entity.bytes, signer: key)
+            guard let micalg = PGPMIMEBuilder.Micalg(rawValue: signature.hash.micalg) else {
+                throw PGPOutboundError.malformed
+            }
+            return try PGPMIMEBuilder.signed(envelope, entity: entity, signature: signature.armored,
+                                             micalg: micalg)
+        }
+    }
+
+    /// Runs `body` with an engine whose store holds the signing passphrase
+    /// of `key` (the one given, or the one remembered) for this call only.
+    /// None throws `.passphraseRequired` before `body` runs. A passphrase
+    /// `body` succeeded with is remembered for five minutes; one the engine
+    /// refused is forgotten.
+    private func withSigningPassphrase<T>(accountId: String, key: PGPKeyReference, passphrase: Data?,
+                                          _ body: (any OpenPGPEngine) async throws -> T) async throws -> T {
         let owner = PGPSecretKeyOwner(accountId: accountId, key: key)
         guard let passphrase = passphrase ?? signingPassphrases.take(owner), !passphrase.isEmpty else {
             throw PGPOutboundError.passphraseRequired
         }
-        let entity = try PGPMIMEBuilder.entity(content)
         // The engine reads the passphrase from its store: one that holds
         // this passphrase only, for this call only.
         let single = PGPPassphrases()
@@ -490,22 +507,132 @@ final class PGPCenter {
         let engine = makeEngine(DatabasePGPKeyStore(accountId: accountId, database: database,
                                                     secrets: secrets, passphrases: single))
         let epoch = signingEpoch
-        let signature: PGPDetachedSignature
+        let result: T
         do {
-            signature = try await engine.signDetached(entity.bytes, signer: key)
+            result = try await body(engine)
         } catch {
             if PGPComposeSigning.asksForPassphrase(error) { signingPassphrases.forget(owner) }
             throw error
         }
-        guard let micalg = PGPMIMEBuilder.Micalg(rawValue: signature.hash.micalg) else {
-            throw PGPOutboundError.malformed
-        }
-        let raw = try PGPMIMEBuilder.signed(envelope, entity: entity, signature: signature.armored,
-                                            micalg: micalg)
         if epoch == signingEpoch {
             signingPassphrases.set(passphrase, for: owner)
         }
-        return raw
+        return result
+    }
+
+    // MARK: - Encryption in compose (scope C, plan item 7)
+
+    /// An engine whose store holds no passphrase: planning and encrypting
+    /// read certificates only, never a secret key.
+    private func publicEngine(accountId: String) -> any OpenPGPEngine {
+        makeEngine(DatabasePGPKeyStore(accountId: accountId, database: database,
+                                       secrets: secrets, passphrases: PGPPassphrases()))
+    }
+
+    /// Who of `recipients` (and the sender, `address` of `accountId`) can
+    /// read the message if it is encrypted now: per recipient, the one valid
+    /// stored key naming the address (confirmed at import, DEC-064), checked
+    /// by the library with a dry run (`planEncryption` to that key alone).
+    /// Reads certificates only: no secret key, no passphrase. Nil with the
+    /// switch off, or when cancelled.
+    func encryptionReadiness(accountId: String, address: String,
+                             recipients: [String]) async -> PGPEncryptionReadiness? {
+        guard enabled else { return nil }
+        guard let own = await signingKey(accountId: accountId, address: address) else {
+            return PGPEncryptionReadiness(sender: .noKey, recipients: recipients.map {
+                PGPRecipientReadiness(address: $0, state: .unchecked)
+            })
+        }
+        let engine = publicEngine(accountId: accountId)
+        func planned(_ keys: [PGPKeyReference]) async -> PGPRecipientState? {
+            do {
+                _ = try await engine.planEncryption(PGPEncryptionRequest(sender: own, recipients: keys))
+                return PGPRecipientState.ready(keys.first ?? own)
+            } catch {
+                return PGPRecipientState.from(planError: error)
+            }
+        }
+        guard let sender = await planned([]) else { return nil }
+        let stored: [PGPKeySummary]
+        do {
+            let certificates = try await DatabasePGPKeyStore(accountId: accountId, database: database,
+                                                             secrets: secrets, passphrases: PGPPassphrases())
+                .certificates()
+            stored = certificates.isEmpty ? [] : try await engine.inspectKeys(certificates)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return PGPEncryptionReadiness(sender: sender, recipients: recipients.map {
+                PGPRecipientReadiness(address: $0, state: .unchecked)
+            })
+        }
+        let ownAddress = PGPIdentityTable.normalized(address)
+        var out: [PGPRecipientReadiness] = []
+        for address in recipients {
+            if Task.isCancelled { return nil }
+            // The sender's own address uses the identity's key, whatever
+            // other own keys name it.
+            var state: PGPRecipientState = address == ownAddress ? .ready(own)
+                : PGPComposeEncryption.candidate(for: address, in: stored)
+            if sender.isReady, let key = state.key {
+                guard let checked = await planned([key]) else { return nil }
+                state = checked
+            } else if !sender.isReady, state.isReady {
+                // Not checkable while the sender's own key is not usable.
+                state = .unchecked
+            }
+            out.append(PGPRecipientReadiness(address: address, state: state))
+        }
+        return PGPEncryptionReadiness(sender: sender, recipients: out)
+    }
+
+    /// The message encrypted (RFC 3156 `multipart/encrypted`) to every To
+    /// and Cc recipient of `envelope` and to the sender (`address`), and
+    /// with `sign` also signed inside the encryption by the sender's key.
+    /// The recipients come from the envelope's own headers and are checked
+    /// again here, whatever the window showed: one without a usable key,
+    /// or any Bcc, throws before anything is encrypted. `passphrase` (for
+    /// `sign` only) nil: the one remembered for signing. Throws with no
+    /// bytes on any failure: the caller sends nothing, and never the
+    /// message in cleartext.
+    func encryptedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
+                          accountId: String, address: String, sign: Bool,
+                          passphrase: Data?) async throws -> Data {
+        guard enabled else { throw PGPOutboundError.unavailable }
+        guard envelope.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PGPMIMEBuilder.BuildError.bccNotAllowed
+        }
+        // The headers as the message will carry them (`MIMEBuilder.clean`),
+        // so the plan covers exactly who it is addressed to.
+        let recipients = PGPComposeEncryption.recipientAddresses(to: MIMEBuilder.clean(envelope.to),
+                                                                 cc: MIMEBuilder.clean(envelope.cc))
+        guard !recipients.isEmpty else { throw PGPComposeEncryptionError.noRecipients }
+        guard let readiness = await encryptionReadiness(accountId: accountId, address: address,
+                                                        recipients: recipients) else {
+            throw CancellationError()
+        }
+        guard let sender = readiness.sender.key else {
+            throw PGPComposeEncryptionError.senderNotReady(readiness.sender)
+        }
+        guard readiness.isReady else {
+            throw PGPComposeEncryptionError.recipientsNotReady(readiness.notReady)
+        }
+        let request = PGPEncryptionRequest(sender: sender, recipients: readiness.recipientKeys)
+        let entity = try PGPMIMEBuilder.entity(content)
+        let encrypted: PGPEncryptedMessage
+        if sign {
+            encrypted = try await withSigningPassphrase(accountId: accountId, key: sender,
+                                                        passphrase: passphrase) { engine in
+                try await engine.signEncrypt(entity.bytes, request)
+            }
+        } else {
+            encrypted = try await publicEngine(accountId: accountId).encrypt(entity.bytes, request)
+        }
+        // Exactly the recipients asked for, and always the sender.
+        guard Set(encrypted.plan.recipients.map(\.key)) == Set(request.recipients + [sender]) else {
+            throw PGPComposeEncryptionError.planMismatch
+        }
+        return try PGPMIMEBuilder.encrypted(envelope, ciphertext: encrypted.armored)
     }
 
     /// `nil`: every account.

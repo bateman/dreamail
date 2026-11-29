@@ -257,6 +257,10 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && signOn") ?? false)
         XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && (signKey != nil || signOn)") ?? false)
         XCTAssertTrue(users["MailStore+Compose.swift"]?.contains("openPGP.signedMessage(") ?? false)
+        // And encrypts only with it on (`PGPComposeEncryptionTests`).
+        XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && encryptOn") ?? false)
+        XCTAssertTrue(users["ComposeView.swift"]?.contains("PGPFeatures.isEnabled && (signKey != nil || encryptOn)") ?? false)
+        XCTAssertTrue(users["MailStore+Compose.swift"]?.contains("openPGP.encryptedMessage(") ?? false)
     }
 
     /// The corpus and the sources carry no private-key block.

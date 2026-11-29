@@ -26,6 +26,9 @@ struct TokenAddressField: View {
     let label: String
     @Binding var tokens: [String]
     @Binding var draft: String
+    /// Tokens whose chips carry a "can't read it" mark: an encrypted
+    /// message they have no usable key for (DEC-097). Decided by the owner.
+    var unreadable: Set<String> = []
     var autoFocus = false
     /// Bumped by the owner to move keyboard focus here (Gmail ⌘⇧C / ⌘⇧B).
     var focusRequest = 0
@@ -221,16 +224,26 @@ struct TokenAddressField: View {
             Button {
                 beginEdit(token)
             } label: {
-                Text(displayName(token))
-                    .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? accent.onFill : Color.primary)
-                    .padding(.leading, 8)
-                    .padding(.vertical, 3)
-                    .padding(.trailing, 3)
-                    .contentShape(Rectangle())
+                HStack(spacing: 3) {
+                    if cannotRead(token) {
+                        Image(systemName: "lock.slash")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                            .accessibilityLabel("No key to encrypt to")
+                    }
+                    Text(displayName(token))
+                        .font(.system(size: 12))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.primary)
+                }
+                .padding(.leading, 8)
+                .padding(.vertical, 3)
+                .padding(.trailing, 3)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(token == displayName(token)
+            .help(cannotRead(token)
+                  ? "\(token) has no key to encrypt to — click to edit"
+                  : token == displayName(token)
                   ? "Click to edit"
                   : "\(token) — click to edit")
 
@@ -266,6 +279,8 @@ struct TokenAddressField: View {
             }
         }
     }
+
+    private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }
 
     private func chipFill(isSelected: Bool, isHovered: Bool) -> Color {
         if isSelected { return accent.fill }
