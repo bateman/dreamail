@@ -801,8 +801,18 @@ extension MailStore {
                                  draft: Message?, accountId: String,
                                  signatureStyle: ComposeSignatureStyle,
                                  marksDraft: Bool = false) -> String? {
-        OutgoingHTML.build(body: body, forwardOf: original, replyTo: replyParent, draft: draft,
-                           threadMessages: original.map { messages(inThread: $0.threadId) } ?? [],
+        let thread = original.map { messages(inThread: $0.threadId) } ?? []
+        // An encrypted original is quoted from its decrypted text, which the
+        // body already carries: Gmail's copy of it (the ciphertext) is never
+        // rebuilt into the HTML part (analysis 5.1).
+        let quoted = [original, replyParent].compactMap { $0 } + thread
+        if quoted.contains(where: { openPGP.isEncryptedOriginal($0) }) {
+            return OutgoingHTML.build(body: body, forwardOf: nil, replyTo: nil, draft: draft, threadMessages: [],
+                                      signatures: signatureBook.signatures(for: accountId),
+                                      style: signatureStyle, marksDraft: marksDraft)
+        }
+        return OutgoingHTML.build(body: body, forwardOf: original, replyTo: replyParent, draft: draft,
+                           threadMessages: thread,
                            signatures: signatureBook.signatures(for: accountId),
                            style: signatureStyle, marksDraft: marksDraft)
     }

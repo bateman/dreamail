@@ -143,6 +143,20 @@ struct ComposeView: View {
     /// worked out for (`encryptionCheckID` at that time).
     @State private var encryptReadiness: (checkID: String, readiness: PGPEncryptionReadiness)?
     @State private var showingEncryptionPopover = false
+    /// A reply to or forward of an OpenPGP-encrypted message (DEC-097,
+    /// analysis 5.1): it starts with Encrypt on, its quote and forwarded
+    /// files are the decrypted ones, and Encrypt goes off only once the
+    /// user confirms, which removes them first.
+    @State private var encryptedOriginal = false
+    @State private var confirmingEncryptOff = false
+    /// "Turn off encryption" in the padlock popover: asked once it closes.
+    @State private var encryptOffAfterPopover = false
+    /// Sign follows the Encrypt a reply inherited, once the key is known.
+    @State private var signFollowsInheritedEncrypt = false
+    /// The decrypted quote is still being worked out: Send waits.
+    @State private var decryptingQuote = false
+    /// The quote as prefilled, to tell whether the user changed it.
+    @State private var prefilledQuote = ""
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
         case idle, loading([String]), ready([String]), failed(String), dismissed
@@ -672,13 +686,10 @@ struct ComposeView: View {
     private var attachmentSourcesStillLoading: [Message] {
         guard loadingAttachments else { return [] }
         if let draft = liveDraft { return [draft] }
-        if request.forward, let original {
-            if request.forwardAll {
-                let thread = ForwardComposer.forwardableMessages(
-                    store.messages(inThread: original.threadId))
-                return thread.isEmpty ? [original] : thread
-            }
-            return [original]
+        // The decrypted files of an encrypted original go only into a save
+        // on this Mac (Encrypt on), never into one to Gmail.
+        if request.forward, original != nil {
+            return quoteSources.filter { encryptsOutgoing || !store.openPGP.isEncryptedOriginal($0) }
         }
         return []
     }
@@ -899,6 +910,7 @@ struct ComposeView: View {
             // Hide this draft's in-thread card while its editor is open.
             store.noteComposingDraft(editingDraft?.id, requestId: request.id)
             store.noteComposingDraft(replacingDraft?.id, requestId: request.id)
+            encryptedOriginal = quoteSources.contains { store.openPGP.isEncryptedOriginal($0) }
             prefill()
             startSignature()
             // Prefill mutates fields — re-baseline carefully.
@@ -992,6 +1004,12 @@ struct ComposeView: View {
         .task(id: "\(signingAccountId)|\(signingAddress)") {
             guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
             signKey = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            // A reply that started encrypted is signed too, as turning
+            // Encrypt on does, once the key is known (analysis 5.1).
+            if signFollowsInheritedEncrypt {
+                signFollowsInheritedEncrypt = false
+                if signKey != nil && encryptOn { signOn = true }
+            }
         }
         .task(id: encryptionCheckID) {
             // Debounced: recipients change at every chip (analysis 5.2).
@@ -1803,20 +1821,7 @@ struct ComposeView: View {
                     // OpenPGP "Encrypt", next to Sign; shown while on even
                     // without a key, as Sign is.
                     if PGPFeatures.isEnabled && (signKey != nil || encryptOn) {
-                        Button {
-                            toggleEncrypt()
-                        } label: {
-                            Image(systemName: encryptOn ? "lock.fill" : "lock")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(encryptOn ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.secondary))
-                                .frame(width: 24, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut("e", modifiers: [.command, .option])
-                        .help(encryptOn ? "Encrypt with OpenPGP: on (⌥⌘E)" : "Encrypt with OpenPGP: off (⌥⌘E)")
-                        .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
-                        .accessibilityIdentifier("compose.encrypt")
+                        encryptButton
                     }
 
                     // Draft status — dismiss is the header ✕
@@ -1901,6 +1906,7 @@ struct ComposeView: View {
             // unencrypted instead (DEC-097).
             || encryptionBlocksSend
             || loadingAttachments   // forwarded files still downloading
+            || decryptingQuote      // the decrypted quote isn't in yet
             || (toTokens.isEmpty && !toDraft.contains("@")
                 && bccTokens.isEmpty && !bccDraft.contains("@"))
     }
@@ -2189,6 +2195,12 @@ struct ComposeView: View {
         }
         guard let original else { return }
         let ownAddresses = store.ownEmailAddresses
+        // Replying to or forwarding an encrypted message: encrypted too,
+        // and Sign as turning Encrypt on sets it (analysis 5.1).
+        if encryptedOriginal {
+            encryptOn = true
+            signFollowsInheritedEncrypt = true
+        }
 
         if request.forward {
             let subj = original.subject
@@ -2199,21 +2211,10 @@ struct ComposeView: View {
             // carry original HTML alongside the plain text. Editor starts
             // empty (cursor at top); focus stays on To. Still a *new*
             // conversation — no threadId / In-Reply-To on send.
-            let parts: [ForwardComposer.Part]
-            let attachmentSources: [Message]
-            if request.forwardAll {
-                // Exclude DRAFT-labeled rows so unsent text never leaves the box.
-                let threadMsgs = ForwardComposer.forwardableMessages(
-                    store.messages(inThread: original.threadId))
-                // Fall back to the single message if nothing else is left.
-                let msgs = threadMsgs.isEmpty ? [original] : threadMsgs
-                parts = msgs.map { ForwardComposer.Part(message: $0) }
-                attachmentSources = msgs
-            } else {
-                parts = [ForwardComposer.Part(message: original)]
-                attachmentSources = [original]
-            }
-            quotedTail = ForwardComposer.forwardBlock(parts: parts)
+            // Encrypted messages among them are quoted from their
+            // decrypted text (`prefillQuote`).
+            let attachmentSources = quoteSources
+            prefillQuote(from: attachmentSources)
             // Forwards carry the source attachment(s) (Gmail does the same).
             // They arrive async; Send holds until they're in.
             prefillAttachments(of: attachmentSources)
@@ -2235,7 +2236,7 @@ struct ComposeView: View {
         // collapsed behind the "…" button so the editor starts empty and the
         // cursor lands at the top. Shape must match ReplyComposer.plainQuote
         // exactly so send can upgrade to Gmail-style HTML when untouched.
-        quotedTail = ReplyComposer.plainQuote(of: original)
+        prefillQuote(from: [original])
         if let b = request.prefillBody {
             setBody(b, caretUTF16: (b as NSString).length)
             initialBody = b
@@ -2245,6 +2246,83 @@ struct ComposeView: View {
             text: original.bodyText, html: original.bodyHTML)
         greetingTone = GreetingAutocomplete.tone(ofPreviousBody: body)
         focusBody()
+    }
+
+    /// The message(s) a reply or forward quotes: the original, or for
+    /// Forward all the conversation's messages, oldest first, without
+    /// DRAFT-labeled rows so unsent text never leaves the box.
+    private var quoteSources: [Message] {
+        guard let original else { return [] }
+        guard request.forward && request.forwardAll else { return [original] }
+        let thread = ForwardComposer.forwardableMessages(store.messages(inThread: original.threadId))
+        // Fall back to the single message if nothing else is left.
+        return thread.isEmpty ? [original] : thread
+    }
+
+    /// The quote of a reply or forward. An encrypted message is quoted from
+    /// its decrypted text (analysis 6.6), never from Gmail's copy, which
+    /// holds the ciphertext: the text the reading pane shows, or decrypted
+    /// now while Send waits. One that doesn't decrypt is left out, said so.
+    private func prefillQuote(from sources: [Message]) {
+        var texts: [String: String] = [:]
+        var missing: [Message] = []
+        for message in sources where store.openPGP.isEncryptedOriginal(message) {
+            if let text = store.openPGP.cachedQuoteText(for: message) {
+                texts[message.id] = text
+            } else {
+                missing.append(message)
+            }
+        }
+        guard !missing.isEmpty else {
+            setPrefilledQuote(quote(of: sources, texts: texts))
+            return
+        }
+        decryptingQuote = true
+        let center = store.openPGP
+        let (known, undecrypted) = (texts, missing)
+        Task { @MainActor in
+            var found = known
+            for message in undecrypted {
+                let client = store.client(for: message.accountId)
+                if let decrypted = await center.decryptedOriginal(
+                    message, withAttachments: false, fetchRaw: { try await client.getRawMessage(id: $0) }) {
+                    found[message.id] = decrypted.text ?? ""
+                }
+            }
+            decryptingQuote = false
+            // Encrypt turned off meanwhile (its decrypted content removed),
+            // or the card finished: nothing decrypted goes in.
+            guard encryptsOutgoing, !didFinish else { return }
+            if found.count < known.count + undecrypted.count { error = PGPReplyQuote.quoteLeftOut }
+            guard quotedTail.isEmpty, quoteStartInBody == nil else { return }
+            setPrefilledQuote(quote(of: sources, texts: found))
+        }
+    }
+
+    /// `sources` quoted, an encrypted one with its text in `texts`. Shape
+    /// must match `ReplyComposer.plainQuote` / `ForwardComposer.forwardBlock`
+    /// exactly so send can upgrade a plain message's untouched quote to
+    /// Gmail-style HTML.
+    private func quote(of sources: [Message], texts: [String: String]) -> String {
+        let quotable = sources.map { message -> Message? in
+            guard store.openPGP.isEncryptedOriginal(message) else { return message }
+            return texts[message.id].map { PGPReplyQuote.quotable(message, text: $0) }
+        }
+        if request.forward {
+            // One that didn't decrypt keeps its header block, without text.
+            let parts = zip(sources, quotable).map { source, message in
+                ForwardComposer.Part(message: message ?? PGPReplyQuote.quotable(source, text: ""))
+            }
+            return ForwardComposer.forwardBlock(parts: parts)
+        }
+        // A reply to a message that didn't decrypt quotes nothing.
+        guard let message = quotable.first ?? nil else { return "" }
+        return ReplyComposer.plainQuote(of: message)
+    }
+
+    private func setPrefilledQuote(_ quote: String) {
+        quotedTail = quote
+        prefilledQuote = quote
     }
 
     // MARK: - Signature
@@ -2518,7 +2596,9 @@ struct ComposeView: View {
     /// arrive async; Send holds until the download finishes, and they don't
     /// count as authored content for the save-on-close heuristic.
     private func prefillAttachments(of messages: [Message]) {
-        let sources = messages.filter(\.hasAttachment)
+        // An encrypted message forwards the files inside it, whatever
+        // Gmail lists (`MailStore.loadAttachments`).
+        let sources = messages.filter { $0.hasAttachment || store.openPGP.isEncryptedOriginal($0) }
         guard !sources.isEmpty else { return }
         loadingAttachments = true
         Task {
@@ -2532,7 +2612,9 @@ struct ComposeView: View {
                 }
             }
             await MainActor.run {
-                restoredAttachments.append(contentsOf: collected)
+                // Encrypt turned off meanwhile: nothing decrypted comes in.
+                let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
+                restoredAttachments.append(contentsOf: kept)
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
                 // one bad attachment should not look like a clean success.
@@ -3546,6 +3628,80 @@ struct ComposeView: View {
         }
     }
 
+    /// Encrypt's button and shortcut (⌥⌘E). Off for a reply to or forward
+    /// of an encrypted message is asked first (analysis 5.1).
+    private var encryptButton: some View {
+        Button {
+            requestEncryptToggle()
+        } label: {
+            Image(systemName: encryptOn ? "lock.fill" : "lock")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(encryptOn ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.secondary))
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("e", modifiers: [.command, .option])
+        .help(encryptOn ? "Encrypt with OpenPGP: on (⌥⌘E)" : "Encrypt with OpenPGP: off (⌥⌘E)")
+        .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
+        .accessibilityIdentifier("compose.encrypt")
+        .confirmationDialog(PGPReplyQuote.encryptOffTitle(forward: request.forward),
+                            isPresented: $confirmingEncryptOff) {
+            Button(PGPReplyQuote.encryptOffConfirm, role: .destructive) { turnOffEncryptionConfirmed() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text(PGPReplyQuote.encryptOffMessage(removesWhatYouWrote: quoteRemovalTakesUserText))
+        }
+    }
+
+    /// Every way to turn Encrypt on or off. For a reply to or forward of an
+    /// encrypted message, off is a separate, confirmed step: never a silent
+    /// downgrade. Cancel leaves everything as it was, Encrypt on.
+    private func requestEncryptToggle() {
+        if encryptOn && encryptedOriginal {
+            confirmingEncryptOff = true
+        } else {
+            toggleEncrypt()
+        }
+    }
+
+    /// Confirmed: the decrypted quote and forwarded files go first, before
+    /// any save to Gmail can start, then Encrypt goes off as usual (which
+    /// saves to Gmail again).
+    private func turnOffEncryptionConfirmed() {
+        guard encryptOn, !didFinish, !isSigning else { return }
+        autosaveTask?.cancel()
+        autosaveTask = nil
+        removeDecryptedContent()
+        toggleEncrypt()
+    }
+
+    /// The decrypted content of the original leaves the message: the quote
+    /// (collapsed, or inline from where it starts), and the files taken
+    /// from inside the encrypted message.
+    private func removeDecryptedContent() {
+        quotedTail = ""
+        prefilledQuote = ""
+        if let start = quoteStartInBody {
+            var head = String(body_[..<start])
+            while head.last == "\n" { head.removeLast() }
+            setBody(head, caretUTF16: min(bodyCaretUTF16, (head as NSString).length))
+        }
+        let untouched = restoredAttachments.map(\.filename) == prefilledAttachmentNames
+        restoredAttachments.removeAll { $0.fromEncryptedOriginal == true }
+        if untouched { prefilledAttachmentNames = restoredAttachments.map(\.filename) }
+    }
+
+    /// Removing the quote would also remove text the user wrote: the quote
+    /// is not the one prefilled here (edited, or brought back by undo or
+    /// from a draft, where that can't be told).
+    private var quoteRemovalTakesUserText: Bool {
+        let trimmed = { (text: String) in text.drop(while: { $0 == "\n" }) }
+        if !quotedTail.isEmpty { return trimmed(quotedTail) != trimmed(prefilledQuote) }
+        guard let start = quoteStartInBody else { return false }
+        return trimmed(String(body_[start...])) != trimmed(prefilledQuote)
+    }
+
     /// The padlock on the recipients row: grey with Encrypt off, green when
     /// everyone can read it, red otherwise (analysis 6.1).
     private var showsEncryptionPadlock: Bool {
@@ -3571,6 +3727,11 @@ struct ComposeView: View {
         .accessibilityIdentifier("compose.encryptionPadlock")
         .popover(isPresented: $showingEncryptionPopover, arrowEdge: .bottom) {
             encryptionPopover
+                .onDisappear {
+                    guard encryptOffAfterPopover else { return }
+                    encryptOffAfterPopover = false
+                    requestEncryptToggle()
+                }
         }
     }
 
@@ -3620,7 +3781,15 @@ struct ComposeView: View {
                 }
                 .accessibilityIdentifier("compose.encryptionImportKey")
                 Spacer()
-                Button(encryptOn ? "Turn off encryption" : "Encrypt") { toggleEncrypt() }
+                Button(encryptOn ? "Turn off encryption" : "Encrypt") {
+                    // Asked once the popover has gone (`requestEncryptToggle`).
+                    if encryptOn && encryptedOriginal {
+                        encryptOffAfterPopover = true
+                        showingEncryptionPopover = false
+                    } else {
+                        toggleEncrypt()
+                    }
+                }
             }
         }
         .padding(14)

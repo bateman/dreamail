@@ -5176,6 +5176,16 @@ struct ComposeRequest: Identifiable {
     /// Downloads a message's attachments as sendable MIME parts — used to
     /// carry the original files along on a forward, like Gmail does.
     func loadAttachments(for message: Message) async throws -> [MIMEBuilder.Attachment] {
+        // An encrypted message forwards the files inside it, decrypted now
+        // and kept in memory, never Gmail's encrypted parts (DEC-097).
+        if openPGP.isEncryptedOriginal(message) {
+            let client = client(for: message.accountId)
+            guard let decrypted = await openPGP.decryptedOriginal(
+                message, withAttachments: true, fetchRaw: { try await client.getRawMessage(id: $0) }) else {
+                throw PGPReplyQuoteError.notDecrypted
+            }
+            return decrypted.attachments
+        }
         var out: [MIMEBuilder.Attachment] = []
         for att in attachments(for: message.id) {
             let data = try await downloadAttachment(att, message: message)
