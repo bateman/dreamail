@@ -3400,6 +3400,7 @@ struct ComposeView: View {
             draftStatus = .idle
             stopAIProposal()
             dismissSuggestions()
+            showAIInstructions = false
             if signKey != nil { signOn = true }
             error = nil
         } else if hasContent {

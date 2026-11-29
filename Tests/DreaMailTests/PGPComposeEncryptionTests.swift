@@ -518,9 +518,13 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
         // Every way back into compose checks first.
         XCTAssertEqual(store.components(separatedBy: "composeRequest = p.restoredCompose").count - 1, 3)
+        // Undo never reaches Scheduled (a row there would be sent): with
+        // OpenPGP off an encrypted message never has an undo window.
+        let undo = try XCTUnwrap(store.range(of: "func cancelPendingSend() {"))
+        let undoEnd = try XCTUnwrap(store.range(of: "\n    }\n", range: undo.upperBound..<store.endIndex))
+        XCTAssertFalse(store[undo.upperBound..<undoEnd.lowerBound].contains("parkInScheduled"))
         for (entry, check) in [
-            ("func cancelPendingSend() {", "guard reopensInCompose(p) else { return parkInScheduled(p) }"),
-            ("private func restoreFailedSend(", "guard reopensInCompose(p), !composeHoldsUnsavedEncryptedText else { return parkInScheduled(p) }"),
+            ("private func restoreFailedSend(", "guard reopensInCompose(p) else { return parkInScheduled(p) }"),
             ("func editScheduledSend(_ s: ScheduledSend) {", "guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {"),
         ] {
             let at = try XCTUnwrap(store.range(of: entry), entry)
@@ -555,6 +559,12 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let reopen = try XCTUnwrap(undoBody.range(of: "composeRequest = p.restoredCompose"))
         XCTAssertLessThan(take.lowerBound, wait.lowerBound)
         XCTAssertLessThan(wait.lowerBound, reopen.lowerBound)
+        // A failed send with such a card open waits the same way.
+        let failed = try XCTUnwrap(compose.range(of: "private func restoreFailedSend("))
+        XCTAssertTrue(compose[failed.upperBound...].prefix(900).contains("if composeHoldsUnsavedEncryptedText {\n            undoneSendsWaiting.append(p)"))
+        // A mailto waits too.
+        let mailto = try XCTUnwrap(store.range(of: "private func presentMailtoCompose("))
+        XCTAssertTrue(store[mailto.upperBound...].prefix(400).contains("guard composeMayBeReplaced() else {\n            pendingMailto = mail"))
         let clear = try XCTUnwrap(store.range(of: "func clearComposeRequest() {"))
         XCTAssertTrue(store[clear.upperBound...].prefix(500).contains("composeRequest = undoneSendsWaiting.removeFirst().restoredCompose"))
         let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")

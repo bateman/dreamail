@@ -102,7 +102,6 @@ extension MailStore {
     func cancelPendingSend() {
         guard let p = takePendingSend() else { return }
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
-        guard reopensInCompose(p) else { return parkInScheduled(p) }
         if composeHoldsUnsavedEncryptedText {
             undoneSendsWaiting.append(p)
             showNotice(PGPComposeEncryption.undoneWaitsNotice)
@@ -118,16 +117,22 @@ extension MailStore {
         PGPComposeEncryption.canReopenInCompose(raw: p.rawMessage, pgpEnabled: PGPFeatures.isEnabled)
     }
 
-    /// Keep `p` in Scheduled, due now, when it cannot come back into
-    /// compose: the sweep sends it (still encrypted) or holds it with its
-    /// retry backoff, and the user can send it now or delete it there.
-    private func parkInScheduled(_ p: PendingSend) {
+    /// `p` as a Scheduled row due now.
+    private func insertScheduledNow(_ p: PendingSend) throws {
         let row = p.scheduled(at: Date())
+        try db.write { db in
+            try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
+            try row.insert(db)
+        }
+    }
+
+    /// Keep `p` in Scheduled, due now, when it can never come back into
+    /// compose (encrypted, in a build without OpenPGP): the sweep sends it,
+    /// still encrypted, or holds it with its retry backoff, and the user
+    /// can send it now or delete it there.
+    private func parkInScheduled(_ p: PendingSend) {
         do {
-            try db.write { db in
-                try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
-                try row.insert(db)
-            }
+            try insertScheduledNow(p)
         } catch {
             lastError = "Couldn’t keep the unsent message: \(error.localizedDescription)"
             return
@@ -204,9 +209,16 @@ extension MailStore {
     private func restoreFailedSend(_ p: PendingSend, error: Error) {
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         lastError = "Send failed: \(error.localizedDescription)"
-        // An encrypted message without OpenPGP in this build, or a card
-        // holding encrypted text saved nowhere: kept in Scheduled instead.
-        guard reopensInCompose(p), !composeHoldsUnsavedEncryptedText else { return parkInScheduled(p) }
+        // An encrypted message without OpenPGP in this build can never
+        // come back into compose: kept in Scheduled. A card holding
+        // encrypted text saved nowhere: the message waits, as on undo, and
+        // opens when that card closes (nothing written, nothing resent).
+        guard reopensInCompose(p) else { return parkInScheduled(p) }
+        if composeHoldsUnsavedEncryptedText {
+            undoneSendsWaiting.append(p)
+            showNotice(PGPComposeEncryption.undoneWaitsNotice)
+            return
+        }
         composeRequest = p.restoredCompose
     }
 
@@ -223,12 +235,8 @@ extension MailStore {
     /// Park a send that found no network: a scheduled row due *now*, which
     /// the reconnect flush and the poll backstop both pick up.
     private func queueSendForReconnect(_ p: PendingSend) {
-        let row = p.scheduled(at: Date())
         do {
-            try db.write { db in
-                try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
-                try row.insert(db)
-            }
+            try insertScheduledNow(p)
         } catch {
             restoreFailedSend(p, error: error)
             return

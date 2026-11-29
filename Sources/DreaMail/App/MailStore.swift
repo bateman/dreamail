@@ -451,8 +451,9 @@ final class MailStore {
     /// that card would lose the text, so nothing replaces it.
     @ObservationIgnored var composeUnsavedEncryptedRequestId: UUID?
 
-    /// Sends undone while that card was open: not sent, and back in compose,
-    /// oldest first, once the card closes (`clearComposeRequest`).
+    /// Sends undone (or refused) while that card was open: not sent, and
+    /// back in compose, oldest first, once the card closes
+    /// (`clearComposeRequest`). In memory only.
     @ObservationIgnored var undoneSendsWaiting: [PendingSend] = []
 
     /// The open card holds encrypted text saved nowhere.
@@ -1529,6 +1530,11 @@ struct ComposeRequest: Identifiable {
 
     private func presentMailtoCompose(_ mail: DefaultMailClient.Mailto,
                                       preferredAccountId: String?) {
+        // An encrypted card saved nowhere stays: the link opens after it.
+        guard composeMayBeReplaced() else {
+            pendingMailto = mail
+            return
+        }
         let fields = DefaultMailClient.composePrefill(from: mail)
         openCompose(.init(
             replyTo: nil,
