@@ -29,7 +29,8 @@ final class UITestLaunchDefaultsTests: XCTestCase {
     }
 
     func testAnyOtherLaunchKeepsEverything() {
-        for environment in [[:], ["DREAMAIL_UI_TEST": "0"], ["DREAMAIL_DEMO": "1"]] {
+        for environment in [[:], ["DREAMAIL_UI_TEST": "0"], ["DREAMAIL_DEMO": "1"],
+                            ["DREAMAIL_UI_TEST": "1", "DREAMAIL_UI_TEST_KEEP_DEFAULTS": "1"]] {
             UITestLaunchDefaults.resetIfUITest(environment: environment, defaults: defaults, domain: domain)
             XCTAssertEqual(defaults.persistentDomain(forName: domain)?.count, 5, "\(environment)")
         }

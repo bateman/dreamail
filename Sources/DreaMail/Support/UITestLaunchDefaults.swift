@@ -9,6 +9,8 @@ import Foundation
 /// AppKit's own state (`NS…` and `Apple…` keys: window frames, split views,
 /// toolbars) stays as before: WindowFrameRestoreUITests relaunches to read
 /// the saved frame. A launch argument still sets a value for its launch.
+/// A relaunch that checks a stored setting survived (UnifiedInboxUITests)
+/// sets `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch: nothing is cleared.
 enum UITestLaunchDefaults {
     /// The keys a UI test launch clears: the app's own, not AppKit's.
     static func keysToReset(_ keys: some Sequence<String>) -> [String] {
@@ -19,7 +21,8 @@ enum UITestLaunchDefaults {
     static func resetIfUITest(environment: [String: String] = ProcessInfo.processInfo.environment,
                               defaults: UserDefaults = .standard,
                               domain: String? = Bundle.main.bundleIdentifier) {
-        guard environment["DREAMAIL_UI_TEST"] == "1", let domain,
+        guard environment["DREAMAIL_UI_TEST"] == "1",
+              environment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] != "1", let domain,
               var values = defaults.persistentDomain(forName: domain) else { return }
         let keys = keysToReset(values.keys)
         guard !keys.isEmpty else { return }
