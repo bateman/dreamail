@@ -77,6 +77,13 @@ struct ThreadDetailToolbar: ViewModifier {
     /// a stand-in message is never acted on.
     private var layoutMessages: [Message] { loadedMessages ?? model.messages }
 
+    /// The three-pane reading pane: the window's pane buttons start its
+    /// toolbar (`ContentView.mailboxLayout`). Previous/Next go with the
+    /// actions at its end: as principal (centred) items they pulled the
+    /// pane buttons, declared after them, toward the middle.
+    private var readingPane: Bool { !(splitMode || focusMode || compactMode) }
+    private var navPlacement: ToolbarItemPlacement { readingPane ? .automatic : .principal }
+
     func body(content: Content) -> some View {
         content
                 .navigationTitle(store.selectedView.title)
@@ -91,7 +98,7 @@ struct ThreadDetailToolbar: ViewModifier {
                 // Separate ToolbarItems (not a group) + hidden shared glass on
                 // macOS 26 so they don't merge into one capsule that lights up
                 // when the thread scrolls. Spacers keep the trio off the title.
-                if #available(macOS 26.0, *) {
+                if #available(macOS 26.0, *), !readingPane {
                     ToolbarSpacer(.fixed, placement: .principal)
                 }
                 // Nothing here in the three-pane reading pane: the window's
@@ -131,7 +138,7 @@ struct ThreadDetailToolbar: ViewModifier {
                 // Prev/next drive the list selection, which split's conversation
                 // column is decoupled from — hide them there.
                 if !splitMode {
-                    ToolbarItem(placement: .principal) {
+                    ToolbarItem(placement: navPlacement) {
                         Button { store.moveSelection(-1, intent: .explicitOpen) } label: {
                             Label("Previous", systemImage: "chevron.up")
                         }
@@ -140,7 +147,7 @@ struct ThreadDetailToolbar: ViewModifier {
                         .focusEffectDisabled()
                     }
                     .pmHideSharedBackground()
-                    ToolbarItem(placement: .principal) {
+                    ToolbarItem(placement: navPlacement) {
                         Button { store.moveSelection(1, intent: .explicitOpen) } label: {
                             Label("Next", systemImage: "chevron.down")
                         }
@@ -150,7 +157,7 @@ struct ThreadDetailToolbar: ViewModifier {
                     }
                     .pmHideSharedBackground()
                 }
-                if #available(macOS 26.0, *) {
+                if #available(macOS 26.0, *), !readingPane {
                     ToolbarSpacer(.fixed, placement: .principal)
                 }
                 ToolbarItemGroup {

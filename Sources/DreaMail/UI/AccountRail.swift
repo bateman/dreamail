@@ -249,25 +249,42 @@ struct AccountRailTopBand: View {
     }
 }
 
-/// Reports the right edge of the view it backs, in window coordinates. Measured
-/// in AppKit: the sidebar lives in a split-view column, where SwiftUI's own
-/// geometry (`GeometryReader`, `.global`) did not give the column's real edge.
-struct TrailingEdgeReader: NSViewRepresentable {
+/// Reports one horizontal edge (right by default) of the view it backs, in
+/// window coordinates, or in screen coordinates with `inScreen`. Measured in
+/// AppKit: the sidebar lives in a split-view column, and the search field in
+/// a toolbar item, where SwiftUI's own geometry (`GeometryReader`, `.global`)
+/// did not give the real edge.
+///
+/// `inScreen`: screen coordinates, re-reported when the window moves.
+/// `convert(_:to: nil)` gives the coordinates of the view's OWN window; in
+/// screen space edges compare even if two views were hosted in different
+/// windows (an assumption kept as a guard, not an observed case: the field
+/// hidden on the owner's Mac, #130, was not reproduced).
+struct HorizontalEdgeReader: NSViewRepresentable {
+    var edge: HorizontalEdge = .trailing
+    var inScreen = false
     let onChange: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> EdgeView {
         let view = EdgeView()
+        view.edge = edge
+        view.inScreen = inScreen
         view.onChange = onChange
         return view
     }
 
     func updateNSView(_ view: EdgeView, context: Context) {
         view.onChange = onChange
-        view.report()
+        // Sent again even if unchanged: the closure may write to state that
+        // was recreated and no longer holds the last value. Callers write
+        // only a changed value, so this re-render does not loop.
+        view.report(force: true)
     }
 
     final class EdgeView: NSView {
         var onChange: ((CGFloat) -> Void)?
+        var edge: HorizontalEdge = .trailing
+        var inScreen = false
         private var last: CGFloat?
 
         /// Frame observers on the ancestors: when one moves without resizing
@@ -303,18 +320,29 @@ struct TrailingEdgeReader: NSViewRepresentable {
                     })
                     ancestor = view.superview
                 }
+                // Screen coordinates change when the window moves, with no
+                // view's frame changing.
+                if inScreen, let window {
+                    observers.append(NotificationCenter.default.addObserver(
+                        forName: NSWindow.didMoveNotification, object: window, queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.report() }
+                    })
+                }
             }
         }
 
         override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
         override func layout() { super.layout(); report() }
 
-        func report() {
-            guard window != nil else { return }
-            let edge = convert(bounds, to: nil).maxX.rounded()
-            guard edge != last else { return }
-            last = edge
-            DispatchQueue.main.async { [weak self] in self?.onChange?(edge) }
+        func report(force: Bool = false) {
+            guard let window else { return }
+            let inWindow = convert(bounds, to: nil)
+            let frame = inScreen ? window.convertToScreen(inWindow) : inWindow
+            let x = (edge == .leading ? frame.minX : frame.maxX).rounded()
+            guard force || x != last else { return }
+            last = x
+            DispatchQueue.main.async { [weak self] in self?.onChange?(x) }
         }
     }
 }

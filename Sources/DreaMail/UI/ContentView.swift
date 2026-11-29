@@ -361,47 +361,76 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
-            ToolbarItemGroup {
-                // Full-window style has no reading pane to toggle.
-                if !fullWindowThreads {
-                    Button {
-                        readingPaneHidden.toggle()
-                    } label: {
-                        Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
-                              systemImage: "sidebar.trailing")
-                    }
-                    .keyboardShortcut("0", modifiers: [.command, .option])
-                    .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
-                                            : "Hide the reading pane (⌥⌘0)")
-                }
-                Button {
-                    guard store.selectedThreadId != nil else { return }
-                    store.threadFocusMode.toggle()
-                    if store.threadFocusMode, !fullWindowThreads {
-                        readingPaneHidden = false
-                        store.readingPaneHiddenForCompose = false
-                    }
-                } label: {
-                    Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
-                          systemImage: store.threadFocusMode
-                            ? "arrow.down.right.and.arrow.up.left"
-                            : "arrow.up.left.and.arrow.down.right")
-                }
-                .disabled(!focusFacts.hasSelection)
-                .help(store.threadFocusMode
-                      ? "Exit full-app conversation (esc or ⌘↩)"
-                      : "Open conversation full-app (⌘↩)")
-                // No button, so no ⌥⌘M, in a build without AI features.
-                if AIFeatures.isEnabled {
-                    Button {
-                        store.showAskAI.toggle()
-                    } label: {
-                        Label("Ask AI", systemImage: "sparkles")
-                    }
-                    .keyboardShortcut("m", modifiers: [.command, .option])
-                    .help("Ask AI (⌥⌘M)")
-                }
+            // List only (no reading-pane column): the list column's toolbar
+            // shows them instead, after the search field (`paneButtons`).
+            // This root toolbar is never left empty: with no item in it, the
+            // sidebar collapsed, the rail's top band was gone
+            // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
+            // blank item without shared glass stays in every layout.
+            // Not with three panes: there the field and the pane buttons
+            // fill it, and the blank took the reading pane's first 36 pt on
+            // macOS 27, where the empty pane's buttons then no longer fit.
+            if layoutMode != .threePane {
+                ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                    .pmHideSharedBackground()
             }
+            // Three panes: on the reading pane's column (`mailboxLayout`).
+            if layoutMode != .list, layoutMode != .threePane {
+                ToolbarItemGroup { paneButtons }
+            }
+        }
+    }
+
+    /// The window's pane toggle, focus button and Ask AI. With a reading pane
+    /// they sit at the trailing end of its column. With the list only, as
+    /// root items they came between the view's title and the search field,
+    /// pushing the field right: there the list column's toolbar shows them
+    /// after the field, at the window's trailing end (`ListSearchToolbar`).
+    @ViewBuilder
+    private var paneButtons: some View {
+        // Full-window style has no reading pane to toggle.
+        if !fullWindowThreads {
+            Button {
+                readingPaneHidden.toggle()
+            } label: {
+                Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
+                      systemImage: "sidebar.trailing")
+            }
+            .keyboardShortcut("0", modifiers: [.command, .option])
+            // Explicit labels: in one toolbar item both buttons were read
+            // now and then as "Hide Reading Pane" (macOS 27, UI test).
+            .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
+            .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
+                                    : "Hide the reading pane (⌥⌘0)")
+        }
+        Button {
+            guard store.selectedThreadId != nil else { return }
+            store.threadFocusMode.toggle()
+            if store.threadFocusMode, !fullWindowThreads {
+                readingPaneHidden = false
+                store.readingPaneHiddenForCompose = false
+            }
+        } label: {
+            Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
+                  systemImage: store.threadFocusMode
+                    ? "arrow.down.right.and.arrow.up.left"
+                    : "arrow.up.left.and.arrow.down.right")
+        }
+        .disabled(!focusFacts.hasSelection)
+        .accessibilityLabel(store.threadFocusMode ? "Exit Focus" : "Focus Conversation")
+        .help(store.threadFocusMode
+              ? "Exit full-app conversation (esc or ⌘↩)"
+              : "Open conversation full-app (⌘↩)")
+        // No button, so no ⌥⌘M, in a build without AI features.
+        if AIFeatures.isEnabled {
+            Button {
+                store.showAskAI.toggle()
+            } label: {
+                Label("Ask AI", systemImage: "sparkles")
+            }
+            .keyboardShortcut("m", modifiers: [.command, .option])
+            .accessibilityLabel("Ask AI")
+            .help("Ask AI (⌥⌘M)")
         }
     }
 
@@ -720,7 +749,33 @@ struct ContentView: View {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)
             } detail: {
+                // The pane buttons belong to this column, declared here, with
+                // or without a conversation. As root items they joined the
+                // reading pane only while a conversation's toolbar was there;
+                // with nothing selected they went to the list column, before
+                // the search field (owner's report). A blank toolbar item on
+                // the empty pane brought them back but cost the search field
+                // its focus at the first click or letter (CI runs
+                // 46246836419, 46247942383).
+                // The view's title, as an open conversation's toolbar sets it
+                // (`ThreadDetailToolbar`): without one, the empty pane's
+                // principal items were centred in the column, not at its start.
                 detailPane(compact: false)
+                    .navigationTitle(store.selectedView.title)
+                    .toolbarRole(.editor)
+                    .toolbar {
+                        // The column's first items, a flexible space after
+                        // them: the toolbar keeps them at the column's start,
+                        // with or without a conversation, while the divider
+                        // moves (its actions follow the space). A centred
+                        // item moved by a measured blank jumped at every
+                        // drag (owner's report) and overflowed on macOS 26;
+                        // `.navigation` put them in the list column on
+                        // macOS 27. With no centred item in this column
+                        // (`ThreadDetailToolbar.readingPane`).
+                        ToolbarItemGroup { paneButtons }
+                        if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
+                    }
             }
         case .threadFocus:
             // Full-app conversation: no sidebar / list chrome.
@@ -942,7 +997,10 @@ struct ContentView: View {
     }
 
     private var listColumnWithSearch: some View {
-        listColumn.modifier(ListSearchToolbar())
+        listColumn.modifier(ListSearchToolbar(
+            trailingButtons: layoutMode == .list ? paneButtons : nil,
+            fillsColumn: layoutMode == .threePane))
+            .background(ToolbarSeparatorHider().accessibilityHidden(true))
     }
 
     @ViewBuilder
@@ -2049,7 +2107,7 @@ struct Sidebar: View {
                     .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
-        .background(TrailingEdgeReader { store.sidebarTrailingEdge = $0 })
+        .background(HorizontalEdgeReader { if store.sidebarTrailingEdge != $0 { store.sidebarTrailingEdge = $0 } })
         .sheet(item: $newLabel) { request in
             NewLabelSheet(request: request)
         }
@@ -2654,5 +2712,66 @@ struct AccountLabelsEditor: View {
         AccountLabelColor.title(displayName: labels[account.id] ?? account.displayName,
                                 senderName: senderNames[account.id] ?? account.senderName,
                                 accountId: account.id)
+    }
+}
+
+/// Hides the toolbar's separator items (`NSSeparatorToolbarItemView`):
+/// AppKit draws one for the list/reading-pane split, 7.5 pt right of the
+/// divider (CI) and visibly off it on the owner's Mac. The column's own
+/// divider already marks the split below the toolbar. Re-applied when the
+/// toolbar adds items and when the window resizes.
+struct ToolbarSeparatorHider: NSViewRepresentable {
+    func makeNSView(context: Context) -> HiderView { HiderView() }
+    func updateNSView(_ view: HiderView, context: Context) { view.hideSoon() }
+
+    final class HiderView: NSView {
+        private var observers: [NSObjectProtocol] = []
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            var names: [(Notification.Name, Any?)] = [(NSWindow.didResizeNotification, window),
+                                                      (NSWindow.didBecomeKeyNotification, window)]
+            if let toolbar = window.toolbar { names.append((NSToolbar.willAddItemNotification, toolbar)) }
+            for (name, object) in names {
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: object, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.hideSoon() }
+                })
+            }
+            hideSoon()
+        }
+
+        /// Now and again a moment later: the toolbar lays new items out
+        /// after the change that added them.
+        func hideSoon() {
+            DispatchQueue.main.async { [weak self] in self?.hide() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.hide() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.hide() }
+        }
+
+        /// Walks everything around the window's content (title bar,
+        /// toolbar: their class names differ between macOS versions; the
+        /// fix for NSSeparatorToolbarItemView on macOS 26 did not hold on
+        /// macOS 27) and hides thin vertical separator views. A horizontal
+        /// separator (under the toolbar) is wider than tall and stays.
+        private func hide() {
+            guard let window, let content = window.contentView,
+                  let frameView = content.superview else { return }
+            func visit(_ v: NSView) {
+                if v === content { return }
+                let size = v.frame.size
+                if !v.isHidden, size.width <= 2, size.height >= 8,
+                   String(describing: type(of: v)).contains("Separator") {
+                    v.isHidden = true
+                }
+                v.subviews.forEach(visit)
+            }
+            visit(frameView)
+        }
     }
 }
