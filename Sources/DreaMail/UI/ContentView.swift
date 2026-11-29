@@ -314,9 +314,14 @@ struct ContentView: View {
                 selectedThreadId: store.selectedThreadId,
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
-            else if let selected = store.selectedThreadId {
-                detailSelectionTask?.cancel()
-                store.openDetail(selected)
+            else {
+                // Showing the pane from the full-window view puts the open
+                // conversation into it.
+                store.threadFocusMode = false
+                if let selected = store.selectedThreadId {
+                    detailSelectionTask?.cancel()
+                    store.openDetail(selected)
+                }
             }
         }
         .onChange(of: store.threadFocusMode) {
@@ -417,10 +422,6 @@ struct ContentView: View {
         Button {
             guard store.selectedThreadId != nil else { return }
             store.threadFocusMode.toggle()
-            if store.threadFocusMode, !fullWindowThreads {
-                readingPaneHidden = false
-                store.readingPaneHiddenForCompose = false
-            }
         } label: {
             Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
                   systemImage: store.threadFocusMode
@@ -1355,10 +1356,6 @@ private extension ContentView {
                     finishing: store.composeFinishing)
                 if !composeClaimsReturn, store.selectedThreadId != nil {
                     store.threadFocusMode.toggle()
-                    if store.threadFocusMode, !fullWindowThreads {
-                        readingPaneHidden = false
-                        store.readingPaneHiddenForCompose = false
-                    }
                     return nil
                 }
             }
@@ -1893,7 +1890,7 @@ private extension ContentView {
             store.clearSelection()
             return
         }
-        guard intent.revealsReadingPane else { return }
+        guard intent.opensConversation else { return }
         if opensFullWindow { store.threadFocusMode = true }
     }
 

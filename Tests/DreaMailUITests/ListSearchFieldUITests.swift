@@ -674,8 +674,30 @@ final class ListSearchFieldUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(t3.appears(timeout: 5), "back on the list")
         XCTAssertTrue(waitUntil { !element(app, "threadSubject").exists }, "conversation closed")
-        XCTAssertTrue(show.firstMatch.exists, "pane still hidden")
+        XCTAssertTrue(show.firstMatch.appears(timeout: 5), "pane still hidden")
         XCTAssertFalse(hide.firstMatch.exists)
+        // Enter opens the selected conversation, `u` goes back; still hidden.
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "Enter opens full window")
+        XCTAssertFalse(hide.firstMatch.exists, "Enter did not reveal the pane")
+        app.typeKey("u", modifierFlags: [])
+        XCTAssertTrue(waitUntil { !element(app, "threadSubject").exists }, "u closes the conversation")
+        XCTAssertTrue(show.firstMatch.appears(timeout: 5), "pane still hidden after u")
+    }
+
+    /// ⌥⌘0 from the full-window conversation shows the pane with the
+    /// conversation inside it (list beside it).
+    func testShowingPaneFromFullWindowConversationOpensItInThePane() {
+        let app = launch(paneHidden: true, threePaneMinWidth: 600)
+        let t3 = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(t3.appears(timeout: 10))
+        t3.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5))
+        app.typeKey("0", modifierFlags: [.command, .option])
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'"))
+        XCTAssertTrue(hide.firstMatch.appears(timeout: 5), "pane shown")
+        XCTAssertTrue(t3.appears(timeout: 5), "list beside the pane")
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "conversation in the pane")
     }
 }
 

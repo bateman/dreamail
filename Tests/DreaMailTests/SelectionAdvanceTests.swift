@@ -12,11 +12,11 @@ final class SelectionAdvanceTests: XCTestCase {
 
     func testOnlyDirectNavigationMayRevealPaneOrRedirectDraft() {
         for intent in [ThreadSelectionIntent.browse, .autoAdvance, .restoreFocus, .quiet] {
-            XCTAssertFalse(intent.revealsReadingPane)
+            XCTAssertFalse(intent.opensConversation)
             XCTAssertFalse(intent.redirectsDraftToCompose)
         }
         for intent in [ThreadSelectionIntent.click, .explicitOpen] {
-            XCTAssertTrue(intent.revealsReadingPane)
+            XCTAssertTrue(intent.opensConversation)
             XCTAssertTrue(intent.redirectsDraftToCompose)
         }
     }

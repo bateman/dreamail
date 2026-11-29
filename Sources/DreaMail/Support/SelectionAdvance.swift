@@ -21,7 +21,7 @@ enum ThreadSelectionIntent: String, Equatable {
 
     /// Only direct user gestures open a conversation on click/Enter (with the
     /// pane hidden it opens full window; the pane stays hidden).
-    var revealsReadingPane: Bool {
+    var opensConversation: Bool {
         self == .click || self == .explicitOpen
     }
 
