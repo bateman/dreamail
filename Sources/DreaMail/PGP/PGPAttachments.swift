@@ -19,8 +19,15 @@ struct PGPDecryptedAttachment: Sendable, Equatable, Identifiable {
     let digest: Data
 
     var id: Int { index }
-    /// Above `PGPAttachments.maxSavedBytes` it is listed but cannot be saved.
-    var canBeSaved: Bool { size <= PGPAttachments.maxSavedBytes }
+}
+
+/// What the reading pane lists: at most `PGPAttachments.maxListed`, and how
+/// many more the message holds.
+struct PGPAttachmentListing: Sendable, Equatable {
+    let shown: [PGPDecryptedAttachment]
+    let notShown: Int
+
+    static let empty = PGPAttachmentListing(shown: [], notShown: 0)
 }
 
 /// Why a decrypted attachment was not saved. One text for every cause the
@@ -31,18 +38,19 @@ enum PGPAttachmentError: Error, Equatable, LocalizedError {
     case unavailable
     /// Decrypted again, the attachment is not the one listed.
     case changed
-    case tooLarge
     /// The destination is a symbolic link.
     case refusedDestination
+    /// Written, but the quarantine mark could not be set.
+    case notQuarantined
 
     var errorDescription: String? {
         switch self {
         case .unavailable, .changed:
-            return "DreaMail couldn’t save this attachment. Open the message again and retry."
-        case .tooLarge:
-            return "This attachment is too large to save (32 MB limit)."
+            return "DreaMail couldn’t save this attachment. Try again."
         case .refusedDestination:
             return "DreaMail can’t save over a link. Choose another name or folder."
+        case .notQuarantined:
+            return "The attachment was saved, but macOS couldn’t mark it as downloaded from the internet. Open it with care."
         }
     }
 }
@@ -50,26 +58,26 @@ enum PGPAttachmentError: Error, Equatable, LocalizedError {
 /// The attachments of a decrypted MIME entity: listing, extraction for a
 /// save the user asked for, and the safe file name. Pure functions; the
 /// reading pane reaches them only through `PGPCenter`.
+///
+/// No size limit of its own: the library already bounds the plaintext a
+/// decryption returns, and an attachment is a part of it.
 enum PGPAttachments {
-    /// The library's plaintext limit (`max_payload`): no attachment above it
-    /// is written.
-    static let maxSavedBytes = 32 * 1024 * 1024
-    /// At most this many are listed; the rest are left out.
+    /// At most this many are listed; the rest are counted, not listed.
     static let maxListed = 100
     /// APFS and HFS+ limit for one path component, in UTF-8 bytes.
     static let maxFilenameBytes = 255
     static let fallbackFilename = "attachment"
 
     /// The attachments of `entity` (a decrypted message), in MIME order.
-    static func list(inEntity entity: Data) -> [PGPDecryptedAttachment] {
+    static func list(inEntity entity: Data) -> PGPAttachmentListing {
         var out: [PGPDecryptedAttachment] = []
-        forEachAttachment(in: entity) { index, part, body in
+        let notShown = forEachAttachment(in: entity) { index, part, body in
             out.append(PGPDecryptedAttachment(
                 index: index, filename: safeFilename(rawFilename(part)),
                 mimeType: part.contentType.mimeType, size: body.count,
                 digest: Data(SHA256.hash(data: body))))
         }
-        return out
+        return PGPAttachmentListing(shown: out, notShown: notShown)
     }
 
     /// The bytes of `attachment` in `entity`, only if the part at its
@@ -77,7 +85,7 @@ enum PGPAttachments {
     /// otherwise.
     static func data(of attachment: PGPDecryptedAttachment, inEntity entity: Data) -> Data? {
         var found: Data?
-        forEachAttachment(in: entity) { index, _, body in
+        _ = forEachAttachment(in: entity) { index, _, body in
             guard index == attachment.index, body.count == attachment.size,
                   Data(SHA256.hash(data: body)) == attachment.digest else { return }
             found = body
@@ -85,33 +93,50 @@ enum PGPAttachments {
         return found
     }
 
-    /// Walks the leaves that are attachments: `Content-Disposition:
-    /// attachment`, or any part with a file name except a text part shown
-    /// as the body. Multipart containers are not attachments; their
-    /// children are.
+    /// Walks the leaves that are attachments, the first `maxListed` of
+    /// them, and returns how many more there are. Every leaf is one except
+    /// the part shown as the body (`PGPDisplay.bodyPart`), a text part with
+    /// no name that is not marked as an attachment (the HTML alternative,
+    /// say), a signature part (a signature inside the encryption, already
+    /// checked), and a part whose non-empty body decodes to nothing (broken
+    /// base64). Multipart containers are not attachments; their children are.
     private static func forEachAttachment(in entity: Data,
-                                          _ visit: (Int, RawMIMEPart, Data) -> Void) {
+                                          _ visit: (Int, RawMIMEPart, Data) -> Void) -> Int {
+        let root = RawMIME.parse(entity)
+        let body = PGPDisplay.bodyPart(of: root)
         var index = 0
+        var notShown = 0
         // Depth first, in MIME order; `RawMIME` bounds depth and part count.
-        var pending = [RawMIME.parse(entity)]
-        while let part = pending.popLast(), index < maxListed {
+        var pending = [root]
+        while let part = pending.popLast() {
             if part.contentType.isMultipart {
                 pending.append(contentsOf: part.children.reversed())
                 continue
             }
-            guard isAttachment(part) else { continue }
-            visit(index, part, RawMIME.decodedBody(part, in: entity))
+            guard part.range != body?.range, isAttachment(part) else { continue }
+            guard index < maxListed else {
+                notShown += 1
+                continue
+            }
+            let decoded = RawMIME.decodedBody(part, in: entity)
+            if decoded.isEmpty, hasContent(RawMIME.bytes(entity, part.bodyRange)) { continue }
+            visit(index, part, decoded)
             index += 1
         }
+        return notShown
     }
 
     private static func isAttachment(_ part: RawMIMEPart) -> Bool {
+        let type = part.contentType.mimeType
+        if type == PGPStructure.signatureProtocol { return false }
         let disposition = part.header("content-disposition")?.lowercased()
             .trimmingCharacters(in: .whitespaces) ?? ""
         if disposition.hasPrefix("attachment") { return true }
-        guard rawFilename(part) != nil else { return false }
-        let type = part.contentType.mimeType
-        return type != "text/plain" && type != "text/html"
+        return !type.hasPrefix("text/") || rawFilename(part) != nil
+    }
+
+    private static func hasContent(_ bytes: Data) -> Bool {
+        bytes.contains { ![0x20, 0x09, 0x0D, 0x0A].contains($0) }
     }
 
     // MARK: - File names
@@ -131,10 +156,11 @@ enum PGPAttachments {
 
     /// A name that cannot leave the folder the user chose or mislead them:
     /// no path separators (`/`, `\`, `:` become `_`), no control,
-    /// formatting or bidirectional characters (an RTL override that shows
-    /// `exe.pdf` for `fdp.exe`), no leading dots (hidden files, `..`), at
-    /// most `maxFilenameBytes` of UTF-8 with the extension kept. Empty
-    /// becomes `attachment`.
+    /// formatting, bidirectional or invisible characters (an RTL override
+    /// that shows `exe.pdf` for `fdp.exe`; Hangul fillers or blanks that push
+    /// `.command` out of sight after `invoice.pdf`), runs of spaces as one,
+    /// no leading dots (hidden files, `..`), at most `maxFilenameBytes` of
+    /// UTF-8 with the extension kept. Empty becomes `attachment`.
     static func safeFilename(_ raw: String?) -> String {
         var cleaned = String.UnicodeScalarView()
         for scalar in (raw ?? "").precomposedStringWithCanonicalMapping.unicodeScalars {
@@ -144,10 +170,11 @@ enum PGPAttachments {
             default:
                 break
             }
+            if scalar.properties.isDefaultIgnorableCodePoint || invisible.contains(scalar.value) { continue }
             if scalar == "/" || scalar == "\\" || scalar == ":" {
                 cleaned.append("_")
             } else if scalar.properties.isWhitespace {
-                cleaned.append(" ")
+                if cleaned.last != " " { cleaned.append(" ") }
             } else {
                 cleaned.append(scalar)
             }
@@ -159,6 +186,10 @@ enum PGPAttachments {
         guard !name.isEmpty else { return fallbackFilename }
         return truncated(name)
     }
+
+    /// Blank-looking letters that are not default-ignorable everywhere:
+    /// Hangul fillers, the halfwidth Hangul filler, the blank Braille pattern.
+    private static let invisible: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800]
 
     /// Cut to `maxFilenameBytes`, keeping a short extension.
     private static func truncated(_ name: String) -> String {
@@ -263,7 +294,10 @@ enum PGPAttachments {
     // MARK: - Writing
 
     /// Writes `data` to `destination`, which the user picked in a save panel,
-    /// and nowhere else. Refuses a destination that is a symbolic link.
+    /// and nowhere else, then marks it quarantined. Refuses a destination
+    /// that is a symbolic link. The file is not revealed in the Finder
+    /// afterwards, on purpose: the Finder would draw a thumbnail of the
+    /// decrypted content.
     static func write(_ data: Data, to destination: URL) throws {
         // The attributes of the link itself, not of what it points at.
         let existing = try? FileManager.default.attributesOfItem(atPath: destination.path)
@@ -271,5 +305,19 @@ enum PGPAttachments {
             throw PGPAttachmentError.refusedDestination
         }
         try data.write(to: destination, options: .atomic)
+        guard quarantine(destination) else { throw PGPAttachmentError.notQuarantined }
+    }
+
+    static let quarantineAttribute = "com.apple.quarantine"
+
+    /// `com.apple.quarantine` without the "user approved" bit, as for any
+    /// saved attachment (`MailStore.markQuarantined`), on the file itself
+    /// (never through a link). False when it could not be set.
+    static func quarantine(_ url: URL) -> Bool {
+        let stamp = String(format: "%08x", UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)))
+        let value = "0001;\(stamp);DreaMail;\(UUID().uuidString)"
+        return value.withCString { cstr in
+            setxattr(url.path, quarantineAttribute, cstr, strlen(cstr), 0, XATTR_NOFOLLOW) == 0
+        }
     }
 }

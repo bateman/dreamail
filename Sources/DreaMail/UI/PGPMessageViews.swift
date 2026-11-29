@@ -215,7 +215,7 @@ struct PGPEncryptedPartView: View {
 /// from the content.
 struct PGPDecryptedAttachmentsView: View {
     @Environment(MailStore.self) private var store
-    let attachments: [PGPDecryptedAttachment]
+    let listing: PGPAttachmentListing
     let message: Message
     let fontScale: Double
     @State private var saving: Set<Int> = []
@@ -227,11 +227,15 @@ struct PGPDecryptedAttachmentsView: View {
                 .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(attachments) { attachment in
+                    ForEach(listing.shown) { attachment in
                         chip(attachment)
                     }
                 }
                 .padding(.vertical, 2)
+            }
+            if listing.notShown > 0 {
+                Text("\(listing.notShown) more not shown")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .contain)
@@ -251,6 +255,8 @@ struct PGPDecryptedAttachmentsView: View {
                     Text(attachment.filename)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
+                        // The extension stays in sight however long the name.
+                        .truncationMode(.middle)
                     Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
@@ -262,14 +268,15 @@ struct PGPDecryptedAttachmentsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .disabled(!attachment.canBeSaved || saving.contains(attachment.index))
-        .help(attachment.canBeSaved ? "Save As… (you choose where)"
-                                    : PGPAttachmentError.tooLarge.errorDescription ?? "")
+        .disabled(saving.contains(attachment.index))
+        .help("Save As… (you choose where)")
         .accessibilityLabel("Save \(attachment.filename), \(size)")
         .accessibilityIdentifier("messagePGPAttachment")
     }
 
-    /// The save panel first; only a file chosen there is written.
+    /// The save panel first; only a file chosen there is written. Not shown
+    /// in the Finder afterwards, unlike other saved attachments: the Finder
+    /// would draw a thumbnail of the decrypted file.
     @MainActor
     private func save(_ attachment: PGPDecryptedAttachment) {
         let panel = NSSavePanel()

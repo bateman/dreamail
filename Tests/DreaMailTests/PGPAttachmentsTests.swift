@@ -53,7 +53,9 @@ final class PGPAttachmentsTests: XCTestCase {
     // MARK: - Listing
 
     func testListsTheAttachmentsOfADecryptedMultipart() throws {
-        let listed = PGPAttachments.list(inEntity: Self.decrypted)
+        let listing = PGPAttachments.list(inEntity: Self.decrypted)
+        XCTAssertEqual(listing.notShown, 0)
+        let listed = listing.shown
         XCTAssertEqual(listed.map(\.filename), ["plan.pdf", "photo.png", "notes.txt"])
         XCTAssertEqual(listed.map(\.mimeType), ["application/pdf", "image/png", "text/plain"])
         XCTAssertEqual(listed.map(\.size), [Self.report.count, Self.photo.count, 5])
@@ -66,18 +68,48 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testABodyAloneListsNothing() {
-        XCTAssertEqual(PGPAttachments.list(inEntity: PGPCorpus.crlf("Content-Type: text/plain\n\nhi")), [])
+        XCTAssertEqual(PGPAttachments.list(inEntity: PGPCorpus.crlf("Content-Type: text/plain\n\nhi")), .empty)
         let named = PGPCorpus.crlf("""
             Content-Type: text/plain; name="body.txt"
             Content-Disposition: inline
 
             hi
             """)
-        XCTAssertEqual(PGPAttachments.list(inEntity: named), [], "an inline text part is the body")
+        XCTAssertEqual(PGPAttachments.list(inEntity: named), .empty, "the part shown as the body")
+    }
+
+    private func entity(_ parts: [String]) -> Data {
+        PGPCorpus.crlf("Content-Type: multipart/mixed; boundary=\"b\"\n\n"
+                       + parts.map { "--b\n\($0)\n" }.joined() + "--b--\n")
+    }
+
+    private func names(_ parts: [String]) -> [String] {
+        PGPAttachments.list(inEntity: entity(parts)).shown.map(\.filename)
+    }
+
+    /// Every part but the body, a nameless text alternative, a signature
+    /// and broken base64 is listed: nothing the sender attached is hidden.
+    func testNoAttachmentIsHidden() {
+        let body = "Content-Type: text/plain\n\nthe body"
+        XCTAssertEqual(names([body, "Content-Type: text/plain; name=\"notes.txt\"\nContent-Disposition: inline\n\nnotes"]),
+                       ["notes.txt"], "a named text part that is not the body")
+        XCTAssertEqual(names([body, "Content-Type: text/plain\nContent-Disposition: inline\n\nmore text"]), [],
+                       "a nameless inline text part")
+        XCTAssertEqual(names([body, "Content-Type: text/html\n\n<p>alt</p>"]), [], "the HTML alternative")
+        XCTAssertEqual(names([body, "Content-Type: application/pdf\nContent-Transfer-Encoding: base64\n\nJVBERg=="]),
+                       [PGPAttachments.fallbackFilename], "no name, no disposition")
+        XCTAssertEqual(names([body, "Content-Type: message/rfc822\n\nSubject: inner\n\nhi"]),
+                       [PGPAttachments.fallbackFilename], "a forwarded message")
+        XCTAssertEqual(names([body, "Content-Type: application/pgp-signature; name=\"signature.asc\"\n\nsig"]), [],
+                       "a signature inside the encryption")
+        XCTAssertEqual(names([body, "Content-Type: application/pdf; name=\"bad.pdf\"\nContent-Transfer-Encoding: base64\n\n!!!!"]),
+                       [], "broken base64 that decodes to nothing")
+        XCTAssertEqual(names([body, "Content-Type: application/octet-stream; name=\"empty.bin\"\n\n"]),
+                       ["empty.bin"], "an empty attachment is still one")
     }
 
     func testAnAttachmentThatChangedIsNotFound() throws {
-        let listed = try XCTUnwrap(PGPAttachments.list(inEntity: Self.decrypted).first)
+        let listed = try XCTUnwrap(PGPAttachments.list(inEntity: Self.decrypted).shown.first)
         let other = PGPDecryptedAttachment(index: listed.index, filename: listed.filename,
                                            mimeType: listed.mimeType, size: listed.size,
                                            digest: Data(repeating: 0, count: 32))
@@ -87,19 +119,25 @@ final class PGPAttachmentsTests: XCTestCase {
         XCTAssertNil(PGPAttachments.data(of: moved, inEntity: Self.decrypted))
     }
 
-    func testTheListAndTheSizeAreBounded() {
-        var text = "Content-Type: multipart/mixed; boundary=\"b\"\n\n"
-        for n in 0..<(PGPAttachments.maxListed + 20) {
-            text += "--b\nContent-Type: application/octet-stream\nContent-Disposition: attachment; filename=\"f\(n).bin\"\n\nx\n"
+    func testTheListIsBounded() {
+        let many = (0..<(PGPAttachments.maxListed + 20)).map {
+            "Content-Type: application/octet-stream\nContent-Disposition: attachment; filename=\"f\($0).bin\"\n\nx"
         }
-        text += "--b--\n"
-        XCTAssertEqual(PGPAttachments.list(inEntity: PGPCorpus.crlf(text)).count, PGPAttachments.maxListed)
+        let listing = PGPAttachments.list(inEntity: entity(many))
+        XCTAssertEqual(listing.shown.count, PGPAttachments.maxListed)
+        XCTAssertEqual(listing.notShown, 20)
 
-        func sized(_ size: Int) -> PGPDecryptedAttachment {
-            PGPDecryptedAttachment(index: 0, filename: "a", mimeType: "", size: size, digest: Data())
+        // More parts than `RawMIME` reads: bounded, no crash.
+        let huge = PGPAttachments.list(inEntity: entity(Array(repeating: many[0], count: 600)))
+        XCTAssertEqual(huge.shown.count, PGPAttachments.maxListed)
+        XCTAssertEqual(huge.shown.count + huge.notShown, RawMIME.maxParts - 1)
+
+        // Deeper than `RawMIME` reads: the attachment at the bottom is not reached.
+        var deep = "Content-Type: application/pdf; name=\"deep.pdf\"\nContent-Disposition: attachment\n\nx\n"
+        for level in 0..<20 {
+            deep = "Content-Type: multipart/mixed; boundary=\"l\(level)\"\n\n--l\(level)\n\(deep)--l\(level)--\n"
         }
-        XCTAssertTrue(sized(PGPAttachments.maxSavedBytes).canBeSaved)
-        XCTAssertFalse(sized(PGPAttachments.maxSavedBytes + 1).canBeSaved)
+        XCTAssertEqual(PGPAttachments.list(inEntity: PGPCorpus.crlf(deep)), .empty)
     }
 
     // MARK: - File names
@@ -119,7 +157,12 @@ final class PGPAttachmentsTests: XCTestCase {
             (".hidden", "hidden"),
             ("..", PGPAttachments.fallbackFilename),
             ("....", PGPAttachments.fallbackFilename),
-            ("  spaced  .pdf.  ", "spaced  .pdf"),
+            ("  spaced  .pdf.  ", "spaced .pdf"),
+            ("invoice.pdf" + String(repeating: "\u{3164}", count: 200) + ".command", "invoice.pdf.command"),
+            ("invoice.pdf" + String(repeating: "\u{115F}\u{FFA0}\u{2800}", count: 50) + ".app", "invoice.pdf.app"),
+            ("invoice.pdf" + String(repeating: " ", count: 200) + ".command", "invoice.pdf .command"),
+            ("invoice.pdf" + String(repeating: "\u{3000}\u{00A0}", count: 100) + ".sh", "invoice.pdf .sh"),
+            ("soft\u{00AD}hyphen\u{034F}.txt", "softhyphen.txt"),
             ("", PGPAttachments.fallbackFilename),
             (nil, PGPAttachments.fallbackFilename),
             ("\u{202E}", PGPAttachments.fallbackFilename),
@@ -147,7 +190,7 @@ final class PGPAttachmentsTests: XCTestCase {
                 x
                 --b--
                 """)
-            return PGPAttachments.list(inEntity: entity).first?.filename ?? "<none>"
+            return PGPAttachments.list(inEntity: entity).shown.first?.filename ?? "<none>"
         }
         XCTAssertEqual(name("attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf"), "résumé.pdf")
         XCTAssertEqual(name("attachment; filename*0*=UTF-8''r%C3%A9; filename*1=sum.pdf"), "résum.pdf")
@@ -224,7 +267,7 @@ final class PGPAttachmentsTests: XCTestCase {
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         let reading = try XCTUnwrap(s.center.readings["a@x.com:m1"])
         XCTAssertEqual(reading.body, .text("The plan is attached."))
-        XCTAssertEqual(reading.attachments.map(\.filename), ["plan.pdf", "photo.png", "notes.txt"])
+        XCTAssertEqual(reading.attachments.shown.map(\.filename), ["plan.pdf", "photo.png", "notes.txt"])
         // Names, sizes and digests only: nothing in the reading holds the bytes.
         let mirror = String(describing: reading)
         XCTAssertFalse(mirror.contains("PDF-1.4"))
@@ -234,7 +277,7 @@ final class PGPAttachmentsTests: XCTestCase {
     func testSavingWritesOnlyTheChosenFileOnlyWhenAsked() async throws {
         let s = try setUp()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
-        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments)
+        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.shown)
         XCTAssertEqual(decryptions(s.engine), 1)
         XCTAssertEqual(try contents(s.folder), [])
 
@@ -242,6 +285,8 @@ final class PGPAttachmentsTests: XCTestCase {
         try await s.center.saveAttachment(listed[0], of: message(), to: destination, fetchRaw: s.source.fetch)
         XCTAssertEqual(try contents(s.folder), ["chosen name.pdf"], "that file only")
         XCTAssertEqual(try Data(contentsOf: destination), Self.report)
+        XCTAssertGreaterThan(getxattr(destination.path, PGPAttachments.quarantineAttribute, nil, 0, 0, XATTR_NOFOLLOW), 0,
+                             "quarantined like any saved attachment")
         XCTAssertEqual(decryptions(s.engine), 2, "decrypted again for the save; nothing was kept")
         XCTAssertEqual(s.source.requests, 2)
     }
@@ -249,7 +294,7 @@ final class PGPAttachmentsTests: XCTestCase {
     func testASaveThatNoLongerMatchesWritesNothing() async throws {
         let s = try setUp()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
-        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.first)
+        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.shown.first)
         let destination = s.folder.appendingPathComponent("plan.pdf")
 
         // Not an attachment the pane listed.
@@ -295,7 +340,7 @@ final class PGPAttachmentsTests: XCTestCase {
         let rowsBefore = try rowCounts(s.database)
         let cacheBefore = cacheFiles()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
-        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments)
+        let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.shown)
         for attachment in listed {
             try await s.center.saveAttachment(attachment, of: message(),
                                               to: s.folder.appendingPathComponent(attachment.filename),
@@ -313,14 +358,14 @@ final class PGPAttachmentsTests: XCTestCase {
         await s.center.check(message(), attachments: row, fetchRaw: s.source.fetch, decryptPart: true)
         let reading = try XCTUnwrap(s.center.readings["a@x.com:m1"])
         XCTAssertNotNil(reading.separatePart)
-        XCTAssertEqual(reading.attachments, [])
+        XCTAssertEqual(reading.attachments, .empty)
     }
 
     func testSwitchedOffNothingIsListedOrWritten() async throws {
         let s = try setUp(enabled: false)
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         XCTAssertEqual(s.center.readings, [:])
-        let listed = try XCTUnwrap(PGPAttachments.list(inEntity: Self.decrypted).first)
+        let listed = try XCTUnwrap(PGPAttachments.list(inEntity: Self.decrypted).shown.first)
         await assertThrows(PGPAttachmentError.unavailable) {
             try await s.center.saveAttachment(listed, of: self.message(),
                                               to: s.folder.appendingPathComponent("plan.pdf"),

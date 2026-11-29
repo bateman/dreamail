@@ -26,10 +26,10 @@ final class PGPCenter {
         let signatures: [PGPSignatureLine]
         /// The attachments inside a message decrypted whole, names and sizes
         /// only (`PGPAttachments`): saved one at a time, on request.
-        let attachments: [PGPDecryptedAttachment]
+        let attachments: PGPAttachmentListing
 
         init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
-             signatures: [PGPSignatureLine], attachments: [PGPDecryptedAttachment] = []) {
+             signatures: [PGPSignatureLine], attachments: PGPAttachmentListing = .empty) {
             self.indicator = indicator
             self.body = body
             self.separatePart = separatePart
@@ -55,9 +55,9 @@ final class PGPCenter {
         /// attachments of a part decrypted on request, or of a message whose
         /// content is withheld, are not listed.
         static func attachments(_ security: PGPMessageSecurity,
-                                indicator: PGPIndicator) -> [PGPDecryptedAttachment] {
+                                indicator: PGPIndicator) -> PGPAttachmentListing {
             guard case .decrypted(let result, true) = security.encryption,
-                  indicator.render.decryptedContent == .inline else { return [] }
+                  indicator.render.decryptedContent == .inline else { return .empty }
             return PGPAttachments.list(inEntity: result.plaintext)
         }
     }
@@ -227,15 +227,15 @@ final class PGPCenter {
     /// the first decryption: the message is fetched and decrypted again, and
     /// only the bytes of that attachment (same position, size and SHA-256)
     /// are written, to that file only, quarantined like any saved
-    /// attachment. Never previewed or opened. Throws with the switch off,
+    /// attachment (`PGPAttachments.write`). Never previewed, opened or
+    /// revealed in the Finder. Throws with the switch off,
     /// for an attachment not listed now, and when the message no longer
     /// decrypts to it.
     func saveAttachment(_ attachment: PGPDecryptedAttachment, of message: Message, to destination: URL,
                         fetchRaw: (String) async throws -> Data) async throws {
-        guard enabled, readings[message.id]?.attachments.contains(attachment) == true else {
+        guard enabled, readings[message.id]?.attachments.shown.contains(attachment) == true else {
             throw PGPAttachmentError.unavailable
         }
-        guard attachment.canBeSaved else { throw PGPAttachmentError.tooLarge }
         let raw: Data
         do {
             raw = try await fetchRaw(message.gmailId)
@@ -250,7 +250,7 @@ final class PGPCenter {
         }
         // The screen locked, the keys or the account changed meanwhile: the
         // pane no longer lists it, so nothing is written.
-        guard readings[message.id]?.attachments.contains(attachment) == true else {
+        guard readings[message.id]?.attachments.shown.contains(attachment) == true else {
             throw PGPAttachmentError.unavailable
         }
         try await Task.detached(priority: .userInitiated) {
@@ -259,7 +259,6 @@ final class PGPCenter {
             }
             try PGPAttachments.write(data, to: destination)
         }.value
-        MailStore.markQuarantined(destination)
     }
 
     /// Remote content stays blocked for a message that may be OpenPGP
