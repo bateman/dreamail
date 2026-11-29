@@ -3042,6 +3042,13 @@ final class AppDatabase: @unchecked Sendable {
                 t.add(column: "gmailColorReadInFull", .boolean).notNull().defaults(to: false)
             }
         }
+        // v73 (v72 belongs to the OpenPGP list branch): the OpenPGP key each
+        // sending address of an account signs with (`PGPIdentityTable`).
+        // Cascades with the account and with the key's row; empty with the
+        // switch off.
+        m.registerMigration("v73") { db in
+            try PGPIdentityTable.createTable(db)
+        }
         return m
     }
 }

@@ -1,0 +1,182 @@
+import Foundation
+import GRDB
+
+// Key generation (scope C, DEC-097, plan item 3): the identity table, the
+// rules a new key's user ID and passphrase follow, and the backup the user
+// must save before the key is kept.
+
+/// The key an account signs with for one sending address (v73): one
+/// address, one key. Cascades with the account and with the key's row
+/// (DEC-019).
+struct PGPIdentityRecord: Codable, Hashable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "pgpIdentity"
+    var accountId: String
+    /// Lowercased (`PGPIdentityTable.normalized`).
+    var address: String
+    /// The key's primary fingerprint (`PGPKeyReference`).
+    var fingerprint: String
+}
+
+enum PGPIdentityTable {
+    static func createTable(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE pgpIdentity (
+                accountId TEXT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
+                address TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                PRIMARY KEY (accountId, address),
+                FOREIGN KEY (accountId, fingerprint)
+                    REFERENCES pgpKey(accountId, fingerprint) ON DELETE CASCADE
+            );
+            CREATE INDEX pgpIdentity_on_accountId_fingerprint ON pgpIdentity(accountId, fingerprint);
+            """)
+    }
+
+    static func normalized(_ address: String) -> String {
+        address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Address → key, for one account.
+    static func identities(_ db: Database, accountId: String) throws -> [String: PGPKeyReference] {
+        let rows = try PGPIdentityRecord.filter(Column("accountId") == accountId).fetchAll(db)
+        return Dictionary(rows.map { ($0.address, PGPKeyReference(fingerprint: $0.fingerprint)) },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Makes `key` the account's key for `address`, replacing any other.
+    static func set(_ db: Database, accountId: String, address: String, key: PGPKeyReference) throws {
+        try db.execute(sql: """
+            INSERT INTO pgpIdentity (accountId, address, fingerprint) VALUES (?, ?, ?)
+            ON CONFLICT(accountId, address) DO UPDATE SET fingerprint = excluded.fingerprint
+            """, arguments: [accountId, normalized(address), key.fingerprint])
+    }
+
+    /// Also cascades with the account row and the key row; deleted by name
+    /// so a removal does not depend on the foreign keys alone.
+    static func forget(_ db: Database, accountId: String) throws {
+        _ = try PGPIdentityRecord.filter(Column("accountId") == accountId).deleteAll(db)
+    }
+
+    static func forget(_ db: Database, accountId: String, key: PGPKeyReference) throws {
+        _ = try PGPIdentityRecord.filter(Column("accountId") == accountId
+                                             && Column("fingerprint") == key.fingerprint).deleteAll(db)
+    }
+
+    static func purgeOrphans(_ db: Database) throws {
+        try db.execute(sql: """
+            DELETE FROM pgpIdentity
+            WHERE accountId NOT IN (SELECT id FROM account)
+               OR NOT EXISTS (SELECT 1 FROM pgpKey k
+                              WHERE k.accountId = pgpIdentity.accountId
+                                AND k.fingerprint = pgpIdentity.fingerprint)
+            """)
+    }
+}
+
+enum PGPKeyGeneration {
+    /// Shorter passphrases are refused before the library is called.
+    static let minimumPassphraseLength = 8
+
+    enum PassphraseProblem: Equatable {
+        case tooShort, mismatch
+    }
+
+    /// Why the typed passphrase cannot be used, or nil.
+    static func problem(passphrase: String, confirmation: String) -> PassphraseProblem? {
+        if passphrase.count < minimumPassphraseLength { return .tooShort }
+        if passphrase != confirmation { return .mismatch }
+        return nil
+    }
+
+    /// `Name <address>`, or `<address>` without a name. Angle brackets and
+    /// control characters (line breaks included) are dropped from the name:
+    /// the library refuses a user ID that holds them.
+    static func userID(name: String, address: String) -> String {
+        let cleanName = String(name.unicodeScalars.filter {
+            !CharacterSet.controlCharacters.contains($0) && $0 != "<" && $0 != ">"
+        }).trimmingCharacters(in: .whitespaces)
+        let cleanAddress = PGPIdentityTable.normalized(address)
+        return cleanName.isEmpty ? "<\(cleanAddress)>" : "\(cleanName) <\(cleanAddress)>"
+    }
+
+    /// File names the save panels suggest.
+    static func backupFileName(address: String, _ part: PGPKeyBackup.Part) -> String {
+        let safe = String(PGPIdentityTable.normalized(address).map {
+            $0.isLetter || $0.isNumber || "@.-_".contains($0) ? $0 : "_"
+        })
+        switch part {
+        case .secretKey: return "\(safe) OpenPGP secret key.asc"
+        case .revocation: return "\(safe) OpenPGP revocation certificate.asc"
+        }
+    }
+}
+
+/// What the user has saved of a key just made. The key is kept only once
+/// both parts are saved: the library cannot export the secret key later,
+/// and the revocation certificate exists only now (it never goes to the
+/// Keychain, so whoever takes the Mac cannot revoke the key).
+struct PGPKeyBackup: Equatable {
+    enum Part: Hashable {
+        case secretKey, revocation
+    }
+
+    /// Where each saved part went.
+    private var saved: [Part: URL] = [:]
+
+    var secretKeySaved: Bool { saved[.secretKey] != nil }
+    var revocationSaved: Bool { saved[.revocation] != nil }
+
+    var isComplete: Bool { secretKeySaved && revocationSaved }
+
+    /// The bytes written for `part`. The revocation certificate is preceded
+    /// by a line that says what it is (text before the armor is ignored by
+    /// importers).
+    static func contents(_ part: Part, of key: PGPGeneratedKey) -> Data {
+        switch part {
+        case .secretKey:
+            return key.secretKey
+        case .revocation:
+            var data = Data("""
+                This is the revocation certificate of the OpenPGP key \(key.summary.key.fingerprint).
+                Importing it revokes the key, for good. Keep it apart from the secret key, and use it only
+                if the key is lost or someone else may have it.
+
+                """.utf8)
+            data.append(key.revocation)
+            return data
+        }
+    }
+
+    /// Writes `part` of `key` to `url`, the file the user picked, readable
+    /// by the user only, then reads it back: the part counts as saved only
+    /// if the file holds exactly what was written. A symbolic link is
+    /// refused, and so is the file the other part went to (one would
+    /// overwrite the other).
+    mutating func save(_ part: Part, of key: PGPGeneratedKey, to url: URL,
+                       fileManager: FileManager = .default) throws {
+        let data = Self.contents(part, of: key)
+        let target = url.standardizedFileURL.resolvingSymlinksInPath()
+        if saved.contains(where: { $0.key != part && $0.value == target }) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        // Asked to be created readable by the user only; a file it replaces
+        // is set to the same mode right after. The secret key stays under its
+        // passphrase either way.
+        guard fileManager.createFile(atPath: url.path, contents: data,
+                                     attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        guard try Data(contentsOf: url) == data else { throw CocoaError(.fileWriteUnknown) }
+        saved[part] = target
+    }
+}
+
+/// Why a generated key was not kept.
+enum PGPKeyGenerationError: Error, Equatable {
+    /// The backup is not complete: nothing is stored.
+    case backupMissing
+}
