@@ -1,6 +1,6 @@
 # Client Gmail per macOS — Registro delle decisioni
 
-Versione: 0.52
+Versione: 0.53
 Ultimo aggiornamento: 29 novembre 2026
 Stato: documento in evoluzione
 
@@ -108,6 +108,7 @@ Sviluppare un client e-mail desktop per macOS, dedicato esclusivamente agli acco
 | DEC-094 | **Colore delle etichette: abbinamenti e colore personalizzato come Gmail** (sostituisce in parte DEC-092) | Il foglio "Label color" mostra i 30 abbinamenti sfondo/testo di Gmail web (5×6, cerchi con una "a" nel colore del testo, spunta su quello attuale), poi "Add custom color" e "Remove color". "Add custom color" apre una finestra con anteprima dell'etichetta e due griglie, "Background color" e "Text color" (le 64 tinte di Gmail), Cancel e Apply. Abbinamenti misurati da una schermata di Gmail web e agganciati alla palette dell'API; tre colori del testo nella quarta riga sono stimati. Tutto passa dal percorso di scrittura esistente (propagazione alle annidate invariata); nessun dato nuovo. Resta da DEC-092: nessun colore "solo su questo Mac". PR #131. |
 | DEC-095 | **"Delete", stella sull'ultimo messaggio, avviso "Undo" di 10 s** (precisa DEC-088 e DEC-091) | Come Gmail web: l'azione che sposta nel Cestino si chiama "Delete" ovunque (barra, menu, barra di selezione, scorciatoie, VoiceOver); "Trash" resta il nome della cartella e dell'avviso; il comportamento non cambia (mai cancellazione definitiva, DEC-019). La stella data da elenco, barra o barra di selezione va al solo ultimo messaggio mostrato (una conversazione di sole bozze resta stellata per intero); toglierla la toglie da tutti i messaggi. L'avviso con "Undo" resta 10 s (anche con VoiceOver; durata di Gmail non verificata, da confermare dal proprietario); un nuovo avviso sostituisce il precedente, anche "Sending… Undo" (come Gmail). "Find emails from" e la ricerca locale trattano `_ % *` come caratteri normali; una sola regola per gli indirizzi, che accetta anche lettere non latine. PR #132. |
 | DEC-096 | **Testo delle etichette nel colore di Gmail** (sostituisce la parte "testo sempre leggibile" di DEC-023) | Come Gmail web: i chip delle etichette disegnano il testo nel colore che l'etichetta ha in Gmail, così com'è, anche sotto 4,5:1 (per esempio bianco su teal); nero o bianco solo se il colore del testo manca o non è valido. Sfondi, bordi e regolazioni del tema scuro (DEC-023, #108) restano. Testo e sfondo uguali rendono la scritta invisibile, come in Gmail. Etichette con un colore vecchio fuori tavolozza: Gmail rifiuta ogni modifica finché non si sceglie un colore nuovo, e l'app lo dice (PR #134). PR #135. |
+| DEC-097 | **Invio OpenPGP: firma e cifratura** (avvia l'ambito C rimandato da DEC-045) | Decisioni del proprietario sull'analisi `docs/openpgp-integration-analysis.md` (PR #136): si parte ora, secondo il piano della sezione 9 (una PR per volta, dietro l'interruttore `DREAMAIL_PGP`). Solo algoritmi recenti: si firma con sottochiavi Ed25519/P-256 e si cifra verso chiavi SEIPD v2; le chiavi che non lo permettono sono dichiarate all'import. Attivazione per account/identità nelle Impostazioni, spenta per default; generazione con backup obbligatorio; chiavi nel Portachiavi. Nella composizione pulsanti Sign/Encrypt e lucchetto sui destinatari come Gmail S/MIME; con Encrypt, se un destinatario non ha chiave l'invio è bloccato (mai in chiaro: scostamento voluto da Gmail); Ccn rifiutato all'inizio, copie separate in seguito; bozze cifrate solo su questo Mac; passphrase di firma ricordata 5 minuti. Lettura: indicatore attuale con piccole aggiunte, nell'elenco solo un lucchetto. Difetti della libreria (seme 0x00, protezione Argon2id delle chiavi importate, unione dei certificati): PR sulla libreria in un altro momento; nessuna segnalazione pubblica da parte delle sessioni (le fa il proprietario). |
 
 ## 3. Stack (verificato nel fork al commit `18294fa`, salvo dove indicato)
 
@@ -539,6 +540,7 @@ Fonte canonica: questo documento unifica piano e risultati essenziali dell'audit
 | 2026-11-28 | **0.50** | Aggiunta DEC-094 (abbinamenti e colore personalizzato come Gmail). |
 | 2026-11-28 | **0.51** | Aggiunta DEC-095 ("Delete", stella sull'ultimo messaggio, avviso di 10 s, ricerca con `_ % *`). |
 | 2026-11-29 | **0.52** | Aggiunta DEC-096 (testo delle etichette nel colore di Gmail). |
+| 2026-11-29 | **0.53** | Aggiunta DEC-097 (invio OpenPGP: firma e cifratura). |
 
 ---
 
