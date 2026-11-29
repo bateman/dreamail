@@ -311,8 +311,6 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
-    /// The round trip above with both keys at GnuPG 2.4's default
-    /// preferences, so GnuPG writes its OCB packet, signed inside.
     /// The library's own verdict on what DreaMail can do outbound: GnuPG's
     /// RSA and legacy EdDSA keys do not qualify; a key the library makes does.
     func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
@@ -338,6 +336,8 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(modern.map(\.canEncryptOutbound), [true])
     }
 
+    /// The round trip above with both keys at GnuPG 2.4's default
+    /// preferences, so GnuPG writes its OCB packet, signed inside.
     func testRoundTripWithGnuPGDefaultPreferences() async throws {
         let alice = try gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
         let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
