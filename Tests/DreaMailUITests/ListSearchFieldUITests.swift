@@ -62,6 +62,14 @@ final class ListSearchFieldUITests: XCTestCase {
 
     private static var dumpedToolbar = false
 
+    /// Every toolbar element with its frame: where the items really are.
+    private func toolbarDump(_ app: XCUIApplication) -> String {
+        app.toolbars.descendants(matching: .any).allElementsBoundByIndex
+            .filter { $0.exists }
+            .map { "\($0.elementType.rawValue)|\($0.identifier)|\($0.label)|\($0.frame)" }
+            .joined(separator: ", ")
+    }
+
     /// What the toolbar really holds, and that it is all there. Asserted
     /// positively: the field, the pane toggle and the focus button exist and
     /// are hittable (so nothing was clipped into an overflow menu), also
@@ -126,8 +134,13 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(text.appears(timeout: 5), "\(when): text field")
         text.click()
         XCTAssertTrue(waitUntil { self.hasFocus(text) }, "\(when): a click focuses the field")
+        print("ListSearchField [\(when)] toolbar before typing: \(toolbarDump(app))")
         app.typeText("ab")
-        XCTAssertTrue(waitUntil { ((text.value as? String) ?? "") == "ab" }, "\(when): it accepts typing (\(String(describing: text.value)))")
+        let typed = waitUntil { ((text.value as? String) ?? "") == "ab" }
+        if !typed {
+            print("ListSearchField [\(when)] toolbar after typing: \(toolbarDump(app)); focus \(hasFocus(text)); empty pane \(app.staticTexts["Select a conversation"].exists)")
+        }
+        XCTAssertTrue(typed, "\(when): it accepts typing (\(String(describing: text.value)))")
         let clear = element(app, "listSearchBox").buttons["Clear"].firstMatch
         XCTAssertTrue(clear.appears(timeout: 5), "\(when): the clear button appears")
         clear.click()
@@ -434,7 +447,8 @@ final class ListSearchFieldUITests: XCTestCase {
         guard let divider = listPaneDivider(app, row: row) else {
             return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame))")
         }
-        print("ListSearchField [\(when)]: divider \(divider.frame), field \(field.frame), toggle \(toggle.frame), focus \(focus.frame)")
+        print("ListSearchField [\(when)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), field \(field.frame), toggle \(toggle.frame), focus \(focus.frame)")
+        print("ListSearchField [\(when)] toolbar: \(toolbarDump(app))")
         for (name, button) in [("pane toggle", toggle), ("focus button", focus)] {
             XCTAssertGreaterThanOrEqual(button.frame.minX, divider.frame.maxX,
                                         "\(when): \(name) in the reading pane's column (\(button.frame), divider \(divider.frame))")
@@ -466,6 +480,14 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(row.appears(timeout: 5))
         XCTAssertTrue(app.staticTexts["Select a conversation"].appears(timeout: 5),
                       "nothing selected: the reading pane is empty")
+        // A reading pane wide enough for its toolbar: the window may start
+        // at its minimum (964 pt) with the list column at its ideal width,
+        // which leaves the pane about 90 pt (CI run 46244100921).
+        if let divider = listPaneDivider(app, row: row) {
+            let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: -200, dy: 0)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        }
         assertFieldInsideTheListColumn(app, "three panes, nothing selected")
         assertPaneButtonsInTheReadingPane(app, "three panes, nothing selected")
         row.click()
