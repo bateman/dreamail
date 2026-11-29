@@ -1478,13 +1478,21 @@ enum MIMEBuilder {
                 ? [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed]
                 : [.lineLength76Characters, .endLineWithLineFeed])
         }
+        // Canonical text has CRLF line breaks before it is encoded (RFC 3156
+        // §5: the signed text is canonical once decoded too). Foundation's
+        // replace, not Swift's: "\r\n" is one Character.
+        func lineBreaks(_ text: String) -> String {
+            guard canonical else { return text }
+            return text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\r\n")
+        }
         // The body: text/plain alone, or multipart/alternative when an HTML
         // version exists (formatted forwards). Content-type header + parts.
         func bodyPart(_ contentType: String, _ text: String) -> [String] {
             ["Content-Type: \(contentType); charset=UTF-8",
              "Content-Transfer-Encoding: base64",
              "",
-             base64(Data(text.utf8))]
+             base64(Data(lineBreaks(text).utf8))]
         }
         func bodyLines() -> [String] {
             guard let bodyHTML = content.bodyHTML, let alt else {

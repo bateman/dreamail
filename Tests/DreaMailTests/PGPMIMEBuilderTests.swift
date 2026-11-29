@@ -81,18 +81,44 @@ final class PGPMIMEBuilderTests: XCTestCase {
         ].joined(separator: "\r\n").utf8))
     }
 
-    /// The old entry point and the split one build the same message.
-    func testBothEntryPointsAgree() {
-        let old = MIMEBuilder.build(from: "a@example.com", to: "c@example.com", cc: "d@example.com",
-                                    bcc: "e@example.com", subject: "Re: s", bodyText: "b",
-                                    inReplyTo: "<1@example.com>", references: "<0@example.com>",
-                                    messageId: "<2@example.com>")
-        let split = MIMEBuilder.build(
-            MIMEBuilder.Envelope(from: "a@example.com", to: "c@example.com", cc: "d@example.com",
-                                 bcc: "e@example.com", subject: "Re: s", inReplyTo: "<1@example.com>",
-                                 references: "<0@example.com>", messageId: "<2@example.com>"),
-            MIMEBuilder.Content(bodyText: "b"))
-        XCTAssertEqual(old, split)
+    /// Every envelope header, in today's order and form.
+    func testPlainMessageWithEveryHeaderBytes() {
+        let raw = MIMEBuilder.build(from: "Ron <ron@example.com>", to: "jane@example.com",
+                                    cc: "cc@example.com", bcc: "secret@example.com, two@example.com",
+                                    subject: "Re: s", bodyText: "b",
+                                    inReplyTo: "<msg1@example.com>",
+                                    references: "<msg0@example.com> <msg00@example.com>",
+                                    messageId: "<fixed@dreamail.local>")
+        XCTAssertEqual(raw, Data([
+            "From: Ron <ron@example.com>",
+            "To: jane@example.com",
+            "Cc: cc@example.com",
+            "Bcc: secret@example.com, two@example.com",
+            "Subject: Re: s",
+            "Message-ID: <fixed@dreamail.local>",
+            "In-Reply-To: <msg1@example.com>",
+            "References: <msg0@example.com> <msg00@example.com> <msg1@example.com>",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=UTF-8",
+            "Content-Transfer-Encoding: base64",
+            "",
+            "Yg==",
+        ].joined(separator: "\r\n").utf8))
+    }
+
+    /// The plain message encodes the text as typed; the entity encodes it
+    /// with CRLF line breaks (a bare CR is left alone).
+    func testTextLineBreaks() throws {
+        let text = "one\ntwo\r\nthree\rfour"
+        func decodedText(_ data: Data) -> String {
+            let root = RawMIME.parse(data)
+            return String(decoding: RawMIME.decodedBody(root, in: data), as: UTF8.self)
+        }
+        let plain = MIMEBuilder.build(from: "a@example.com", to: "c@example.com", subject: "s",
+                                      bodyText: text)
+        XCTAssertEqual(decodedText(plain), text)
+        let entity = try PGPMIMEBuilder.entity(MIMEBuilder.Content(bodyText: text))
+        XCTAssertEqual(decodedText(entity.bytes), "one\r\ntwo\r\nthree\rfour")
     }
 
     // MARK: - The entity
@@ -142,7 +168,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
         XCTAssertEqual(encodings, Array(repeating: "Content-Transfer-Encoding: base64", count: 3))
 
         let signed = try PGPMIMEBuilder.signed(alice, entity: PGPMIMEBuilder.entity(content),
-                                               signature: PGPCorpus.lf(PGPCorpus.fakeSignature))
+                                               signature: PGPCorpus.lf(PGPCorpus.fakeSignature), micalg: .sha256)
         XCTAssertTrue(PGPMIMEBuilder.isTransportSafe(signed), "the whole message, ASCII envelope")
     }
 
@@ -157,6 +183,11 @@ final class PGPMIMEBuilderTests: XCTestCase {
         XCTAssertFalse(safe("a\r"), "CR at the end")
         XCTAssertFalse(safe("é"), "8bit")
         XCTAssertFalse(safe("a\u{0}b"), "NUL")
+        XCTAssertTrue(safe("a\tb"), "tab inside a line")
+        for control in Array(0x01...0x08) + [0x0B, 0x0C] + Array(0x0E...0x1F) + [0x7F] {
+            XCTAssertFalse(PGPMIMEBuilder.isTransportSafe(Data([0x61, UInt8(control), 0x62])),
+                           "control \(control)")
+        }
         XCTAssertFalse(safe("a \r\nb"), "trailing space")
         XCTAssertFalse(safe("a\t\r\nb"), "trailing tab")
         XCTAssertFalse(safe("a "), "trailing space at the end")
@@ -185,7 +216,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
 
         let raw = try PGPMIMEBuilder.signed(alice, entity: entity,
                                             signature: PGPCorpus.lf(PGPCorpus.fakeSignature),
-                                            boundary: next)
+                                            micalg: .sha256, boundary: next)
         XCTAssertEqual(raw, Data([
             "From: Alice Example <alice@example.org>",
             "To: Bob Example <bob@example.net>",
@@ -238,7 +269,8 @@ final class PGPMIMEBuilderTests: XCTestCase {
                         PGPCorpus.lf(PGPCorpus.fakeSignature + "\n"),
                         PGPCorpus.crlf(PGPCorpus.fakeSignature + "\n\n")]
         let messages = try variants.map {
-            try PGPMIMEBuilder.signed(alice, entity: entity, signature: $0, boundary: { "X" })
+            try PGPMIMEBuilder.signed(alice, entity: entity, signature: $0, micalg: .sha256,
+                                      boundary: { "X" })
         }
         XCTAssertEqual(Set(messages).count, 1)
     }
@@ -254,7 +286,8 @@ final class PGPMIMEBuilderTests: XCTestCase {
             PGPCorpus.lf(PGPCorpus.fakeSignature.replacingOccurrences(of: "=TEST", with: "=TE\rST")),
         ]
         for signature in bad {
-            XCTAssertThrowsError(try PGPMIMEBuilder.signed(alice, entity: entity, signature: signature)) {
+            XCTAssertThrowsError(try PGPMIMEBuilder.signed(alice, entity: entity, signature: signature,
+                                                           micalg: .sha256)) {
                 XCTAssertEqual($0 as? PGPMIMEBuilder.BuildError, .notArmored)
             }
         }
@@ -265,7 +298,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
         let signature = PGPCorpus.lf(PGPCorpus.fakeSignature.replacingOccurrences(
             of: "=TEST", with: "--pm-signed-X\n=TEST"))
         XCTAssertThrowsError(try PGPMIMEBuilder.signed(alice, entity: entity, signature: signature,
-                                                       boundary: { "X" })) {
+                                                       micalg: .sha256, boundary: { "X" })) {
             XCTAssertEqual($0 as? PGPMIMEBuilder.BuildError, .boundaryInContent)
         }
         let ciphertext = PGPCorpus.lf(PGPCorpus.fakeMessage.replacingOccurrences(
@@ -327,7 +360,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
     /// start of another (a delimiter matches by prefix).
     func testBoundariesAreUnique() throws {
         let raw = try PGPMIMEBuilder.signed(alice, entity: PGPMIMEBuilder.entity(rich),
-                                            signature: PGPCorpus.lf(PGPCorpus.fakeSignature))
+                                            signature: PGPCorpus.lf(PGPCorpus.fakeSignature), micalg: .sha256)
         var boundaries: [String] = []
         func collect(_ part: RawMIMEPart) {
             if let boundary = part.contentType.parameters["boundary"] { boundaries.append(boundary) }
@@ -353,7 +386,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
         let entity = try PGPMIMEBuilder.entity(MIMEBuilder.Content(bodyText: "b"))
 
         let signed = try PGPMIMEBuilder.signed(envelope, entity: entity,
-                                               signature: PGPCorpus.lf(PGPCorpus.fakeSignature))
+                                               signature: PGPCorpus.lf(PGPCorpus.fakeSignature), micalg: .sha256)
         let root = RawMIME.parse(signed)
         XCTAssertEqual(root.headers.map(\.name), outside)
         XCTAssertEqual(root.header("subject"), "=?UTF-8?B?UsOpOiBoZWxsbw==?=")
@@ -361,9 +394,15 @@ final class PGPMIMEBuilderTests: XCTestCase {
         XCTAssertEqual(root.children[1].headers.map(\.name),
                        ["content-type", "content-description", "content-disposition"])
 
+        XCTAssertThrowsError(try PGPMIMEBuilder.encrypted(
+            envelope, ciphertext: PGPCorpus.lf(PGPCorpus.fakeMessage))) {
+            XCTAssertEqual($0 as? PGPMIMEBuilder.BuildError, .bccNotAllowed)
+        }
+        var noBcc = envelope
+        noBcc.bcc = ""
         let encrypted = RawMIME.parse(try PGPMIMEBuilder.encrypted(
-            envelope, ciphertext: PGPCorpus.lf(PGPCorpus.fakeMessage)))
-        XCTAssertEqual(encrypted.headers.map(\.name), outside)
+            noBcc, ciphertext: PGPCorpus.lf(PGPCorpus.fakeMessage)))
+        XCTAssertEqual(encrypted.headers.map(\.name), outside.filter { $0 != "bcc" })
         XCTAssertEqual(encrypted.children.map { $0.headers.map(\.name) }, [
             ["content-type", "content-description"],
             ["content-type", "content-description", "content-disposition"],
@@ -379,7 +418,7 @@ final class PGPMIMEBuilderTests: XCTestCase {
         for content in [MIMEBuilder.Content(bodyText: "Hi Bob"), rich] {
             let entity = try PGPMIMEBuilder.entity(content)
             let raw = try PGPMIMEBuilder.signed(alice, entity: entity,
-                                                signature: PGPCorpus.lf(PGPCorpus.fakeSignature))
+                                                signature: PGPCorpus.lf(PGPCorpus.fakeSignature), micalg: .sha256)
             XCTAssertEqual(PGPInspection.findings(inRaw: raw, enabled: true),
                            [PGPLocatedFinding(.mimeSigned, path: [])])
 

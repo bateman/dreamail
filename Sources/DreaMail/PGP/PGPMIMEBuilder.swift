@@ -31,6 +31,10 @@ enum PGPMIMEBuilder {
         case notArmored
         /// A line of the content starts like the envelope's delimiter.
         case boundaryInContent
+        /// Bcc on an encrypted message (DEC-097): its recipients would be
+        /// named in the packet everyone receives. Refused here too, below
+        /// the compose window, so no path can send one.
+        case bccNotAllowed
     }
 
     /// The content entity to sign or encrypt, checked transport-safe.
@@ -54,7 +58,7 @@ enum PGPMIMEBuilder {
     /// The signed message: `entity` unchanged as the first part, the armored
     /// detached signature made over `entity.bytes` as the second.
     static func signed(_ envelope: MIMEBuilder.Envelope, entity: Entity, signature: Data,
-                       micalg: Micalg = .sha256,
+                       micalg: Micalg,
                        boundary: () -> String = MIMEBuilder.newBoundary) throws -> Data {
         let outer = "pm-signed-\(boundary())"
         guard !hasDelimiterLine(entity.bytes, outer) else { throw BuildError.boundaryInContent }
@@ -84,6 +88,7 @@ enum PGPMIMEBuilder {
     /// engine).
     static func encrypted(_ envelope: MIMEBuilder.Envelope, ciphertext: Data,
                           boundary: () -> String = MIMEBuilder.newBoundary) throws -> Data {
+        guard envelope.bcc.isEmpty else { throw BuildError.bccNotAllowed }
         let outer = "pm-encrypted-\(boundary())"
         let armor = try canonicalArmor(ciphertext, kind: "MESSAGE", outer: outer)
         var lines = MIMEBuilder.headerLines(envelope)
@@ -108,8 +113,8 @@ enum PGPMIMEBuilder {
 
     // MARK: - Checks
 
-    /// 7-bit, no NUL, CRLF only, lines of at most 998 characters without
-    /// trailing space or tab.
+    /// 7-bit, no control character but tab and CRLF, CRLF only, lines of at
+    /// most 998 characters without trailing space or tab.
     static func isTransportSafe(_ data: Data) -> Bool {
         let b = [UInt8](data)
         var lineLength = 0
@@ -122,7 +127,7 @@ enum PGPMIMEBuilder {
             case 0x0A:
                 guard i > 0, b[i - 1] == 0x0D else { return false }
                 lineLength = 0
-            case 0x00, 0x80...:
+            case 0x00...0x08, 0x0B...0x0C, 0x0E...0x1F, 0x7F...:
                 return false
             default:
                 lineLength += 1
