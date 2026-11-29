@@ -109,7 +109,12 @@ enum AppFontScale {
 @main
 struct DreaMailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var store = MailStore()
+    // UI tests: the settings a previous test left are cleared before the
+    // store, or any view, reads them (`UITestLaunchDefaults`).
+    @State private var store: MailStore = {
+        UITestLaunchDefaults.resetIfUITest()
+        return MailStore()
+    }()
     @AppStorage("fontScale") private var fontScale = 1.0
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
 

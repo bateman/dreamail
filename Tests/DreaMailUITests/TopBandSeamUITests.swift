@@ -18,10 +18,6 @@ final class TopBandSeamUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO", "-threadOpenStyle", "readingPane",
-                                // The pane shown: the stored flag outlives a launch (Esc and the pane
-                                // button hide it), and a hidden pane opens conversations
-                                // full window, without the sidebar (CI run 46315530164).
-                                "-readingPaneHidden", "NO",
                                 "-appTheme", dark ? "dark" : "light"]
         app.terminate()
         app.launch()

@@ -14,10 +14,6 @@ final class SidebarLabelMenuUITests: XCTestCase {
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
-                                // The pane shown: the stored flag outlives a launch (Esc and the pane
-                                // button hide it), and a hidden pane opens conversations
-                                // full window, without the sidebar (CI run 46315530164).
-                                "-readingPaneHidden", "NO",
                                 "-sidebar.more.expanded", "NO",
                                 // Vendors open, so its sublabels are rows.
                                 "-sidebar.labels.expanded.\(account)", "(Label_vendors)",
