@@ -471,7 +471,7 @@ struct ThreadListView: View {
     }
 
     private var showsEncryptedDrafts: Bool {
-        store.selectedView == .drafts && store.committedSearch.isEmpty && !store.encryptedDrafts.isEmpty
+        store.selectedView == .drafts && store.committedSearch.isEmpty && !store.visibleEncryptedDrafts.isEmpty
     }
 
     /// Compact bulk-action strip when one or more checkboxes are on.

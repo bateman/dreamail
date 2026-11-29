@@ -1198,30 +1198,38 @@ extension MailStore {
         }) ?? []
     }
 
+    /// The encrypted drafts Drafts shows: those of the account picked in
+    /// the sidebar, or all of them in the unified view.
+    var visibleEncryptedDrafts: [EncryptedDraft] {
+        PGPLocalDrafts.visible(encryptedDrafts, accountId: activeAccountId)
+    }
+
     /// Saves the draft of an encrypted message on this Mac only: never to
     /// Gmail and never to the Outbox (analysis 6.5). Once it is saved, and
-    /// only then, the Gmail draft the message had (`server`) is deleted, as
-    /// Gmail's Discard draft does, and the Outbox copy (`outboxCopy`,
-    /// cleartext waiting to upload) goes. Nil when it could not be saved;
-    /// nothing was deleted then.
+    /// only then, the Outbox copy (`outboxCopy`, cleartext waiting to
+    /// upload) goes, and the Gmail draft the message had (`server`) is
+    /// deleted, as Gmail's Discard draft does: recorded with the save, and
+    /// tried again until Gmail no longer has it, whatever becomes of the
+    /// encrypted draft. Nil when it could not be saved; nothing was deleted
+    /// or recorded then.
     func persistEncryptedDraft(_ draft: EncryptedDraft, server: Message?,
                                outboxCopy: LocalDraft?, silent: Bool) async -> EncryptedDraft? {
         guard PGPFeatures.isEnabled, !demoMode, cacheAcceptsWrites(silent: silent) else { return nil }
-        let row = PGPLocalDrafts.recording(serverDraftAccountId: server?.accountId,
-                                           gmailId: server?.gmailId, in: draft)
-        let saved: EncryptedDraft
+        let retiring = server.map { (accountId: $0.accountId, gmailMessageId: $0.gmailId) }
+        let saved: (draft: EncryptedDraft, deletion: PendingDraftDeletion?)
         do {
-            saved = try await PGPLocalDrafts.save(row, in: db) { account, gmailId in
-                await self.deleteServerDraft(accountId: account, gmailMessageId: gmailId)
-            }
+            saved = try await PGPLocalDrafts.save(draft, retiring: retiring, in: db)
         } catch {
             if !silent { lastError = "Draft not saved: \(error.localizedDescription)" }
             return nil
         }
+        // An update leaves the earlier text in the log until a checkpoint.
+        AppDatabase.shared.scheduleScrub()
         if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }
         reloadEncryptedDrafts()
+        if let deletion = saved.deletion { _ = await retireServerDraft(deletion) }
         if !silent { showNotice(EncryptedDraft.savedNotice) }
-        return saved
+        return saved.draft
     }
 
     /// Reopen an encrypted draft in compose, with Encrypt on (and Sign as
@@ -1235,85 +1243,65 @@ extension MailStore {
             return
         }
         let replyTo = row.replyToMessageId.flatMap { messageBody(id: $0) }
-        // A Gmail draft still to delete stays with the card, which deletes
-        // it at its next save (or the send does, once Gmail has the message).
-        let server = row.serverDraftMessageId.flatMap { messageBody(id: $0) }
         let restore = PendingSend(accountId: row.accountId, fromEmail: row.effectiveFromEmail,
                                   to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
                                   subject: row.subject, body: row.body,
                                   replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
-                                  attachments: row.attachments, replacingDraft: server,
+                                  attachments: row.attachments, replacingDraft: nil,
                                   signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
         var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
-                                     editDraft: server, restore: restore)
+                                     restore: restore)
         request.encryptedDraft = row
         openCompose(request)
     }
 
     /// Delete an encrypted draft (Discard, or its message was sent or
-    /// scheduled). A Gmail draft it still had to delete is tried once more:
-    /// nothing records it after this.
+    /// scheduled). A Gmail draft it replaced keeps its own record
+    /// (`PendingDraftDeletion`) until Gmail no longer has it.
     func deleteEncryptedDraft(_ row: EncryptedDraft, silent: Bool = false) {
         guard let id = row.id else { return }
-        // As stored now: the open card may have recorded a Gmail draft since.
-        let stored = try? db.read { try EncryptedDraft.fetchOne($0, key: id) }
         try? db.write { db in _ = try EncryptedDraft.deleteOne(db, key: id) }
         if composingEncryptedDraftId == id { composingEncryptedDraftId = nil }
         reloadEncryptedDrafts()
-        let last = stored ?? row
-        if let gmailId = last.serverDraftGmailId {
-            let account = last.serverDraftAccountId ?? last.accountId
-            Task { _ = await self.deleteServerDraft(accountId: account, gmailMessageId: gmailId) }
-        }
         if !silent { showNotice(EncryptedDraft.discardedNotice) }
     }
 
-    /// Delete a Gmail draft by its message id: the local row first (as
-    /// `deleteUnderlyingDraft`), then Gmail. True when Gmail no longer has
-    /// it (deleted now, or already gone); false when Gmail could not be
-    /// asked, so the caller keeps it to try again.
-    func deleteServerDraft(accountId: String, gmailMessageId: String) async -> Bool {
-        guard !demoMode else { return true }
-        let localId = "\(accountId):\(gmailMessageId)"
-        let found = try? await db.read { db in try Message.filter(Column("id") == localId).fetchOne(db) }
-        if let local = found, ForwardComposer.isLiveDraft(local.labelIds) {
-            removeLocalDraftMessage(local, refreshList: false)
+    /// One try at a recorded Gmail draft. Its local row goes only once
+    /// Gmail no longer has it: until then the draft is still there, and a
+    /// row removed earlier would come back with the next sync anyway.
+    @discardableResult
+    func retireServerDraft(_ pending: PendingDraftDeletion) async -> PGPLocalDrafts.RetireOutcome {
+        guard !demoMode else { return .waiting }
+        let outcome = await PGPLocalDrafts.retire(pending, in: db) { account, gmailId in
+            try await self.deleteRemoteDraft(accountId: account, gmailMessageId: gmailId)
         }
-        do {
-            let gmail = client(for: accountId)
-            let refs = try await gmail.listDrafts().map { (id: $0.id, messageId: $0.message.id) }
-            if let draftId = ForwardComposer.remoteDraftId(forGmailMessageId: gmailMessageId, drafts: refs) {
-                try await gmail.deleteDraft(id: draftId)
+        switch outcome {
+        case .deleted:
+            let localId = pending.messageId
+            let found = try? await db.read { db in try Message.filter(Column("id") == localId).fetchOne(db) }
+            if let local = found, ForwardComposer.isLiveDraft(local.labelIds) {
+                removeLocalDraftMessage(local, refreshList: selectedView == .drafts)
             }
-            return true
-        } catch {
-            if OfflinePolicy.shouldDefer(error) { isOffline = true }
-            return false
+        case .offline:
+            isOffline = true
+        case .waiting, .gaveUp:
+            break
         }
+        return outcome
     }
 
-    /// Delete the Gmail drafts that encrypted drafts still record (a
-    /// deletion that found no network), skipping the one open in compose
-    /// (its editor retries at each save). Stops at the first connectivity
-    /// failure. Called with the offline flushes.
+    /// Delete the Gmail drafts still recorded (`PendingDraftDeletion`),
+    /// oldest first; stops at the first connectivity failure. Called with
+    /// the offline flushes. Not gated on the switch: the table is empty
+    /// unless a build with OpenPGP recorded one, and such a draft must go
+    /// whatever build runs now.
     func retryServerDraftDeletions() async {
-        guard PGPFeatures.isEnabled, !demoMode, !isShuttingDown,
-              cacheAcceptsWrites(silent: true) else { return }
-        let rows = (try? await db.read { try PGPLocalDrafts.awaitingServerDelete($0) }) ?? []
-        guard !rows.isEmpty else { return }
-        for row in rows where row.id != composingEncryptedDraftId {
+        guard !demoMode, !isShuttingDown, cacheAcceptsWrites(silent: true) else { return }
+        let rows = (try? await db.read { try PGPLocalDrafts.pendingDeletions($0) }) ?? []
+        for row in rows {
             guard !isShuttingDown else { break }
-            guard let id = row.id, let gmailId = row.serverDraftGmailId else { continue }
-            guard await deleteServerDraft(accountId: row.serverDraftAccountId ?? row.accountId,
-                                          gmailMessageId: gmailId) else {
-                if isOffline { break }
-                continue
-            }
-            try? await db.write { db in
-                try PGPLocalDrafts.markServerDraftDeleted(db, id: id, gmailId: gmailId)
-            }
+            if await retireServerDraft(row) == .offline { break }
         }
-        reloadEncryptedDrafts()
     }
 
     /// Lightweight sync after a silent autosave session ends (✕ / Esc / replace).
@@ -1438,14 +1426,8 @@ extension MailStore {
         }
 
         do {
-            let client = client(for: draftMessage.accountId)
-            let drafts = try await client.listDrafts()
-            let refs = drafts.map { (id: $0.id, messageId: $0.message.id) }
-            if let draftId = ForwardComposer.remoteDraftId(
-                forGmailMessageId: draftMessage.gmailId, drafts: refs) {
-                try await client.deleteDraft(id: draftId)
-            }
-            // No list match: already gone on the server — local row is enough.
+            try await deleteRemoteDraft(accountId: draftMessage.accountId,
+                                        gmailMessageId: draftMessage.gmailId)
             if !silent {
                 showNotice("Draft deleted")
                 await sync(accountId: draftMessage.accountId)
@@ -1455,6 +1437,23 @@ extension MailStore {
             // can still resurrect the row on the next successful sync; the
             // non-silent path surfaces lastError so the user knows.
             if !silent { lastError = error.localizedDescription }
+        }
+    }
+
+    /// Delete the Gmail draft whose message is `gmailMessageId`. Returns
+    /// normally when Gmail no longer has it (deleted now, or no list match:
+    /// already gone on the server); throws when Gmail could not be asked
+    /// or refused.
+    func deleteRemoteDraft(accountId: String, gmailMessageId: String) async throws {
+        let client = client(for: accountId)
+        let refs = try await client.listDrafts().map { (id: $0.id, messageId: $0.message.id) }
+        guard let draftId = ForwardComposer.remoteDraftId(forGmailMessageId: gmailMessageId, drafts: refs)
+        else { return }
+        do {
+            try await client.deleteDraft(id: draftId)
+        } catch {
+            // Gone between the list and the delete.
+            guard SendThreading.isNotFound(error) else { throw error }
         }
     }
 

@@ -57,8 +57,9 @@ struct SidebarSystemRows {
         case .drafts:
             // With the drafts of encrypted messages kept on this Mac, as
             // Drafts lists them (none with the switch off).
-            guard !store.encryptedDrafts.isEmpty else { return store.unreadCounts["drafts"] }
-            return (store.unreadCounts["drafts"] ?? 0) + store.encryptedDrafts.count
+            let local = store.visibleEncryptedDrafts.count
+            guard local > 0 else { return store.unreadCounts["drafts"] }
+            return (store.unreadCounts["drafts"] ?? 0) + local
         case .scheduled: return store.scheduledSends.count
         case .outbox: return store.localDrafts.count
         case .reminders: return store.unreadCounts["reminders"]

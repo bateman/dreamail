@@ -20,8 +20,7 @@ final class PGPLocalDraftsTests: XCTestCase {
         return q
     }
 
-    private func draft(id: Int64? = nil, body: String = "The secret plan\n",
-                       serverGmailId: String? = nil) -> EncryptedDraft {
+    private func draft(id: Int64? = nil, body: String = "The secret plan\n") -> EncryptedDraft {
         let at = Date(timeIntervalSince1970: 1_900_000_000)
         return EncryptedDraft(
             id: id, accountId: account, fromEmail: account,
@@ -31,9 +30,14 @@ final class PGPLocalDraftsTests: XCTestCase {
             attachmentsJSON: ScheduledSend.encodeAttachments([
                 .init(filename: "plan.txt", mimeType: "text/plain", data: Data("p".utf8)),
             ]),
-            signatureStyle: nil, signed: false,
-            serverDraftAccountId: serverGmailId == nil ? nil : account, serverDraftGmailId: serverGmailId,
-            createdAt: at, updatedAt: at)
+            signatureStyle: nil, signed: false, createdAt: at, updatedAt: at)
+    }
+
+    private let gmailDraft = (accountId: "alice@example.org", gmailMessageId: "g42")
+    private let offline = URLError(.notConnectedToInternet)
+
+    private func pending(_ q: DatabaseQueue) async throws -> [PendingDraftDeletion] {
+        try await q.read { try PGPLocalDrafts.pendingDeletions($0) }
     }
 
     /// An encrypted PGP/MIME message as the compose window queues it: To,
@@ -74,12 +78,11 @@ final class PGPLocalDraftsTests: XCTestCase {
 
     func testADraftRoundTripsThroughTheDatabase() async throws {
         let q = try makeDB()
-        var deletions = 0
-        let saved = try await PGPLocalDrafts.save(draft(), in: q) { _, _ in deletions += 1; return true }
-        XCTAssertNotNil(saved.id)
-        XCTAssertEqual(deletions, 0, "no Gmail draft recorded, nothing to delete")
+        let saved = try await PGPLocalDrafts.save(draft(), retiring: nil, in: q)
+        XCTAssertNotNil(saved.draft.id)
+        XCTAssertNil(saved.deletion, "no Gmail draft, nothing to delete")
         let all = try await q.read { try PGPLocalDrafts.all($0, enabled: true) }
-        XCTAssertEqual(all, [saved])
+        XCTAssertEqual(all, [saved.draft])
         let back = try XCTUnwrap(all.first)
         XCTAssertEqual(back.body, "The secret plan\n")
         XCTAssertEqual(back.toHeader, "Bob <bob@example.net>")
@@ -91,103 +94,161 @@ final class PGPLocalDraftsTests: XCTestCase {
         // Later saves of the same window update the row in place.
         var edited = back
         edited.body = "The new plan\n"
-        let again = try await PGPLocalDrafts.save(edited, in: q) { _, _ in true }
-        XCTAssertEqual(again.id, back.id)
+        edited.signed = true
+        let again = try await PGPLocalDrafts.save(edited, retiring: nil, in: q)
+        XCTAssertEqual(again.draft.id, back.id)
         let rows = try await q.read { try EncryptedDraft.fetchAll($0) }
         XCTAssertEqual(rows.map(\.body), ["The new plan\n"])
+        XCTAssertEqual(rows.map(\.signed), [true])
     }
 
     func testASaveAfterTheRowWasDiscardedWritesItAgain() async throws {
         let q = try makeDB()
-        let saved = try await PGPLocalDrafts.save(draft(), in: q) { _, _ in true }
-        try await q.write { db in _ = try EncryptedDraft.deleteOne(db, key: saved.id) }
-        let again = try await PGPLocalDrafts.save(saved, in: q) { _, _ in true }
-        XCTAssertNotNil(again.id)
+        let saved = try await PGPLocalDrafts.save(draft(), retiring: nil, in: q)
+        try await q.write { db in _ = try EncryptedDraft.deleteOne(db, key: saved.draft.id) }
+        let again = try await PGPLocalDrafts.save(saved.draft, retiring: nil, in: q)
+        XCTAssertNotNil(again.draft.id)
         let count = try await q.read { try EncryptedDraft.fetchCount($0) }
         XCTAssertEqual(count, 1, "the text is on disk, not lost")
     }
 
-    // MARK: - The Gmail draft goes only after the local save
+    func testDraftsFollowTheAccountPickedInTheSidebar() {
+        var other = draft()
+        other.accountId = "bob@example.net"
+        let all = [draft(), other]
+        XCTAssertEqual(PGPLocalDrafts.visible(all, accountId: nil), all, "unified: every account")
+        XCTAssertEqual(PGPLocalDrafts.visible(all, accountId: account).map(\.accountId), [account])
+        XCTAssertEqual(PGPLocalDrafts.visible(all, accountId: "carol@example.net"), [])
+    }
 
-    func testTheGmailDraftIsDeletedOnlyOnceTheLocalCopyIsSaved() async throws {
+    // MARK: - The Gmail draft goes only after the local save, and is never forgotten
+
+    func testTheGmailDraftIsRecordedWithTheSaveAndDeletedAfterIt() async throws {
         let q = try makeDB()
+        let saved = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
+        let deletion = try XCTUnwrap(saved.deletion)
+        XCTAssertEqual(deletion.accountId, account)
+        XCTAssertEqual(deletion.gmailMessageId, "g42")
+        XCTAssertEqual(deletion.messageId, "\(account):g42")
         var asked: [(String, String)] = []
-        var rowsWhenAsked = -1
-        let saved = try await PGPLocalDrafts.save(draft(serverGmailId: "g42"), in: q) { account, gmailId in
+        var draftsWhenAsked = -1
+        let outcome = await PGPLocalDrafts.retire(deletion, in: q) { account, gmailId in
             asked.append((account, gmailId))
-            rowsWhenAsked = (try? await q.read { try EncryptedDraft.fetchCount($0) }) ?? -1
-            return true
+            draftsWhenAsked = (try? await q.read { try EncryptedDraft.fetchCount($0) }) ?? -1
         }
+        XCTAssertEqual(outcome, .deleted)
         XCTAssertEqual(asked.map(\.0), [account])
         XCTAssertEqual(asked.map(\.1), ["g42"])
-        XCTAssertEqual(rowsWhenAsked, 1, "the local copy was on disk before Gmail was asked")
-        XCTAssertNil(saved.serverDraftGmailId)
-        let stored = try await q.read { try EncryptedDraft.fetchOne($0) }
-        XCTAssertNil(stored?.serverDraftGmailId)
-        XCTAssertNil(stored?.serverDraftAccountId)
-        let waiting = try await q.read { try PGPLocalDrafts.awaitingServerDelete($0) }
-        XCTAssertEqual(waiting, [])
+        XCTAssertEqual(draftsWhenAsked, 1, "the local copy was on disk before Gmail was asked")
+        let left = try await pending(q)
+        XCTAssertEqual(left, [])
+        // Recorded once per draft, however many saves name it.
+        _ = try await PGPLocalDrafts.save(saved.draft, retiring: gmailDraft, in: q)
+        _ = try await PGPLocalDrafts.save(saved.draft, retiring: gmailDraft, in: q)
+        let again = try await pending(q)
+        XCTAssertEqual(again.count, 1)
     }
 
-    func testAFailedLocalSaveDeletesNothing() async throws {
+    func testAFailedLocalSaveRecordsNoDeletion() async throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)   // no account row: the save is refused
-        var asked = 0
         do {
-            _ = try await PGPLocalDrafts.save(draft(serverGmailId: "g42"), in: q) { _, _ in asked += 1; return true }
+            _ = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
             XCTFail("the save should fail")
         } catch {}
-        XCTAssertEqual(asked, 0, "the Gmail draft stays when the text could not be saved here")
+        let left = try await pending(q)
+        XCTAssertEqual(left, [], "the Gmail draft stays when the text could not be saved here")
     }
 
-    func testAGmailDraftThatCouldNotBeDeletedStaysRecordedForTheRetry() async throws {
-        let q = try makeDB()
-        let saved = try await PGPLocalDrafts.save(draft(serverGmailId: "g42"), in: q) { _, _ in false }
-        XCTAssertEqual(saved.serverDraftGmailId, "g42")
-        XCTAssertEqual(saved.serverDraftMessageId, "\(account):g42")
-        var waiting = try await q.read { try PGPLocalDrafts.awaitingServerDelete($0) }
-        XCTAssertEqual(waiting.map(\.id), [saved.id])
-
-        // The next save of the window tries again, even with no draft passed.
-        var asked: [String] = []
-        let next = PGPLocalDrafts.recording(serverDraftAccountId: nil, gmailId: nil, in: saved)
-        XCTAssertEqual(next.serverDraftGmailId, "g42", "nothing passed: what the row recorded stays")
-        _ = try await PGPLocalDrafts.save(next, in: q) { _, gmailId in asked.append(gmailId); return true }
-        XCTAssertEqual(asked, ["g42"])
-        waiting = try await q.read { try PGPLocalDrafts.awaitingServerDelete($0) }
-        XCTAssertEqual(waiting, [])
+    /// Offline: the local save succeeds, the deletion does not. Whatever
+    /// then happens to the encrypted draft (sent, scheduled, discarded: each
+    /// deletes its row), the Gmail draft stays recorded until Gmail confirms.
+    func testOfflineTheGmailDraftOutlivesTheEncryptedDraft() async throws {
+        for ending in ["send", "schedule", "discard"] {
+            let q = try makeDB()
+            let saved = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
+            let deletion = try XCTUnwrap(saved.deletion)
+            let offline = self.offline
+            let first = await PGPLocalDrafts.retire(deletion, in: q) { _, _ in throw offline }
+            XCTAssertEqual(first, .offline, ending)
+            // As `scheduleSend(retiringEncryptedID:)`: the row goes in the
+            // same transaction as the scheduled message.
+            let queued: ScheduledSend? = ending == "schedule"
+                ? scheduled(raw: encryptedRaw).keepingOnlyEncryptedRaw() : nil
+            let draftId = saved.draft.id
+            try await q.write { db in
+                try queued?.insert(db)
+                _ = try EncryptedDraft.deleteOne(db, key: draftId)
+            }
+            var left = try await pending(q)
+            XCTAssertEqual(left.map(\.gmailMessageId), ["g42"], ending)
+            // Back online: the retry deletes it and forgets it.
+            var asked = 0
+            let next = try XCTUnwrap(left.first)
+            let later = await PGPLocalDrafts.retire(next, in: q) { _, _ in asked += 1 }
+            XCTAssertEqual(later, .deleted, ending)
+            XCTAssertEqual(asked, 1, ending)
+            left = try await pending(q)
+            XCTAssertEqual(left, [], ending)
+        }
     }
 
-    func testMarkingDeletedLeavesANewerGmailDraftRecorded() throws {
+    func testServerErrorsWaitAndPermanentRefusalsGiveUp() async throws {
         let q = try makeDB()
-        let id = try q.write { db in try PGPLocalDrafts.write(db, self.draft(serverGmailId: "g2")).id }
-        try q.write { db in try PGPLocalDrafts.markServerDraftDeleted(db, id: XCTUnwrap(id), gmailId: "g1") }
-        XCTAssertEqual(try q.read { try EncryptedDraft.fetchOne($0)?.serverDraftGmailId }, "g2")
-        try q.write { db in try PGPLocalDrafts.markServerDraftDeleted(db, id: XCTUnwrap(id), gmailId: "g2") }
-        XCTAssertNil(try q.read { try EncryptedDraft.fetchOne($0)?.serverDraftGmailId })
+        let saved = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
+        let deletion = try XCTUnwrap(saved.deletion)
+        for code in [500, 503, 429, 401] {
+            let outcome = await PGPLocalDrafts.retire(deletion, in: q) { _, _ in throw GmailError.http(code, "") }
+            XCTAssertEqual(outcome, .waiting, "\(code)")
+        }
+        var left = try await pending(q)
+        XCTAssertEqual(left.map(\.permanentFailures), [0], "transient: not counted")
+        for attempt in 1...PGPLocalDrafts.maxPermanentFailures {
+            let rows = try await pending(q)
+            let current = try XCTUnwrap(rows.first)
+            let outcome = await PGPLocalDrafts.retire(current, in: q) { _, _ in throw GmailError.http(403, "") }
+            XCTAssertEqual(outcome, attempt < PGPLocalDrafts.maxPermanentFailures ? .waiting : .gaveUp)
+        }
+        left = try await pending(q)
+        XCTAssertEqual(left, [], "no retry at every poll for ever")
+        XCTAssertFalse(PGPLocalDrafts.isPermanent(GmailError.http(404, "")))
+        XCTAssertFalse(PGPLocalDrafts.isPermanent(offline))
+    }
+
+    func testMarkingNothingWithoutARowId() async throws {
+        let q = try makeDB()
+        let orphan = PendingDraftDeletion(id: nil, accountId: account, gmailMessageId: "g1", createdAt: Date())
+        var asked = 0
+        let outcome = await PGPLocalDrafts.retire(orphan, in: q) { _, _ in asked += 1 }
+        XCTAssertEqual(outcome, .waiting)
+        XCTAssertEqual(asked, 0)
     }
 
     // MARK: - Account removal and the switch
 
-    func testRemovingTheAccountDeletesItsEncryptedDrafts() async throws {
+    func testRemovingTheAccountDeletesItsDraftsAndDeletions() async throws {
         let q = try makeDB()
-        _ = try await PGPLocalDrafts.save(draft(), in: q) { _, _ in true }
+        _ = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
         try await q.write { db in try AccountLifecycle.purgeAccount(db, id: self.account) }
-        let count = try await q.read { try EncryptedDraft.fetchCount($0) }
-        XCTAssertEqual(count, 0)
+        let drafts = try await q.read { try EncryptedDraft.fetchCount($0) }
+        let deletions = try await q.read { try PendingDraftDeletion.fetchCount($0) }
+        XCTAssertEqual(drafts, 0)
+        XCTAssertEqual(deletions, 0, "a removed account's drafts are not retried")
     }
 
-    func testTheAccountRowCascadesToItsEncryptedDrafts() async throws {
+    func testTheAccountRowCascadesToItsDraftsAndDeletions() async throws {
         let q = try makeDB()
-        _ = try await PGPLocalDrafts.save(draft(), in: q) { _, _ in true }
+        _ = try await PGPLocalDrafts.save(draft(), retiring: gmailDraft, in: q)
         try await q.write { db in _ = try Account.deleteOne(db, key: self.account) }
-        let count = try await q.read { try EncryptedDraft.fetchCount($0) }
-        XCTAssertEqual(count, 0)
+        let drafts = try await q.read { try EncryptedDraft.fetchCount($0) }
+        let deletions = try await q.read { try PendingDraftDeletion.fetchCount($0) }
+        XCTAssertEqual(drafts, 0)
+        XCTAssertEqual(deletions, 0)
     }
 
     func testSwitchedOffNoEncryptedDraftIsListed() async throws {
         let q = try makeDB()
-        _ = try await PGPLocalDrafts.save(draft(), in: q) { _, _ in true }
+        _ = try await PGPLocalDrafts.save(draft(), retiring: nil, in: q)
         let off = try await q.read { try PGPLocalDrafts.all($0, enabled: false) }
         XCTAssertEqual(off, [], "a build without OpenPGP never reopens one in a plain compose")
     }
@@ -232,6 +293,23 @@ final class PGPLocalDraftsTests: XCTestCase {
         }
     }
 
+    /// A long header block (a References line copied from a long thread,
+    /// many recipients) does not hide the encrypted Content-Type.
+    func testLongHeadersStillReadAsEncrypted() {
+        let refs = (0..<4000).map { "<\($0)@example.net>" }.joined(separator: " ")
+        XCTAssertGreaterThan(refs.utf8.count, 64 * 1024)
+        var raw = Data("References: \(refs)\r\n".utf8)
+        raw.append(encryptedRaw)
+        XCTAssertTrue(PGPComposeEncryption.isEncrypted(raw: raw))
+        let row = scheduled(raw: raw)
+        XCTAssertTrue(row.holdsEncryptedRaw)
+        XCTAssertEqual(row.keepingOnlyEncryptedRaw().body, "")
+        XCTAssertFalse(PGPComposeEncryption.canReopenInCompose(row: row, pgpEnabled: true))
+        // A bare-LF header block ends at its first empty line.
+        let lf = Data("To: bob@example.net\nContent-Type: multipart/encrypted; boundary=b\n\nbody\r\n\r\nx".utf8)
+        XCTAssertTrue(scheduled(raw: lf).holdsEncryptedRaw)
+    }
+
     /// Only the encrypted bytes are kept, so an encrypted scheduled row is
     /// never edited back into compose, in any build; a signed or plain one
     /// still is.
@@ -257,6 +335,7 @@ final class PGPLocalDraftsTests: XCTestCase {
         try AppDatabase.migrator.migrate(q)
         try q.read { db in
             XCTAssertTrue(try db.tableExists("encryptedDraft"))
+            XCTAssertTrue(try db.tableExists("pendingDraftDeletion"))
             XCTAssertTrue(try AppDatabase.migrator.hasCompletedMigrations(db))
             let rows = try ScheduledSend.order(Column("id")).fetchAll(db)
             XCTAssertEqual(rows.count, 2)
@@ -300,15 +379,18 @@ final class PGPLocalDraftsTests: XCTestCase {
         let encrypted = try section(compose, from: "private func performEncryptedPersist(silent: Bool) async {",
                                     to: "private func retireEncryptedDraft() {")
         XCTAssertTrue(encrypted.contains("store.persistEncryptedDraft("))
-        for writer in ["persistDraft(", "saveDraft(", "LocalDraft(", "createDraft", "updateDraft"] {
+        for writer in ["persistDraft(", "saveDraft(", "LocalDraft(id:", "createDraft", "updateDraft"] {
             XCTAssertFalse(encrypted.contains(writer), writer)
         }
 
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
         let save = try section(store, from: "func persistEncryptedDraft(", to: "func editEncryptedDraft(")
         XCTAssertTrue(save.contains("guard PGPFeatures.isEnabled, !demoMode, cacheAcceptsWrites(silent: silent) else { return nil }"))
-        XCTAssertTrue(save.contains("PGPLocalDrafts.save(row, in: db)"))
-        for writer in ["saveDraft(", "persistDraft(", "LocalDraft(", "createDraft", "updateDraft", ".insert("] {
+        XCTAssertTrue(save.contains("saved = try await PGPLocalDrafts.save(draft, retiring: retiring, in: db)"))
+        // Writers of Gmail drafts and of Outbox rows (the Outbox copy is
+        // only deleted, `deleteLocalDraft`).
+        for writer in ["saveDraft(", "persistDraft(", "LocalDraft(id:", "LocalDraft.insert", "createDraft",
+                       "updateDraft", ".insert(", ".update(db"] {
             XCTAssertFalse(save.contains(writer), writer)
         }
         // The Outbox upload reads the Outbox table only.
@@ -316,7 +398,10 @@ final class PGPLocalDraftsTests: XCTestCase {
         XCTAssertFalse(flush.contains("EncryptedDraft"))
         XCTAssertFalse(flush.contains("encryptedDraft"))
         let lib = try ForkIdentityTests.repoFile("Sources/DreaMail/PGP/PGPLocalDrafts.swift")
-        for gmail in ["GmailClient", "createDraft", "LocalDraft", "localDraft"] {
+        let outbox = try NSRegularExpression(pattern: #"(?<![A-Za-z])(LocalDraft|localDraft)\b"#)
+        XCTAssertEqual(outbox.numberOfMatches(in: lib, range: NSRange(lib.startIndex..., in: lib)), 0,
+                       "the Outbox is never touched here")
+        for gmail in ["GmailClient", "createDraft", "updateDraft", "client("] {
             XCTAssertFalse(lib.contains(gmail), gmail)
         }
         // Every scheduled row is written through `scheduled(at:)`, which
@@ -340,14 +425,40 @@ final class PGPLocalDraftsTests: XCTestCase {
             let at = try XCTUnwrap(encrypted.range(of: retire), retire)
             XCTAssertLessThan(saved.lowerBound, at.lowerBound, retire)
         }
-        XCTAssertTrue(encrypted.contains("if let server, saved.serverDraftGmailId == nil, liveDraft?.id == server.id {"))
+        XCTAssertTrue(encrypted.contains("if let server, liveDraft?.id == server.id {"))
+        // Sign is part of what was saved: changing it saves again.
+        XCTAssertTrue(compose.contains("? (encryptedDraft?.signed == signsOutgoing && liveDraft == nil && localDraft == nil)"))
+        XCTAssertTrue(compose.contains(".onChange(of: signOn) { scheduleAutosave() }"))
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
         let save = try section(store, from: "func persistEncryptedDraft(", to: "func editEncryptedDraft(")
         let written = try XCTUnwrap(save.range(of: "saved = try await PGPLocalDrafts.save("))
-        let outbox = try XCTUnwrap(save.range(of: "if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }"))
-        XCTAssertLessThan(written.lowerBound, outbox.lowerBound)
         let failed = try XCTUnwrap(save.range(of: "return nil\n        }"))
-        XCTAssertLessThan(failed.lowerBound, outbox.lowerBound, "a failed save returns before anything is deleted")
+        for after in ["if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }",
+                      "if let deletion = saved.deletion { _ = await retireServerDraft(deletion) }"] {
+            let at = try XCTUnwrap(save.range(of: after), after)
+            XCTAssertLessThan(written.lowerBound, at.lowerBound, after)
+            XCTAssertLessThan(failed.lowerBound, at.lowerBound, "a failed save returns before: \(after)")
+        }
+        // The recorded Gmail draft is never forgotten with the encrypted
+        // draft: removing that row, or scheduling its message, leaves the
+        // record; only a confirmed deletion (or a give-up) drops it, and the
+        // local copy of the Gmail draft goes only once Gmail confirmed.
+        let delete = try section(store, from: "func deleteEncryptedDraft(", to: "func retireServerDraft(")
+        let schedule0 = try section(store, from: "func scheduleSend(_ p: PendingSend,", to: "func editScheduledSend(")
+        for body in [delete, schedule0] {
+            XCTAssertFalse(body.contains("PendingDraftDeletion"))
+            XCTAssertFalse(body.contains("pendingDraftDeletion"))
+        }
+        let retire = try section(store, from: "func retireServerDraft(", to: "func retryServerDraftDeletions(")
+        let deleted = try XCTUnwrap(retire.range(of: "case .deleted:"))
+        let local = try XCTUnwrap(retire.range(of: "removeLocalDraftMessage(local"))
+        XCTAssertLessThan(deleted.lowerBound, local.lowerBound)
+        XCTAssertEqual(retire.components(separatedBy: "removeLocalDraftMessage(").count - 1, 1)
+        // One remote delete for both paths.
+        XCTAssertTrue(retire.contains("try await self.deleteRemoteDraft(accountId: account, gmailMessageId: gmailId)"))
+        let underlying = try section(store, from: "func deleteUnderlyingDraft(", to: "func deleteRemoteDraft(")
+        XCTAssertTrue(underlying.contains("try await deleteRemoteDraft(accountId: draftMessage.accountId,"))
+        XCTAssertEqual(store.components(separatedBy: ".listDrafts()").count - 1, 1)
 
         // Send, schedule and discard take the local copy along.
         let send = try section(compose, from: "private func send() {", to: "// MARK: OpenPGP signing and encryption")

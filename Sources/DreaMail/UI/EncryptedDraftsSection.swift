@@ -3,7 +3,7 @@ import SwiftUI
 /// Drafts of encrypted messages at the top of Drafts (DEC-097): saved on
 /// this Mac only, so they are not Gmail threads. A row reopens in compose
 /// with Encrypt on, or is discarded. Empty with the switch off
-/// (`MailStore.encryptedDrafts`).
+/// (`MailStore.visibleEncryptedDrafts`: the account picked in the sidebar).
 struct EncryptedDraftsSection: View {
     @Environment(MailStore.self) var store
     /// Up to this many rows show whole; more scroll inside the section,
@@ -14,7 +14,7 @@ struct EncryptedDraftsSection: View {
 
     private var rows: some View {
         LazyVStack(spacing: 2) {
-            ForEach(store.encryptedDrafts) { draft in
+            ForEach(store.visibleEncryptedDrafts) { draft in
                 EncryptedDraftRow(draft: draft)
             }
         }
@@ -31,14 +31,14 @@ struct EncryptedDraftsSection: View {
                 Text(EncryptedDraft.sectionTitle)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary.opacity(0.7))
-                Text("· \(store.encryptedDrafts.count)")
+                Text("· \(store.visibleEncryptedDrafts.count)")
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.tertiary)
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
             .help(EncryptedDraft.savedExplanation)
-            if store.encryptedDrafts.count <= rowsShownWhole {
+            if store.visibleEncryptedDrafts.count <= rowsShownWhole {
                 rows
             } else {
                 ScrollView { rows }

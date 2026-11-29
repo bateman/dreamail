@@ -229,11 +229,12 @@ struct ComposeView: View {
     private var liveDraft: Message? { replacingDraft ?? (serverDraftGone ? nil : editingDraft) }
 
     /// The last save is where this content belongs now: on this Mac only
-    /// with Encrypt on, with no Gmail draft or Outbox copy left to retire;
-    /// on Gmail or in the Outbox with it off.
+    /// with Encrypt on, with Sign as it is now and no Gmail draft or Outbox
+    /// copy left to retire; on Gmail or in the Outbox with it off.
     private var lastSaveMatchesEncryption: Bool {
-        encryptsOutgoing ? (encryptedDraft != nil && liveDraft == nil && localDraft == nil)
-                         : encryptedDraft == nil
+        encryptsOutgoing
+            ? (encryptedDraft?.signed == signsOutgoing && liveDraft == nil && localDraft == nil)
+            : encryptedDraft == nil
     }
 
     /// The status for content that is already saved where it belongs.
@@ -718,7 +719,7 @@ struct ComposeView: View {
             toHeader: "", ccHeader: "", bccHeader: "", subject: "", body: "",
             replyToMessageId: nil, forward: false, forwardAll: false,
             attachmentsJSON: ScheduledSend.encodeAttachments([]), signatureStyle: nil, signed: true,
-            serverDraftAccountId: nil, serverDraftGmailId: nil, createdAt: now, updatedAt: now)
+            createdAt: now, updatedAt: now)
         row.accountId = fromAccountId
         row.fromEmail = fromEmail
         row.toHeader = toTokens.joined(separator: ", ")
@@ -759,10 +760,10 @@ struct ComposeView: View {
             localDraft = nil
             if store.composingLocalDraftId == outbox.id { store.composingLocalDraftId = nil }
         }
-        // So is the Gmail draft, unless deleting it has to wait for the
-        // network: the row keeps it then, and the next save, the reconnect
-        // retry or the send deletes it.
-        if let server, saved.serverDraftGmailId == nil, liveDraft?.id == server.id {
+        // The Gmail draft is recorded for deletion with the save: from now
+        // on that record, not this card, deletes it (now, or once the
+        // network is back).
+        if let server, liveDraft?.id == server.id {
             replacingDraft = nil
             serverDraftGone = true
         }
@@ -1019,6 +1020,8 @@ struct ComposeView: View {
                 .onDisappear { signPassphrase = "" }
         }
         .onChange(of: subject) { scheduleAutosave() }
+        // An encrypted draft keeps Sign as it is (`lastSaveMatchesEncryption`).
+        .onChange(of: signOn) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
         .onChange(of: bccTokens) { scheduleAutosave() }
