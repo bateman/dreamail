@@ -1390,64 +1390,137 @@ enum MIMEBuilder {
         "<\(UUID().uuidString.lowercased())@\(domain)>"
     }
 
+    /// The headers that describe the message as a whole (who, what, which
+    /// thread), as opposed to its content.
+    struct Envelope {
+        var from: String
+        var to: String
+        var cc: String = ""
+        var bcc: String = ""
+        var subject: String
+        var inReplyTo: String?
+        var references: String?
+        var messageId: String?
+    }
+
+    /// What the message carries: the text, an optional HTML alternative
+    /// (formatted forwards) and attachments.
+    struct Content {
+        var bodyText: String
+        var bodyHTML: String?
+        var attachments: [Attachment] = []
+    }
+
     static func build(from: String, to: String, cc: String = "", bcc: String = "",
                       subject: String, bodyText: String, bodyHTML: String? = nil,
                       inReplyTo: String? = nil, references: String? = nil,
                       messageId: String? = nil,
                       attachments: [Attachment] = []) -> Data {
+        build(Envelope(from: from, to: to, cc: cc, bcc: bcc, subject: subject,
+                       inReplyTo: inReplyTo, references: references, messageId: messageId),
+              Content(bodyText: bodyText, bodyHTML: bodyHTML, attachments: attachments))
+    }
+
+    /// A plain message: the envelope headers, then the content entity's own
+    /// headers and body. `boundary` makes each multipart boundary's unique
+    /// part (tests pass a fixed sequence).
+    static func build(_ envelope: Envelope, _ content: Content,
+                      boundary: () -> String = MIMEBuilder.newBoundary) -> Data {
+        let lines = headerLines(envelope) + entityLines(content, canonical: false, boundary: boundary)
+        return Data(lines.joined(separator: "\r\n").utf8)
+    }
+
+    /// The envelope headers, one per line, ending with `MIME-Version`. The
+    /// content's `Content-Type` comes next, from whoever builds the body.
+    static func headerLines(_ envelope: Envelope) -> [String] {
         var lines: [String] = []
-        lines.append("From: \(clean(from))")
-        lines.append("To: \(clean(to))")
-        if !cc.isEmpty { lines.append("Cc: \(clean(cc))") }
-        if !bcc.isEmpty { lines.append("Bcc: \(clean(bcc))") }
-        lines.append("Subject: \(encodeHeader(clean(subject)))")
-        if let messageId, !messageId.isEmpty {
+        lines.append("From: \(clean(envelope.from))")
+        lines.append("To: \(clean(envelope.to))")
+        if !envelope.cc.isEmpty { lines.append("Cc: \(clean(envelope.cc))") }
+        if !envelope.bcc.isEmpty { lines.append("Bcc: \(clean(envelope.bcc))") }
+        lines.append("Subject: \(encodeHeader(clean(envelope.subject)))")
+        if let messageId = envelope.messageId, !messageId.isEmpty {
             lines.append("Message-ID: \(clean(messageId))")
         }
-        if let inReplyTo, !inReplyTo.isEmpty {
+        if let inReplyTo = envelope.inReplyTo, !inReplyTo.isEmpty {
             lines.append("In-Reply-To: \(clean(inReplyTo))")
-            let refs = [references, inReplyTo].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            let refs = [envelope.references, inReplyTo].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " ")
             lines.append("References: \(clean(refs))")
         }
         lines.append("MIME-Version: 1.0")
+        return lines
+    }
 
+    /// The content alone as a self-contained MIME entity (its own
+    /// `Content-Type` headers and body), in canonical form: every line break
+    /// is CRLF, base64 included, and a non-ASCII attachment name is an
+    /// RFC 2047 word, so the bytes are 7-bit. This is the form RFC 3156
+    /// signs and encrypts; the plain `build` keeps its historical bytes.
+    static func entity(_ content: Content, boundary: () -> String = MIMEBuilder.newBoundary) -> Data {
+        Data(entityLines(content, canonical: true, boundary: boundary).joined(separator: "\r\n").utf8)
+    }
+
+    /// The unique part of a multipart boundary.
+    static func newBoundary() -> String { UUID().uuidString }
+
+    /// The content's headers and body as lines. `canonical` is false only
+    /// for the plain message, whose bytes must not change: base64 there
+    /// wraps with LF and attachment names go out as given.
+    private static func entityLines(_ content: Content, canonical: Bool,
+                                    boundary: () -> String) -> [String] {
+        // Drawn up front, outer first, so the nested functions below do not
+        // capture `boundary`.
+        let mixed: String? = content.attachments.isEmpty ? nil : "pm-\(boundary())"
+        let alt: String? = content.bodyHTML == nil ? nil : "pm-alt-\(boundary())"
+        func base64(_ data: Data) -> String {
+            data.base64EncodedString(options: canonical
+                ? [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed]
+                : [.lineLength76Characters, .endLineWithLineFeed])
+        }
+        // Canonical text has CRLF line breaks before it is encoded (RFC 3156
+        // §5: the signed text is canonical once decoded too). Foundation's
+        // replace, not Swift's: "\r\n" is one Character.
+        func lineBreaks(_ text: String) -> String {
+            guard canonical else { return text }
+            return text.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\n", with: "\r\n")
+        }
         // The body: text/plain alone, or multipart/alternative when an HTML
         // version exists (formatted forwards). Content-type header + parts.
-        func bodyPart(_ contentType: String, _ content: String) -> [String] {
+        func bodyPart(_ contentType: String, _ text: String) -> [String] {
             ["Content-Type: \(contentType); charset=UTF-8",
              "Content-Transfer-Encoding: base64",
              "",
-             Data(content.utf8).base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed])]
+             base64(Data(lineBreaks(text).utf8))]
         }
         func bodyLines() -> [String] {
-            guard let bodyHTML else { return bodyPart("text/plain", bodyText) }
-            let alt = "pm-alt-\(UUID().uuidString)"
+            guard let bodyHTML = content.bodyHTML, let alt else {
+                return bodyPart("text/plain", content.bodyText)
+            }
             return ["Content-Type: multipart/alternative; boundary=\"\(alt)\"", "",
-                    "--\(alt)"] + bodyPart("text/plain", bodyText)
+                    "--\(alt)"] + bodyPart("text/plain", content.bodyText)
                 + ["--\(alt)"] + bodyPart("text/html", bodyHTML)
                 + ["--\(alt)--"]
         }
 
-        if attachments.isEmpty {
-            lines.append(contentsOf: bodyLines())
-        } else {
-            let boundary = "pm-\(UUID().uuidString)"
-            lines.append("Content-Type: multipart/mixed; boundary=\"\(boundary)\"")
+        guard let mixed else { return bodyLines() }
+        var lines: [String] = []
+        lines.append("Content-Type: multipart/mixed; boundary=\"\(mixed)\"")
+        lines.append("")
+        lines.append("--\(mixed)")
+        lines.append(contentsOf: bodyLines())
+        for att in content.attachments {
+            let name = canonical ? encodeHeader(quotable(att.filename)) : quotable(att.filename)
+            lines.append("--\(mixed)")
+            lines.append("Content-Type: \(clean(att.mimeType)); name=\"\(name)\"")
+            lines.append("Content-Disposition: attachment; filename=\"\(name)\"")
+            lines.append("Content-Transfer-Encoding: base64")
             lines.append("")
-            lines.append("--\(boundary)")
-            lines.append(contentsOf: bodyLines())
-            for att in attachments {
-                let name = quotable(att.filename)
-                lines.append("--\(boundary)")
-                lines.append("Content-Type: \(clean(att.mimeType)); name=\"\(name)\"")
-                lines.append("Content-Disposition: attachment; filename=\"\(name)\"")
-                lines.append("Content-Transfer-Encoding: base64")
-                lines.append("")
-                lines.append(att.data.base64EncodedString(options: [.lineLength76Characters, .endLineWithLineFeed]))
-            }
-            lines.append("--\(boundary)--")
+            lines.append(base64(att.data))
         }
-        return Data(lines.joined(separator: "\r\n").utf8)
+        lines.append("--\(mixed)--")
+        return lines
     }
 
     /// RFC 2047 encoding for non-ASCII header values.
