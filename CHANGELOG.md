@@ -30,8 +30,11 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
-- **Reverted #130** (search field width and pane buttons): the field never
-  showed on some Macs. Redone in #133.
+- **Search field and pane buttons, redone.** #130 was reverted because the
+  field never showed on some Macs. #133 redoes it: the field's and the
+  column's edges are compared in screen coordinates and a hidden field is
+  measured again, so it no longer stays hidden; the reading pane's buttons
+  sit at the start of the reading pane and follow its divider. (#133)
 
 - **Gmail parity batch.** The move-to-Trash action is called "Delete"
   everywhere (the folder stays "Trash"). Starring a conversation stars
