@@ -122,14 +122,19 @@ enum PGPDisplay {
 
     /// What the message list shows in place of an encrypted message's
     /// snippet (Gmail shows the armour).
-    static let encryptedSnippet = "Encrypted message"
+    static let encryptedSnippet = Message.encryptedSnippet
 
     /// The list's padlock: an encrypted OpenPGP entity by structure
     /// (`multipart/encrypted` or an armoured message block). A signed-only
     /// message gives nothing here: a signature verdict needs the raw message
     /// and the keys, and a mark in the list without that check could be forged.
+    /// Only when the encrypted entity is the whole message (the rule of the
+    /// reading pane): plain text with an armour block pasted in, or a reply
+    /// quoting one, gets no padlock and keeps its own snippet.
     static func looksEncrypted(_ findings: [PGPLocatedFinding]) -> Bool {
-        findings.contains { $0.finding == .mimeEncrypted || $0.finding == .inlineEncrypted }
+        findings.contains {
+            ($0.finding == .mimeEncrypted || $0.finding == .inlineEncrypted) && $0.coversWholeMessage
+        }
     }
 
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.

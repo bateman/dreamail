@@ -1802,6 +1802,12 @@ actor SyncEngine {
                        let kept = existing.deliveredTo, !kept.isEmpty {
                         msg.deliveredTo = kept
                     }
+                    // A metadata read cannot see the structure: what a full
+                    // read found stands, ciphertext snippet not restored.
+                    if existing.isEncrypted {
+                        msg.isEncrypted = true
+                        msg.snippet = existing.snippet
+                    }
                 }
                 msg.bodyText = ""
                 msg.bodyHTML = nil
@@ -2061,7 +2067,7 @@ actor SyncEngine {
             gmailSnoozed: existing?.gmailSnoozed == true
                 && !allLabels.contains("INBOX") && !trashDraft.inTrash
                 && !allLabels.contains("SPAM"),
-            isEncrypted: newest.isEncrypted
+            isEncrypted: messages.contains { $0.isEncrypted }
         )
     }
 

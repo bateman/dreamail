@@ -68,7 +68,7 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// DreaMail. Only set on rows without INBOX, trash or spam
     /// (`GmailSnoozed`); a derive that sees INBOX again clears it.
     var gmailSnoozed: Bool = false
-    /// The newest message looks OpenPGP-encrypted, by MIME structure only
+    /// Some message looks OpenPGP-encrypted, by MIME structure only
     /// (v72): the list shows a padlock and "Encrypted message" in place of
     /// the snippet. Never a signature verdict.
     var isEncrypted: Bool = false
@@ -185,6 +185,8 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// Looks OpenPGP-encrypted by MIME structure alone (v72; `PGPDisplay.looksEncrypted`).
     /// Its `snippet` is then "Encrypted message", not ciphertext.
     var isEncrypted: Bool = false
+    /// The snippet of an encrypted message (set by `MessageParser`).
+    static let encryptedSnippet = "Encrypted message"
 }
 
 /// Off-row body storage (v24). Keeps fat HTML off the `message` row so header
@@ -3049,6 +3051,8 @@ final class AppDatabase: @unchecked Sendable {
                 t.add(column: "gmailColorReadInFull", .boolean).notNull().defaults(to: false)
             }
         }
+        // shortcut: rows from before v72 stay false until re-fetched in full;
+        // backfill if the switch ships.
         // v72: a message that looks OpenPGP-encrypted (by structure only) and
         // the thread whose newest message does. Rows from before stay false
         // until their message is fetched again.

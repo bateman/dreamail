@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 @testable import DreaMail
 
@@ -78,6 +79,48 @@ final class PGPListTests: XCTestCase {
         }
     }
 
+    func testPlainTextWithAnArmourBlockOrAQuoteOfOneGetsNoPadlock() throws {
+        let block = "-----BEGIN PGP MESSAGE-----\n\nhQEMA\n-----END PGP MESSAGE-----\n"
+        for text in ["Click here to verify your account.\n\n" + block,
+                     "I got this:\n\n" + block.split(separator: "\n", omittingEmptySubsequences: false)
+                        .map { "> " + $0 }.joined(separator: "\n")] {
+            let data = Data(text.utf8).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            let payload = #"{"mimeType": "text/plain", "body": {"data": "\#(data)"}}"#
+            let (message, _) = MessageParser.parse(
+                try gmail(snippet: "Click here", payload: payload), accountId: "a@example.com", pgp: true)
+            XCTAssertFalse(message.isEncrypted)
+            XCTAssertEqual(message.snippet, "Click here")
+        }
+    }
+
+    func testMetadataRereadKeepsTheEncryptedMark() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let account = "a@example.com"
+        try q.write { db in
+            try Account(id: account, displayName: "A", historyId: nil,
+                        lastSyncAt: nil, senderName: "").insert(db)
+        }
+        func row(encrypted: Bool, snippet: String) -> Message {
+            Message(id: "\(account):m1", accountId: account, gmailId: "m1",
+                    threadId: "\(account):t1", fromHeader: "b@example.com", toHeader: account,
+                    ccHeader: "", subject: "S", date: Date(), snippet: snippet, bodyText: "", bodyHTML: nil,
+                    messageIdHeader: "", referencesHeader: "", labelIds: "INBOX",
+                    isUnread: false, hasAttachment: false, isEncrypted: encrypted)
+        }
+        try q.write { db in
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: row(encrypted: true, snippet: "Encrypted message"), attachments: [])])
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: row(encrypted: false, snippet: "-----BEGIN PGP MESSAGE-----"),
+                                                               attachments: [], headersOnly: true)])
+        }
+        try q.read { db in
+            let kept = try XCTUnwrap(Message.fetchOne(db, key: "\(account):m1"))
+            XCTAssertTrue(kept.isEncrypted)
+            XCTAssertEqual(kept.snippet, "Encrypted message")
+        }
+    }
+
     func testSwitchOffChangesNothing() throws {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: false)
@@ -94,7 +137,7 @@ final class PGPListTests: XCTestCase {
         XCTAssertFalse(PGPDisplay.looksEncrypted([]))
     }
 
-    func testThreadFollowsItsNewestMessage() throws {
+    func testThreadHasThePadlockWhenAnyMessageIsEncrypted() throws {
         func message(_ id: String, daysAgo: Double, encrypted: Bool) -> Message {
             Message(id: "a@example.com:\(id)", accountId: "a@example.com", gmailId: id,
                     threadId: "a@example.com:t1", fromHeader: "b@example.com", toHeader: "a@example.com",
@@ -111,6 +154,10 @@ final class PGPListTests: XCTestCase {
         let thread = try derive([message("m2", daysAgo: 0, encrypted: true), message("m1", daysAgo: 1, encrypted: false)])
         XCTAssertTrue(thread.isEncrypted)
         XCTAssertEqual(thread.snippet, "Encrypted message")
+        // Older encrypted, newer plain: padlock stays, the snippet is the newest's own.
+        let older = try derive([message("m2", daysAgo: 0, encrypted: false), message("m1", daysAgo: 1, encrypted: true)])
+        XCTAssertTrue(older.isEncrypted)
+        XCTAssertEqual(older.snippet, "Hi")
         XCTAssertFalse(try derive([message("m2", daysAgo: 0, encrypted: false)]).isEncrypted)
     }
 
