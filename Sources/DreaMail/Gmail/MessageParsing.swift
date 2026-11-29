@@ -1390,6 +1390,10 @@ enum MIMEBuilder {
         let filename: String
         let mimeType: String
         let data: Data
+        /// Taken from inside an encrypted message this one forwards
+        /// (DEC-097): removed if the message is to go unencrypted after all.
+        /// Nil for every other file, and in rows saved before it existed.
+        var fromEncryptedOriginal: Bool? = nil
     }
 
     /// Generates once per logical send; callers persist/pass the result across

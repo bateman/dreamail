@@ -45,6 +45,10 @@ extension MailStore {
         /// back into compose. False for one read back from an encrypted
         /// scheduled row, which keeps only `rawMessage` (analysis 6.5).
         var restorable = true
+        /// The quote decrypted from an encrypted original, as put in: what
+        /// turning Encrypt off must remove first once it is back in
+        /// compose (plan item 9). In memory only; nil: none.
+        var decryptedQuote: String? = nil
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -801,8 +805,20 @@ extension MailStore {
                                  draft: Message?, accountId: String,
                                  signatureStyle: ComposeSignatureStyle,
                                  marksDraft: Bool = false) -> String? {
-        OutgoingHTML.build(body: body, forwardOf: original, replyTo: replyParent, draft: draft,
-                           threadMessages: original.map { messages(inThread: $0.threadId) } ?? [],
+        // An encrypted message is quoted from its decrypted text, which the
+        // body already carries: Gmail's copy of it (the ciphertext) is never
+        // rebuilt into the HTML part (analysis 5.1). Not as the original,
+        // and not as a turn of a forwarded conversation.
+        let thread = (original.map { messages(inThread: $0.threadId) } ?? [])
+            .filter { !openPGP.isEncryptedOriginal($0) }
+        let quoted = [original, replyParent].compactMap { $0 }
+        if quoted.contains(where: { openPGP.isEncryptedOriginal($0) }) {
+            return OutgoingHTML.build(body: body, forwardOf: nil, replyTo: nil, draft: draft, threadMessages: [],
+                                      signatures: signatureBook.signatures(for: accountId),
+                                      style: signatureStyle, marksDraft: marksDraft)
+        }
+        return OutgoingHTML.build(body: body, forwardOf: original, replyTo: replyParent, draft: draft,
+                           threadMessages: thread,
                            signatures: signatureBook.signatures(for: accountId),
                            style: signatureStyle, marksDraft: marksDraft)
     }
