@@ -367,10 +367,8 @@ struct ContentView: View {
             // sidebar collapsed, the rail's top band was gone
             // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
             // blank item without shared glass stays in every layout.
-            if !(layoutMode == .threePane && MailLayout.uiTestExperiment == "noblank") {
-                ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-                    .pmHideSharedBackground()
-            }
+            ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                .pmHideSharedBackground()
             // Three panes: on the reading pane's column (`mailboxLayout`).
             if layoutMode != .list, layoutMode != .threePane {
                 ToolbarItemGroup { paneButtons }
@@ -757,6 +755,15 @@ struct ContentView: View {
                     .toolbarRole(.editor)
                     .toolbar {
                         ToolbarItemGroup(placement: .principal) { paneButtons }
+                        // Alone in the empty pane, the principal group was
+                        // centred in the column (CI: 786 pt against 749 with
+                        // a conversation): a flexible spacer after it keeps
+                        // the buttons at the column's start.
+                        if store.openedThreadId == nil {
+                            if #available(macOS 26.0, *) {
+                                ToolbarSpacer(.flexible, placement: .principal)
+                            }
+                        }
                     }
             }
         case .threadFocus:
@@ -982,6 +989,9 @@ struct ContentView: View {
         listColumn.modifier(ListSearchToolbar(
             trailingButtons: layoutMode == .list ? paneButtons : nil,
             fillsColumn: layoutMode == .threePane))
+            .overlay(alignment: .bottomTrailing) {
+                if MailLayout.uiTestExperiment == "diag" { TitlebarDiagnostics() }
+            }
     }
 
     @ViewBuilder
@@ -2694,4 +2704,59 @@ struct AccountLabelsEditor: View {
                                 senderName: senderNames[account.id] ?? account.senderName,
                                 accountId: account.id)
     }
+}
+
+/// TEMPORARY diagnostic (UI tests only, `DREAMAIL_UI_TEST_EXPERIMENT=diag`):
+/// every narrow view or layer in the title bar, with its window frame,
+/// exposed as an accessibility label for the UI test to print.
+private struct TitlebarDiagnostics: View {
+    @State private var dump = ""
+    var body: some View {
+        Text(dump.isEmpty ? "-" : dump)
+            .font(.system(size: 1))
+            .foregroundStyle(.clear)
+            .frame(width: 2, height: 2)
+            .accessibilityElement()
+            .accessibilityIdentifier("toolbarDiag")
+            .accessibilityLabel(dump.isEmpty ? "-" : dump)
+            .background(TitlebarProbe { dump = $0 })
+    }
+}
+
+private struct TitlebarProbe: NSViewRepresentable {
+    let onDump: (String) -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        func tick() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in
+                guard let view, let window = view.window,
+                      let frameView = window.contentView?.superview else { return }
+                let top = window.contentLayoutRect.maxY
+                var lines: [String] = []
+                func visit(_ v: NSView) {
+                    let f = v.convert(v.bounds, to: nil)
+                    if f.width <= 4, f.height >= 8, f.height <= 60, f.maxY > top - 2, !v.isHidden {
+                        lines.append("V \(type(of: v)) in \(v.superview.map { String(describing: type(of: $0)) } ?? "-") \(f.integral)")
+                    }
+                    if let layer = v.layer, let root = frameView.layer {
+                        func visitLayer(_ l: CALayer) {
+                            let lf = l.convert(l.bounds, to: root)
+                            if lf.width <= 4, lf.height >= 8, lf.height <= 60, lf.maxY > top - 2, !l.isHidden, l.opacity > 0 {
+                                lines.append("L \(type(of: l)) \(l.name ?? "") of \(type(of: v)) \(lf.integral)")
+                            }
+                            l.sublayers?.forEach(visitLayer)
+                        }
+                        layer.sublayers?.forEach(visitLayer)
+                    }
+                    v.subviews.forEach(visit)
+                }
+                visit(frameView)
+                onDump("top \(top); " + lines.joined(separator: " | "))
+                tick()
+            }
+        }
+        tick()
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

@@ -42,8 +42,8 @@ enum MailLayout {
     static let threePaneMinimumWidth: CGFloat = resolvedThreePaneMinimumWidth(
         environment: ProcessInfo.processInfo.environment)
 
-    /// TEMPORARY diagnostic (UI tests only): "noblank" drops the root
-    /// toolbar's blank item in three panes.
+    /// TEMPORARY diagnostic (UI tests only): "diag" exposes the title bar's
+    /// narrow views (`TitlebarDiagnostics`).
     static let uiTestExperiment: String = {
         let env = ProcessInfo.processInfo.environment
         return env["DREAMAIL_UI_TEST"] == "1" ? (env["DREAMAIL_UI_TEST_EXPERIMENT"] ?? "") : ""

@@ -501,11 +501,16 @@ final class ListSearchFieldUITests: XCTestCase {
         }
     }
 
-    /// TEMPORARY diagnostic: the band without the root blank item.
-    func testExperimentBandWithoutBlank() {
-        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "noblank")
+    /// TEMPORARY diagnostic: what AppKit draws in the title bar near the
+    /// divider (the line found by `bandMarks`).
+    func testExperimentTitlebarDiagnostics() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "diag")
         XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
-        _ = try? bandMarks(app, "experiment noblank")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        _ = try? bandMarks(app, "experiment diag")
+        let diag = element(app, "toolbarDiag")
+        print("ListSearchField diag exists \(diag.exists): \(diag.exists ? diag.label : "")")
+        print("ListSearchField diag value: \(String(describing: diag.value))")
     }
 
     /// Three panes, nothing selected (the reading pane shows "Select a
