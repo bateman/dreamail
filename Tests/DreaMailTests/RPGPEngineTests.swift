@@ -38,18 +38,60 @@ final class RPGPEngineTests: XCTestCase {
         func importSecret(_ data: Data, _ now: Int64) -> RPGPRawReply {
             answer("importSecret", now)
         }
+
+        // Outbound: the arguments of the last call, by name.
+        var material = RPGPKeyMaterial(json: Data(), publicKey: Data(), secretKey: Data(), revocation: Data())
+        private(set) var last: [String: Data] = [:]
+        func capabilities() -> RPGPRawReply {
+            answer("capabilities", 0)
+        }
+        func generateKey(_ options: Data, _ passphrase: Data, _ now: Int64) -> RPGPKeyMaterial {
+            last = ["options": options, "passphrase": passphrase]
+            _ = answer("generateKey", now)
+            return material
+        }
+        func signDetached(_ data: Data, _ certs: Data, _ secretKey: Data, _ passphrase: Data,
+                          _ options: Data, _ now: Int64) -> RPGPRawReply {
+            last = ["data": data, "certs": certs, "secret": secretKey, "passphrase": passphrase,
+                    "options": options]
+            return answer("signDetached", now)
+        }
+        func planEncryption(_ certs: Data, _ options: Data, _ now: Int64) -> RPGPRawReply {
+            last = ["certs": certs, "options": options]
+            return answer("planEncryption", now)
+        }
+        func encrypt(_ data: Data, _ certs: Data, _ options: Data, _ now: Int64) -> RPGPRawReply {
+            last = ["data": data, "certs": certs, "options": options]
+            return answer("encrypt", now)
+        }
+        func signEncrypt(_ data: Data, _ certs: Data, _ options: Data, _ secretKey: Data,
+                         _ passphrase: Data, _ signingOptions: Data, _ now: Int64) -> RPGPRawReply {
+            last = ["data": data, "certs": certs, "options": options, "secret": secretKey,
+                    "passphrase": passphrase, "signingOptions": signingOptions]
+            return answer("signEncrypt", now)
+        }
     }
 
     private final class MemoryStore: PGPKeyStore, @unchecked Sendable {
         var certs = Data("certs".utf8)
         var secrets = Data("sk".utf8)
         var stored: [PGPKeyReference: Data] = [:]
+        var secretByKey: [PGPKeyReference: Data] = [:]
+        /// Every read throws, as a locked Keychain does.
+        var unreadable = false
         private(set) var addedCertificates: [[PGPArmoredKey]] = []
         private(set) var addedSecretKeys: [[PGPArmoredKey]] = []
         private(set) var removed: [PGPKeyReference] = []
         func certificates() async throws -> Data { certs }
         func secretKeys() async throws -> Data { secrets }
-        func certificate(_ key: PGPKeyReference) async throws -> Data? { stored[key] }
+        func secretKey(_ key: PGPKeyReference) async throws -> Data? {
+            if unreadable { throw CocoaError(.fileReadNoPermission) }
+            return secretByKey[key]
+        }
+        func certificate(_ key: PGPKeyReference) async throws -> Data? {
+            if unreadable { throw CocoaError(.fileReadNoPermission) }
+            return stored[key]
+        }
         func passphrase() async throws -> Data { Data("pw".utf8) }
         func addCertificates(_ keys: [PGPArmoredKey]) async throws { addedCertificates.append(keys) }
         func addSecretKeys(_ keys: [PGPArmoredKey]) async throws { addedSecretKeys.append(keys) }
@@ -318,6 +360,256 @@ final class RPGPEngineTests: XCTestCase {
             ofRaw: PGPCorpus.crlf(PGPCorpus.signedSimple()), engine: engine, enabled: true)
         XCTAssertEqual(PGPSecurityRules.indicator(for: try XCTUnwrap(security)).reason,
                        .signed(address: "alice@example.org"))
+    }
+
+    // MARK: - Outbound (scope C)
+
+    private let alice = PGPKeyReference(fingerprint: "AAAA0000")
+    private let bob = PGPKeyReference(fingerprint: "BBBB1111")
+    private let signatureArmor = Data("-----BEGIN PGP SIGNATURE-----\n\nc2ln\n-----END PGP SIGNATURE-----\n".utf8)
+    private let messageArmor = Data("-----BEGIN PGP MESSAGE-----\n\nbXNn\n-----END PGP MESSAGE-----\n".utf8)
+
+    private func outboundStore() -> MemoryStore {
+        let store = MemoryStore()
+        store.stored = [alice: Data("alice cert\n".utf8), bob: Data("bob cert\n".utf8)]
+        store.secretByKey = [alice: Data("alice secret".utf8)]
+        return store
+    }
+
+    private func planJSON(_ fingerprints: [String], cipher: String = "aes256", seipd: Int = 2) -> String {
+        let recipients = fingerprints.map { #"{"fingerprint":"\#($0)","encryption_key_fingerprint":"\#($0)EE"}"# }
+        return #"{"policy_version":1,"cipher":"\#(cipher)","aead":"gcm","seipd_version":\#(seipd),"recipients":[\#(recipients.joined(separator: ","))]}"#
+    }
+
+    private func json(_ data: Data?) -> NSDictionary? {
+        data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+    }
+
+    func testCapabilitiesDecode() async throws {
+        let (engine, canned) = engine(#"""
+            {"ok":true,"capabilities":{"schema_version":1,"policy_version":1,
+             "profiles":["modern","nist_curves","future"],"default_profile":"modern","key_version":6,
+             "hash":"sha256","ciphers":["aes256","aes128"],"aead":"gcm","seipd_version":2,"compression":false,
+             "default_expiry_secs":63072000,"max_recipients":32,"max_key_input":1048576,
+             "max_payload":33554432,"max_signed_payload":50331648,
+             "client_defaults":{"sign":false,"encrypt":false,"sign_when_encrypting":true,
+               "encrypt_to_self":true,"attach_public_key":false,"publish_public_key":false,
+               "format":"pgp_mime","passphrase_cache_secs":300},
+             "operations":["generate_key","sign_detached","plan_encryption","encrypt","sign_encrypt"]}}
+            """#)
+        let capabilities = try await engine.capabilities()
+        XCTAssertEqual(capabilities, PGPCapabilities(
+            policyVersion: 1, profiles: [.modern, .nistCurves],
+            operations: ["generate_key", "sign_detached", "plan_encryption", "encrypt", "sign_encrypt"],
+            maxRecipients: 32, maxPayloadBytes: 32 * 1024 * 1024, maxSignedPayloadBytes: 48 * 1024 * 1024,
+            defaultExpirySeconds: 63_072_000,
+            defaults: .init(sign: false, encrypt: false, signWhenEncrypting: true, encryptToSelf: true,
+                            passphraseCacheSeconds: 300)))
+        XCTAssertEqual(canned.calls, ["capabilities"])
+
+        let (missing, _) = self.engine(#"{"ok":true}"#)
+        await assertOutbound(.malformed) { _ = try await missing.capabilities() }
+    }
+
+    /// The options carry the request and nothing secret; the passphrase
+    /// goes in its own argument.
+    func testGenerateKeyReturnsTheMaterialAndStoresNothing() async throws {
+        let store = MemoryStore()
+        let (engine, canned) = engine("", store: store)
+        canned.material = RPGPKeyMaterial(
+            json: Data(#"{"ok":true,"key":\#(aliceJSON),"profile":"modern","policy_version":1}"#.utf8),
+            publicKey: Data("pub".utf8), secretKey: Data("sec".utf8), revocation: Data("rev".utf8))
+        let passphrase = Data("correct horse".utf8)
+        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Alice <alice@example.org>"),
+                                               passphrase: passphrase)
+        XCTAssertEqual(key.summary.key, alice)
+        XCTAssertEqual(key.profile, .modern)
+        XCTAssertEqual([key.publicKey, key.secretKey, key.revocation],
+                       [Data("pub".utf8), Data("sec".utf8), Data("rev".utf8)])
+        XCTAssertEqual(canned.last["passphrase"], passphrase)
+        XCTAssertEqual(json(canned.last["options"]),
+                       ["schema_version": 1, "user_id": "Alice <alice@example.org>", "profile": "modern"])
+        XCTAssertEqual(store.addedCertificates, [])
+        XCTAssertEqual(store.addedSecretKeys, [])
+
+        _ = try? await engine.generateKey(PGPKeyGenerationRequest(userID: "A <a@example.org>", profile: .nistCurves,
+                                                                  expiresInSeconds: 86_400), passphrase: passphrase)
+        XCTAssertEqual(json(canned.last["options"]), ["schema_version": 1, "user_id": "A <a@example.org>",
+                                                      "profile": "nist_curves", "expires_in_secs": 86_400])
+
+        // Missing material, or another profile than asked: nothing usable.
+        let good = canned.material
+        for broken in [RPGPKeyMaterial(json: good.json, publicKey: good.publicKey, secretKey: good.secretKey,
+                                       revocation: Data()),
+                       RPGPKeyMaterial(json: good.json, publicKey: good.publicKey, secretKey: Data(),
+                                       revocation: good.revocation),
+                       RPGPKeyMaterial(json: Data(#"{"ok":true,"key":\#(aliceJSON),"profile":"nist_curves"}"#.utf8),
+                                       publicKey: good.publicKey, secretKey: good.secretKey,
+                                       revocation: good.revocation)] {
+            canned.material = broken
+            await assertOutbound(.malformed) {
+                _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "A <a@example.org>"),
+                                                 passphrase: passphrase)
+            }
+        }
+        canned.material = RPGPKeyMaterial(json: Data(#"{"ok":false,"error":"passphrase_required"}"#.utf8),
+                                          publicKey: Data(), secretKey: Data(), revocation: Data())
+        await assertOutbound(.passphraseRequired) {
+            _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "A <a@example.org>"), passphrase: Data())
+        }
+    }
+
+    /// Only the signer's own secret key and certificate reach the library.
+    func testSignDetachedSendsOnlyTheSignersKey() async throws {
+        let (engine, canned) = engine(#"{"ok":true,"hash":"sha256","policy_version":1}"#,
+                                      data: signatureArmor, store: outboundStore())
+        let signature = try await engine.signDetached(Data("entity".utf8), signer: alice)
+        XCTAssertEqual(signature, signatureArmor)
+        XCTAssertEqual(canned.calls, ["signDetached"])
+        XCTAssertEqual(canned.last, ["data": Data("entity".utf8), "certs": Data("alice cert\n".utf8),
+                                     "secret": Data("alice secret".utf8), "passphrase": Data("pw".utf8),
+                                     "options": Data("{}".utf8)])
+        XCTAssertEqual(canned.lastNow, 1_800_000_000)
+    }
+
+    func testSigningWithoutASecretKeyDoesNotCallTheLibrary() async {
+        let (engine, canned) = engine(#"{"ok":true,"hash":"sha256"}"#, data: signatureArmor, store: outboundStore())
+        await assertOutbound(.noSecretKey) { _ = try await engine.signDetached(Data("x".utf8), signer: self.bob) }
+        let request = PGPEncryptionRequest(sender: bob, recipients: [alice])
+        await assertOutbound(.noSecretKey) { _ = try await engine.signEncrypt(Data("x".utf8), request) }
+        XCTAssertEqual(canned.calls, [])
+    }
+
+    /// A store that cannot be read is not a verdict on a key.
+    func testAnUnreadableStoreIsKeysUnavailable() async {
+        let store = outboundStore()
+        store.unreadable = true
+        let (engine, canned) = engine(#"{"ok":true}"#, store: store)
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        await assertOutbound(.keysUnavailable) { _ = try await engine.signDetached(Data("x".utf8), signer: self.alice) }
+        await assertOutbound(.keysUnavailable) { _ = try await engine.planEncryption(request) }
+        await assertOutbound(.keysUnavailable) { _ = try await engine.encrypt(Data("x".utf8), request) }
+        XCTAssertEqual(canned.calls, [])
+    }
+
+    func testOutboundErrorsMap() async {
+        let codes: [(String, PGPOutboundError)] = [
+            ("invalid_options", .invalidOptions), ("policy_violation", .policyViolation),
+            ("key_expired", .keyExpired), ("key_revoked", .keyRevoked),
+            ("no_signing_key", .noSigningKey), ("no_encryption_key", .noEncryptionKey),
+            ("bad_passphrase", .badPassphrase), ("passphrase_required", .passphraseRequired),
+            ("recipient_key_not_accepted", .recipientKeyNotAccepted),
+            ("no_common_algorithm", .noCommonAlgorithm), ("randomness_unavailable", .randomnessUnavailable),
+            ("too_large", .tooLarge), ("malformed", .malformed), ("no_secret_key", .noSecretKey),
+            ("internal", .internalFailure), ("not_integrity_protected", .internalFailure),
+            ("unheard_of", .internalFailure),
+        ]
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        for (code, error) in codes {
+            // Output beside an error is never handed on.
+            let (engine, _) = engine(#"{"ok":false,"error":"\#(code)"}"#, data: messageArmor, store: outboundStore())
+            await assertOutbound(error) { _ = try await engine.signDetached(Data("x".utf8), signer: self.alice) }
+            await assertOutbound(error) { _ = try await engine.planEncryption(request) }
+            await assertOutbound(error) { _ = try await engine.encrypt(Data("x".utf8), request) }
+            await assertOutbound(error) { _ = try await engine.signEncrypt(Data("x".utf8), request) }
+        }
+        for junk in ["", "not json", "{}", #"{"ok":"yes"}"#] {
+            let (engine, _) = engine(junk, data: messageArmor, store: outboundStore())
+            await assertOutbound(.malformed) { _ = try await engine.encrypt(Data("x".utf8), request) }
+        }
+    }
+
+    /// Each key once, the sender first; the options name exactly the keys
+    /// asked for.
+    func testEncryptionSendsTheChosenCertificatesOnce() async throws {
+        let store = outboundStore()
+        store.stored[PGPKeyReference(fingerprint: "CCCC2222")] = Data("not chosen\n".utf8)
+        let (engine, canned) = engine(#"{"ok":true,"plan":\#(planJSON(["AAAA0000", "BBBB1111"]))}"#,
+                                      data: messageArmor, store: store)
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob, alice, bob])
+        let plan = try await engine.planEncryption(request)
+        XCTAssertEqual(plan, PGPEncryptionPlan(cipher: .aes256, recipients: [
+            .init(key: alice, encryptionKey: PGPKeyReference(fingerprint: "AAAA0000EE")),
+            .init(key: bob, encryptionKey: PGPKeyReference(fingerprint: "BBBB1111EE"))]))
+        XCTAssertEqual(canned.last["certs"], Data("alice cert\nbob cert\n".utf8))
+        XCTAssertEqual(json(canned.last["options"]), ["schema_version": 1, "sender_fingerprint": "AAAA0000",
+                                                      "recipient_fingerprints": ["BBBB1111", "AAAA0000", "BBBB1111"]])
+
+        let message = try await engine.encrypt(Data("entity".utf8), request)
+        XCTAssertEqual(message, PGPEncryptedMessage(armored: messageArmor, plan: plan))
+        XCTAssertEqual(canned.last["data"], Data("entity".utf8))
+        XCTAssertNil(canned.last["passphrase"], "encrypting alone needs no secret")
+
+        canned.reply = RPGPRawReply(json: Data(#"{"ok":true,"hash":"sha256","plan":\#(planJSON(["AAAA0000", "BBBB1111"]))}"#.utf8),
+                                    data: messageArmor)
+        let signed = try await engine.signEncrypt(Data("entity".utf8), request)
+        XCTAssertEqual(signed.armored, messageArmor)
+        XCTAssertEqual(canned.last["secret"], Data("alice secret".utf8))
+        XCTAssertEqual(canned.last["passphrase"], Data("pw".utf8))
+        XCTAssertEqual(canned.last["signingOptions"], Data("{}".utf8))
+        XCTAssertEqual(canned.calls, ["planEncryption", "encrypt", "signEncrypt"])
+    }
+
+    /// A plan that is not exactly what was asked, or an output that is not
+    /// an armored message, is refused: nothing is handed on to be sent.
+    func testAnAnswerOtherThanTheRequestIsRefused() async {
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        let plans = [planJSON(["BBBB1111"]), planJSON(["AAAA0000", "BBBB1111", "CCCC2222"]),
+                     planJSON(["AAAA0000", "BBBB1111", "BBBB1111"]), planJSON(["AAAA0000"]),
+                     planJSON(["AAAA0000", "BBBB1111"], cipher: "aes192"),
+                     planJSON(["AAAA0000", "BBBB1111"], seipd: 1),
+                     planJSON(["AAAA0000", "BBBB1111"]).replacingOccurrences(of: "gcm", with: "ocb")]
+        for plan in plans {
+            let (engine, _) = engine(#"{"ok":true,"hash":"sha256","plan":\#(plan)}"#, data: messageArmor,
+                                     store: outboundStore())
+            await assertOutbound(.malformed) { _ = try await engine.planEncryption(request) }
+            await assertOutbound(.malformed) { _ = try await engine.encrypt(Data("x".utf8), request) }
+        }
+        let good = #"{"ok":true,"plan":\#(planJSON(["AAAA0000", "BBBB1111"]))}"#
+        for data in [Data(), Data("the plaintext itself".utf8), signatureArmor] {
+            let (engine, _) = engine(good, data: data, store: outboundStore())
+            await assertOutbound(.malformed) { _ = try await engine.encrypt(Data("x".utf8), request) }
+        }
+        // Signed and encrypted, but without the library's word on the hash.
+        let (unsigned, _) = engine(good, data: messageArmor, store: outboundStore())
+        await assertOutbound(.malformed) { _ = try await unsigned.signEncrypt(Data("x".utf8), request) }
+        let (notSignature, _) = engine(#"{"ok":true,"hash":"sha256"}"#, data: messageArmor, store: outboundStore())
+        await assertOutbound(.malformed) { _ = try await notSignature.signDetached(Data("x".utf8), signer: self.alice) }
+    }
+
+    func testOutboundInputAboveTheLimitNeverReachesTheLibrary() async {
+        let (engine, canned) = engine(#"{"ok":true}"#, store: outboundStore())
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        let big = Data(count: RPGPEngine.maxEncryptPayloadBytes + 1)
+        await assertOutbound(.tooLarge) { _ = try await engine.encrypt(big, request) }
+        await assertOutbound(.tooLarge) { _ = try await engine.signEncrypt(big, request) }
+        await assertOutbound(.tooLarge) {
+            _ = try await engine.signDetached(Data(count: RPGPEngine.maxInputBytes + 1), signer: self.alice)
+        }
+        XCTAssertEqual(canned.calls, [])
+    }
+
+    func testABuildWithoutTheLibraryRefusesOutbound() async {
+        let engine = UnavailableOpenPGPEngine()
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        await assertOutbound(.unavailable) { _ = try await engine.capabilities() }
+        await assertOutbound(.unavailable) {
+            _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "A <a@example.org>"), passphrase: Data("p".utf8))
+        }
+        await assertOutbound(.unavailable) { _ = try await engine.signDetached(Data(), signer: self.alice) }
+        await assertOutbound(.unavailable) { _ = try await engine.planEncryption(request) }
+        await assertOutbound(.unavailable) { _ = try await engine.encrypt(Data(), request) }
+        await assertOutbound(.unavailable) { _ = try await engine.signEncrypt(Data(), request) }
+    }
+
+    private func assertOutbound(_ expected: PGPOutboundError, file: StaticString = #filePath,
+                                line: UInt = #line, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, expected, file: file, line: line)
+        }
     }
 
     private func assertThrows(_ expected: PGPEngineError, file: StaticString = #filePath,

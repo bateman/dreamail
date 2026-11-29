@@ -5,8 +5,9 @@ import Foundation
 /// and nothing around it changes.
 ///
 /// Scope B (owner's decision): verify, decrypt, import keys by hand, list
-/// and delete them. Signing, encryption, key generation and network lookup
-/// are not part of the protocol; scope C adds them.
+/// and delete them. Scope C (DEC-097) adds the outbound calls: capabilities,
+/// key generation, signing and encryption (`OpenPGPOutbound.swift` has their
+/// types). Network lookup is not part of the protocol.
 ///
 /// The conforming type owns the keys: where they are stored (secret keys in
 /// the Keychain, this device only; certificates in the encrypted database),
@@ -64,6 +65,40 @@ protocol OpenPGPEngine: Sendable {
 
     /// Removes a key, public and secret parts, from every store.
     func deleteKey(_ key: PGPKeyReference) async throws
+
+    // MARK: Outbound (scope C)
+    //
+    // Every outbound call throws `PGPOutboundError` only, and fails closed:
+    // an error returns no bytes, and nothing is ever retried unprotected.
+
+    /// What the library offers outbound: policy, profiles, limits and the
+    /// defaults it recommends to the app. No keys are read.
+    func capabilities() async throws -> PGPCapabilities
+
+    /// Makes a new key under `passphrase` and returns it; nothing is
+    /// stored. The caller keeps the backup (secret key and revocation)
+    /// before it stores the key: the library cannot export it later.
+    func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey
+
+    /// An armored detached signature over `data`, exactly as given (for
+    /// PGP/MIME, the canonical MIME entity that is sent), by the signing
+    /// subkey of `signer`, whose secret key must be stored. The passphrase
+    /// comes from the store; none, or a wrong one, throws
+    /// `.passphraseRequired` or `.badPassphrase`.
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data
+
+    /// Whether `request` can be encrypted, without encrypting: every
+    /// recipient and the sender, with the subkey and cipher chosen. One
+    /// unusable recipient fails the whole plan.
+    func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan
+
+    /// `data` encrypted to the recipients and to the sender.
+    func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage
+
+    /// `data` signed by the sender (whose secret key must be stored) and
+    /// encrypted to the recipients and the sender; the signature is inside
+    /// the encrypted message.
+    func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage
 }
 
 /// A key by its full fingerprint (hex, uppercase, no spaces).
@@ -169,5 +204,23 @@ struct UnavailableOpenPGPEngine: OpenPGPEngine {
     }
     func deleteKey(_ key: PGPKeyReference) async throws {
         throw PGPEngineError.unavailable
+    }
+    func capabilities() async throws -> PGPCapabilities {
+        throw PGPOutboundError.unavailable
+    }
+    func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey {
+        throw PGPOutboundError.unavailable
+    }
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data {
+        throw PGPOutboundError.unavailable
+    }
+    func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
+        throw PGPOutboundError.unavailable
+    }
+    func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+        throw PGPOutboundError.unavailable
+    }
+    func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+        throw PGPOutboundError.unavailable
     }
 }

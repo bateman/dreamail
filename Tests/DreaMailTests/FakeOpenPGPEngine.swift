@@ -13,6 +13,13 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
         case importSecretKeys(Data)
         case keys
         case deleteKey(PGPKeyReference)
+        case capabilities
+        /// The passphrase is not recorded.
+        case generateKey(PGPKeyGenerationRequest)
+        case signDetached(Data, signer: PGPKeyReference)
+        case planEncryption(PGPEncryptionRequest)
+        case encrypt(Data, PGPEncryptionRequest)
+        case signEncrypt(Data, PGPEncryptionRequest)
     }
 
     private let lock = NSLock()
@@ -27,6 +34,14 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     var cleartext: Result<PGPCleartextResult, PGPEngineError> = .failure(.malformed)
     /// What `importKeys` reads out of any data.
     var importable: [PGPKeySummary] = []
+
+    // Outbound answers. Each fails until a test sets it, as a real engine
+    // without keys would.
+    var capabilitiesResult: Result<PGPCapabilities, PGPOutboundError> = .failure(.unavailable)
+    var generated: Result<PGPGeneratedKey, PGPOutboundError> = .failure(.internalFailure)
+    var signature: Result<Data, PGPOutboundError> = .failure(.noSecretKey)
+    var plan: Result<PGPEncryptionPlan, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
+    var encrypted: Result<PGPEncryptedMessage, PGPOutboundError> = .failure(.recipientKeyNotAccepted)
 
     var calls: [Call] { locked { recorded } }
 
@@ -84,6 +99,36 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     func deleteKey(_ key: PGPKeyReference) async throws {
         record(.deleteKey(key))
         locked { stored.removeAll { $0.key == key } }
+    }
+
+    func capabilities() async throws -> PGPCapabilities {
+        record(.capabilities)
+        return try capabilitiesResult.get()
+    }
+
+    func generateKey(_ request: PGPKeyGenerationRequest, passphrase: Data) async throws -> PGPGeneratedKey {
+        record(.generateKey(request))
+        return try generated.get()
+    }
+
+    func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> Data {
+        record(.signDetached(data, signer: signer))
+        return try signature.get()
+    }
+
+    func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
+        record(.planEncryption(request))
+        return try plan.get()
+    }
+
+    func encrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+        record(.encrypt(data, request))
+        return try encrypted.get()
+    }
+
+    func signEncrypt(_ data: Data, _ request: PGPEncryptionRequest) async throws -> PGPEncryptedMessage {
+        record(.signEncrypt(data, request))
+        return try encrypted.get()
     }
 
     // MARK: - Test keys (summaries only; no key material exists)
