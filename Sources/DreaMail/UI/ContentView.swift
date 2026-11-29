@@ -407,6 +407,9 @@ struct ContentView: View {
                       systemImage: "sidebar.trailing")
             }
             .keyboardShortcut("0", modifiers: [.command, .option])
+            // Explicit labels: in one toolbar item both buttons were read
+            // now and then as "Hide Reading Pane" (macOS 27, UI test).
+            .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
             .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
                                     : "Hide the reading pane (⌥⌘0)")
         }
@@ -424,6 +427,7 @@ struct ContentView: View {
                     : "arrow.up.left.and.arrow.down.right")
         }
         .disabled(!focusFacts.hasSelection)
+        .accessibilityLabel(store.threadFocusMode ? "Exit Focus" : "Focus Conversation")
         .help(store.threadFocusMode
               ? "Exit full-app conversation (esc or ⌘↩)"
               : "Open conversation full-app (⌘↩)")
@@ -435,6 +439,7 @@ struct ContentView: View {
                 Label("Ask AI", systemImage: "sparkles")
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
+            .accessibilityLabel("Ask AI")
             .help("Ask AI (⌥⌘M)")
         }
     }
