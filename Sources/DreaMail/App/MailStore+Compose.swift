@@ -1227,7 +1227,11 @@ extension MailStore {
         AppDatabase.shared.scheduleScrub()
         if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }
         reloadEncryptedDrafts()
-        if let deletion = saved.deletion { _ = await retireServerDraft(deletion) }
+        // Not awaited: the card stops pointing at the Gmail draft as soon
+        // as this returns, so a save to Gmail (Encrypt turned off meanwhile)
+        // makes a new draft instead of updating the one being deleted. The
+        // record retries a delete that fails.
+        if let deletion = saved.deletion { Task { await self.retireServerDraft(deletion) } }
         if !silent { showNotice(EncryptedDraft.savedNotice) }
         return saved.draft
     }

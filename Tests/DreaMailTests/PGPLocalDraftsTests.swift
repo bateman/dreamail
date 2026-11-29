@@ -201,6 +201,14 @@ final class PGPLocalDraftsTests: XCTestCase {
             let outcome = await PGPLocalDrafts.retire(deletion, in: q) { _, _ in throw GmailError.http(code, "") }
             XCTAssertEqual(outcome, .waiting, "\(code)")
         }
+        // Gmail's rate limits come as 403 too: they wait, however many.
+        for reason in ["rateLimitExceeded", "userRateLimitExceeded"] {
+            for _ in 0...PGPLocalDrafts.maxPermanentFailures {
+                let body = #"{"error":{"code":403,"errors":[{"reason":"\#(reason)"}]}}"#
+                let outcome = await PGPLocalDrafts.retire(deletion, in: q) { _, _ in throw GmailError.http(403, body) }
+                XCTAssertEqual(outcome, .waiting, reason)
+            }
+        }
         var left = try await pending(q)
         XCTAssertEqual(left.map(\.permanentFailures), [0], "transient: not counted")
         for attempt in 1...PGPLocalDrafts.maxPermanentFailures {
@@ -434,11 +442,12 @@ final class PGPLocalDraftsTests: XCTestCase {
         let written = try XCTUnwrap(save.range(of: "saved = try await PGPLocalDrafts.save("))
         let failed = try XCTUnwrap(save.range(of: "return nil\n        }"))
         for after in ["if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }",
-                      "if let deletion = saved.deletion { _ = await retireServerDraft(deletion) }"] {
+                      "if let deletion = saved.deletion { Task { await self.retireServerDraft(deletion) } }"] {
             let at = try XCTUnwrap(save.range(of: after), after)
             XCTAssertLessThan(written.lowerBound, at.lowerBound, after)
             XCTAssertLessThan(failed.lowerBound, at.lowerBound, "a failed save returns before: \(after)")
         }
+        XCTAssertFalse(save.contains("await retireServerDraft("), "the card is not held while Gmail deletes")
         // The recorded Gmail draft is never forgotten with the encrypted
         // draft: removing that row, or scheduling its message, leaves the
         // record; only a confirmed deletion (or a give-up) drops it, and the

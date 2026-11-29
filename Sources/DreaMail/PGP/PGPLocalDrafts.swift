@@ -188,10 +188,13 @@ enum PGPLocalDrafts {
     static let maxPermanentFailures = 3
 
     /// A refusal that trying again will not change: a 4xx other than
-    /// 401 (sign-in), 408 (timeout) and 429 (rate limit). A 404 never gets
-    /// here: a draft Gmail does not have is deleted already.
+    /// 401 (sign-in), 408 (timeout), 429 and a 403 that says rate limit
+    /// (Gmail answers `rateLimitExceeded` / `userRateLimitExceeded` with
+    /// 403). A 404 never gets here: a draft Gmail does not have is deleted
+    /// already.
     static func isPermanent(_ error: Error) -> Bool {
-        guard case GmailError.http(let code, _)? = error as? GmailError else { return false }
+        guard case GmailError.http(let code, let body)? = error as? GmailError else { return false }
+        if code == 403 && MessageFetchFailureKind.isRateLimitBody(body) { return false }
         return (400..<500).contains(code) && ![401, 404, 408, 429].contains(code)
     }
 
