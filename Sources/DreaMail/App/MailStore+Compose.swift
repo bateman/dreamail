@@ -32,11 +32,15 @@ extension MailStore {
         /// Nil: none recorded (a row from an earlier build; MCP reads the
         /// draft's own marker instead).
         var signatureStyle: ComposeSignatureStyle? = nil
-        /// The final message, already OpenPGP-signed before the undo window
-        /// started (DEC-097): sent exactly as it is, by the undo window, a
-        /// scheduled send or a replay, with no passphrase asked again. Nil:
-        /// the message is built from the fields above at send time.
+        /// The final message, already OpenPGP-signed or encrypted before the
+        /// undo window started (DEC-097): sent exactly as it is, by the undo
+        /// window, a scheduled send or a replay, with no passphrase asked
+        /// again. Nil: the message is built from the fields above at send
+        /// time.
         var rawMessage: Data? = nil
+        /// Whether `rawMessage` was also signed, for undo to restore Sign
+        /// as it was. In memory only; nil (a scheduled row) reads as signed.
+        var rawMessageSigned: Bool? = nil
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -91,11 +95,50 @@ extension MailStore {
         sendWindow = SendWindow(message: pending, undo: undo, timer: timer)
     }
 
-    /// Undo: pull the message back into compose, nothing sent.
+    /// Undo: pull the message back into compose, nothing sent. While the
+    /// open card holds encrypted text saved nowhere, undo still sends
+    /// nothing, and the message waits to come back until that card closes:
+    /// neither is lost.
     func cancelPendingSend() {
         guard let p = takePendingSend() else { return }
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
+        if composeHoldsUnsavedEncryptedText {
+            undoneSendsWaiting.append(p)
+            showNotice(PGPComposeEncryption.undoneWaitsNotice)
+            return
+        }
         composeRequest = p.restoredCompose
+    }
+
+    /// Whether `p` may come back into the compose window: not an encrypted
+    /// message in a build without OpenPGP, where compose would save it to
+    /// Gmail and send it in cleartext.
+    private func reopensInCompose(_ p: PendingSend) -> Bool {
+        PGPComposeEncryption.canReopenInCompose(raw: p.rawMessage, pgpEnabled: PGPFeatures.isEnabled)
+    }
+
+    /// `p` as a Scheduled row due now.
+    private func insertScheduledNow(_ p: PendingSend) throws {
+        let row = p.scheduled(at: Date())
+        try db.write { db in
+            try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
+            try row.insert(db)
+        }
+    }
+
+    /// Keep `p` in Scheduled, due now, when it can never come back into
+    /// compose (encrypted, in a build without OpenPGP): the sweep sends it,
+    /// still encrypted, or holds it with its retry backoff, and the user
+    /// can send it now or delete it there.
+    private func parkInScheduled(_ p: PendingSend) {
+        do {
+            try insertScheduledNow(p)
+        } catch {
+            lastError = "Couldn’t keep the unsent message: \(error.localizedDescription)"
+            return
+        }
+        reloadScheduledSends()
+        showNotice(PGPComposeEncryption.keptInScheduledNotice)
     }
 
     /// Send the queued message now (window elapsed, or the app is quitting).
@@ -166,6 +209,16 @@ extension MailStore {
     private func restoreFailedSend(_ p: PendingSend, error: Error) {
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         lastError = "Send failed: \(error.localizedDescription)"
+        // An encrypted message without OpenPGP in this build can never
+        // come back into compose: kept in Scheduled. A card holding
+        // encrypted text saved nowhere: the message waits, as on undo, and
+        // opens when that card closes (nothing written, nothing resent).
+        guard reopensInCompose(p) else { return parkInScheduled(p) }
+        if composeHoldsUnsavedEncryptedText {
+            undoneSendsWaiting.append(p)
+            showNotice(PGPComposeEncryption.undoneWaitsNotice)
+            return
+        }
         composeRequest = p.restoredCompose
     }
 
@@ -182,12 +235,8 @@ extension MailStore {
     /// Park a send that found no network: a scheduled row due *now*, which
     /// the reconnect flush and the poll backstop both pick up.
     private func queueSendForReconnect(_ p: PendingSend) {
-        let row = p.scheduled(at: Date())
         do {
-            try db.write { db in
-                try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
-                try row.insert(db)
-            }
+            try insertScheduledNow(p)
         } catch {
             restoreFailedSend(p, error: error)
             return
@@ -358,15 +407,28 @@ extension MailStore {
 
     /// Pull a scheduled message back into compose (nothing is lost).
     func editScheduledSend(_ s: ScheduledSend) {
-        guard takeScheduledSend(s) else { return }
+        // An encrypted message cannot be edited in a build without OpenPGP:
+        // compose would save and send it in cleartext. Send now or delete.
+        guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {
+            showNotice(PGPComposeEncryption.cannotEditEncryptedNotice)
+            return
+        }
+        guard composeMayBeReplaced(), takeScheduledSend(s) else { return }
         let p = pendingSend(from: s)
         composeRequest = p.restoredCompose
     }
 
-    /// Skip the wait: goes through the normal undo-send window.
+    /// Skip the wait: goes through the normal undo-send window, except an
+    /// encrypted message in a build without OpenPGP, which could not come
+    /// back into compose on undo: it goes now, as it is.
     func sendScheduledNow(_ s: ScheduledSend) {
         guard takeScheduledSend(s) else { return }
         let p = pendingSend(from: s)
+        guard reopensInCompose(p) else {
+            showNotice("Sending…")
+            Task { await self.performSend(p) }
+            return
+        }
         queueSend(p)
     }
 
@@ -517,7 +579,9 @@ extension MailStore {
                 } catch {
                     failure = error
                     action = ScheduledSendPolicy.action(
-                        afterSendFailure: error, composeIsOpen: composeRequest != nil,
+                        // Held in Scheduled, as with an open card, when it
+                        // cannot come back into compose.
+                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p),
                         failingSince: previous?.since, now: now)
                 }
             }
@@ -562,8 +626,8 @@ extension MailStore {
             requested: accountId,
             replyAccountId: threadParent?.accountId,
             draftAccountId: draft?.accountId)
-        // A signed message goes out as it was signed: nothing is rebuilt
-        // (or changed) after signing.
+        // A signed or encrypted message goes out as it was made: nothing is
+        // rebuilt (or changed) after signing or encrypting.
         let raw = PGPComposeSigning.outgoingRaw(signed: rawMessage) {
             let built = outgoingMessage(
                 from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
@@ -653,6 +717,25 @@ extension MailStore {
                                                accountId: built.apiAccountId,
                                                address: built.identityEmail,
                                                passphrase: passphrase)
+    }
+
+    /// `p` as an OpenPGP-encrypted message (RFC 3156), built and encrypted
+    /// now, before the undo window starts, to its To and Cc recipients and
+    /// the sender, and with `sign` signed inside by the key of the address
+    /// it is sent from (DEC-097). `passphrase` (for `sign`) nil: the one
+    /// remembered for signing. Throws, with nothing sent or stored, when it
+    /// cannot be encrypted (a recipient without a usable key, any Bcc); the
+    /// caller keeps the message in compose and never sends it unencrypted.
+    func encryptedRawMessage(for p: PendingSend, sign: Bool, passphrase: Data?) async throws -> Data {
+        let built = outgoingMessage(
+            from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
+            subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
+            attachments: p.attachments, replacingDraft: p.replacingDraft,
+            messageId: p.messageId, signatureStyle: p.signatureStyle)
+        return try await openPGP.encryptedMessage(built.envelope, built.content,
+                                                  accountId: built.apiAccountId,
+                                                  address: built.identityEmail,
+                                                  sign: sign, passphrase: passphrase)
     }
 
     private enum SentCheck {

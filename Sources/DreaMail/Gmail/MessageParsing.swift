@@ -1540,7 +1540,7 @@ enum MIMEBuilder {
     /// A header value is a single line. Untrusted input (reply threading
     /// headers from received mail, pasted subjects) must not be able to
     /// inject extra headers, so CR/LF are folded to spaces.
-    private static func clean(_ value: String) -> String {
+    static func clean(_ value: String) -> String {
         value.components(separatedBy: .newlines).joined(separator: " ")
     }
 
