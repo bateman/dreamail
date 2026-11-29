@@ -238,7 +238,7 @@ final class PGPAttachmentsTests: XCTestCase {
         let folder: URL
     }
 
-    private func setUp(enabled: Bool = true, raw: String = PGPCorpus.encrypted) throws -> Setup {
+    private func makeSetup(enabled: Bool = true, raw: String = PGPCorpus.encrypted) throws -> Setup {
         let database = try DatabaseQueue()
         try AppDatabase.migrator.migrate(database)
         let engine = FakeOpenPGPEngine()
@@ -263,7 +263,7 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testTheReadingListsTheAttachmentsAndKeepsNoBytes() async throws {
-        let s = try setUp()
+        let s = try makeSetup()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         let reading = try XCTUnwrap(s.center.readings["a@x.com:m1"])
         XCTAssertEqual(reading.body, .text("The plan is attached."))
@@ -275,7 +275,7 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testSavingWritesOnlyTheChosenFileOnlyWhenAsked() async throws {
-        let s = try setUp()
+        let s = try makeSetup()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.shown)
         XCTAssertEqual(decryptions(s.engine), 1)
@@ -292,7 +292,7 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testASaveThatNoLongerMatchesWritesNothing() async throws {
-        let s = try setUp()
+        let s = try makeSetup()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         let listed = try XCTUnwrap(s.center.readings["a@x.com:m1"]?.attachments.shown.first)
         let destination = s.folder.appendingPathComponent("plan.pdf")
@@ -336,7 +336,7 @@ final class PGPAttachmentsTests: XCTestCase {
     /// Nothing reaches the database (attachment rows, the search index) or
     /// the attachment cache, neither when listing nor when saving.
     func testNothingGoesToTheDatabaseOrTheAttachmentCache() async throws {
-        let s = try setUp()
+        let s = try makeSetup()
         let rowsBefore = try rowCounts(s.database)
         let cacheBefore = cacheFiles()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
@@ -352,7 +352,7 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testAPartDecryptedOnRequestListsNoAttachments() async throws {
-        let s = try setUp(raw: PGPCorpus.partlyEncrypted)
+        let s = try makeSetup(raw: PGPCorpus.partlyEncrypted)
         let row = [AttachmentRow(id: nil, messageId: "a@x.com:m1", gmailAttachmentId: "x",
                                  filename: "encrypted.asc", mimeType: "application/pgp-encrypted", size: 1)]
         await s.center.check(message(), attachments: row, fetchRaw: s.source.fetch, decryptPart: true)
@@ -362,7 +362,7 @@ final class PGPAttachmentsTests: XCTestCase {
     }
 
     func testSwitchedOffNothingIsListedOrWritten() async throws {
-        let s = try setUp(enabled: false)
+        let s = try makeSetup(enabled: false)
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         XCTAssertEqual(s.center.readings, [:])
         let listed = try XCTUnwrap(PGPAttachments.list(inEntity: Self.decrypted).shown.first)
