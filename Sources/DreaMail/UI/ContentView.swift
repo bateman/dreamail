@@ -367,8 +367,10 @@ struct ContentView: View {
             // sidebar collapsed, the rail's top band was gone
             // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
             // blank item without shared glass stays in every layout.
-            ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-                .pmHideSharedBackground()
+            if !(layoutMode == .threePane && MailLayout.uiTestExperiment == "noblank") {
+                ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                    .pmHideSharedBackground()
+            }
             // Three panes: on the reading pane's column (`mailboxLayout`).
             if layoutMode != .list, layoutMode != .threePane {
                 ToolbarItemGroup { paneButtons }
@@ -747,7 +749,11 @@ struct ContentView: View {
                 // the empty pane brought them back but cost the search field
                 // its focus at the first click or letter (CI runs
                 // 46246836419, 46247942383).
+                // The view's title, as an open conversation's toolbar sets it
+                // (`ThreadDetailToolbar`): without one, the empty pane's
+                // principal items were centred in the column, not at its start.
                 detailPane(compact: false)
+                    .navigationTitle(store.selectedView.title)
                     .toolbarRole(.editor)
                     .toolbar {
                         ToolbarItemGroup(placement: .principal) { paneButtons }

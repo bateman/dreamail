@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 
 /// The search field is a toolbar item of the list column (`listSearchBox`),
 /// right of the view's title, not in the sidebar; the mouse reaches it; the
@@ -10,8 +11,9 @@ final class ListSearchFieldUITests: XCTestCase {
     /// `threePaneMinWidth` lowers the three-pane threshold (UI tests only):
     /// the CI screen (1024 pt) is narrower than the real one (1080 pt).
     private func launch(paneHidden: Bool?, openStyle: String = "readingPane",
-                        threePaneMinWidth: Int? = nil) -> XCUIApplication {
+                        threePaneMinWidth: Int? = nil, experiment: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let experiment { app.launchEnvironment["DREAMAIL_UI_TEST_EXPERIMENT"] = experiment }
         if let threePaneMinWidth {
             app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = String(threePaneMinWidth)
         }
@@ -460,6 +462,52 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(toggle.isHittable, "\(when): the pane toggle is hittable")
     }
 
+    /// The toolbar band between the field's right end and 24 pt past the
+    /// list/pane divider, at the field's middle height: x of every pixel
+    /// that stands out from the band's colour (a vertical line). Owner's
+    /// report: a short line there, a few points right of the divider.
+    private func bandMarks(_ app: XCUIApplication, _ when: String) throws -> (marks: [Double], divider: Double) {
+        let window = app.windows.firstMatch
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        let divider = try XCTUnwrap(listPaneDivider(app, row: row), "\(when): divider")
+        let frame = window.frame
+        let cg = try XCTUnwrap(window.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let scale = Double(cg.width) / Double(frame.width)
+        let y = Int((field.frame.midY - frame.minY) * scale)
+        let x0 = Int((field.frame.maxX + 2 - frame.minX) * scale)
+        let x1 = Int((divider.frame.midX + 24 - frame.minX) * scale)
+        func lum(_ x: Int) -> Double {
+            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+            return Double(c.redComponent + c.greenComponent + c.blueComponent) * 255 / 3
+        }
+        let values = (x0...x1).map { lum($0) }
+        let background = values.sorted()[values.count / 2]
+        var marks: [Double] = []
+        for (i, v) in values.enumerated() where abs(v - background) > 10 {
+            marks.append(Double(x0 + i) / scale + frame.minX)
+        }
+        print("ListSearchField [\(when)] band: field ends \(field.frame.maxX), divider \(divider.frame.midX), background \(Int(background)), marks \(marks.map { String(format: "%.1f(%d)", $0, Int(values[Int(($0 - frame.minX) * scale) - x0])) })")
+        return (marks, divider.frame.midX)
+    }
+
+    /// Any line in the toolbar band near the divider is on the divider.
+    private func assertNoStrayLine(_ app: XCUIApplication, _ when: String) {
+        guard let band = try? bandMarks(app, when) else { return XCTFail("\(when): band not read") }
+        for x in band.marks {
+            XCTAssertLessThanOrEqual(abs(x - band.divider), 1.5,
+                                     "\(when): a line in the toolbar at \(x), off the divider at \(band.divider)")
+        }
+    }
+
+    /// TEMPORARY diagnostic: the band without the root blank item.
+    func testExperimentBandWithoutBlank() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "noblank")
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        _ = try? bandMarks(app, "experiment noblank")
+    }
+
     /// Three panes, nothing selected (the reading pane shows "Select a
     /// conversation"), then a conversation open: the field in the list
     /// column, filling it, and the pane buttons at the start of the reading
@@ -490,12 +538,20 @@ final class ListSearchFieldUITests: XCTestCase {
         }
         assertFieldInsideTheListColumn(app, "three panes, nothing selected")
         assertPaneButtonsInTheReadingPane(app, "three panes, nothing selected")
+        assertNoStrayLine(app, "three panes, nothing selected")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let emptyToggleX = toggle.frame.minX
         assertMouseReach(app, "three panes, nothing selected")
         row.click()
         XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.appears(timeout: 5),
                       "a conversation is open")
         assertFieldInsideTheListColumn(app, "three panes, conversation open")
         assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
+        assertNoStrayLine(app, "three panes, conversation open")
+        // Anchored at the reading pane's start in both states, not centred
+        // in the empty pane (owner's report).
+        XCTAssertEqual(emptyToggleX, toggle.frame.minX, accuracy: 4,
+                       "the pane toggle sits at the same place with and without a conversation")
         assertMouseReach(app, "three panes, conversation open")
     }
 
