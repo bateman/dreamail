@@ -15,7 +15,8 @@ minor versions may still change behavior.
   can't sign or receive encrypted mail (#142); Sign in the compose window
   (#143); attachments inside a decrypted message (#144); Encrypt in the
   compose window (#145); encrypted drafts saved on this Mac only (#146); reply to and
-  forward of an encrypted message (#147). Plan and decisions:
+  forward of an encrypted message (#147); a size check for signed and
+  encrypted messages, against Gmail's 35 MB limit (#151). Plan and decisions:
   `docs/openpgp-integration-analysis.md` (#136).
 
 - The OpenPGP library moves to v0.3.0 (rPGP `pgp` 0.21.1);

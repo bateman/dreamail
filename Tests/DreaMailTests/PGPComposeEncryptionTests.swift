@@ -594,4 +594,70 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertEqual(PGPComposeSigning.outgoingRaw(signed: nil) { plain }, plain)
         XCTAssertFalse(PGPComposeEncryption.isEncrypted(raw: plain))
     }
+
+    // MARK: - Size (analysis 5.3)
+
+    /// One attachment of `bytes` bytes.
+    private func content(attachmentBytes: Int) -> MIMEBuilder.Content {
+        MIMEBuilder.Content(bodyText: "The plan\n", bodyHTML: nil, attachments: [
+            .init(filename: "plan.bin", mimeType: "application/octet-stream",
+                  data: Data(repeating: 0x41, count: attachmentBytes))])
+    }
+
+    /// 19 MiB of files: 27 MB as base64 inside the entity, over 35 MB
+    /// once armored (it would fit signed only). Refused before anything is encrypted, and the text
+    /// says the limit; it never offers Drive or a send in cleartext.
+    func testArmorGrowthOverGmailsLimitIsRefusedBeforeEncrypting() async throws {
+        let f = try await makeFixture()
+        let big = content(attachmentBytes: 19 * 1024 * 1024)
+        do {
+            _ = try await f.center.encryptedMessage(envelope(), big, accountId: account, address: account,
+                                                    sign: true, passphrase: pw)
+            XCTFail("expected a refusal")
+        } catch {
+            guard case .tooLarge(let bytes, let encrypted)? = error as? PGPMessageSizeError else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertTrue(encrypted)
+            XCTAssertGreaterThan(bytes, PGPMessageSize.gmailLimitBytes)
+            let text = PGPComposeEncryption.message(for: error, signing: true)
+            XCTAssertTrue(text.contains("with encryption the message is about 37.5 MB, over Gmail’s 35 MB message size limit"), text)
+            XCTAssertTrue(text.hasSuffix("The message was not sent."), text)
+            XCTAssertFalse(text.contains("Drive"), text)
+        }
+        XCTAssertEqual(encryptionCalls(f.engine), [], "nothing is encrypted")
+    }
+
+    /// The message as it goes out is checked too: a ciphertext whose
+    /// armor puts the message over the limit is not handed back.
+    func testAnEncryptedMessageOverTheLimitIsNotReturned() async throws {
+        let f = try await makeFixture()
+        let line = String(repeating: "A", count: 64)
+        let lines = Array(repeating: line, count: PGPMessageSize.gmailLimitBytes / 65 + 1)
+        let armored = Data(("-----BEGIN PGP MESSAGE-----\n\n" + lines.joined(separator: "\n")
+                            + "\n-----END PGP MESSAGE-----\n").utf8)
+        f.engine.encryptedFor = { request in
+            .success(PGPEncryptedMessage(armored: armored, plan: Self.plan(request)))
+        }
+        do {
+            _ = try await encrypt(f)
+            XCTFail("expected a refusal")
+        } catch {
+            guard case .tooLarge(let bytes, true)? = error as? PGPMessageSizeError else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertGreaterThan(bytes, PGPMessageSize.gmailLimitBytes)
+        }
+        XCTAssertEqual(encryptionCalls(f.engine).count, 1)
+    }
+
+    /// Within the limit nothing changes: 1 MiB of files is encrypted.
+    func testAMessageWithinTheLimitIsEncrypted() async throws {
+        let f = try await makeFixture()
+        let raw = try await f.center.encryptedMessage(envelope(), content(attachmentBytes: 1024 * 1024),
+                                                      accountId: account, address: account,
+                                                      sign: false, passphrase: nil)
+        XCTAssertTrue(PGPComposeEncryption.isEncrypted(raw: raw))
+        XCTAssertLessThanOrEqual(raw.count, PGPMessageSize.gmailLimitBytes)
+    }
 }

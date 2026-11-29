@@ -477,8 +477,11 @@ final class PGPCenter {
         guard let key = await signingKey(accountId: accountId, address: address) else {
             throw PGPOutboundError.noSecretKey
         }
-        return try await withSigningPassphrase(accountId: accountId, key: key, passphrase: passphrase) { engine in
-            let entity = try PGPMIMEBuilder.entity(content)
+        let entity = try PGPMIMEBuilder.entity(content)
+        // Over Gmail's limit (analysis 5.3): no key is unlocked.
+        try PGPMessageSize.checkEntity(bytes: entity.bytes.count, encrypting: false)
+        let signed: Data = try await withSigningPassphrase(accountId: accountId, key: key,
+                                                           passphrase: passphrase) { engine in
             let signature = try await engine.signDetached(entity.bytes, signer: key)
             guard let micalg = PGPMIMEBuilder.Micalg(rawValue: signature.hash.micalg) else {
                 throw PGPOutboundError.malformed
@@ -486,6 +489,8 @@ final class PGPCenter {
             return try PGPMIMEBuilder.signed(envelope, entity: entity, signature: signature.armored,
                                              micalg: micalg)
         }
+        try PGPMessageSize.checkFinal(signed, encrypted: false)
+        return signed
     }
 
     /// Runs `body` with an engine whose store holds the signing passphrase
@@ -619,6 +624,9 @@ final class PGPCenter {
         }
         let request = PGPEncryptionRequest(sender: sender, recipients: readiness.recipientKeys)
         let entity = try PGPMIMEBuilder.entity(content)
+        // Armor grows it again (analysis 5.3): one that cannot fit Gmail's
+        // limit is not encrypted at all.
+        try PGPMessageSize.checkEntity(bytes: entity.bytes.count, encrypting: true)
         let encrypted: PGPEncryptedMessage
         if sign {
             encrypted = try await withSigningPassphrase(accountId: accountId, key: sender,
@@ -632,7 +640,11 @@ final class PGPCenter {
         guard Set(encrypted.plan.recipients.map(\.key)) == Set(request.recipients + [sender]) else {
             throw PGPComposeEncryptionError.planMismatch
         }
-        return try PGPMIMEBuilder.encrypted(envelope, ciphertext: encrypted.armored)
+        let raw = try PGPMIMEBuilder.encrypted(envelope, ciphertext: encrypted.armored)
+        // The message as Gmail gets it: over the limit, nothing goes (never
+        // in cleartext, never with the files on Drive).
+        try PGPMessageSize.checkFinal(raw, encrypted: true)
+        return raw
     }
 
     /// `nil`: every account.
