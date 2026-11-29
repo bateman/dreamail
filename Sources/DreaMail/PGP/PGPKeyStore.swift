@@ -251,6 +251,18 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         return out
     }
 
+    /// Only a key the database lists with its secret half, as `secretKeys`.
+    func secretKey(_ key: PGPKeyReference) async throws -> Data? {
+        let account = accountId
+        let listed = try await database.read { db in
+            try PGPKeyRecord.filter(Column("accountId") == account
+                                        && Column("fingerprint") == key.fingerprint
+                                        && Column("hasSecretKey") == true).fetchCount(db) > 0
+        }
+        guard listed else { return nil }
+        return try secrets.secretKey(of: owner(key))
+    }
+
     func passphrase() async throws -> Data {
         passphrases.passphrase(accountId: accountId) ?? Data()
     }

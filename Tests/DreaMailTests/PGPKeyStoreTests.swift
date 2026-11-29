@@ -123,6 +123,27 @@ final class PGPKeyStoreTests: XCTestCase {
         XCTAssertEqual(keys, secret("1"))
     }
 
+    /// One key's secret half (for signing) only where its row says it is
+    /// stored: a Keychain item the database does not list is not used.
+    func testOneSecretKeyOnlyWhenItsRowListsIt() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        let storeA = store(a, q, secrets)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                          PGPArmoredKey(key: k2, armored: cert("2"))])
+        try secrets.setSecretKey(secret("stray"), of: PGPSecretKeyOwner(accountId: a, key: k2))
+        let stray = try await storeA.secretKey(k2)
+        XCTAssertNil(stray, "row has hasSecretKey == 0")
+        let missing = try await storeA.secretKey(PGPKeyReference(fingerprint: "CCCC3333"))
+        XCTAssertNil(missing)
+
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
+        let listed = try await storeA.secretKey(k1)
+        XCTAssertEqual(listed, secret("1"))
+        let otherAccount = try await store(b, q, secrets).secretKey(k1)
+        XCTAssertNil(otherAccount, "per account")
+    }
+
     func testASecretKeyWithoutItsCertificateIsNotKept() async throws {
         let q = try makeDB()
         let secrets = MemorySecretKeys()

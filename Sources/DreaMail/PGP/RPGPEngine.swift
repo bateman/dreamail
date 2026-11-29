@@ -4,7 +4,8 @@ import DreaMailRPGP
 #endif
 
 /// `OpenPGPEngine` over rPGP, through the dreamail-openpgp package (step 4B,
-/// scope B: verify, decrypt, read and import keys).
+/// scope B: verify, decrypt, read and import keys; scope C's outbound calls
+/// are in `RPGPOutbound.swift`).
 ///
 /// Split in two so the part that can be wrong is tested without the
 /// library: `RPGPEngine` turns calls into byte buffers and the library's
@@ -17,10 +18,10 @@ import DreaMailRPGP
 /// call; nothing is cached here.
 ///
 /// The C calls are synchronous and can take a while: they run on a queue of
-/// their own, never on the cooperative pool, with a cancellation check on
-/// each side. Swift `Data` copies of the passphrase, secret keys and
-/// plaintext cannot be wiped reliably; the library zeroes its own buffers,
-/// the Swift side only keeps copies short-lived.
+/// their own, never on the main thread or the cooperative pool, with a
+/// cancellation check on each side. Swift `Data` copies of the passphrase,
+/// secret keys and plaintext cannot be wiped reliably; the library zeroes
+/// its own buffers, the Swift side only keeps copies short-lived.
 struct RPGPEngine: OpenPGPEngine {
     /// The library's own input limit (`MAX_INPUT` in dreamail-openpgp):
     /// larger input is refused here, before it is copied across.
@@ -157,7 +158,7 @@ struct RPGPEngine: OpenPGPEngine {
         try await store.remove(key)
     }
 
-    private var unixNow: Int64 { Int64(now().timeIntervalSince1970) }
+    var unixNow: Int64 { Int64(now().timeIntervalSince1970) }
 
     private static func checkSize(_ inputs: Data...) throws {
         if inputs.contains(where: { $0.count > maxInputBytes }) { throw PGPEngineError.tooLarge }
@@ -172,16 +173,18 @@ struct RPGPEngine: OpenPGPEngine {
     }
 
     /// The library's calls run here: synchronous and possibly slow, so off
-    /// the cooperative pool.
-    private static let queue = DispatchQueue(label: "io.github.bateman.DreaMail.rpgp",
-                                             qos: .userInitiated, attributes: .concurrent)
+    /// the main thread and the cooperative pool.
+    static let queue = DispatchQueue(label: "io.github.bateman.DreaMail.rpgp",
+                                     qos: .userInitiated, attributes: .concurrent)
 
-    private func call(_ body: @escaping @Sendable (any RPGPBindings) -> RPGPRawReply)
-        async throws -> RPGPRawReply {
+    /// Runs one library call on `queue`. A task cancelled while the call
+    /// runs does not stop it: the result is discarded.
+    func call<T: Sendable>(on queue: DispatchQueue = RPGPEngine.queue,
+                           _ body: @escaping @Sendable (any RPGPBindings) -> T) async throws -> T {
         try Task.checkCancellation()
         let bindings = self.bindings
         let reply = await withCheckedContinuation { continuation in
-            Self.queue.async { continuation.resume(returning: body(bindings)) }
+            queue.async { continuation.resume(returning: body(bindings)) }
         }
         try Task.checkCancellation()
         return reply
@@ -246,6 +249,8 @@ protocol PGPKeyStore: Sendable {
     func certificate(_ key: PGPKeyReference) async throws -> Data?
     /// Every secret key, concatenated.
     func secretKeys() async throws -> Data
+    /// The secret key of one key, if it is stored.
+    func secretKey(_ key: PGPKeyReference) async throws -> Data?
     /// The passphrase for the secret keys; empty when they have none.
     func passphrase() async throws -> Data
     /// Adds or replaces certificates, one per key.
@@ -266,6 +271,17 @@ protocol RPGPBindings: Sendable {
     func inspectKeys(_ data: Data, _ now: Int64) -> RPGPRawReply
     func importPublic(_ data: Data, _ now: Int64) -> RPGPRawReply
     func importSecret(_ data: Data, _ now: Int64) -> RPGPRawReply
+
+    // Outbound (scope C). Options are the library's JSON; passphrases and
+    // keys travel only in their own arguments.
+    func capabilities() -> RPGPRawReply
+    func generateKey(_ options: Data, _ passphrase: Data, _ now: Int64) -> RPGPKeyMaterial
+    func signDetached(_ data: Data, _ certs: Data, _ secretKey: Data, _ passphrase: Data,
+                      _ options: Data, _ now: Int64) -> RPGPRawReply
+    func planEncryption(_ certs: Data, _ options: Data, _ now: Int64) -> RPGPRawReply
+    func encrypt(_ data: Data, _ certs: Data, _ options: Data, _ now: Int64) -> RPGPRawReply
+    func signEncrypt(_ data: Data, _ certs: Data, _ options: Data, _ secretKey: Data,
+                     _ passphrase: Data, _ signingOptions: Data, _ now: Int64) -> RPGPRawReply
 }
 
 struct RPGPRawReply: Sendable, Equatable {
@@ -402,16 +418,17 @@ struct LinkedRPGPBindings: RPGPBindings {
         Self.take(data.withUnsafeBytes { d in dm_pgp_import_secret(Self.ptr(d), d.count, now) })
     }
 
-    private static func ptr(_ buffer: UnsafeRawBufferPointer) -> UnsafePointer<UInt8>? {
+    static func ptr(_ buffer: UnsafeRawBufferPointer) -> UnsafePointer<UInt8>? {
         buffer.bindMemory(to: UInt8.self).baseAddress
     }
 
-    private static func take(_ result: DMResult) -> RPGPRawReply {
+    static func copy(_ b: DMBuffer) -> Data {
+        guard let p = b.ptr, b.len > 0 else { return Data() }
+        return Data(bytes: p, count: b.len)
+    }
+
+    static func take(_ result: DMResult) -> RPGPRawReply {
         defer { dm_pgp_free(result) }
-        func copy(_ b: DMBuffer) -> Data {
-            guard let p = b.ptr, b.len > 0 else { return Data() }
-            return Data(bytes: p, count: b.len)
-        }
         return RPGPRawReply(json: copy(result.json), data: copy(result.data))
     }
 }

@@ -331,6 +331,180 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(signer.key.fingerprint, alice)
     }
 
+    // MARK: - Outbound (scope C), with keys the library makes at run time
+
+    private let alicePassphrase = Data("alice's passphrase".utf8)
+    private let bobPassphrase = Data("bob's passphrase".utf8)
+
+    private func assertOutbound(_ expected: PGPOutboundError, file: StaticString = #filePath,
+                                line: UInt = #line, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, expected, "\(error)", file: file, line: line)
+        }
+    }
+
+    /// A key made by the library and imported into `engine`'s store, as a
+    /// secret key from a file is. rPGP 0.21.1 refuses about one Ed25519
+    /// key in 256 when it reads one back (a seed starting with 0x00, which
+    /// the import reports as `.malformed`): only then is a new key made,
+    /// twice at most, so the defect does not make these tests fail. Every
+    /// other failure, of the generation or of the import, fails at once.
+    private func generatedKey(_ userID: String, passphrase: Data,
+                              into engine: RPGPEngine) async throws -> PGPGeneratedKey {
+        for attempt in 1...3 {
+            let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
+            do {
+                let imported = try await engine.importSecretKeys(key.secretKey)
+                XCTAssertEqual(imported.map(\.key), [key.summary.key])
+                return key
+            } catch PGPEngineError.malformed where attempt < 3 {
+                // Nothing of the refused key stays behind.
+                try? await engine.deleteKey(key.summary.key)
+            }
+        }
+        preconditionFailure("the last attempt returns or throws")
+    }
+
+    func testAGeneratedKeySignsAndItsSignatureVerifies() async throws {
+        let (engine, secrets, passphrases, q) = try makeEngine()
+        let capabilities = try await engine.capabilities()
+        XCTAssertEqual(capabilities.policyVersion, 1)
+        XCTAssertTrue(capabilities.operations.isSuperset(of: [
+            "generate_key", "sign_detached", "plan_encryption", "encrypt", "sign_encrypt"]))
+        XCTAssertEqual(capabilities.profiles, [.modern, .nistCurves])
+        XCTAssertTrue(capabilities.defaults.encryptToSelf)
+
+        let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
+                                           into: engine)
+        XCTAssertEqual(alice.summary.userIDs, ["Alice Example <alice@example.org>"])
+        XCTAssertEqual(alice.summary.validity, .valid)
+        XCTAssertNotNil(alice.summary.expires, "a generated key expires")
+        XCTAssertEqual(alice.profile, .modern)
+        XCTAssertTrue(String(decoding: alice.publicKey, as: UTF8.self)
+            .hasPrefix("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+        XCTAssertTrue(String(decoding: alice.secretKey, as: UTF8.self)
+            .hasPrefix("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----"))
+        let revocation = try await engine.inspectKeys(alice.revocation)
+        XCTAssertEqual(revocation.map(\.key), [alice.summary.key])
+        XCTAssertEqual(revocation.map(\.validity), [.revoked], "the revocation certificate revokes the key")
+        // The secret half in the secret store, a public block in the database.
+        XCTAssertEqual(Array(secrets.stored.keys), [PGPSecretKeyOwner(accountId: account, key: alice.summary.key)])
+        let rows = try await q.read { try PGPKeyTable.rows($0, accountId: self.account) }
+        XCTAssertEqual(rows.map(\.hasSecretKey), [true])
+        XCTAssertTrue(String(decoding: rows[0].certificate, as: UTF8.self)
+            .hasPrefix("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+
+        let entity = Data("Content-Type: text/plain; charset=utf-8\r\n\r\nHello Bob\r\n".utf8)
+        await assertOutbound(.passphraseRequired) { _ = try await engine.signDetached(entity, signer: alice.summary.key) }
+        passphrases.set(Data("wrong".utf8), accountId: account)
+        await assertOutbound(.badPassphrase) { _ = try await engine.signDetached(entity, signer: alice.summary.key) }
+        passphrases.set(alicePassphrase, accountId: account)
+        let signed = try await engine.signDetached(entity, signer: alice.summary.key)
+        XCTAssertEqual(signed.hash, .sha256)
+        let signature = signed.armored
+        XCTAssertTrue(String(decoding: signature, as: UTF8.self).hasPrefix("-----BEGIN PGP SIGNATURE-----"))
+
+        let verified = try await engine.verifyDetached(signedData: entity, signature: signature)
+        guard verified.count == 1, case .good(let signer) = verified.first else { return XCTFail("\(verified)") }
+        XCTAssertEqual(signer.key, alice.summary.key)
+        let tampered = Data("Content-Type: text/plain; charset=utf-8\r\n\r\nHello Bab\r\n".utf8)
+        let bad = try await engine.verifyDetached(signedData: tampered, signature: signature)
+        XCTAssertEqual(bad, [.bad])
+    }
+
+    func testEncryptionReachesTheRecipientAndTheSender() async throws {
+        let (aliceEngine, _, alicePassphrases, _) = try makeEngine()
+        let (bobEngine, _, bobPassphrases, _) = try makeEngine()
+        let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
+                                           into: aliceEngine)
+        let bob = try await generatedKey("Bob <bob@example.org>", passphrase: bobPassphrase, into: bobEngine)
+        _ = try await aliceEngine.importKeys(bob.publicKey)
+        _ = try await bobEngine.importKeys(alice.publicKey)
+        alicePassphrases.set(alicePassphrase, accountId: account)
+        bobPassphrases.set(bobPassphrase, accountId: account)
+
+        let request = PGPEncryptionRequest(sender: alice.summary.key, recipients: [bob.summary.key])
+        let plan = try await aliceEngine.planEncryption(request)
+        XCTAssertEqual(plan.cipher, .aes256)
+        XCTAssertEqual(Set(plan.recipients.map(\.key)), [alice.summary.key, bob.summary.key],
+                       "always to the sender too")
+
+        let body = Data("Content-Type: text/plain\r\n\r\nThe plan\r\n".utf8)
+        let message = try await aliceEngine.encrypt(body, request)
+        let signed = try await aliceEngine.signEncrypt(body, request)
+        XCTAssertEqual(message.plan, plan)
+        XCTAssertEqual(signed.plan, plan)
+        XCTAssertFalse(String(decoding: message.armored, as: UTF8.self).contains("The plan"))
+        XCTAssertFalse(String(decoding: signed.armored, as: UTF8.self).contains("The plan"))
+
+        // Every planned recipient, the sender included (encrypted to self),
+        // reads both messages with its own key; the signed one verifies.
+        let holders = [alice.summary.key: aliceEngine, bob.summary.key: bobEngine]
+        for recipient in plan.recipients {
+            let engine = try XCTUnwrap(holders[recipient.key], "\(recipient.key)")
+            let plain = try await engine.decrypt(message.armored)
+            XCTAssertEqual(plain.plaintext, body)
+            XCTAssertEqual(plain.signatures, [])
+            let opened = try await engine.decrypt(signed.armored)
+            XCTAssertEqual(opened.plaintext, body)
+            guard opened.signatures.count == 1, case .good(let signer) = opened.signatures.first else {
+                XCTFail("\(recipient.key): \(opened.signatures)")
+                continue
+            }
+            XCTAssertEqual(signer.key, alice.summary.key)
+        }
+    }
+
+    /// The library's refusals reach the caller as their own cases, and none
+    /// of them comes with output.
+    func testOutboundErrorsFromTheLinkedLibrary() async throws {
+        let (engine, _, passphrases, _) = try makeEngine()
+        await assertOutbound(.passphraseRequired) {
+            _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Alice <alice@example.org>"),
+                                             passphrase: Data())
+        }
+        await assertOutbound(.invalidOptions) {
+            _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Alice\n<alice@example.org>"),
+                                             passphrase: self.alicePassphrase)
+        }
+        await assertOutbound(.invalidOptions) {
+            _ = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Alice <alice@example.org>",
+                                                                     expiresInSeconds: 0),
+                                             passphrase: self.alicePassphrase)
+        }
+
+        let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
+                                           into: engine)
+        passphrases.set(alicePassphrase, accountId: account)
+        let body = Data("secret".utf8)
+        let stranger = PGPKeyReference(fingerprint: String(repeating: "AB", count: 32))
+        let toStranger = PGPEncryptionRequest(sender: alice.summary.key, recipients: [stranger])
+        await assertOutbound(.recipientKeyNotAccepted) { _ = try await engine.planEncryption(toStranger) }
+        await assertOutbound(.recipientKeyNotAccepted) { _ = try await engine.encrypt(body, toStranger) }
+        await assertOutbound(.noSecretKey) { _ = try await engine.signDetached(body, signer: stranger) }
+
+        // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is outside the
+        // outbound policy. Its public half only: no GnuPG secret key is read.
+        let carol = try gnupg.makeKey("Carol <carol@example.org>")
+        _ = try await engine.importKeys(try gnupg.publicKey(carol))
+        let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: carol)])
+        await assertOutbound(.policyViolation) { _ = try await engine.planEncryption(toCarol) }
+        await assertOutbound(.policyViolation) { _ = try await engine.encrypt(body, toCarol) }
+
+        // The revocation certificate, imported later, stops the key for
+        // signing and for encryption to self.
+        let toSelf = PGPEncryptionRequest(sender: alice.summary.key, recipients: [alice.summary.key])
+        _ = try await engine.encrypt(body, toSelf)
+        let revoked = try await engine.importKeys(alice.revocation)
+        XCTAssertEqual(revoked.map(\.validity), [.revoked])
+        await assertOutbound(.keyRevoked) { _ = try await engine.signDetached(body, signer: alice.summary.key) }
+        await assertOutbound(.keyRevoked) { _ = try await engine.encrypt(body, toSelf) }
+        await assertOutbound(.keyRevoked) { _ = try await engine.signEncrypt(body, toSelf) }
+    }
+
     func testTheLibraryRefusesJunk() async throws {
         let (engine, _, _, q) = try makeEngine()
         await assertThrows(.malformed) { _ = try await engine.importKeys(Data("not a key".utf8)) }
