@@ -540,13 +540,23 @@ final class ListSearchFieldUITests: XCTestCase {
         assertFieldInsideTheListColumn(app, "three panes, conversation open")
         assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
         assertNoStrayLine(app, "three panes, conversation open")
-        // Anchored at the reading pane's start with nothing selected, where
-        // it sits with a conversation (the start the toolbar allows: CI 56 pt
-        // after the divider in both states), not centred in the empty pane
-        // (owner's report; CI had it at 786, the middle of 693-964).
-        XCTAssertEqual(emptyToggleX, toggle.frame.minX, accuracy: 4,
-                       "the pane toggle sits at the same place with and without a conversation")
         assertMouseReach(app, "three panes, conversation open")
+        let conversationToggleX = toggle.frame.minX
+        // Before any conversation: the empty pane's buttons at its start
+        // (default inset 16 pt), not centred (owner's report; CI had 786,
+        // the middle of 693-964).
+        let dividerMaxX = listPaneDivider(app, row: row)?.frame.maxX ?? 0
+        XCTAssertLessThanOrEqual(emptyToggleX - dividerMaxX, 40,
+                                 "nothing selected: the toggle at the reading pane's start (\(emptyToggleX), divider \(dividerMaxX))")
+        // Nothing selected again, after a conversation: where it sat with it.
+        starred.click()
+        inbox.click()
+        XCTAssertTrue(app.staticTexts["Select a conversation"].appears(timeout: 5),
+                      "nothing selected again")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        print("ListSearchField [three panes, nothing selected again]: toolbar \(toolbarDump(app))")
+        XCTAssertEqual(toggle.frame.minX, conversationToggleX, accuracy: 4,
+                       "nothing selected again: the pane toggle where it sat with a conversation")
     }
 
     /// The window away from the screen's origin, as on the owner's Mac where

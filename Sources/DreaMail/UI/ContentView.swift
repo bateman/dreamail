@@ -61,6 +61,12 @@ struct ContentView: View {
     @State private var sidebarDisclosure = SidebarDisclosureModel()
     /// Measured frames for PreferenceKey-aligned inline compose.
     @State private var readingPaneFrame: CGRect = .zero
+    /// Window x of the pane buttons' edges in the reading pane's toolbar,
+    /// and their distance from the pane's start while a conversation is
+    /// open (`EmptyPaneToolbar`).
+    @State private var paneButtonsMinX: CGFloat?
+    @State private var paneButtonsMaxX: CGFloat?
+    @State private var paneButtonsInset: CGFloat = EmptyPaneToolbar.defaultInset
     @State private var composeHostFrame: CGRect = .zero
     @State private var detailSelectionTask: Task<Void, Never>?
     /// Last browse keyDown's auto-repeat flag — single presses open at 0 ms;
@@ -264,6 +270,7 @@ struct ContentView: View {
 
     private var interactionLayer: some View {
         baseLayout
+        .onChange(of: paneButtonsMinX) { notePaneButtonsInset() }
         .onPreferenceChange(ReadingPaneFrameKey.self) { frame in
             readingPaneFrame = frame
             // Pathological short panes: float compose instead of a 0-height dock.
@@ -754,28 +761,46 @@ struct ContentView: View {
                     .navigationTitle(store.selectedView.title)
                     .toolbarRole(.editor)
                     .toolbar {
-                        ToolbarItemGroup(placement: .principal) { paneButtons }
-                        // Alone in the empty pane, the principal group is
-                        // centred in the column (CI: 786 pt, the centre of
-                        // 693-964): with a conversation the trailing actions
-                        // push it to the start. A blank principal item after
-                        // the buttons, as wide as the rest of the column but a
-                        // small margin, puts them at the column's start: the
-                        // centred cluster then spans the column. Neither a
-                        // flexible spacer nor a 1 pt automatic item moved them
-                        // (CI runs 46275757125, 46280905441). Declared here,
-                        // not inside the empty pane: there a blank item cost
-                        // the search field its focus (CI run 46246836419).
-                        if readingPaneIsEmptyColumn {
-                            ToolbarItem(placement: .principal) {
+                        // One item: the buttons in their own capsule, then a
+                        // blank of the rest of the column while the pane is
+                        // empty. Alone in the empty pane the buttons were
+                        // centred (CI); as separate principal items with a
+                        // blank after them they went to the column's far right
+                        // on macOS 27 (owner's screenshot). In one item their
+                        // order and the blank's cannot be rearranged: the
+                        // buttons start the item, the item spans the column.
+                        // The same item with no blank holds them while a
+                        // conversation is open, so both states look alike.
+                        // Declared here, not inside the empty pane: there a
+                        // blank item cost the search field its focus (CI run
+                        // 46246836419).
+                        // The item is centred in the column on both systems;
+                        // its width puts the buttons `paneButtonsInset` after
+                        // the column's start: the inset measured while a
+                        // conversation is open (where its own toolbar places
+                        // them), so both states match on any macOS version.
+                        ToolbarItem(placement: .principal) {
+                            HStack(spacing: 0) {
+                                HStack(spacing: 0) { paneButtons }
+                                    .modifier(ToolbarCapsule())
+                                    .background(HorizontalEdgeReader(edge: .leading) { x in
+                                        if paneButtonsMinX != x { paneButtonsMinX = x }
+                                    }.accessibilityHidden(true))
+                                    .background(HorizontalEdgeReader { x in
+                                        if paneButtonsMaxX != x { paneButtonsMaxX = x }
+                                    }.accessibilityHidden(true))
                                 Color.clear
-                                    .frame(width: EmptyPaneToolbar.fillerWidth(
-                                        paneWidth: readingPaneFrame.width,
-                                        buttons: AIFeatures.isEnabled ? 3 : 2), height: 1)
+                                    .frame(width: readingPaneIsEmptyColumn
+                                           ? EmptyPaneToolbar.fillerWidth(
+                                               paneWidth: readingPaneFrame.width,
+                                               buttonsWidth: paneButtonsWidth,
+                                               inset: paneButtonsInset)
+                                           : 0,
+                                           height: 1)
                                     .accessibilityHidden(true)
                             }
-                            .pmHideSharedBackground()
                         }
+                        .pmHideSharedBackground()
                     }
             }
         case .threadFocus:
@@ -1002,6 +1027,22 @@ struct ContentView: View {
     /// mailbox since: CI run 46279425039).
     private var readingPaneIsEmptyColumn: Bool {
         store.openedThreadId.flatMap { id in store.threads.first(where: { $0.id == id }) } == nil
+    }
+
+    private var paneButtonsWidth: CGFloat {
+        guard let paneButtonsMinX, let paneButtonsMaxX, paneButtonsMaxX > paneButtonsMinX
+        else { return EmptyPaneToolbar.defaultButtonsWidth }
+        return paneButtonsMaxX - paneButtonsMinX
+    }
+
+    /// With a conversation open, remembers where its toolbar puts the pane
+    /// buttons, for the empty pane to put them at the same place.
+    private func notePaneButtonsInset() {
+        guard !readingPaneIsEmptyColumn, let paneButtonsMinX, readingPaneFrame.width > 1,
+              let inset = EmptyPaneToolbar.measuredInset(buttonsMinX: paneButtonsMinX,
+                                                         paneMinX: readingPaneFrame.minX),
+              inset != paneButtonsInset else { return }
+        paneButtonsInset = inset
     }
 
     private var listColumnWithSearch: some View {
@@ -2741,7 +2782,8 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             guard let window else { return }
-            var names: [(Notification.Name, Any?)] = [(NSWindow.didResizeNotification, window)]
+            var names: [(Notification.Name, Any?)] = [(NSWindow.didResizeNotification, window),
+                                                      (NSWindow.didBecomeKeyNotification, window)]
             if let toolbar = window.toolbar { names.append((NSToolbar.willAddItemNotification, toolbar)) }
             for (name, object) in names {
                 observers.append(NotificationCenter.default.addObserver(
@@ -2753,25 +2795,47 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
             hideSoon()
         }
 
-        /// Now and once more a moment later: the toolbar lays new items
-        /// out after the change that added them.
+        /// Now and again a moment later: the toolbar lays new items out
+        /// after the change that added them.
         func hideSoon() {
             DispatchQueue.main.async { [weak self] in self?.hide() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.hide() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.hide() }
         }
 
-        /// Walks the title bar only (not the window's content).
+        /// Walks everything around the window's content (title bar,
+        /// toolbar: their class names differ between macOS versions; the
+        /// fix for NSSeparatorToolbarItemView on macOS 26 did not hold on
+        /// macOS 27) and hides thin vertical separator views. A horizontal
+        /// separator (under the toolbar) is wider than tall and stays.
         private func hide() {
-            guard let frameView = window?.contentView?.superview else { return }
+            guard let window, let content = window.contentView,
+                  let frameView = content.superview else { return }
             func visit(_ v: NSView) {
-                if String(describing: type(of: v)) == "NSSeparatorToolbarItemView", !v.isHidden {
+                if v === content { return }
+                let size = v.frame.size
+                if !v.isHidden, size.width <= 2, size.height >= 8,
+                   String(describing: type(of: v)).contains("Separator") {
                     v.isHidden = true
                 }
                 v.subviews.forEach(visit)
             }
-            frameView.subviews
-                .filter { String(describing: type(of: $0)).contains("Titlebar") }
-                .forEach(visit)
+            visit(frameView)
+        }
+    }
+}
+
+/// The capsule a toolbar group draws around its buttons (macOS 26 glass),
+/// for buttons laid out inside one toolbar item whose shared background is
+/// hidden. Earlier systems draw no capsule.
+private struct ToolbarCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .padding(.horizontal, 4)
+                .glassEffect(.regular, in: Capsule())
+        } else {
+            content
         }
     }
 }

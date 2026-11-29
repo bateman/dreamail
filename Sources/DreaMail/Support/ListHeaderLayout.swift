@@ -77,16 +77,24 @@ enum ListHeaderLayout {
     }
 }
 
-/// The empty reading pane's toolbar: width of the blank principal item that
-/// follows the pane buttons, so the centred cluster spans the column and the
-/// buttons start `margin` after its leading edge.
+/// The empty reading pane's toolbar. The pane buttons and a blank after them
+/// form one item, which the toolbar centres in the column; the blank's width
+/// makes the item span the column but `inset` at each end, so the buttons
+/// start `inset` after the column's start: where a conversation's toolbar
+/// puts them (measured), or `defaultInset` before any was open.
 enum EmptyPaneToolbar {
-    /// A toolbar button's width (CI: the pane toggle 45 pt, focus 41 pt).
-    static let buttonWidth: CGFloat = 45
-    /// Room kept at each end of the column (no overflow into a » menu).
-    static let margin: CGFloat = 16
+    static let defaultInset: CGFloat = 16
+    /// Two toolbar buttons in their capsule (CI: 45 + 41 pt, 4 pt padding).
+    static let defaultButtonsWidth: CGFloat = 94
 
-    static func fillerWidth(paneWidth: CGFloat, buttons: Int) -> CGFloat {
-        max(0, (paneWidth - 2 * margin - CGFloat(buttons) * buttonWidth).rounded(.down))
+    static func fillerWidth(paneWidth: CGFloat, buttonsWidth: CGFloat, inset: CGFloat) -> CGFloat {
+        max(0, (paneWidth - 2 * inset - buttonsWidth).rounded(.down))
+    }
+
+    /// The buttons' distance from the reading pane's start, when plausible
+    /// (inside the pane's first 200 pt).
+    static func measuredInset(buttonsMinX: CGFloat, paneMinX: CGFloat) -> CGFloat? {
+        let inset = (buttonsMinX - paneMinX).rounded()
+        return (0...200).contains(inset) ? inset : nil
     }
 }

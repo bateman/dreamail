@@ -158,13 +158,21 @@ final class ListHeaderFieldWidthTests: XCTestCase {
 }
 
 final class EmptyPaneToolbarTests: XCTestCase {
-    /// The blank item fills the column but the buttons and the margins.
+    /// The blank makes the item span the column but the inset at each end.
     func testFillerWidth() {
         let e = EmptyPaneToolbar.self
-        XCTAssertEqual(e.fillerWidth(paneWidth: 272, buttons: 2), 272 - 2 * e.margin - 2 * e.buttonWidth)
-        XCTAssertEqual(e.fillerWidth(paneWidth: 600, buttons: 3), 600 - 2 * e.margin - 3 * e.buttonWidth)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 272, buttonsWidth: 94, inset: 56), 272 - 112 - 94)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 855, buttonsWidth: 100, inset: 16), 855 - 32 - 100)
         // Not measured yet, or narrower than the buttons: nothing.
-        XCTAssertEqual(e.fillerWidth(paneWidth: 0, buttons: 2), 0)
-        XCTAssertEqual(e.fillerWidth(paneWidth: 80, buttons: 2), 0)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 0, buttonsWidth: 94, inset: 16), 0)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 100, buttonsWidth: 94, inset: 16), 0)
+    }
+
+    /// The conversation's inset is kept only when it lies in the pane's start.
+    func testMeasuredInset() {
+        let e = EmptyPaneToolbar.self
+        XCTAssertEqual(e.measuredInset(buttonsMinX: 749, paneMinX: 693), 56)
+        XCTAssertNil(e.measuredInset(buttonsMinX: 600, paneMinX: 693))
+        XCTAssertNil(e.measuredInset(buttonsMinX: 1_200, paneMinX: 693))
     }
 }
