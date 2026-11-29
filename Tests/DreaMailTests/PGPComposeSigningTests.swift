@@ -287,7 +287,8 @@ final class PGPComposeSigningTests: XCTestCase {
     func testATakenPassphraseIsWipedOnTimeEvenWhenSigningFails() async throws {
         let f = try await makeFixture()
         let later = Later()
-        let cache = PGPSigningPassphrases(now: { f.clock.now }, after: later.add)
+        let clock = f.clock
+        let cache = PGPSigningPassphrases(now: { clock.now }, after: { later.add($0, $1) })
         let center = PGPCenter(database: f.db, enabled: true, secrets: MemorySecretKeys(),
                                signingPassphrases: cache, makeEngine: { _ in f.engine })
         let owner = PGPSecretKeyOwner(accountId: account, key: alice)
