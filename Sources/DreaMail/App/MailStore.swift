@@ -451,6 +451,10 @@ final class MailStore {
     /// that card would lose the text, so nothing replaces it.
     @ObservationIgnored var composeUnsavedEncryptedRequestId: UUID?
 
+    /// Sends undone while that card was open: not sent, and back in compose,
+    /// oldest first, once the card closes (`clearComposeRequest`).
+    @ObservationIgnored var undoneSendsWaiting: [PendingSend] = []
+
     /// The open card holds encrypted text saved nowhere.
     var composeHoldsUnsavedEncryptedText: Bool {
         guard let id = composeUnsavedEncryptedRequestId else { return false }
@@ -1545,6 +1549,11 @@ struct ComposeRequest: Identifiable {
         composeRequest = nil
         slashPickerVisible = false
         fromPickerOpen = false
+        // A send undone while an encrypted card was open comes back first.
+        if !undoneSendsWaiting.isEmpty {
+            composeRequest = undoneSendsWaiting.removeFirst().restoredCompose
+            return
+        }
         guard let mail = pendingMailto else { return }
         pendingMailto = nil
         openMailtoCompose(mail)

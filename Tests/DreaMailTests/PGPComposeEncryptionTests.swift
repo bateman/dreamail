@@ -546,9 +546,17 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(openBody.range(of: "guard composeMayBeReplaced(by: request.id) else { return }")).lowerBound,
                           try XCTUnwrap(openBody.range(of: "composeRequest = req")).lowerBound)
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        // Undo never sends: with such a card open, the undone message waits
+        // and comes back when the card closes.
         let undo = try XCTUnwrap(compose.range(of: "func cancelPendingSend() {"))
-        XCTAssertLessThan(try XCTUnwrap(compose[undo.upperBound...].range(of: "guard composeMayBeReplaced() else { return }")).lowerBound,
-                          try XCTUnwrap(compose[undo.upperBound...].range(of: "takePendingSend()")).lowerBound)
+        let undoBody = compose[undo.upperBound...]
+        let take = try XCTUnwrap(undoBody.range(of: "guard let p = takePendingSend() else { return }"))
+        let wait = try XCTUnwrap(undoBody.range(of: "if composeHoldsUnsavedEncryptedText {\n            undoneSendsWaiting.append(p)"))
+        let reopen = try XCTUnwrap(undoBody.range(of: "composeRequest = p.restoredCompose"))
+        XCTAssertLessThan(take.lowerBound, wait.lowerBound)
+        XCTAssertLessThan(wait.lowerBound, reopen.lowerBound)
+        let clear = try XCTUnwrap(store.range(of: "func clearComposeRequest() {"))
+        XCTAssertTrue(store[clear.upperBound...].prefix(500).contains("composeRequest = undoneSendsWaiting.removeFirst().restoredCompose"))
         let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         XCTAssertTrue(view.contains("private var holdsUnsavedEncryptedText: Bool { encryptsOutgoing && hasContent && !didFinish }"))
         XCTAssertTrue(view.contains(".onChange(of: holdsUnsavedEncryptedText, initial: true)"))

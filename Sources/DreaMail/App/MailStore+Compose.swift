@@ -95,14 +95,19 @@ extension MailStore {
         sendWindow = SendWindow(message: pending, undo: undo, timer: timer)
     }
 
-    /// Undo: pull the message back into compose, nothing sent. Not while
-    /// the open card holds encrypted text saved nowhere: undo would replace
-    /// that card, so the send goes on and the notice says why.
+    /// Undo: pull the message back into compose, nothing sent. While the
+    /// open card holds encrypted text saved nowhere, undo still sends
+    /// nothing, and the message waits to come back until that card closes:
+    /// neither is lost.
     func cancelPendingSend() {
-        guard composeMayBeReplaced() else { return }
         guard let p = takePendingSend() else { return }
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         guard reopensInCompose(p) else { return parkInScheduled(p) }
+        if composeHoldsUnsavedEncryptedText {
+            undoneSendsWaiting.append(p)
+            showNotice(PGPComposeEncryption.undoneWaitsNotice)
+            return
+        }
         composeRequest = p.restoredCompose
     }
 

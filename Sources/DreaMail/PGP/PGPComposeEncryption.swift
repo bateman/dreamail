@@ -125,6 +125,7 @@ enum PGPComposeEncryption {
     static let cannotEditEncryptedNotice = "This message is encrypted and can’t be edited in this build. "
         + "Send it now or delete it."
     static let keptInScheduledNotice = "The unsent message is kept in Scheduled."
+    static let undoneWaitsNotice = "Not sent. It opens when you close the encrypted message."
     static let composeBusyNotice = "Send or close the encrypted message first: it isn’t saved as a draft."
 
     /// Shown when Encrypt is on and there are Bcc recipients (DEC-097:
