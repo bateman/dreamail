@@ -159,3 +159,28 @@ enum PGPOutboundError: Error, Sendable, Equatable {
     /// The library failed (or answered with a code this build does not know).
     case internalFailure
 }
+
+/// The notice for a key DreaMail cannot sign with or encrypt to (DEC-097:
+/// only modern algorithms; typical GnuPG keys do not qualify). The verdicts
+/// are the library's; this only words them.
+enum PGPOutboundNotice {
+    /// Nil when there is nothing to say: the key is not valid (its own
+    /// state is shown instead), or it works. Signing matters only for the
+    /// user's own (secret) keys.
+    static func text(for key: PGPKeySummary, canEncrypt: Bool) -> String? {
+        guard key.validity == .valid else { return nil }
+        let cannotSign = key.hasSecretKey && !key.canSignOutbound
+        switch (cannotSign, !canEncrypt) {
+        case (true, true):
+            return "This key can decrypt mail, but DreaMail can’t sign or encrypt with it: it uses an older format. Generate a new key to send protected mail."
+        case (true, false):
+            return "DreaMail can’t sign with this key: it needs an Ed25519 or P-256 signing subkey. Generate a new key to sign mail."
+        case (false, true):
+            return key.hasSecretKey
+                ? "DreaMail can’t encrypt mail to this key, so nobody using DreaMail can send you encrypted mail with it: it uses an older format."
+                : "DreaMail can’t send encrypted mail to this key: it uses an older format. You can still check its signatures."
+        case (false, false):
+            return nil
+        }
+    }
+}

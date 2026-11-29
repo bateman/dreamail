@@ -126,6 +126,14 @@ struct PGPKeySummary: Sendable, Equatable {
     let created: Date?
     let expires: Date?
     let validity: PGPKeyValidity
+    /// Some subkey signs under the outbound policy (DEC-097): the library's
+    /// own verdict (`can_sign_outbound`), false where it says nothing.
+    /// Whether the secret half is protected as the library requires is
+    /// only known when it signs.
+    var canSignOutbound = false
+    /// Some subkey takes encrypted mail under the outbound policy
+    /// (`can_encrypt_outbound`).
+    var canEncryptOutbound = false
 }
 
 /// A key's standing when the engine looked at it.

@@ -14,6 +14,8 @@ struct PGPKeySettings: View {
     @Environment(MailStore.self) private var store
     @AppStorage(PGPCenter.settingsAccountKey) private var accountId = ""
     @State private var keys: [PGPKeySummary] = []
+    /// Per stored key: what DreaMail cannot do with it (empty when fine).
+    @State private var outboundNotices: [PGPKeyReference: String] = [:]
     @State private var loadError: String?
     @State private var importing: ImportKind?
     @State private var importResult: String?
@@ -38,6 +40,8 @@ struct PGPKeySettings: View {
         let kind: ImportKind
         let keys: [PGPKeySummary]
         let claimedElsewhere: [PGPKeyReference: [String]]
+        /// Keys DreaMail cannot sign with or encrypt to, with why.
+        let outboundNotices: [PGPKeyReference: String]
     }
 
     enum ImportKind: Identifiable {
@@ -187,6 +191,13 @@ struct PGPKeySettings: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Delete key \(PGPDisplay.grouped(key.key.fingerprint))")
             }
+            if let notice = outboundNotices[key.key] {
+                Label(notice, systemImage: "info.circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 22)
+                    .accessibilityIdentifier("settings.openPGP.key.notice")
+            }
             if expanded.contains(key.key) {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(key.userIDs, id: \.self) { Text(PGPDisplay.safeUserID($0)).font(.system(size: 12)) }
@@ -224,14 +235,16 @@ struct PGPKeySettings: View {
     }
 
     private func reload() async {
-        guard !accountId.isEmpty else { keys = []; identities = [:]; return }
+        guard !accountId.isEmpty else { keys = []; identities = [:]; outboundNotices = [:]; return }
         do {
             keys = try await store.openPGP.keys(accountId: accountId)
             identities = try await store.openPGP.identities(accountId: accountId)
+            outboundNotices = await store.openPGP.outboundNotices(stored: keys, accountId: accountId)
             loadError = nil
         } catch {
             keys = []
             identities = [:]
+            outboundNotices = [:]
             loadError = Self.message(error)
         }
     }
@@ -257,8 +270,10 @@ struct PGPKeySettings: View {
             // Fails closed: without the stored keys the clash check cannot
             // run, so no sheet opens.
             let stored = try await store.openPGP.keys(accountId: account)
+            let notices = await store.openPGP.outboundNotices(for: keys, accountId: account)
             reviewing = PendingImport(accountId: account, data: data, kind: kind, keys: keys,
-                                      claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored))
+                                      claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored),
+                                      outboundNotices: notices)
             importResult = nil
         } catch {
             importResult = Self.message(error)
@@ -327,6 +342,12 @@ private struct PGPImportReviewSheet: View {
                             Text(PGPKeySettings.validityText(key))
                                 .font(.system(size: 11))
                                 .foregroundStyle(key.validity == .valid ? Color.secondary : Color.orange)
+                            if let notice = pending.outboundNotices[key.key] {
+                                Label(notice, systemImage: "info.circle")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("settings.openPGP.review.notice")
+                            }
                             if let clash = pending.claimedElsewhere[key.key] {
                                 Label("Another of your keys already claims \(clash.joined(separator: ", ")).",
                                       systemImage: "exclamationmark.triangle.fill")

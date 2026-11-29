@@ -189,6 +189,23 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(canned.calls, [])
     }
 
+    func testOutboundVerdictsPerSubkeyAreRead() async throws {
+        let (engine, _) = self.engine(#"""
+            {"ok":true,"keys":[
+              {"fingerprint":"AAAA","user_ids":[],"has_secret":true,"created":0,"expires":null,"validity":"valid",
+               "subkeys":[{"fingerprint":"A1","can_sign_outbound":true,"can_encrypt_outbound":false},
+                          {"fingerprint":"A2","can_sign_outbound":false,"can_encrypt_outbound":true}]},
+              {"fingerprint":"BBBB","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid",
+               "subkeys":[{"fingerprint":"B1","can_sign_outbound":false,"can_encrypt_outbound":false}]},
+              {"fingerprint":"CCCC","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid"},
+              {"fingerprint":"DDDD","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid",
+               "subkeys":[]}]}
+            """#, data: Data())
+        let keys = try await engine.inspectKeys(Data("k".utf8))
+        XCTAssertEqual(keys.map(\.canSignOutbound), [true, false, false, false])
+        XCTAssertEqual(keys.map(\.canEncryptOutbound), [true, false, false, false])
+    }
+
     func testCleartextAndKeys() async throws {
         let (engine, _) = engine(#"{"ok":true,"signatures":[{"status":"bad"}]}"#,
                                  data: Data("signed\r\n".utf8))
