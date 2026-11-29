@@ -270,7 +270,7 @@ struct PGPKeySettings: View {
             // Fails closed: without the stored keys the clash check cannot
             // run, so no sheet opens.
             let stored = try await store.openPGP.keys(accountId: account)
-            let notices = await store.openPGP.outboundNotices(for: data, keys: keys, accountId: account)
+            let notices = await store.openPGP.outboundNotices(for: keys, accountId: account)
             reviewing = PendingImport(accountId: account, data: data, kind: kind, keys: keys,
                                       claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored),
                                       outboundNotices: notices)

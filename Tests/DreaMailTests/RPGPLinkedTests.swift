@@ -313,6 +313,31 @@ final class RPGPLinkedTests: XCTestCase {
 
     /// The round trip above with both keys at GnuPG 2.4's default
     /// preferences, so GnuPG writes its OCB packet, signed inside.
+    /// The library's own verdict on what DreaMail can do outbound: GnuPG's
+    /// RSA and legacy EdDSA keys do not qualify; a key the library makes does.
+    func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let legacy = try gnupg.makeKey("Alice Example <alice@example.org>")
+        try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "",
+                       "--quick-gen-key", "Rita RSA <rita@example.org>", "rsa2048", "sign,cert", "never"])
+        let listing = String(decoding: try gnupg.run(["--with-colons", "--list-keys", "rita@example.org"]),
+                             as: UTF8.self)
+        let rsa = try XCTUnwrap(listing.split(separator: "\n").first { $0.hasPrefix("fpr:") }?
+            .split(separator: ":", omittingEmptySubsequences: false)[9])
+
+        for fingerprint in [legacy, String(rsa)] {
+            let keys = try await engine.inspectKeys(try gnupg.publicKey(fingerprint))
+            XCTAssertEqual(keys.map(\.canSignOutbound), [false], fingerprint)
+            XCTAssertEqual(keys.map(\.canEncryptOutbound), [false], fingerprint)
+        }
+
+        let made = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Bob <bob@example.org>"),
+                                                passphrase: bobPassphrase)
+        let modern = try await engine.inspectKeys(made.publicKey)
+        XCTAssertEqual(modern.map(\.canSignOutbound), [true])
+        XCTAssertEqual(modern.map(\.canEncryptOutbound), [true])
+    }
+
     func testRoundTripWithGnuPGDefaultPreferences() async throws {
         let alice = try gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
         let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
