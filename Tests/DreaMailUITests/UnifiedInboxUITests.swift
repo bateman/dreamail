@@ -9,12 +9,15 @@ final class UnifiedInboxUITests: XCTestCase {
     private let first = "accountRail.account.you@example.com"
     private let second = "accountRail.account.zoe@example.com"
 
-    private func launch(unified: String? = nil) -> XCUIApplication {
+    /// `keepDefaults`: a relaunch that reads what the last launch stored
+    /// (the app clears its settings at every other UI test launch).
+    private func launch(unified: String? = nil, keepDefaults: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        if keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] = "1" }
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane"]
@@ -112,7 +115,7 @@ final class UnifiedInboxUITests: XCTestCase {
 
         // Relaunch with no argument: the stored "off" decides. The view at
         // launch is the first account's, not the unified one.
-        app = launch()
+        app = launch(keepDefaults: true)
         XCTAssertTrue(element(app, first).appears(timeout: 10))
         XCTAssertFalse(element(app, "accountRail.all").exists, "still off after a relaunch")
         XCTAssertTrue(waitUntil { self.element(app, self.first).isSelected },
