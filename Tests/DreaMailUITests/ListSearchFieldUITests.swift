@@ -11,9 +11,8 @@ final class ListSearchFieldUITests: XCTestCase {
     /// `threePaneMinWidth` lowers the three-pane threshold (UI tests only):
     /// the CI screen (1024 pt) is narrower than the real one (1080 pt).
     private func launch(paneHidden: Bool?, openStyle: String = "readingPane",
-                        threePaneMinWidth: Int? = nil, experiment: String? = nil) -> XCUIApplication {
+                        threePaneMinWidth: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        if let experiment { app.launchEnvironment["DREAMAIL_UI_TEST_EXPERIMENT"] = experiment }
         if let threePaneMinWidth {
             app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = String(threePaneMinWidth)
         }
@@ -499,18 +498,6 @@ final class ListSearchFieldUITests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(x - band.divider), 1.5,
                                      "\(when): a line in the toolbar at \(x), off the divider at \(band.divider)")
         }
-    }
-
-    /// TEMPORARY diagnostic: the empty pane's buttons anchored by a blank
-    /// automatic item instead of a flexible spacer.
-    func testExperimentEmptyPaneBlankAutomatic() {
-        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "blankauto")
-        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
-        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
-        XCTAssertTrue(toggle.appears(timeout: 5))
-        let row = element(app, "threadRow.you@example.com:t3")
-        print("ListSearchField experiment blankauto: empty pane \(app.staticTexts["Select a conversation"].exists), divider \(listPaneDivider(app, row: row)?.frame ?? .zero), toggle \(toggle.frame)")
-        assertMouseReach(app, "experiment blankauto")
     }
 
     /// Three panes, nothing selected (the reading pane shows "Select a

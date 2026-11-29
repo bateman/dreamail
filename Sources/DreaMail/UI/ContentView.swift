@@ -758,18 +758,17 @@ struct ContentView: View {
                         // Alone in the empty pane, the principal group was
                         // centred in the column (CI: 786 pt against 749 with
                         // a conversation, whose actions fill the trailing
-                        // side). An automatic item there keeps the buttons at
-                        // the column's start.
-                        if store.openedThreadId == nil, MailLayout.uiTestExperiment == "blankauto" {
+                        // side). A blank automatic item there keeps the buttons
+                        // at the column's start (CI run 46277448941: 57 pt after
+                        // the divider, as with a conversation; a flexible
+                        // spacer did not move them). Declared here, not inside
+                        // the empty pane: there a blank item cost the search
+                        // field its focus (CI run 46246836419).
+                        if store.openedThreadId == nil {
                             ToolbarItem(placement: .automatic) {
                                 Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                             }
                             .pmHideSharedBackground()
-                        }
-                        if store.openedThreadId == nil, MailLayout.uiTestExperiment != "blankauto" {
-                            if #available(macOS 26.0, *) {
-                                ToolbarSpacer(.flexible)
-                            }
                         }
                     }
             }
