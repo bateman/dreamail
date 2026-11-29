@@ -387,6 +387,10 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     var messageId: String = ""
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
     var signatureStyle: String? = nil
+    /// The final message when it was OpenPGP-signed before it was queued
+    /// (v74, DEC-097): sent as it is, so a scheduled send needs no
+    /// passphrase. Nil: built from the fields above at send time.
+    var rawMessage: Data? = nil
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     /// Effective From address for MIME (send-as or the mailbox primary).
@@ -3072,6 +3076,12 @@ final class AppDatabase: @unchecked Sendable {
         // and with the key's row; empty with the switch off.
         m.registerMigration("v73") { db in
             try PGPIdentityTable.createTable(db)
+        }
+        // v74: the signed message of a queued send (`ScheduledSend.rawMessage`),
+        // so the undo window, a scheduled send and a replay send exactly
+        // the bytes signed before queueing. Nil for every other row.
+        m.registerMigration("v74") { db in
+            try db.alter(table: "scheduledSend") { t in t.add(column: "rawMessage", .blob) }
         }
         return m
     }
