@@ -281,7 +281,7 @@ struct LabelCustomColorDialog: View {
             Text("Add custom color").font(.headline)
             HStack(spacing: 10) {
                 LabelPill(name: LabelText.safe(label.name), colors: choice.color.colors,
-                          fontSize: 12, maxWidth: 160)
+                          fontSize: 12, maxWidth: 160, exactText: true)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("labelColor.custom.preview")
                 Text("Preview label color - pick colors below.")

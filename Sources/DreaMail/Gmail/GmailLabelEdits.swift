@@ -30,6 +30,32 @@ struct GmailLabelPatch: Equatable, Sendable {
     }
 }
 
+/// Gmail refuses any `labels.patch` of a label whose existing legacy color
+/// is outside today's API palette, even when the patch sends no color.
+enum LegacyLabelColorError {
+    /// What a label edit shows instead of the raw API text. No final period:
+    /// callers add their own.
+    static let message = "Gmail won't change this label while it has an old color that is no longer "
+        + "in Gmail's palette. Choose a new one under Label color > Choose color…, then try again"
+
+    /// 400, reason `invalidArgument`, and a message saying the color is not
+    /// on the allowed palette. Never matched on the hex value.
+    static func matches(_ error: Error) -> Bool {
+        guard case GmailError.http(400, let body) = error else { return false }
+        let json = body.range(of: "\nRetry-After:").map { String(body[..<$0.lowerBound]) } ?? body
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any],
+              let err = object["error"] as? [String: Any],
+              let text = err["message"] as? String,
+              text.localizedCaseInsensitiveContains("allowed color palette") else { return false }
+        let items = (err["errors"] as? [[String: Any]] ?? []) + (err["details"] as? [[String: Any]] ?? [])
+        let reasons = items.compactMap { $0["reason"] as? String } + [err["status"] as? String].compactMap { $0 }
+        // Gmail's REST error carries the camelCase reason in `errors`, the
+        // upper-case canonical code in `status`: either may be the one present.
+        return reasons.contains { $0.caseInsensitiveCompare("invalidArgument") == .orderedSame
+            || $0.caseInsensitiveCompare("INVALID_ARGUMENT") == .orderedSame }
+    }
+}
+
 /// The Gmail calls the label menu makes. `GmailClient` in the app; a stub
 /// in the tests and in the demo mailbox, so nothing reaches the network.
 protocol LabelRemote: Sendable {
