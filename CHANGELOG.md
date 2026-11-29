@@ -14,7 +14,7 @@ minor versions may still change behavior.
   encrypted messages (#140); key generation with mandatory backup (#141); a notice for keys that
   can't sign or receive encrypted mail (#142); Sign in the compose window
   (#143); attachments inside a decrypted message (#144); Encrypt in the
-  compose window (#145). Plan and decisions:
+  compose window (#145); encrypted drafts saved on this Mac only (#146). Plan and decisions:
   `docs/openpgp-integration-analysis.md` (#136).
 
 - The OpenPGP library moves to v0.3.0 (rPGP `pgp` 0.21.1);
