@@ -490,11 +490,13 @@ final class ListSearchFieldUITests: XCTestCase {
         }
         assertFieldInsideTheListColumn(app, "three panes, nothing selected")
         assertPaneButtonsInTheReadingPane(app, "three panes, nothing selected")
+        assertMouseReach(app, "three panes, nothing selected")
         row.click()
         XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.appears(timeout: 5),
                       "a conversation is open")
         assertFieldInsideTheListColumn(app, "three panes, conversation open")
         assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
+        assertMouseReach(app, "three panes, conversation open")
     }
 
     /// The window away from the screen's origin, as on the owner's Mac where

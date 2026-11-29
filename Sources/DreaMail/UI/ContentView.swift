@@ -1118,9 +1118,11 @@ private struct DetailPaneHost: View, Equatable {
                     // window's pane toggle and focus button had no column to
                     // join and went to the list column, before the search
                     // field (three panes, nothing selected: owner's report).
-                    .toolbarRole(.editor)
+                    // `.automatic`, not `.principal`: a second principal item
+                    // beside the search field's cost the field its focus at
+                    // the first typed letter (CI run 46245328730).
                     .toolbar {
-                        ToolbarItem(placement: .principal) {
+                        ToolbarItem(placement: .automatic) {
                             Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                         }
                         .pmHideSharedBackground()
