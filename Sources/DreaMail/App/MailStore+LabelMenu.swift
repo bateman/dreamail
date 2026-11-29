@@ -317,11 +317,16 @@ extension MailStore {
             requireReauthorization(for: accountId, interactive: true)
             return
         }
+        if LegacyLabelColorError.matches(error) {
+            lastError = LegacyLabelColorError.message + "."
+            return
+        }
         lastError = "\(prefix): \(describe(error))"
     }
 
     private func describe(_ error: Error) -> String {
         if OfflinePolicy.shouldDefer(error) { return "You're offline" }
+        if LegacyLabelColorError.matches(error) { return LegacyLabelColorError.message }
         return error.localizedDescription
     }
 }

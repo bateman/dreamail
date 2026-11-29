@@ -858,3 +858,40 @@ private final class Names: @unchecked Sendable {
         }
     }
 }
+
+/// A label with a legacy color outside today's palette: Gmail refuses every
+/// patch of it with a 400, which the menu explains instead of echoing.
+final class LegacyLabelColorErrorTests: XCTestCase {
+    private let real = #"""
+    {"error":{"code":400,"message":"Label color #e0d5f9 is not on the allowed color palette","errors":[{"message":"Label color #e0d5f9 is not on the allowed color palette","domain":"global","reason":"invalidArgument"}],"status":"INVALID_ARGUMENT"}}
+    """#
+
+    func testMatchesTheRealError() {
+        XCTAssertTrue(LegacyLabelColorError.matches(GmailError.http(400, real)))
+    }
+
+    func testMatchesWhateverTheHex() {
+        XCTAssertTrue(LegacyLabelColorError.matches(GmailError.http(400,
+            real.replacingOccurrences(of: "#e0d5f9", with: "#123456"))))
+    }
+
+    func testOtherFailuresDoNotMatch() {
+        let badName = #"{"error":{"code":400,"message":"Invalid label name","errors":[{"reason":"invalidArgument"}],"status":"INVALID_ARGUMENT"}}"#
+        let wrongReason = #"{"error":{"code":400,"message":"Label color is not on the allowed color palette","errors":[{"reason":"failedPrecondition"}]}}"#
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(400, badName)))
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(400, wrongReason)))
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(400, "")))
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(400, "not json")))
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(403, real)))
+        XCTAssertFalse(LegacyLabelColorError.matches(GmailError.http(409, real)))
+        XCTAssertFalse(LegacyLabelColorError.matches(URLError(.notConnectedToInternet)))
+    }
+
+    func testMessageReplacesTheRawText() {
+        XCTAssertEqual(LegacyLabelColorError.message,
+                       "Gmail won't change this label while it has an old color that is no longer in Gmail's palette. "
+                       + "Choose a color in Label color, then try again")
+        XCTAssertFalse(LegacyLabelColorError.message.contains("#"))
+        XCTAssertFalse(LegacyLabelColorError.message.contains("400"))
+    }
+}
