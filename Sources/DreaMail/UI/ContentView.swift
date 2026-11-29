@@ -764,12 +764,17 @@ struct ContentView: View {
                     .navigationTitle(store.selectedView.title)
                     .toolbarRole(.editor)
                     .toolbar {
-                        // Leading items of this column: the toolbar keeps
-                        // them at the column's start, with or without a
-                        // conversation, while the divider moves. A centred
+                        // The column's first items, a flexible space after
+                        // them: the toolbar keeps them at the column's start,
+                        // with or without a conversation, while the divider
+                        // moves (its actions follow the space). A centred
                         // item moved by a measured blank jumped at every
-                        // drag (owner's report) and overflowed on macOS 26.
-                        ToolbarItemGroup(placement: .navigation) { paneButtons }
+                        // drag (owner's report) and overflowed on macOS 26;
+                        // `.navigation` put them in the list column on
+                        // macOS 27. With no centred item in this column
+                        // (`ThreadDetailToolbar.readingPane`).
+                        ToolbarItemGroup { paneButtons }
+                        if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
                     }
             }
         case .threadFocus:
