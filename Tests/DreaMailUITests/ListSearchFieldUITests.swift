@@ -501,16 +501,16 @@ final class ListSearchFieldUITests: XCTestCase {
         }
     }
 
-    /// TEMPORARY diagnostic: what AppKit draws in the title bar near the
-    /// divider (the line found by `bandMarks`).
-    func testExperimentTitlebarDiagnostics() {
-        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "diag")
+    /// TEMPORARY diagnostic: the empty pane's buttons anchored by a blank
+    /// automatic item instead of a flexible spacer.
+    func testExperimentEmptyPaneBlankAutomatic() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: "blankauto")
         XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-        _ = try? bandMarks(app, "experiment diag")
-        let diag = element(app, "toolbarDiag")
-        print("ListSearchField diag exists \(diag.exists): \(diag.exists ? diag.label : "")")
-        print("ListSearchField diag value: \(String(describing: diag.value))")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        XCTAssertTrue(toggle.appears(timeout: 5))
+        let row = element(app, "threadRow.you@example.com:t3")
+        print("ListSearchField experiment blankauto: empty pane \(app.staticTexts["Select a conversation"].exists), divider \(listPaneDivider(app, row: row)?.frame ?? .zero), toggle \(toggle.frame)")
+        assertMouseReach(app, "experiment blankauto")
     }
 
     /// Three panes, nothing selected (the reading pane shows "Select a
