@@ -962,7 +962,7 @@ struct ContentView: View {
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
             trailingButtons: layoutMode == .list ? paneButtons : nil,
-            fillsColumn: layoutMode == .threePane))
+            fillsColumn: layoutMode == .threePane && MailLayout.uiTestExperiment != "nofill"))
     }
 
     @ViewBuilder
@@ -1122,10 +1122,12 @@ private struct DetailPaneHost: View, Equatable {
                     // beside the search field's cost the field its focus at
                     // the first typed letter (CI run 46245328730).
                     .toolbar {
-                        ToolbarItem(placement: .automatic) {
-                            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                        if MailLayout.uiTestExperiment != "noemptytoolbar" {
+                            ToolbarItem(placement: .automatic) {
+                                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                            }
+                            .pmHideSharedBackground()
                         }
-                        .pmHideSharedBackground()
                     }
             }
         }
