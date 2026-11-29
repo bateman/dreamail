@@ -140,6 +140,7 @@ enum PGPComposeSigning {
     /// The text for a failed signing (analysis 6.4).
     static func message(for error: Error) -> String {
         let notSent = "The message was not sent."
+        if let error = error as? PGPMessageSizeError { return PGPMessageSize.message(for: error) }
         if let error = error as? PGPMIMEBuilder.BuildError {
             switch error {
             case .entityNotTransportSafe:

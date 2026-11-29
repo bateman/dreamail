@@ -15,7 +15,8 @@ minor versions may still change behavior.
   can't sign or receive encrypted mail (#142); Sign in the compose window
   (#143); attachments inside a decrypted message (#144); Encrypt in the
   compose window (#145); encrypted drafts saved on this Mac only (#146); reply to and
-  forward of an encrypted message (#147). Plan and decisions:
+  forward of an encrypted message (#147); a size check for signed and
+  encrypted messages, against Gmail's 35 MB limit (#151). Plan and decisions:
   `docs/openpgp-integration-analysis.md` (#136).
 
 - The OpenPGP library moves to v0.3.0 (rPGP `pgp` 0.21.1);
@@ -29,6 +30,10 @@ minor versions may still change behavior.
   to choose a new colour first, instead of showing the raw API error. The
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
+
+- **Builds survive a new OpenPGP library pin.** `make` clears only the
+  stale Swift module cache when the DreaMailRPGP pin changes, instead of
+  failing on the old header until `make clean`. (#148)
 
 - **Search field and pane buttons, redone.** #130 was reverted because the
   field never showed on some Macs. #133 redoes it: the field's and the
