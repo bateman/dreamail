@@ -235,7 +235,7 @@ final class PGPInspectionTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(users.keys), [
-            "Database.swift", "AccountLifecycle.swift", "GmailClient.swift",
+            "Database.swift", "AccountLifecycle.swift", "GmailClient.swift", "MessageParsing.swift",
             "MailStore.swift", "MailStore+Accounts.swift",
             "ThreadDetailView.swift", "SettingsView.swift",
             "PGPMessageViews.swift", "PGPKeySettings.swift",

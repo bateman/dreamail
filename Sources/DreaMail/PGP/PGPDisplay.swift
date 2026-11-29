@@ -120,6 +120,18 @@ enum PGPDisplay {
         }
     }
 
+    /// What the message list shows in place of an encrypted message's
+    /// snippet (Gmail shows the armour).
+    static let encryptedSnippet = "Encrypted message"
+
+    /// The list's padlock: an encrypted OpenPGP entity by structure
+    /// (`multipart/encrypted` or an armoured message block). A signed-only
+    /// message gives nothing here: a signature verdict needs the raw message
+    /// and the keys, and a mark in the list without that check could be forged.
+    static func looksEncrypted(_ findings: [PGPLocatedFinding]) -> Bool {
+        findings.contains { $0.finding == .mimeEncrypted || $0.finding == .inlineEncrypted }
+    }
+
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.
     /// Nil when there is nothing to show.
     static func summary(_ indicator: PGPIndicator) -> (title: String, symbol: String)? {
@@ -213,6 +225,15 @@ enum PGPDisplay {
             case .unsupported:
                 return PGPSignatureLine(status: .unsupported, userIDs: [], keyIdentifier: "")
             }
+        }
+    }
+
+    /// The short note under a signature line in the details popover.
+    static func note(for status: PGPSignatureLine.Status) -> String? {
+        switch status {
+        case .expired:
+            return "The key may have been valid when the message was signed; DreaMail can’t tell."
+        default: return nil
         }
     }
 

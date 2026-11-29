@@ -2060,7 +2060,8 @@ actor SyncEngine {
             // the user moved it) or the thread left for trash or spam.
             gmailSnoozed: existing?.gmailSnoozed == true
                 && !allLabels.contains("INBOX") && !trashDraft.inTrash
-                && !allLabels.contains("SPAM")
+                && !allLabels.contains("SPAM"),
+            isEncrypted: newest.isEncrypted
         )
     }
 

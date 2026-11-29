@@ -68,6 +68,10 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// DreaMail. Only set on rows without INBOX, trash or spam
     /// (`GmailSnoozed`); a derive that sees INBOX again clears it.
     var gmailSnoozed: Bool = false
+    /// The newest message looks OpenPGP-encrypted, by MIME structure only
+    /// (v72): the list shows a padlock and "Encrypted message" in place of
+    /// the snippet. Never a signature verdict.
+    var isEncrypted: Bool = false
 
     /// A local edit that puts the thread in the Inbox (unsnooze, move to
     /// Inbox, not spam, undo) ends Gmail's snooze here at once; the next
@@ -178,6 +182,9 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// Same nil/empty rule as `listUnsubscribe`. Tells which own address a
     /// Bcc, list, or forwarded message reached (`DeliveredAddress`).
     var deliveredTo: String? = nil
+    /// Looks OpenPGP-encrypted by MIME structure alone (v72; `PGPDisplay.looksEncrypted`).
+    /// Its `snippet` is then "Encrypted message", not ciphertext.
+    var isEncrypted: Bool = false
 }
 
 /// Off-row body storage (v24). Keeps fat HTML off the `message` row so header
@@ -3040,6 +3047,17 @@ final class AppDatabase: @unchecked Sendable {
             try db.alter(table: "label") { t in
                 t.add(column: "gmailColorPreset", .text)
                 t.add(column: "gmailColorReadInFull", .boolean).notNull().defaults(to: false)
+            }
+        }
+        // v72: a message that looks OpenPGP-encrypted (by structure only) and
+        // the thread whose newest message does. Rows from before stay false
+        // until their message is fetched again.
+        m.registerMigration("v72") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "isEncrypted", .boolean).notNull().defaults(to: false)
+            }
+            try db.alter(table: "thread") { t in
+                t.add(column: "isEncrypted", .boolean).notNull().defaults(to: false)
             }
         }
         return m
