@@ -79,6 +79,26 @@ final class SettingsWindowUITests: XCTestCase {
         element(lower, in: app).frame.minY - element(upper, in: app).frame.minY
     }
 
+    /// False, with a failure naming the step, once DreaMail has quit. Twice
+    /// on CI (runs 46141037576 and 46174646797) the app froze for about 7 s
+    /// and then quit while the Compact sidebar scrolled back up; the queries
+    /// after it then failed one by one ("Application … is not running").
+    /// This stops the test at the step instead, and points at the reports.
+    private func stillRunning(_ app: XCUIApplication, after step: String) -> Bool {
+        guard app.state != .runningForeground, app.state != .runningBackground else { return true }
+        XCTFail("DreaMail quit (crash, or killed after a hang) after \(step), state \(app.state.rawValue). "
+                + "CI keeps its crash and hang reports in the ui-test-failure-shard-N artifact.")
+        return false
+    }
+
+    /// The sidebar as it is now, kept with the result only if the test fails.
+    private func attachSidebar(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = name
+        shot.lifetime = .deleteOnSuccess
+        add(shot)
+    }
+
     private func pickSidebarDensity(_ app: XCUIApplication, _ title: String) {
         let settings = openSettings(app)
         let pane = element("settings.pane.appearance", in: settings)
@@ -129,8 +149,16 @@ final class SettingsWindowUITests: XCTestCase {
         print("SidebarDensity: Add view read \(reads) times in "
               + "\(String(format: "%.2f", Date().timeIntervalSince(started))) s")
         let height = same >= 2 ? last : nil
+        // Back to the top: at most 15 scrolls and 30 s, and none once the
+        // app has quit (each query on a gone app waits and fails again).
         var tries = 0
-        while !element("sidebar.inbox", in: app).isHittable, tries < 15 {
+        let deadline = Date().addingTimeInterval(30)
+        while stillRunning(app, after: "scroll \(tries) of the sidebar back up"),
+              !element("sidebar.inbox", in: app).isHittable {
+            guard tries < 15, Date() < deadline else {
+                XCTFail("Inbox not back in view after \(tries) scrolls up")
+                break
+            }
             sidebar.scroll(byDeltaX: 0, deltaY: 300)
             tries += 1
         }
@@ -155,16 +183,20 @@ final class SettingsWindowUITests: XCTestCase {
         let labelBase = pitch(app, labelUpper, labelLower)
         var before = titles.dropLast().map { titleHeight($0, in: app) }
         before.append(addViewHeight(app))
+        guard stillRunning(app, after: "reading Add view in Comfortable") else { return }
         print("SidebarDensity: title heights before \(before)")
         XCTAssertFalse(before.contains { $0 == nil }, "every title is exposed: \(before)")
 
         pickSidebarDensity(app, "Compact")
+        guard stillRunning(app, after: "choosing Compact") else { return }
+        attachSidebar(app, "Sidebar in Compact, before scrolling")
         XCTAssertTrue(waitUntil { systemBase - self.pitch(app, systemUpper, systemLower) >= 4 },
                       "compact system rows: \(systemBase) → \(pitch(app, systemUpper, systemLower)) pt")
         XCTAssertTrue(waitUntil { labelBase - self.pitch(app, labelUpper, labelLower) >= 4 },
                       "compact label rows: \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
         var after = titles.dropLast().map { titleHeight($0, in: app) }
         after.append(addViewHeight(app))
+        guard stillRunning(app, after: "reading Add view in Compact") else { return }
         print("SidebarDensity: title heights compact \(after)")
         XCTAssertFalse(after.contains { $0 == nil }, "every title is exposed in Compact: \(after)")
         for (title, (was, now)) in zip(titles, zip(before, after)) {
@@ -175,6 +207,7 @@ final class SettingsWindowUITests: XCTestCase {
               + "label \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
 
         pickSidebarDensity(app, "Comfortable")
+        guard stillRunning(app, after: "choosing Comfortable again") else { return }
         XCTAssertTrue(waitUntil { abs(self.pitch(app, systemUpper, systemLower) - systemBase) <= 0.5 },
                       "comfortable restores the system rows")
         XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - labelBase) <= 0.5 },
