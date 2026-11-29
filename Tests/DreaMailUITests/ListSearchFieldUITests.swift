@@ -658,6 +658,25 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(hide.firstMatch.appears(timeout: 5))
         XCTAssertEqual(hide.count, 1, "one \"Hide Reading Pane\" control only: no >> button")
     }
+
+    /// Gmail "No split": with the pane hidden a click opens the conversation
+    /// full window, Esc goes back to the list, and the pane stays hidden.
+    func testHiddenPaneOpensConversationFullWindowAndStaysHidden() {
+        let app = launch(paneHidden: true)
+        let t3 = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(t3.appears(timeout: 10))
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'"))
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'"))
+        XCTAssertTrue(show.firstMatch.appears(timeout: 5), "pane starts hidden")
+        t3.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "conversation opens")
+        XCTAssertFalse(hide.firstMatch.exists, "opening did not reveal the pane")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(t3.appears(timeout: 5), "back on the list")
+        XCTAssertTrue(waitUntil { !element(app, "threadSubject").exists }, "conversation closed")
+        XCTAssertTrue(show.firstMatch.exists, "pane still hidden")
+        XCTAssertFalse(hide.firstMatch.exists)
+    }
 }
 
 /// The field's sizes, as the test sees them (kept equal to `ListHeaderLayout`).

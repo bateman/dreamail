@@ -19,7 +19,8 @@ enum ThreadSelectionIntent: String, Equatable {
         }
     }
 
-    /// Only direct user gestures may reveal a pane the user deliberately hid.
+    /// Only direct user gestures open a conversation on click/Enter (with the
+    /// pane hidden it opens full window; the pane stays hidden).
     var revealsReadingPane: Bool {
         self == .click || self == .explicitOpen
     }
