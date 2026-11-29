@@ -7,6 +7,10 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Label text in Gmail's colour.** Label chips now draw the text colour the
+  label has in Gmail, as Gmail does (white on teal stays white), instead of
+  switching to black or white for contrast. (#135)
+
 - **Labels with an old Gmail colour.** Gmail refuses any change to a label
   whose colour is no longer in its palette; the app now says so and asks
   to choose a new colour first, instead of showing the raw API error. The
