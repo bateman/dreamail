@@ -382,6 +382,9 @@ final class RPGPLinkedTests: XCTestCase {
             let cert = try XCTUnwrap(stored)
             return try await engine.inspectKeys(cert).first { $0.key == alice.summary.key }?.validity
         }
+        // The check of a key just made reads it as the import did.
+        let readBack = try await engine.readSecretKeys(alice.secretKey)
+        XCTAssertEqual(readBack.map(\.key), [alice.summary.key])
         let file = PGPKeyBackup.contents(.revocation, of: alice)
         let imported = try? await engine.importKeys(file)
         XCTAssertEqual(imported?.map(\.validity).contains(.revoked) ?? false, false)

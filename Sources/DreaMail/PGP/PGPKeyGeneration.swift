@@ -32,8 +32,19 @@ enum PGPIdentityTable {
             """)
     }
 
+    /// Trimmed and lowercased, with the domain in its ASCII (IDNA,
+    /// Punycode) form, so one address has one spelling.
     static func normalized(_ address: String) -> String {
-        address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let at = trimmed.lastIndex(of: "@") else { return trimmed }
+        let domain = String(trimmed[trimmed.index(after: at)...])
+        guard !domain.allSatisfy(\.isASCII) else { return trimmed }
+        var components = URLComponents()
+        components.host = domain
+        guard let ascii = components.encodedHost, ascii.allSatisfy(\.isASCII), !ascii.contains("%") else {
+            return trimmed
+        }
+        return String(trimmed[..<at]) + "@" + ascii.lowercased()
     }
 
     /// Address → key, for one account.
@@ -120,8 +131,16 @@ struct PGPKeyBackup: Equatable {
         case secretKey, revocation
     }
 
-    /// Where each saved part went.
-    private var saved: [Part: URL] = [:]
+    /// A file written, by path and by identity (device and inode), so two
+    /// names for one file (a case-insensitive volume, a hard link) are
+    /// told apart from two files.
+    private struct Saved: Equatable {
+        let url: URL
+        let device: dev_t
+        let inode: ino_t
+    }
+
+    private var saved: [Part: Saved] = [:]
 
     var secretKeySaved: Bool { saved[.secretKey] != nil }
     var revocationSaved: Bool { saved[.revocation] != nil }
@@ -160,31 +179,48 @@ struct PGPKeyBackup: Equatable {
         }
     }
 
-    /// Writes `part` of `key` to `url`, the file the user picked, readable
-    /// by the user only, then reads it back: the part counts as saved only
-    /// if the file holds exactly what was written. A symbolic link is
-    /// refused, and so is the file the other part went to (one would
-    /// overwrite the other).
-    mutating func save(_ part: Part, of key: PGPGeneratedKey, to url: URL,
-                       fileManager: FileManager = .default) throws {
+    /// Writes `part` of `key` to `url`, the file the user picked: created
+    /// readable by the user only (an existing file is set to that mode),
+    /// never through a symbolic link, flushed to disk, then read back; the
+    /// part counts as saved only if the file holds exactly what was
+    /// written. The file the other part went to is refused, whatever name
+    /// it is given (one would overwrite the other).
+    mutating func save(_ part: Part, of key: PGPGeneratedKey, to url: URL) throws {
         let data = Self.contents(part, of: key)
-        let target = url.standardizedFileURL.resolvingSymlinksInPath()
-        if saved.contains(where: { $0.key != part && $0.value == target }) {
+        let path = url.path
+        var existing = stat()
+        if lstat(path, &existing) == 0,
+           saved.contains(where: { $0.key != part && $0.value.device == existing.st_dev
+                                       && $0.value.inode == existing.st_ino }) {
             throw CocoaError(.fileWriteFileExists)
         }
-        if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
-            throw CocoaError(.fileWriteNoPermission)
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        var written = stat()
+        do {
+            defer { close(fd) }
+            guard fchmod(fd, 0o600) == 0, fstat(fd, &written) == 0 else { throw CocoaError(.fileWriteUnknown) }
+            try data.withUnsafeBytes { buffer in
+                var offset = 0
+                while offset < buffer.count {
+                    let n = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
+                    if n < 0 && errno == EINTR { continue }
+                    guard n > 0 else { throw CocoaError(.fileWriteUnknown) }
+                    offset += n
+                }
+            }
+            guard fsync(fd) == 0 else { throw CocoaError(.fileWriteUnknown) }
         }
-        // Asked to be created readable by the user only; a file it replaces
-        // is set to the same mode right after. The secret key stays under its
-        // passphrase either way.
-        guard fileManager.createFile(atPath: url.path, contents: data,
-                                     attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         guard try Data(contentsOf: url) == data else { throw CocoaError(.fileWriteUnknown) }
-        saved[part] = target
+        saved[part] = Saved(url: url, device: written.st_dev, inode: written.st_ino)
+    }
+
+    /// Forgets each part whose file no longer holds what was written (gone,
+    /// replaced, overwritten by the other part): it must be saved again.
+    mutating func recheck(of key: PGPGeneratedKey) {
+        for (part, file) in saved where (try? Data(contentsOf: file.url)) != Self.contents(part, of: key) {
+            saved[part] = nil
+        }
     }
 }
 

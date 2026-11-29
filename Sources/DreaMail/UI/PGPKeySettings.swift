@@ -463,7 +463,7 @@ private struct PGPKeyGenerationSheet: View {
             Text(PGPDisplay.grouped(key.summary.key.fingerprint))
                 .font(.system(size: 12).monospaced())
                 .textSelection(.enabled)
-            Text("DreaMail keeps the key only once both files are saved: it can’t export the secret key later. Keep them somewhere safe, away from this Mac. The secret key stays under your passphrase. The revocation certificate lets you revoke the key if it is lost or someone else gets it; DreaMail doesn’t keep it. Cancel keeps nothing.")
+            Text("DreaMail keeps the key only once both files are saved: it can’t export the secret key later. Keep them somewhere safe, away from this Mac. The secret key stays under your passphrase. The revocation certificate lets you revoke the key if it is lost or someone else gets it; DreaMail doesn’t keep it. Cancel keeps nothing; delete any file you saved.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             backupRow("Save secret key…", saved: backup.secretKeySaved, id: "secretKey") { save(.secretKey, of: key) }
@@ -510,6 +510,10 @@ private struct PGPKeyGenerationSheet: View {
         working = true
         error = nil
         task = Task { @MainActor in
+            // Best effort, as `PGPPassphrases.wipe`: these bytes are zeroed
+            // once the library has them; the text fields' `String`s, the
+            // `@State` copies, `typed` and the secure field's own buffer
+            // cannot be zeroed from Swift and go when they are released.
             var secret = Data(typed.utf8)
             defer { secret.resetBytes(in: 0..<secret.count) }
             do {
@@ -542,7 +546,14 @@ private struct PGPKeyGenerationSheet: View {
     }
 
     private func finish(_ key: PGPGeneratedKey) {
-        guard backup.isComplete, !working else { return }
+        guard !working else { return }
+        // A file deleted, replaced or overwritten since it was saved must be
+        // saved again; its checkmark goes.
+        backup.recheck(of: key)
+        guard backup.isComplete else {
+            error = Self.backupChanged
+            return
+        }
         working = true
         let account = accountId, chosen = address, saved = backup
         Task { @MainActor in
@@ -550,9 +561,14 @@ private struct PGPKeyGenerationSheet: View {
                 try await store.openPGP.keep(key, backup: saved, accountId: account, address: chosen)
                 discard()
                 onClose()
-            } catch {
+            } catch is KeychainError {
                 // The backup is saved: Done can be tried again.
                 self.error = "The key couldn’t be stored in the Keychain, so it wasn’t kept. Unlock your Mac and try again."
+            } catch PGPKeyGenerationError.backupMissing {
+                backup.recheck(of: key)
+                self.error = Self.backupChanged
+            } catch {
+                self.error = "The key couldn’t be stored, so it wasn’t kept. Try again."
             }
             working = false
         }
@@ -564,8 +580,9 @@ private struct PGPKeyGenerationSheet: View {
         onClose()
     }
 
-    /// The key made and the typed passphrase leave memory (as far as Swift
-    /// allows); nothing of the key was stored.
+    /// Drops the key made and empties the passphrase fields; nothing of the
+    /// key was stored. Dropping is not zeroing: the key's bytes and the
+    /// typed `String`s stay in memory until Swift reuses it.
     private func discard() {
         task?.cancel()
         task = nil
@@ -575,6 +592,8 @@ private struct PGPKeyGenerationSheet: View {
         confirmation = ""
         working = false
     }
+
+    static let backupChanged = "A backup file was changed or removed after it was saved. Save it again."
 
     static func message(_ error: Error) -> String {
         switch error as? PGPOutboundError {

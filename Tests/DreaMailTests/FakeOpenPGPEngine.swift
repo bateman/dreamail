@@ -11,6 +11,7 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
         case inspectKeys(Data)
         case importKeys(Data)
         case importSecretKeys(Data)
+        case readSecretKeys(Data)
         case keys
         case deleteKey(PGPKeyReference)
         case capabilities
@@ -91,6 +92,11 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
             stored += importable.filter { key in !stored.contains { $0.key == key.key } }
             return importable
         }
+    }
+
+    func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
+        record(.readSecretKeys(data))
+        return importable
     }
 
     func keys() async throws -> [PGPKeySummary] {

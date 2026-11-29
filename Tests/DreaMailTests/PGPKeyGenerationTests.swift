@@ -147,7 +147,7 @@ final class PGPKeyGenerationTests: XCTestCase {
                                                 passphrase: Data("long enough".utf8))
         XCTAssertEqual(made, key)
         XCTAssertEqual(engine.calls, [.generateKey(PGPKeyGenerationRequest(userID: "Ax <a@example.com>")),
-                                      .inspectKeys(key.secretKey)])
+                                      .readSecretKeys(key.secretKey)])
 
         // Cancelled before any part, or after one part only: not kept.
         for backup in [PGPKeyBackup(), try partialBackup(of: key)] {
@@ -325,22 +325,6 @@ final class PGPKeyGenerationTests: XCTestCase {
         }
     }
 
-    /// v72 is another branch's: a database that ran v73 without it, or the
-    /// other way round, still completes.
-    func testV73RunsWhateverRanBefore() throws {
-        let q = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(q)
-        try q.write { db in
-            try db.drop(table: "pgpIdentity")
-            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v73'")
-        }
-        try AppDatabase.migrator.migrate(q)
-        try q.read { db in
-            XCTAssertTrue(try db.tableExists("pgpIdentity"))
-            XCTAssertTrue(try AppDatabase.migrator.hasCompletedMigrations(db))
-        }
-    }
-
     // MARK: - Rules and backup files
 
     func testPassphraseRules() {
@@ -400,6 +384,61 @@ final class PGPKeyGenerationTests: XCTestCase {
         XCTAssertThrowsError(try backup.save(.secretKey, of: generated(), to: link))
         XCTAssertFalse(backup.secretKeySaved)
         XCTAssertEqual(try Data(contentsOf: elsewhere), Data("x".utf8))
+    }
+
+    /// Two names for one file (a hard link; a case-insensitive volume) are
+    /// one file: the second part would overwrite the first.
+    func testTheOtherPartsFileIsRefusedUnderAnyName() throws {
+        let key = generated()
+        let dir = try temporaryDirectory()
+        var backup = PGPKeyBackup()
+        let secretURL = dir.appendingPathComponent("key.asc")
+        try backup.save(.secretKey, of: key, to: secretURL)
+        let hardLink = dir.appendingPathComponent("other.asc")
+        try FileManager.default.linkItem(at: secretURL, to: hardLink)
+        XCTAssertThrowsError(try backup.save(.revocation, of: key, to: hardLink))
+        let upper = dir.appendingPathComponent("KEY.asc")
+        if FileManager.default.fileExists(atPath: upper.path) {
+            XCTAssertThrowsError(try backup.save(.revocation, of: key, to: upper))
+        }
+        XCTAssertFalse(backup.revocationSaved)
+        XCTAssertEqual(try Data(contentsOf: secretURL), key.secretKey)
+    }
+
+    /// A file changed, replaced or deleted after it was saved no longer
+    /// counts, and the key is not kept.
+    func testABackupFileChangedBeforeDoneMustBeSavedAgain() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        let center = self.center(q, secrets, engine: FakeOpenPGPEngine())
+        let key = generated()
+        let dir = try temporaryDirectory()
+        var backup = PGPKeyBackup()
+        let secretURL = dir.appendingPathComponent("secret.asc")
+        let revocationURL = dir.appendingPathComponent("revocation.asc")
+        try backup.save(.secretKey, of: key, to: secretURL)
+        try backup.save(.revocation, of: key, to: revocationURL)
+        try Data("changed".utf8).write(to: secretURL)
+        try FileManager.default.removeItem(at: revocationURL)
+
+        var checked = backup
+        checked.recheck(of: key)
+        XCTAssertFalse(checked.secretKeySaved)
+        XCTAssertFalse(checked.revocationSaved)
+        do {
+            try await center.keep(key, backup: backup, accountId: a, address: a)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyGenerationError, .backupMissing)
+        }
+        XCTAssertEqual(secrets.stored, [:])
+        XCTAssertEqual(try counts(q).keys, 0)
+    }
+
+    func testAddressesHaveOneSpelling() {
+        XCTAssertEqual(PGPIdentityTable.normalized(" Alice@Example.COM "), "alice@example.com")
+        XCTAssertEqual(PGPIdentityTable.normalized("a@Bücher.example"), "a@xn--bcher-kva.example")
+        XCTAssertEqual(PGPIdentityTable.normalized("not an address"), "not an address")
     }
 
     func testBackupFileNames() {

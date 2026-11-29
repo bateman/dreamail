@@ -118,6 +118,22 @@ struct RPGPEngine: OpenPGPEngine {
     /// the secret store; their public halves into the certificates (first,
     /// so a key's secret half is never stored without its certificate).
     func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
+        let read = try await parsedSecretKeys(data)
+        let (kept, _) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
+        try await store.addCertificates(kept)
+        try await store.addSecretKeys(read.secretBlocks)
+        return read.keys
+    }
+
+    func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
+        try await parsedSecretKeys(data).keys
+    }
+
+    /// The library's reading of secret keys, shared by the import and the
+    /// check of a key just made, so both read them the same way.
+    private func parsedSecretKeys(_ data: Data) async throws
+        -> (keys: [PGPKeySummary], secretBlocks: [PGPArmoredKey],
+            publicKeys: [PGPKeySummary], publicBlocks: [PGPArmoredKey]) {
         try Self.checkSize(data)
         let now = unixNow
         let secret = try await call { $0.importSecret(data, now) }
@@ -131,10 +147,7 @@ struct RPGPEngine: OpenPGPEngine {
         guard Set(publicBlocks.map(\.key)).isSuperset(of: secretBlocks.map(\.key)) else {
             throw PGPEngineError.malformed
         }
-        let (kept, _) = try await keepingRevocations(publicBlocks, publicKeys)
-        try await store.addCertificates(kept)
-        try await store.addSecretKeys(secretBlocks)
-        return keys
+        return (keys, secretBlocks, publicKeys, publicBlocks)
     }
 
     /// Each store read on its own, merged by fingerprint: a key whose

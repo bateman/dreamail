@@ -268,7 +268,8 @@ final class PGPCenter {
 
     /// Makes a new key for `address` under `passphrase` and stores nothing:
     /// the caller has the user save the backup, then calls `keep`. The key
-    /// must read back (`inspectKeys`) as the key made; a failure of the
+    /// must read back as the key made, through the same path as an import
+    /// (`readSecretKeys`); a failure of the
     /// library, or a key that does not read back (rPGP's 0x00 seed defect,
     /// about one Ed25519 key in 256), makes a new one, twice at most.
     func generateKey(accountId: String, name: String, address: String,
@@ -287,7 +288,7 @@ final class PGPCenter {
             } catch PGPOutboundError.malformed where !last {
                 continue
             }
-            let readBack = try? await engine.inspectKeys(key.secretKey)
+            let readBack = try? await engine.readSecretKeys(key.secretKey)
             if readBack?.map(\.key) == [key.summary.key] { return key }
             if last { break }
         }
@@ -301,7 +302,11 @@ final class PGPCenter {
     /// this: nothing of the key is stored.
     func keep(_ key: PGPGeneratedKey, backup: PGPKeyBackup, accountId: String, address: String) async throws {
         guard enabled else { throw PGPOutboundError.unavailable }
-        guard backup.isComplete else { throw PGPKeyGenerationError.backupMissing }
+        // The files must still hold the backup now (not deleted, replaced
+        // or overwritten since they were saved).
+        var checked = backup
+        checked.recheck(of: key)
+        guard checked.isComplete else { throw PGPKeyGenerationError.backupMissing }
         let store = DatabasePGPKeyStore(accountId: accountId, database: database,
                                         secrets: secrets, passphrases: passphrases)
         defer { keysChanged(accountId: accountId) }
