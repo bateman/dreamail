@@ -748,8 +748,11 @@ struct ComposeView: View {
         row.decryptedQuote = decryptedQuote
         row.updatedAt = now
         let (server, outbox) = (liveDraft, localDraft)
-        row.attachmentsJSON = ScheduledSend.encodeAttachments(
+        // The draft on this Mac keeps files up to Gmail's attachment limit;
+        // the window keeps them all, and says what the draft left out.
+        let (kept, oversized) = PGPMessageSize.forDraft(
             await withLoadedAttachments(attachments, loading: pendingSources))
+        row.attachmentsJSON = ScheduledSend.encodeAttachments(kept)
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
         // Encrypt turned off while the attachments loaded: the save that
@@ -784,6 +787,7 @@ struct ComposeView: View {
         lastSavedFingerprint = fingerprint
         if silent { didSilentSave = true }
         draftStatus = .savedOnThisMac
+        if oversized > 0 { error = PGPMessageSize.draftOmitted(oversized) }
         // Content may have changed meanwhile: one more silent save.
         if silent, !didFinish, hasContent,
            contentFingerprint != lastSavedFingerprint {
@@ -2346,7 +2350,10 @@ struct ComposeView: View {
             // Encrypt turned off meanwhile, or the card finished: nothing
             // decrypted comes in.
             let keepsDecrypted = encryptsOutgoing && !didFinish
-            let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }
+            // Decrypted files only up to Gmail's attachment limit (analysis 5.3).
+            let (kept, oversized) = PGPMessageSize.fitting(
+                keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true },
+                besides: restoredAttachments)
             restoredAttachments.append(contentsOf: kept)
             prefilledAttachmentNames = restoredAttachments.map(\.filename)
             loadingAttachments = false
@@ -2355,6 +2362,8 @@ struct ComposeView: View {
                 error = PGPReplyQuote.forwardLeftOut
             } else if omitted > 0 {
                 error = PGPReplyQuote.attachmentsOmitted(omitted)
+            } else if oversized > 0 {
+                error = PGPMessageSize.forwardOmitted(oversized)
             } else if let lastError {
                 error = collected.isEmpty
                     ? "Couldn't load the attachments: \(lastError)"
@@ -2663,7 +2672,10 @@ struct ComposeView: View {
                 // A Gmail draft encrypted by another client is decrypted by
                 // `MailStore.loadAttachments`: its files come in only while
                 // Encrypt is on, never into a save to Gmail.
-                let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
+                // Decrypted files only up to Gmail's attachment limit.
+                let (kept, oversized) = PGPMessageSize.fitting(
+                    encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true },
+                    besides: restoredAttachments)
                 restoredAttachments.append(contentsOf: kept)
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
@@ -2672,6 +2684,8 @@ struct ComposeView: View {
                     self.error = collected.isEmpty
                         ? "Couldn't load the attachments: \(lastError)"
                         : "Some attachments couldn't be loaded: \(lastError)"
+                } else if oversized > 0 {
+                    self.error = PGPMessageSize.forwardOmitted(oversized)
                 }
                 loadingAttachments = false
             }

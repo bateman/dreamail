@@ -193,6 +193,7 @@ enum PGPComposeEncryption {
     /// the message stays in the window.
     static func message(for error: Error, signing: Bool) -> String {
         let notSent = "The message was not sent."
+        if let error = error as? PGPMessageSizeError { return PGPMessageSize.message(for: error) }
         if let error = error as? PGPComposeEncryptionError {
             switch error {
             case .recipientsNotReady(let addresses):
