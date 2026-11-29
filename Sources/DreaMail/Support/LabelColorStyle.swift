@@ -236,11 +236,16 @@ struct LabelPillStyle: Equatable, Sendable {
     ///   (a light custom accent and the dark inactive grey, say) leave no
     ///   neutral at 3:1 on both, the black or white with the better worst
     ///   case.
+    ///
+    /// `exactText` (the custom color dialog's preview, as in Gmail) draws the
+    /// label's own text color whatever its contrast, so the user sees the
+    /// pair they chose; the fallback to black or white applies otherwise.
     static func resolve(_ colors: LabelColors,
                         appearance: Appearance,
                         surface: Surface = .content,
                         shape: Shape = .chip,
-                        selectionFill: LabelRGB? = nil) -> LabelPillStyle {
+                        selectionFill: LabelRGB? = nil,
+                        exactText: Bool = false) -> LabelPillStyle {
         let ownFill = LabelRGB(hexString: colors.background)
         let fill = ownFill ?? neutralFill(appearance)
         let text: LabelRGB
@@ -248,7 +253,7 @@ struct LabelPillStyle: Equatable, Sendable {
         if ownFill == nil {
             text = neutralText(appearance)
         } else if let own = LabelRGB(hexString: colors.text),
-                  own.contrast(with: fill) >= minimumTextContrast {
+                  exactText || own.contrast(with: fill) >= minimumTextContrast {
             text = own
         } else {
             text = fill.contrast(with: .black) >= fill.contrast(with: .white) ? .black : .white
