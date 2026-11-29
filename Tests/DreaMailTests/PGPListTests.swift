@@ -53,7 +53,7 @@ final class PGPListTests: XCTestCase {
     func testEncryptedStructureGivesThePadlockAndTheReplacedSnippet() throws {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: true)
-        XCTAssertTrue(message.isEncrypted)
+        XCTAssertEqual(message.isEncrypted, true)
         XCTAssertEqual(message.snippet, "Encrypted message")
     }
 
@@ -65,7 +65,7 @@ final class PGPListTests: XCTestCase {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "-----BEGIN PGP MESSAGE----- hQEMA", payload: payload),
             accountId: "a@example.com", pgp: true)
-        XCTAssertTrue(message.isEncrypted)
+        XCTAssertEqual(message.isEncrypted, true)
         XCTAssertEqual(message.snippet, "Encrypted message")
     }
 
@@ -73,7 +73,7 @@ final class PGPListTests: XCTestCase {
         for payload in [signedOnly, plain] {
             let (message, _) = MessageParser.parse(
                 try gmail(snippet: "Hello there", payload: payload), accountId: "a@example.com", pgp: true)
-            XCTAssertFalse(message.isEncrypted)
+            XCTAssertNotEqual(message.isEncrypted, true)
             XCTAssertEqual(message.snippet, "Hello there")
         }
     }
@@ -88,7 +88,7 @@ final class PGPListTests: XCTestCase {
             let payload = #"{"mimeType": "text/plain", "body": {"data": "\#(data)"}}"#
             let (message, _) = MessageParser.parse(
                 try gmail(snippet: "Click here", payload: payload), accountId: "a@example.com", pgp: true)
-            XCTAssertFalse(message.isEncrypted)
+            XCTAssertNotEqual(message.isEncrypted, true)
             XCTAssertEqual(message.snippet, "Click here")
         }
     }
@@ -115,7 +115,7 @@ final class PGPListTests: XCTestCase {
         }
         try q.read { db in
             let kept = try XCTUnwrap(Message.fetchOne(db, key: "\(account):m1"))
-            XCTAssertTrue(kept.isEncrypted)
+            XCTAssertEqual(kept.isEncrypted, true)
             XCTAssertEqual(kept.snippet, "Encrypted message")
         }
     }
@@ -123,13 +123,17 @@ final class PGPListTests: XCTestCase {
     func testSwitchOffChangesNothing() throws {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: false)
-        XCTAssertFalse(message.isEncrypted)
+        XCTAssertNotEqual(message.isEncrypted, true)
         XCTAssertEqual(message.snippet, "Version: 1")
     }
 
     func testLooksEncryptedIsStructureOnly() {
         XCTAssertTrue(PGPDisplay.looksEncrypted([PGPLocatedFinding(.mimeEncrypted, path: [])]))
-        XCTAssertTrue(PGPDisplay.looksEncrypted([PGPLocatedFinding(.inlineEncrypted, path: [0])]))
+        XCTAssertTrue(PGPDisplay.looksEncrypted([PGPLocatedFinding(.inlineEncrypted, path: [])]))
+        // Only when it is the whole message.
+        XCTAssertFalse(PGPDisplay.looksEncrypted([PGPLocatedFinding(.inlineEncrypted, path: [0])]))
+        XCTAssertFalse(PGPDisplay.looksEncrypted(
+            [PGPLocatedFinding(.inlineEncrypted, path: [], hasTextOutsideArmor: true)]))
         XCTAssertFalse(PGPDisplay.looksEncrypted([PGPLocatedFinding(.mimeSigned, path: [])]))
         XCTAssertFalse(PGPDisplay.looksEncrypted([PGPLocatedFinding(.inlineSigned, path: [])]))
         XCTAssertFalse(PGPDisplay.looksEncrypted([PGPLocatedFinding(.malformedMIME, path: [])]))

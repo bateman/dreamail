@@ -183,8 +183,10 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// Bcc, list, or forwarded message reached (`DeliveredAddress`).
     var deliveredTo: String? = nil
     /// Looks OpenPGP-encrypted by MIME structure alone (v72; `PGPDisplay.looksEncrypted`).
-    /// Its `snippet` is then "Encrypted message", not ciphertext.
-    var isEncrypted: Bool = false
+    /// Its `snippet` is then "Encrypted message", not ciphertext. Optional like
+    /// the other late columns: earlier migrations read `Message` rows before
+    /// the column exists, and nil (not recorded) reads as false.
+    var isEncrypted: Bool? = nil
     /// The snippet of an encrypted message (set by `MessageParser`).
     static let encryptedSnippet = "Encrypted message"
 }
