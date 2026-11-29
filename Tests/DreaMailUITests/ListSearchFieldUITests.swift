@@ -443,8 +443,14 @@ final class ListSearchFieldUITests: XCTestCase {
         let field = element(app, "listSearchBox")
         let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
         let focus = app.toolbars.buttons.matching(NSPredicate(format: "label == 'Focus Conversation' OR label == 'Exit Focus'")).firstMatch
-        XCTAssertTrue(toggle.appears(timeout: 5), "\(when): the pane toggle")
-        XCTAssertTrue(focus.appears(timeout: 5), "\(when): the focus button")
+        guard toggle.appears(timeout: 5), focus.appears(timeout: 5) else {
+            // Where they went (an overflow menu, another label): the bar and
+            // every button of the window's title bar.
+            let bar = app.windows.firstMatch.buttons.allElementsBoundByIndex
+                .filter { $0.frame.maxY < app.windows.firstMatch.frame.minY + 60 }
+                .map { "\($0.identifier)|\($0.label)|\($0.frame)" }
+            return XCTFail("\(when): pane toggle or focus button missing; toolbar: \(toolbarDump(app)); title-bar buttons: \(bar); window \(app.windows.firstMatch.frame)")
+        }
         guard let divider = listPaneDivider(app, row: row) else {
             return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame))")
         }
