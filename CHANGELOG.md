@@ -30,6 +30,10 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **Builds survive a new OpenPGP library pin.** `make` clears only the
+  stale Swift module cache when the DreaMailRPGP pin changes, instead of
+  failing on the old header until `make clean`. (#148)
+
 - **Search field and pane buttons, redone.** #130 was reverted because the
   field never showed on some Macs. #133 redoes it: the field's and the
   column's edges are compared in screen coordinates and a hidden field is
