@@ -604,12 +604,12 @@ final class PGPComposeEncryptionTests: XCTestCase {
                   data: Data(repeating: 0x41, count: attachmentBytes))])
     }
 
-    /// 14 MiB of files: 19 MiB as base64 inside the entity, over 25 MiB
-    /// once armored. Refused before anything is encrypted, and the text
+    /// 19 MiB of files: 27 MB as base64 inside the entity, over 35 MB
+    /// once armored (it would fit signed only). Refused before anything is encrypted, and the text
     /// says the limit; it never offers Drive or a send in cleartext.
     func testArmorGrowthOverGmailsLimitIsRefusedBeforeEncrypting() async throws {
         let f = try await makeFixture()
-        let big = content(attachmentBytes: 14 * 1024 * 1024)
+        let big = content(attachmentBytes: 19 * 1024 * 1024)
         do {
             _ = try await f.center.encryptedMessage(envelope(), big, accountId: account, address: account,
                                                     sign: true, passphrase: pw)
@@ -621,7 +621,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
             XCTAssertTrue(encrypted)
             XCTAssertGreaterThan(bytes, PGPMessageSize.gmailLimitBytes)
             let text = PGPComposeEncryption.message(for: error, signing: true)
-            XCTAssertTrue(text.contains("with encryption the message is about 26.4 MB, over Gmail’s 25 MB limit"), text)
+            XCTAssertTrue(text.contains("with encryption the message is about 37.5 MB, over Gmail’s 35 MB message size limit"), text)
             XCTAssertTrue(text.hasSuffix("The message was not sent."), text)
             XCTAssertFalse(text.contains("Drive"), text)
         }

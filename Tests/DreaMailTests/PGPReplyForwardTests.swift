@@ -449,14 +449,14 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertTrue(loading.contains("return quoteSources.filter { encryptsOutgoing || !store.openPGP.isEncryptedOriginal($0) }"))
         let forward = try section(compose, from: "private func prefillForward(from sources: [Message]) {",
                                   to: "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {")
-        XCTAssertTrue(forward.contains("keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true },\n                besides: restoredAttachments)"))
+        XCTAssertTrue(forward.contains("let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
         XCTAssertTrue(forward.contains("restoredAttachments.append(contentsOf: kept)"))
         XCTAssertFalse(forward.contains("restoredAttachments.append(contentsOf: collected)"))
         // A reopened Gmail draft encrypted by another client: its decrypted
         // files come in only while Encrypt is on.
         let draftFiles = try section(compose, from: "private func prefillAttachments(of messages: [Message]) {",
                                      to: "private func prefillAttachments(of message: Message) {")
-        XCTAssertTrue(draftFiles.contains("encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true },\n                    besides: restoredAttachments)"))
+        XCTAssertTrue(draftFiles.contains("let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
         XCTAssertTrue(draftFiles.contains("restoredAttachments.append(contentsOf: kept)"))
         XCTAssertFalse(draftFiles.contains("restoredAttachments.append(contentsOf: collected)"))
         // Kept with the draft on this Mac and with an undone send.

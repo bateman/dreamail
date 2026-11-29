@@ -406,13 +406,13 @@ final class PGPComposeSigningTests: XCTestCase {
                   data: Data(repeating: 0x41, count: attachmentBytes))])
     }
 
-    /// 19 MiB of files are 26 MiB as base64: over Gmail's limit, refused
+    /// 26 MiB of files are 37 MB as base64: over Gmail's 35 MB, refused
     /// before the key is unlocked or the passphrase asked for.
     func testASignedMessageOverGmailsLimitIsRefusedBeforeSigning() async throws {
         let f = try await makeFixture()
         for passphrase in [pw, nil] {
             do {
-                _ = try await sign(f, passphrase: passphrase, content: content(attachmentBytes: 19 * 1024 * 1024))
+                _ = try await sign(f, passphrase: passphrase, content: content(attachmentBytes: 26 * 1024 * 1024))
                 XCTFail("expected a refusal")
             } catch {
                 guard case .tooLarge(let bytes, false)? = error as? PGPMessageSizeError else {
@@ -420,18 +420,18 @@ final class PGPComposeSigningTests: XCTestCase {
                 }
                 XCTAssertGreaterThan(bytes, PGPMessageSize.gmailLimitBytes)
                 let text = PGPComposeSigning.message(for: error)
-                XCTAssertTrue(text.contains("the signed message is about 26.1 MB, over Gmail’s 25 MB limit"), text)
+                XCTAssertTrue(text.contains("the signed message is about 37.4 MB, over Gmail’s 35 MB message size limit"), text)
                 XCTAssertTrue(text.hasSuffix("The message was not sent."), text)
             }
         }
         XCTAssertEqual(f.engine.calls, [], "no key unlocked, nothing signed")
     }
 
-    /// 14 MiB of files fit signed (no armor around the entity), though
+    /// 19 MiB of files fit signed (no armor around the entity), though
     /// they would not fit encrypted.
     func testFilesThatFitSignedAreSigned() async throws {
         let f = try await makeFixture()
-        let raw = try await sign(f, passphrase: pw, content: content(attachmentBytes: 14 * 1024 * 1024))
+        let raw = try await sign(f, passphrase: pw, content: content(attachmentBytes: 19 * 1024 * 1024))
         XCTAssertLessThanOrEqual(raw.count, PGPMessageSize.gmailLimitBytes)
         XCTAssertEqual(signedBytes(f.engine).count, 1)
     }
