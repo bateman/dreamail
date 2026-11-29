@@ -6,6 +6,8 @@ import SwiftUI
 /// checked (`PGPCenter`), so nothing here appears with the switch off.
 struct PGPIndicatorButton: View {
     let reading: PGPCenter.Reading
+    /// The account the message belongs to: "Import key…" opens its keys.
+    let accountId: String
     /// The user asks to decrypt an encrypted part of a larger message.
     let onDecryptPart: () -> Void
     @State private var showingDetails = false
@@ -26,6 +28,7 @@ struct PGPIndicatorButton: View {
             .accessibilityIdentifier("messagePGPIndicator")
             .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
                 PGPDetailsView(reading: reading, title: summary.title, symbol: summary.symbol,
+                               accountId: accountId,
                                onDecryptPart: {
                                    showingDetails = false
                                    onDecryptPart()
@@ -48,7 +51,9 @@ private struct PGPDetailsView: View {
     let reading: PGPCenter.Reading
     let title: String
     let symbol: String
+    let accountId: String
     let onDecryptPart: () -> Void
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -70,7 +75,19 @@ private struct PGPDetailsView: View {
                             .font(.system(size: 11).monospaced())
                             .textSelection(.enabled)
                     }
+                    if let note = PGPDisplay.note(for: line.status) {
+                        Text(note).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                 }
+            }
+            if reading.signatures.contains(where: { $0.status == .unknownKey }) {
+                // The import screen asks for the file and shows the key
+                // before anything is stored; this only takes the user there.
+                Button("Import key…") {
+                    PGPKeySettings.open(accountId: accountId)
+                    openSettings()
+                }
+                .accessibilityIdentifier("messagePGPImportKey")
             }
             if reading.indicator.showsSignedMark {
                 Text("The signature covers the message body, not its subject or other headers.")

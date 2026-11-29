@@ -20,6 +20,12 @@ struct PGPKeySettings: View {
     /// A file read and inspected, waiting for the user to confirm.
     @State private var reviewing: PendingImport?
 
+    /// Opens on `accountId` the next time the pane shows.
+    static func open(accountId: String) {
+        UserDefaults.standard.set(accountId, forKey: PGPCenter.settingsAccountKey)
+        UserDefaults.standard.set(SettingsView.Pane.openPGP.rawValue, forKey: "settingsPane")
+    }
+
     struct PendingImport: Identifiable {
         let id = UUID()
         let accountId: String
