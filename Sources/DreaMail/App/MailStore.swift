@@ -433,6 +433,9 @@ final class MailStore {
     var isOffline = false
     /// Drafts saved while offline (the Outbox). Uploaded on reconnect.
     var localDrafts: [LocalDraft] = []
+    /// Drafts of encrypted messages, on this Mac only (DEC-097): shown in
+    /// Drafts, never uploaded. Empty with the switch off.
+    var encryptedDrafts: [EncryptedDraft] = []
     /// Thread edits waiting to replay against Gmail (see `PendingThreadOp`).
     var pendingThreadOpCount = 0
     @ObservationIgnored var connectivity: ConnectivityMonitor?
@@ -446,9 +449,14 @@ final class MailStore {
     /// The Outbox draft open in compose right now — the reconnect flush must
     /// not upload it underneath the editor.
     @ObservationIgnored var composingLocalDraftId: Int64?
-    /// The compose card whose text is saved nowhere: Encrypt is on, so no
-    /// draft is kept (DEC-097, until local encrypted drafts). Replacing
-    /// that card would lose the text, so nothing replaces it.
+    /// The encrypted draft open in compose right now: the reconnect retry
+    /// leaves it to its editor, and Drafts brings that card forward instead
+    /// of opening it twice.
+    @ObservationIgnored var composingEncryptedDraftId: Int64?
+    /// The compose card whose encrypted text could not be saved on this Mac
+    /// (the local save failed, or the demo, which saves nothing). Replacing
+    /// that card would lose the text, so nothing replaces it. Any other card
+    /// is saved on this Mac as it goes (DEC-097, plan item 8).
     @ObservationIgnored var composeUnsavedEncryptedRequestId: UUID?
 
     /// Sends undone (or refused) while that card was open: not sent, and
@@ -1355,6 +1363,9 @@ struct ComposeRequest: Identifiable {
         /// Outbox row this compose continues (saved offline). Autosave
         /// updates it in place until the upload succeeds.
         var localDraft: LocalDraft? = nil
+        /// Encrypted draft this compose continues (on this Mac only).
+        /// Reopens with Encrypt on; autosave updates it in place.
+        var encryptedDraft: EncryptedDraft? = nil
         var prefillTo: String? = nil    // new mail straight to this address
         /// Optional headers from a `mailto:` handoff (cc/bcc/subject/body).
         var prefillCc: String? = nil
@@ -2202,6 +2213,7 @@ struct ComposeRequest: Identifiable {
         CalendarRSVPStore.purgeLegacyDefaults()
         reloadScheduledSends()
         reloadLocalDrafts()
+        reloadEncryptedDrafts()
         await reloadPendingThreadOpCount()
         // MCP is opt-in (UserDefaults). It lived at the end of init, which
         // ran its Keychain read (a securityd round trip) and listener bind
@@ -2281,6 +2293,7 @@ struct ComposeRequest: Identifiable {
         reloadThreads()
         reloadScheduledSends()
         reloadLocalDrafts()
+        reloadEncryptedDrafts()
         sendIdentities = fallbackIdentities()
         showNotice("Fictional mail — nothing syncs or sends")
     }
@@ -2314,6 +2327,7 @@ struct ComposeRequest: Identifiable {
         reloadThreads()
         reloadScheduledSends()
         reloadLocalDrafts()
+        reloadEncryptedDrafts()
         sendIdentities = []
         filterCache.forget(account: DemoSeed.account)
         return true

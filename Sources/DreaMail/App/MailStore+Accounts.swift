@@ -243,9 +243,11 @@ extension MailStore {
             self.reloadAccounts()
             self.sendIdentities.removeAll { $0.accountId == id }
             self.reloadThreads()
-            // The Scheduled and Outbox lists held rows for this account.
+            // The Scheduled, Outbox and encrypted draft lists held rows
+            // for this account.
             self.reloadScheduledSends()
             self.reloadLocalDrafts()
+            self.reloadEncryptedDrafts()
             // Its signatures cascaded away with it.
             self.reloadSignatures()
             // Own-address set changed — drop the weight map and re-mine.

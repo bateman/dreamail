@@ -53,15 +53,17 @@ private struct ScheduledRow: View {
     let send: ScheduledSend
     @State private var hovering = false
 
+    /// An encrypted row keeps only the encrypted message: its To line is
+    /// read from the message's headers, and it cannot be edited.
     private var recipients: String {
-        MessageParser.splitAddresses(send.toHeader)
+        MessageParser.splitAddresses(send.displayToHeader)
             .map { MessageParser.displayName(fromHeader: $0) }
             .joined(separator: ", ")
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "clock")
+            Image(systemName: send.holdsEncryptedRaw ? "lock" : "clock")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
@@ -73,7 +75,8 @@ private struct ScheduledRow: View {
 
             (Text(send.subject.isEmpty ? "(no subject)" : send.subject)
                 .fontWeight(.medium)
-             + Text("  \(send.body.replacingOccurrences(of: "\n", with: " "))")
+             + Text(send.holdsEncryptedRaw ? "  Encrypted message"
+                    : "  \(send.body.replacingOccurrences(of: "\n", with: " "))")
                 .foregroundColor(.secondary))
                 .font(.system(size: 13))
                 .lineLimit(1)
@@ -82,8 +85,10 @@ private struct ScheduledRow: View {
 
             if hovering {
                 HStack(spacing: 10) {
-                    rowButton("pencil", help: "Edit (back to compose)") {
-                        store.editScheduledSend(send)
+                    if !send.holdsEncryptedRaw {
+                        rowButton("pencil", help: "Edit (back to compose)") {
+                            store.editScheduledSend(send)
+                        }
                     }
                     rowButton("paperplane", help: "Send now") {
                         store.sendScheduledNow(send)
@@ -114,7 +119,9 @@ private struct ScheduledRow: View {
         .onHover { hovering = $0 }
         .pmPointingHandCursor()
         .contextMenu {
-            Button("Edit in Compose") { store.editScheduledSend(send) }
+            if !send.holdsEncryptedRaw {
+                Button("Edit in Compose") { store.editScheduledSend(send) }
+            }
             Button("Send Now") { store.sendScheduledNow(send) }
             Divider()
             Button("Discard", role: .destructive) { store.discardScheduledSend(send) }
