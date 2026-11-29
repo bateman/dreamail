@@ -14,16 +14,47 @@ import AppKit
 /// list was not mounted, when the field attaches to its window
 /// (`store.searchFocusPending`).
 ///
-/// The item is flexible (`ListHeaderLayout`: ideal 260 pt, 140-380 pt).
-/// `ListSearchFieldUITests` measures its width and the toolbar's items at the
-/// window's minimum size. While a conversation fills the window (full-window
-/// style, centre peek) the field is disabled: it must not take focus behind
-/// the peek's card (`/` leaves the conversation first).
-struct ListSearchToolbar: ViewModifier {
+/// The item is flexible (`ListHeaderLayout`: ideal 260 pt, 140-380 pt), and
+/// bounded by the list column: a `.principal` item is sized to its ideal
+/// width whatever the column's width, so the ideal is the room between the
+/// field's left edge and the column's right edge (measured in AppKit,
+/// `HorizontalEdgeReader`, in screen coordinates). The field shrinks with
+/// the column and never crosses into the reading pane. Hidden is decided by
+/// the column's own width only (`ListHeaderLayout.fieldWidths`): with #130
+/// the field never showed on the owner's Mac, for a cause not reproduced, and
+/// no measurement of the field itself may hide it. Its left edge is read on
+/// the item's box, mounted while the field is hidden, so it is re-measured. `ListSearchFieldUITests`
+/// measures its width and the toolbar's items at the window's minimum size,
+/// against the list/pane divider, and with the window moved off the origin.
+/// While a conversation fills the window (full-window style, centre peek)
+/// the field is disabled: it must not take focus behind the peek's card
+/// (`/` leaves the conversation first).
+///
+/// `trailingButtons` (the window's pane toggle and focus button, with the
+/// list only): `.automatic` items of this column's toolbar go to the
+/// window's trailing end when the list is the only column (where the field
+/// itself went as `.automatic`), while the same buttons declared on the
+/// window's root toolbar sat between the title and the field.
+struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
+    var trailingButtons: TrailingButtons? = nil
+    /// Three panes: the field reaches the list column's end (up to
+    /// `ListHeaderLayout.fieldFillMaxWidth`) and follows its width. With the
+    /// list only, the pane buttons share the row: the usual widths.
+    var fillsColumn = false
     @Environment(MailStore.self) private var store
+    /// Screen x of the field's left edge and of the list column's edges.
+    @State private var fieldMinX: CGFloat?
+    @State private var columnMinX: CGFloat?
+    @State private var columnMaxX: CGFloat?
 
     func body(content: Content) -> some View {
+        let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
+                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn)
         content
+            .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
+                .accessibilityHidden(true))
+            .background(HorizontalEdgeReader(inScreen: true) { if columnMaxX != $0 { columnMaxX = $0 } }
+                .accessibilityHidden(true))
             // `.principal` + `.editor` role: the item sits in the column's title
             // region, after the title, above the list column. `.navigation`
             // pins to the window's leading edge on macOS 26 (over the sidebar),
@@ -35,41 +66,59 @@ struct ListSearchToolbar: ViewModifier {
                 // box, not a box inside the system capsule.
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 8) {
-                        ToolbarSearchField(
-                            text: Bindable(store).searchText,
-                            focusToken: store.searchFocusToken,
-                            pendingFocus: { store.searchFocusPending && store.searchFocusStillWanted },
-                            onFocusChange: { focused in
-                                // Drive the results panel from the field's focus. Blur
-                                // is deferred (see noteSearchFocused) so a click on a
-                                // result row can land before the panel is torn down.
-                                if focused { store.searchFocusPending = false }
-                                store.noteSearchFocused(focused)
-                            },
-                            onSubmit: {
-                                // Fallback path — with the dropdown open, Enter is handled
-                                // by the key monitor and routed to the panel instead.
-                                store.commitSearch(store.searchText)
-                                store.dismissSearchPanel()
-                                NSApp.keyWindow?.makeFirstResponder(nil)
-                                if store.selectedThreadId == nil { store.moveSelection(1) }
-                            })
-                        .frame(minWidth: ListHeaderLayout.fieldMinWidth,
-                               idealWidth: ListHeaderLayout.fieldIdealWidth,
-                               maxWidth: ListHeaderLayout.fieldMaxWidth)
-                        .layoutPriority(1)
-                        .disabled(store.threadFocusMode)
-                        .help("Search — from: to: subject: label: has:attachment is:unread is:starred after: before:")
-                        // One element for the whole field box (its children keep their own).
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("listSearchBox")
-                        // Unmounted while focused (layout switch): end the
-                        // search-active state, or the key monitor keeps swallowing
-                        // arrows and Enter.
-                        .onDisappear { store.dismissSearchPanel() }
+                        // No room left of the column's edge (below the minimum):
+                        // no field at all, not one across the divider. Hiding
+                        // it in place was not enough: the box kept its content
+                        // width (CI: 33 pt) and stayed exposed.
+                        // 1 pt, not 0: the item keeps a view in the toolbar, so
+                        // its left edge is still measured (as the root
+                        // toolbar's blank item in ContentView).
+                        if widths.hidden {
+                            Color.clear.frame(width: 1, height: 1)
+                        } else {
+                            ToolbarSearchField(
+                                text: Bindable(store).searchText,
+                                focusToken: store.searchFocusToken,
+                                pendingFocus: { store.searchFocusPending && store.searchFocusStillWanted },
+                                onFocusChange: { focused in
+                                    // Drive the results panel from the field's focus. Blur
+                                    // is deferred (see noteSearchFocused) so a click on a
+                                    // result row can land before the panel is torn down.
+                                    if focused { store.searchFocusPending = false }
+                                    store.noteSearchFocused(focused)
+                                },
+                                onSubmit: {
+                                    // Fallback path — with the dropdown open, Enter is handled
+                                    // by the key monitor and routed to the panel instead.
+                                    store.commitSearch(store.searchText)
+                                    store.dismissSearchPanel()
+                                    NSApp.keyWindow?.makeFirstResponder(nil)
+                                    if store.selectedThreadId == nil { store.moveSelection(1) }
+                                })
+                            .frame(minWidth: widths.min, idealWidth: widths.ideal, maxWidth: widths.max)
+                            .layoutPriority(1)
+                            .disabled(store.threadFocusMode)
+                            .help("Search — from: to: subject: label: has:attachment is:unread is:starred after: before:")
+                            // One element for the whole field box (its children keep their own).
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("listSearchBox")
+                            // Unmounted while focused (layout switch): end the
+                            // search-active state, or the key monitor keeps swallowing
+                            // arrows and Enter.
+                            .onDisappear { store.dismissSearchPanel() }
+                        }
                     }
+                    // On the box, not the field: still mounted (and still
+                    // reporting) while the field is hidden. Measured only on
+                    // the field, a hidden field kept its last left edge for
+                    // good, so one bad first value hid it for good.
+                    .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if fieldMinX != $0 { fieldMinX = $0 } }
+                        .accessibilityHidden(true))
                 }
                 .pmHideSharedBackground()
+                if let trailingButtons {
+                    ToolbarItemGroup(placement: .automatic) { trailingButtons }
+                }
             }
             // Command-K-style panel, floated over the top of the list column
             // under the field, at the column's leading edge (the field's

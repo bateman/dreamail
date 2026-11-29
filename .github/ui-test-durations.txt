@@ -19,7 +19,7 @@ DreaMailSmokeTests 33
 GoToMailboxUITests 29
 LabelOrganizerOrderUITests 60
 LabelPickerUITests 61
-ListSearchFieldUITests 129  # estimate: 113 s measured for 7 tests, plus one test added since (#126)
+ListSearchFieldUITests 220  # estimate: 113 s measured for 7 tests, plus one added in #126, two in #130, two for the moved window and one for three panes with nothing selected
 MessageHeaderActionsUITests 91
 MoveToInboxUITests 53
 OpenPGPSettingsUITests 9

@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 
 /// The search field is a toolbar item of the list column (`listSearchBox`),
 /// right of the view's title, not in the sidebar; the mouse reaches it; the
@@ -7,8 +8,14 @@ import XCTest
 final class ListSearchFieldUITests: XCTestCase {
     /// `paneHidden: nil` passes no `-readingPaneHidden`: a launch argument sits in
     /// the defaults' argument domain and overrides what the toggle writes.
-    private func launch(paneHidden: Bool?, openStyle: String = "readingPane") -> XCUIApplication {
+    /// `threePaneMinWidth` lowers the three-pane threshold (UI tests only):
+    /// the CI screen (1024 pt) is narrower than the real one (1080 pt).
+    private func launch(paneHidden: Bool?, openStyle: String = "readingPane",
+                        threePaneMinWidth: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let threePaneMinWidth {
+            app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = String(threePaneMinWidth)
+        }
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -55,6 +62,14 @@ final class ListSearchFieldUITests: XCTestCase {
     }
 
     private static var dumpedToolbar = false
+
+    /// Every toolbar element with its frame: where the items really are.
+    private func toolbarDump(_ app: XCUIApplication) -> String {
+        app.toolbars.descendants(matching: .any).allElementsBoundByIndex
+            .filter { $0.exists }
+            .map { "\($0.elementType.rawValue)|\($0.identifier)|\($0.label)|\($0.frame)" }
+            .joined(separator: ", ")
+    }
 
     /// What the toolbar really holds, and that it is all there. Asserted
     /// positively: the field, the pane toggle and the focus button exist and
@@ -120,8 +135,13 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(text.appears(timeout: 5), "\(when): text field")
         text.click()
         XCTAssertTrue(waitUntil { self.hasFocus(text) }, "\(when): a click focuses the field")
+        print("ListSearchField [\(when)] toolbar before typing: \(toolbarDump(app))")
         app.typeText("ab")
-        XCTAssertTrue(waitUntil { ((text.value as? String) ?? "") == "ab" }, "\(when): it accepts typing (\(String(describing: text.value)))")
+        let typed = waitUntil { ((text.value as? String) ?? "") == "ab" }
+        if !typed {
+            print("ListSearchField [\(when)] toolbar after typing: \(toolbarDump(app)); focus \(hasFocus(text)); empty pane \(app.staticTexts["Select a conversation"].exists)")
+        }
+        XCTAssertTrue(typed, "\(when): it accepts typing (\(String(describing: text.value)))")
         let clear = element(app, "listSearchBox").buttons["Clear"].firstMatch
         XCTAssertTrue(clear.appears(timeout: 5), "\(when): the clear button appears")
         clear.click()
@@ -287,6 +307,328 @@ final class ListSearchFieldUITests: XCTestCase {
         }
     }
 
+    /// The list/pane divider: the split view's splitter right of the list rows.
+    private func listPaneDivider(_ app: XCUIApplication, row: XCUIElement) -> XCUIElement? {
+        app.windows.firstMatch.splitters.allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.height > 100 && $0.frame.midX > row.frame.midX }
+            .min { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// Three panes (the reading pane open beside the list): narrowing the
+    /// list column by dragging the list/pane divider shrinks the field, which
+    /// stays left of the divider at every width, never across it.
+    func testFieldStaysInsideTheListColumn_threePanes() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900)
+        let row = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(row.appears(timeout: 10))
+        let field = element(app, "listSearchBox")
+        XCTAssertTrue(field.appears(timeout: 5))
+        guard let first = listPaneDivider(app, row: row) else {
+            let all = app.windows.firstMatch.splitters.allElementsBoundByIndex.map { "\($0.frame)" }
+            return XCTFail("three panes: no list/pane divider (window \(app.windows.firstMatch.frame), row \(row.frame), splitters \(all))")
+        }
+        let title = titleElement(app, "Inbox")
+        var previousWidth = CGFloat.infinity
+        var lastX = first.frame.midX
+        var widths = 0
+        var sawShrink = false
+        // Measured at the starting width, then after each drag to the left,
+        // until the divider stops moving (the list column at its minimum).
+        for step in 0..<10 {
+            if step > 0 {
+                guard let divider = listPaneDivider(app, row: row) else { return XCTFail("step \(step): divider gone") }
+                let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                start.press(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: -80, dy: 0)))
+                // The field follows the column a layout pass later.
+                RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            }
+            guard let divider = listPaneDivider(app, row: row) else { return XCTFail("step \(step): divider gone") }
+            if step > 0, divider.frame.midX > lastX - 2 { break }
+            lastX = divider.frame.midX
+            widths += 1
+            // Less room than its minimum: the field is hidden and takes no
+            // width (or is not exposed at all), never across the divider.
+            let f = field.exists ? field.frame : .zero
+            if f.width <= 1 {
+                print("ListSearchField threePanes [\(step)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), row \(row.frame), title \(title.frame), field hidden (\(f))")
+                if field.exists { XCTAssertFalse(field.isHittable, "step \(step): a hidden field is not hittable") }
+                XCTAssertTrue(sawShrink, "step \(step): hidden only once the field has shrunk for lack of room")
+                XCTAssertLessThan(previousWidth, ListHeaderMetrics.minWidth + 120,
+                                  "step \(step): hidden only near the minimum (last width \(previousWidth))")
+                previousWidth = 0
+                continue
+            }
+            let room = divider.frame.minX - f.minX
+            print("ListSearchField threePanes [\(step)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), row \(row.frame), title \(title.frame), field \(f), room \(room)")
+            XCTAssertLessThanOrEqual(f.maxX, divider.frame.minX,
+                                     "step \(step): the field stays left of the list/pane divider (field \(f), divider \(divider.frame))")
+            XCTAssertGreaterThanOrEqual(f.minX, row.frame.minX, "step \(step): not left of the list column")
+            XCTAssertLessThanOrEqual(title.frame.maxX, f.minX, "step \(step): right of the title")
+            XCTAssertLessThanOrEqual(f.width, previousWidth + 1, "step \(step): a narrower column never widens the field")
+            XCTAssertGreaterThanOrEqual(f.width, ListHeaderMetrics.minWidth - 1, "step \(step): shown at least at its minimum (\(f))")
+            // It takes the room it has, up to its ideal width: it shrinks with
+            // the column, not before.
+            XCTAssertGreaterThanOrEqual(f.width, min(ListHeaderMetrics.idealWidth, room - ListHeaderMetrics.trailingInset) - 3,
+                                        "step \(step): the field uses the room left of the divider (field \(f), room \(room))")
+            XCTAssertTrue(field.isHittable, "step \(step): the field is hittable")
+            if room - ListHeaderMetrics.trailingInset < ListHeaderMetrics.idealWidth,
+               f.width < ListHeaderMetrics.idealWidth - 1 { sawShrink = true }
+            previousWidth = f.width
+        }
+        XCTAssertGreaterThanOrEqual(widths, 2, "the divider drag narrowed the list column at least once")
+        // Some width left less room than the ideal: the field was seen shrinking.
+        XCTAssertTrue(sawShrink, "the field shrank with the list column")
+    }
+
+    /// Drags the window by an empty point of its title bar (4 pt below the
+    /// top, clear of every control there) by `dx`, `dy`, and checks that it
+    /// moved by at least 200 pt that way. The point is looked for from the
+    /// side opposite the move, so the pointer stays on the screen.
+    private func moveWindow(_ app: XCUIApplication, dx: CGFloat, dy: CGFloat, _ when: String) {
+        let window = app.windows.firstMatch
+        let before = window.frame
+        let y = before.minY + 4
+        let controls = window.descendants(matching: .any).allElementsBoundByIndex
+            .filter { [.button, .textField, .searchField, .staticText, .popUpButton, .menuButton,
+                       .checkBox, .segmentedControl].contains($0.elementType) && $0.exists }
+            .map(\.frame).filter { $0.minY <= y + 6 && $0.maxY >= y - 6 }
+        let xs = Array(stride(from: before.minX + 90, to: before.maxX - 20, by: 10))
+        guard let x = (dx < 0 ? xs.reversed() : xs)
+            .first(where: { x in !controls.contains { $0.insetBy(dx: -6, dy: 0).minX <= x && x <= $0.insetBy(dx: -6, dy: 0).maxX } }) else {
+            return XCTFail("\(when): no empty point in the title bar (controls \(controls))")
+        }
+        let grip = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: x - before.minX, dy: 4))
+        grip.press(forDuration: 0.3, thenDragTo: grip.withOffset(CGVector(dx: dx, dy: dy)))
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(window.frame.minX - before.minX) >= 200 },
+                      "\(when): the window moved sideways by at least 200 pt (\(before) -> \(window.frame))")
+        XCTAssertTrue(waitUntil(timeout: 2) { window.frame.minY >= before.minY + 150 },
+                      "\(when): the window moved down (\(before) -> \(window.frame))")
+        XCTAssertEqual(window.frame.size, before.size, "\(when): moved, not resized")
+        // The field follows a layout pass later.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        print("ListSearchField moved [\(when)]: window \(before) -> \(window.frame)")
+    }
+
+    /// Three panes, the field against the list/pane divider: shown, hittable,
+    /// inside the list column, at least its minimum.
+    private func assertFieldInsideTheListColumn(_ app: XCUIApplication, _ when: String) {
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        XCTAssertTrue(field.appears(timeout: 5), "\(when): the field exists")
+        guard let divider = listPaneDivider(app, row: row) else {
+            return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame), row \(row.frame))")
+        }
+        let f = field.frame
+        let title = titleElement(app, "Inbox")
+        print("ListSearchField [\(when)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), row \(row.frame), title \(title.frame), field \(f)")
+        XCTAssertTrue(field.isHittable, "\(when): the field is hittable (\(f))")
+        XCTAssertGreaterThanOrEqual(f.width, ListHeaderMetrics.minWidth - 1, "\(when): shown at least at its minimum (\(f))")
+        XCTAssertGreaterThanOrEqual(f.minX, row.frame.minX, "\(when): not left of the list column (\(f) vs \(row.frame))")
+        XCTAssertLessThanOrEqual(f.maxX, divider.frame.minX, "\(when): left of the list/pane divider (\(f) vs \(divider.frame))")
+        XCTAssertLessThanOrEqual(title.frame.maxX, f.minX, "\(when): right of the title (title \(title.frame), field \(f))")
+        // Three panes: the field reaches the list column's end (owner's
+        // request), up to the fill cap.
+        let room = divider.frame.minX - f.minX - ListHeaderMetrics.trailingInset
+        XCTAssertGreaterThanOrEqual(f.width, min(ListHeaderMetrics.fillMaxWidth, room) - 4,
+                                    "\(when): the field fills the list column (\(f), divider \(divider.frame))")
+    }
+
+    /// The pane toggle and the focus button sit in the reading pane's
+    /// column, right of the list/pane divider, never in the list column
+    /// before the field: with nothing selected (the owner's report: they
+    /// went before the field) and with a conversation open.
+    private func assertPaneButtonsInTheReadingPane(_ app: XCUIApplication, _ when: String) {
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let focus = app.toolbars.buttons.matching(NSPredicate(format: "label == 'Focus Conversation' OR label == 'Exit Focus'")).firstMatch
+        guard toggle.appears(timeout: 5), focus.appears(timeout: 5) else {
+            // Where they went (an overflow menu, another label): the bar and
+            // every button of the window's title bar.
+            let bar = app.windows.firstMatch.buttons.allElementsBoundByIndex
+                .filter { $0.frame.maxY < app.windows.firstMatch.frame.minY + 60 }
+                .map { "\($0.identifier)|\($0.label)|\($0.frame)" }
+            return XCTFail("\(when): pane toggle or focus button missing; toolbar: \(toolbarDump(app)); title-bar buttons: \(bar); window \(app.windows.firstMatch.frame)")
+        }
+        guard let divider = listPaneDivider(app, row: row) else {
+            return XCTFail("\(when): no list/pane divider (window \(app.windows.firstMatch.frame))")
+        }
+        print("ListSearchField [\(when)]: window \(app.windows.firstMatch.frame), divider \(divider.frame), field \(field.frame), toggle \(toggle.frame), focus \(focus.frame)")
+        print("ListSearchField [\(when)] toolbar: \(toolbarDump(app))")
+        for (name, button) in [("pane toggle", toggle), ("focus button", focus)] {
+            XCTAssertGreaterThanOrEqual(button.frame.minX, divider.frame.maxX,
+                                        "\(when): \(name) in the reading pane's column (\(button.frame), divider \(divider.frame))")
+            XCTAssertGreaterThan(button.frame.minX, field.frame.maxX,
+                                 "\(when): \(name) right of the field (\(button.frame), field \(field.frame))")
+            XCTAssertLessThanOrEqual(button.frame.minX, divider.frame.maxX + 160,
+                                     "\(when): \(name) at the start of the reading pane's column (\(button.frame), divider \(divider.frame))")
+        }
+        XCTAssertTrue(toggle.isHittable, "\(when): the pane toggle is hittable")
+    }
+
+    /// The toolbar band between the field's right end and 24 pt past the
+    /// list/pane divider, at the field's middle height: x of every pixel
+    /// that stands out from the band's colour (a vertical line). Owner's
+    /// report: a short line there, a few points right of the divider.
+    private func bandMarks(_ app: XCUIApplication, _ when: String) throws -> (marks: [Double], divider: Double) {
+        let window = app.windows.firstMatch
+        let row = element(app, "threadRow.you@example.com:t3")
+        let field = element(app, "listSearchBox")
+        let divider = try XCTUnwrap(listPaneDivider(app, row: row), "\(when): divider")
+        let frame = window.frame
+        let cg = try XCTUnwrap(window.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let scale = Double(cg.width) / Double(frame.width)
+        let y = Int((field.frame.midY - frame.minY) * scale)
+        let x0 = Int((field.frame.maxX + 2 - frame.minX) * scale)
+        // Up to the pane toggle's capsule, which now starts a few points
+        // after the divider (its glass edge is no line).
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let end = min(divider.frame.midX + 24, toggle.exists ? toggle.frame.minX - 10 : .infinity)
+        let x1 = Int((end - frame.minX) * scale)
+        func lum(_ x: Int) -> Double {
+            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
+            return Double(c.redComponent + c.greenComponent + c.blueComponent) * 255 / 3
+        }
+        let values = (x0...x1).map { lum($0) }
+        let background = values.sorted()[values.count / 2]
+        var marks: [Double] = []
+        for (i, v) in values.enumerated() where abs(v - background) > 10 {
+            marks.append(Double(x0 + i) / scale + frame.minX)
+        }
+        print("ListSearchField [\(when)] band: field ends \(field.frame.maxX), divider \(divider.frame.midX), background \(Int(background)), marks \(marks.map { String(format: "%.1f(%d)", $0, Int(values[Int(($0 - frame.minX) * scale) - x0])) })")
+        return (marks, divider.frame.midX)
+    }
+
+    /// Any line in the toolbar band near the divider is on the divider.
+    private func assertNoStrayLine(_ app: XCUIApplication, _ when: String) {
+        guard let band = try? bandMarks(app, when) else { return XCTFail("\(when): band not read") }
+        for x in band.marks {
+            XCTAssertLessThanOrEqual(abs(x - band.divider), 1.5,
+                                     "\(when): a line in the toolbar at \(x), off the divider at \(band.divider)")
+        }
+    }
+
+    /// Three panes, nothing selected (the reading pane shows "Select a
+    /// conversation"), then a conversation open: the field in the list
+    /// column, filling it, and the pane buttons at the start of the reading
+    /// pane's column.
+    func testThreePanesNothingSelected_buttonsInTheReadingPane() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900)
+        let row = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(row.appears(timeout: 10))
+        if !element(app, "sidebar.inbox").exists {
+            app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        }
+        let inbox = element(app, "sidebar.inbox"), starred = element(app, "sidebar.starred")
+        XCTAssertTrue(starred.appears(timeout: 5), "the sidebar is shown")
+        // Another mailbox and back: the selection is cleared, as for the
+        // owner switching to Starred.
+        starred.click()
+        inbox.click()
+        XCTAssertTrue(row.appears(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Select a conversation"].appears(timeout: 5),
+                      "nothing selected: the reading pane is empty")
+        // A reading pane wide enough for its toolbar: the window may start
+        // at its minimum (964 pt) with the list column at its ideal width,
+        // which leaves the pane about 90 pt (CI run 46244100921).
+        if let divider = listPaneDivider(app, row: row) {
+            let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.3, thenDragTo: start.withOffset(CGVector(dx: -200, dy: 0)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        }
+        assertFieldInsideTheListColumn(app, "three panes, nothing selected")
+        assertPaneButtonsInTheReadingPane(app, "three panes, nothing selected")
+        assertNoStrayLine(app, "three panes, nothing selected")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let emptyToggleX = toggle.frame.minX
+        assertMouseReach(app, "three panes, nothing selected")
+        row.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.appears(timeout: 5),
+                      "a conversation is open")
+        assertFieldInsideTheListColumn(app, "three panes, conversation open")
+        assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
+        assertNoStrayLine(app, "three panes, conversation open")
+        assertMouseReach(app, "three panes, conversation open")
+        let conversationToggleX = toggle.frame.minX
+        // Before any conversation: the empty pane's buttons at its start
+        // (default inset 16 pt), not centred (owner's report; CI had 786,
+        // the middle of 693-964).
+        let dividerMaxX = listPaneDivider(app, row: row)?.frame.maxX ?? 0
+        XCTAssertLessThanOrEqual(emptyToggleX - dividerMaxX, 40,
+                                 "nothing selected: the toggle at the reading pane's start (\(emptyToggleX), divider \(dividerMaxX))")
+        // Nothing selected again, after a conversation: where it sat with it.
+        starred.click()
+        inbox.click()
+        XCTAssertTrue(app.staticTexts["Select a conversation"].appears(timeout: 5),
+                      "nothing selected again")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        print("ListSearchField [three panes, nothing selected again]: toolbar \(toolbarDump(app))")
+        XCTAssertEqual(toggle.frame.minX, conversationToggleX, accuracy: 4,
+                       "nothing selected again: the pane toggle where it sat with a conversation")
+    }
+
+    /// The window away from the screen's origin, as on the owner's Mac where
+    /// #130's field never showed (cause not reproduced): a guard, not a
+    /// proof. On CI the window starts at the origin. Three panes.
+    func testFieldShownAfterTheWindowMoves_threePanes() {
+        let app = launch(paneHidden: false, threePaneMinWidth: 900)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        assertFieldInsideTheListColumn(app, "three panes, at the origin")
+        moveWindow(app, dx: 260, dy: 200, "three panes")
+        assertFieldInsideTheListColumn(app, "three panes, moved")
+        assertMouseReach(app, "three panes, moved")
+    }
+
+    /// The same with the list only (no reading pane), where the field stays
+    /// right after the title and the pane buttons at the right end. Moved
+    /// LEFT (a monitor at the left, negative x): moved right, the buttons at
+    /// the window's right end left the 1024 pt CI screen (run 46202208472).
+    func testFieldShownAfterTheWindowMoves_listOnly() {
+        let app = launch(paneHidden: true)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        assertFieldInListBar(app, "list only, at the origin")
+        moveWindow(app, dx: -260, dy: 200, "list only")
+        assertFieldInListBar(app, "list only, moved")
+        let box = element(app, "listSearchBox")
+        let title = titleElement(app, "Inbox")
+        let gap = box.frame.minX - title.frame.maxX
+        XCTAssertGreaterThanOrEqual(gap, 0, "moved: field right of the title (title \(title.frame), field \(box.frame))")
+        XCTAssertLessThanOrEqual(gap, 100, "moved: field right after the title (title \(title.frame), field \(box.frame))")
+        XCTAssertGreaterThanOrEqual(box.frame.width, ListHeaderMetrics.idealWidth - 3,
+                                    "moved: the list column is wide, the field keeps its ideal width (\(box.frame))")
+        assertMouseReach(app, "list only, moved")
+    }
+
+    /// List only (no reading pane): the pane toggle and the focus button sit
+    /// at the window's right end, right of the field, which stays right after
+    /// the title.
+    func testPaneButtonsAtTheRightEnd_listOnly() {
+        let app = launch(paneHidden: true)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        let box = element(app, "listSearchBox")
+        XCTAssertTrue(box.appears(timeout: 5))
+        let window = app.windows.firstMatch
+        let title = titleElement(app, "Inbox")
+        XCTAssertTrue(title.exists, "the title is shown")
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let focus = app.toolbars.buttons.matching(NSPredicate(format: "label == 'Focus Conversation' OR label == 'Exit Focus'")).firstMatch
+        XCTAssertTrue(toggle.appears(timeout: 5), "the pane toggle")
+        XCTAssertTrue(focus.appears(timeout: 5), "the focus button")
+        print("ListSearchField listOnly buttons: window \(window.frame), title \(title.frame), field \(box.frame), toggle \(toggle.frame), focus \(focus.frame)")
+        let gap = box.frame.minX - title.frame.maxX
+        XCTAssertGreaterThanOrEqual(gap, 0, "field right of the title (title \(title.frame), field \(box.frame))")
+        XCTAssertLessThanOrEqual(gap, 100, "field right after the title (title \(title.frame), field \(box.frame))")
+        for (name, button) in [("pane toggle", toggle), ("focus button", focus)] {
+            XCTAssertGreaterThan(button.frame.minX, box.frame.maxX,
+                                 "\(name) right of the field (\(button.frame) vs field \(box.frame))")
+            XCTAssertGreaterThanOrEqual(button.frame.maxX, window.frame.maxX - 160,
+                                        "\(name) at the window's right end (\(button.frame), window \(window.frame))")
+            XCTAssertTrue(button.isHittable, "\(name) hittable")
+        }
+    }
+
     func testNoDoubleChevronAndPaneToggleStillWorks() {
         let app = launch(paneHidden: nil)
         let t3 = element(app, "threadRow.you@example.com:t3")
@@ -320,6 +662,9 @@ final class ListSearchFieldUITests: XCTestCase {
 
 /// The field's sizes, as the test sees them (kept equal to `ListHeaderLayout`).
 private enum ListHeaderMetrics {
+    static let fillMaxWidth: CGFloat = 720
     static let minWidth: CGFloat = 140
+    static let idealWidth: CGFloat = 260
     static let maxWidth: CGFloat = 380
+    static let trailingInset: CGFloat = 8
 }
