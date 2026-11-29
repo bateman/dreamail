@@ -685,14 +685,17 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(show.firstMatch.appears(timeout: 5), "pane still hidden after u")
     }
 
-    /// ⌥⌘0 from the full-window conversation shows the pane with the
-    /// conversation inside it (list beside it).
-    func testShowingPaneFromFullWindowConversationOpensItInThePane() {
+    /// The full-window conversation has no toolbar (so no ⌥⌘0): back on the
+    /// list, ⌥⌘0 shows the pane with the conversation just read inside it.
+    func testShowingPaneAfterFullWindowConversationOpensItInThePane() {
         let app = launch(paneHidden: true, threePaneMinWidth: 600)
         let t3 = element(app, "threadRow.you@example.com:t3")
         XCTAssertTrue(t3.appears(timeout: 10))
         t3.click()
         XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(t3.appears(timeout: 5), "back on the list")
+        XCTAssertTrue(waitUntil { !element(app, "threadSubject").exists })
         app.typeKey("0", modifierFlags: [.command, .option])
         let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'"))
         XCTAssertTrue(hide.firstMatch.appears(timeout: 5), "pane shown")
