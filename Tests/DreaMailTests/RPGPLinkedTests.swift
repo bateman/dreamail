@@ -386,8 +386,25 @@ final class RPGPLinkedTests: XCTestCase {
         let readBack = try await engine.readSecretKeys(alice.secretKey)
         XCTAssertEqual(readBack.map(\.key), [alice.summary.key])
         let file = PGPKeyBackup.contents(.revocation, of: alice)
-        let imported = try? await engine.importKeys(file)
-        XCTAssertEqual(imported?.map(\.validity).contains(.revoked) ?? false, false)
+        // The library finds armor after the colon: DreaMail refuses the file.
+        do {
+            _ = try await engine.importKeys(file)
+            XCTFail("a neutralized revocation must not be imported")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
+        do {
+            _ = try await engine.importSecretKeys(file)
+            XCTFail("nor imported as a secret key")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
+        do {
+            _ = try await engine.inspectKeys(file)
+            XCTFail("nor shown for import")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
         let afterNeutralized = try await storedValidity()
         XCTAssertEqual(afterNeutralized, .valid)
 

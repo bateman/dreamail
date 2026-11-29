@@ -66,6 +66,7 @@ struct RPGPEngine: OpenPGPEngine {
 
     func inspectKeys(_ data: Data) async throws -> [PGPKeySummary] {
         try Self.checkSize(data)
+        try Self.refuseNeutralized(data)
         let now = unixNow
         let reply = try await call { $0.inspectKeys(data, now) }
         return try RPGPReply.decode(reply.json).keys ?? []
@@ -77,6 +78,7 @@ struct RPGPEngine: OpenPGPEngine {
     /// replaced by a copy without the revocation (`keepingRevocations`).
     func importKeys(_ data: Data) async throws -> [PGPKeySummary] {
         try Self.checkSize(data)
+        try Self.refuseNeutralized(data)
         let now = unixNow
         let reply = try await call { $0.importPublic(data, now) }
         let keys = try RPGPReply.decode(reply.json).keys ?? []
@@ -135,6 +137,7 @@ struct RPGPEngine: OpenPGPEngine {
         -> (keys: [PGPKeySummary], secretBlocks: [PGPArmoredKey],
             publicKeys: [PGPKeySummary], publicBlocks: [PGPArmoredKey]) {
         try Self.checkSize(data)
+        try Self.refuseNeutralized(data)
         let now = unixNow
         let secret = try await call { $0.importSecret(data, now) }
         let keys = try RPGPReply.decode(secret.json).keys ?? []
@@ -172,6 +175,14 @@ struct RPGPEngine: OpenPGPEngine {
     }
 
     var unixNow: Int64 { Int64(now().timeIntervalSince1970) }
+
+    /// A block neutralized as GnuPG does it (a colon before its BEGIN
+    /// line, as in the revocation file of a key's backup) is not read: the
+    /// library finds armor that does not start its line, so the colon alone
+    /// would not stop an import from revoking the key.
+    static func refuseNeutralized(_ data: Data) throws {
+        if data.range(of: Data(":-----BEGIN PGP ".utf8)) != nil { throw PGPEngineError.malformed }
+    }
 
     private static func checkSize(_ inputs: Data...) throws {
         if inputs.contains(where: { $0.count > maxInputBytes }) { throw PGPEngineError.tooLarge }

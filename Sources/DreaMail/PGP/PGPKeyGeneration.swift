@@ -149,8 +149,9 @@ struct PGPKeyBackup: Equatable {
 
     /// The bytes written for `part`. The revocation certificate is
     /// neutralized as GnuPG does it: a colon before the armor's BEGIN line,
-    /// so importing the file as it is revokes nothing (the armor is not
-    /// recognized), and a text that says how to use it.
+    /// so importing the file as it is revokes nothing (GnuPG does not see
+    /// the armor; DreaMail refuses it, `RPGPEngine.refuseNeutralized`), and
+    /// a text that says how to use it.
     static func contents(_ part: Part, of key: PGPGeneratedKey) -> Data {
         switch part {
         case .secretKey:
