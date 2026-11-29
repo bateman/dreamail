@@ -436,7 +436,7 @@ final class PGPLocalDraftsTests: XCTestCase {
         XCTAssertTrue(encrypted.contains("if let server, liveDraft?.id == server.id {"))
         // Sign is part of what was saved: changing it saves again.
         XCTAssertTrue(compose.contains("? (encryptedDraft?.signed == signsOutgoing && liveDraft == nil && localDraft == nil)"))
-        XCTAssertTrue(compose.contains(".onChange(of: signOn) { scheduleAutosave() }"))
+        XCTAssertTrue(compose.contains("signOn.toggle()\n                            // An encrypted draft keeps Sign as it is\n                            // (`lastSaveMatchesEncryption`).\n                            scheduleAutosave()"))
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
         let save = try section(store, from: "func persistEncryptedDraft(", to: "func editEncryptedDraft(")
         let written = try XCTUnwrap(save.range(of: "saved = try await PGPLocalDrafts.save("))

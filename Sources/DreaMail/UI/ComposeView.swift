@@ -730,7 +730,7 @@ struct ComposeView: View {
         row.replyToMessageId = request.replyTo?.id
         row.forward = request.forward
         row.forwardAll = request.forwardAll
-        row.signatureStyle = outgoingSignatureStyle?.storageValue
+        row.signatureStyle = outgoingSignatureStyle.storageValue
         row.signed = signsOutgoing
         row.updatedAt = now
         let (server, outbox) = (liveDraft, localDraft)
@@ -1020,8 +1020,6 @@ struct ComposeView: View {
                 .onDisappear { signPassphrase = "" }
         }
         .onChange(of: subject) { scheduleAutosave() }
-        // An encrypted draft keeps Sign as it is (`lastSaveMatchesEncryption`).
-        .onChange(of: signOn) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
         .onChange(of: bccTokens) { scheduleAutosave() }
@@ -1785,6 +1783,9 @@ struct ComposeView: View {
                     if PGPFeatures.isEnabled && (signKey != nil || signOn) {
                         Button {
                             signOn.toggle()
+                            // An encrypted draft keeps Sign as it is
+                            // (`lastSaveMatchesEncryption`).
+                            scheduleAutosave()
                         } label: {
                             Image(systemName: signOn ? "checkmark.seal.fill" : "checkmark.seal")
                                 .font(.system(size: 12, weight: .medium))
