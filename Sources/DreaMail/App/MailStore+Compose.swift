@@ -32,6 +32,11 @@ extension MailStore {
         /// Nil: none recorded (a row from an earlier build; MCP reads the
         /// draft's own marker instead).
         var signatureStyle: ComposeSignatureStyle? = nil
+        /// The final message, already OpenPGP-signed before the undo window
+        /// started (DEC-097): sent exactly as it is, by the undo window, a
+        /// scheduled send or a replay, with no passphrase asked again. Nil:
+        /// the message is built from the fields above at send time.
+        var rawMessage: Data? = nil
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -52,7 +57,8 @@ extension MailStore {
                 replacingDraftId: replacingDraft?.id,
                 attachmentsJSON: ScheduledSend.encodeAttachments(attachments),
                 createdAt: Date(), messageId: messageId,
-                signatureStyle: signatureStyle?.storageValue)
+                signatureStyle: signatureStyle?.storageValue,
+                rawMessage: rawMessage)
         }
     }
 
@@ -147,7 +153,8 @@ extension MailStore {
                        subject: p.subject, body: p.body, replyTo: p.replyTo,
                        forward: p.forward,
                        attachments: p.attachments, replacingDraft: p.replacingDraft,
-                       messageId: p.messageId, signatureStyle: p.signatureStyle)
+                       messageId: p.messageId, signatureStyle: p.signatureStyle,
+                       rawMessage: p.rawMessage)
         isOffline = false
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         showNotice("Sent")
@@ -404,7 +411,10 @@ extension MailStore {
                            replyTo: replyTo, forward: s.forward,
                            attachments: s.attachments, replacingDraft: draft,
                            messageId: messageId,
-                           signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
+                           signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
+                           // An empty id is a row from before v40, which
+                           // has no raw message either (v74).
+                           rawMessage: s.messageId.isEmpty ? nil : s.rawMessage)
     }
 
     private func armScheduledSendTimer() {
@@ -545,37 +555,29 @@ extension MailStore {
               attachments: [MIMEBuilder.Attachment] = [],
               replacingDraft draft: Message? = nil,
               messageId: String? = nil,
-              signatureStyle: ComposeSignatureStyle? = nil) async throws {
+              signatureStyle: ComposeSignatureStyle? = nil,
+              rawMessage: Data? = nil) async throws {
         // For a forward, `message` is the forwarded original: it supplies the
         // HTML body below, but must not thread the send into its conversation.
         let threadParent = forward ? nil : message
-        // Replies must send through the mailbox that owns the thread.
-        // A mismatched From account used to pass a foreign threadId → Gmail 404.
-        // Brand-new mail (even with an autosave draft on another mailbox)
-        // honors `accountId` so a From change is not rewritten to the
-        // original mailbox's default send-as.
         let apiAccountId = SendIdentityResolver.apiAccountId(
             requested: accountId,
             replyAccountId: threadParent?.accountId,
             draftAccountId: draft?.accountId)
-        let identityEmail = fromEmail.isEmpty ? apiAccountId : fromEmail
-        // No style given (a draft sent as it is): the one the draft was
-        // saved with; none recorded anywhere is an earlier build's (#79).
-        let style = signatureStyle ?? ComposeSignature.markedStyle(in: draft?.bodyHTML) ?? .legacy
-        let bodyHTML = htmlAlternative(body: body,
-                                       forwardOf: forward ? message : nil,
-                                       replyTo: forward ? nil : message,
-                                       draft: draft, accountId: accountId,
-                                       signatureStyle: style)
-        let raw = MIMEBuilder.build(
-            from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
-            to: to, cc: cc, bcc: bcc, subject: subject,
-            bodyText: body, bodyHTML: bodyHTML,
-            inReplyTo: threadParent?.messageIdHeader,
-            references: threadParent?.referencesHeader ?? draft?.referencesHeader,
-            messageId: messageId ?? MIMEBuilder.makeMessageID(),
-            attachments: attachments
-        )
+        // A signed message goes out as it was signed: nothing is rebuilt
+        // (or changed) after signing.
+        let raw: Data
+        if let rawMessage {
+            raw = rawMessage
+        } else {
+            let built = outgoingMessage(
+                from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
+                subject: subject, body: body, replyTo: message, forward: forward,
+                attachments: attachments, replacingDraft: draft,
+                messageId: messageId ?? MIMEBuilder.makeMessageID(),
+                signatureStyle: signatureStyle)
+            raw = MIMEBuilder.build(built.envelope, built.content)
+        }
         // A reply keeps its thread; so does a draft that lives in one — but
         // only when the local composite is owned by apiAccountId. Stale /
         // foreign threadIds used to 404 messages.send (compose shows
@@ -599,6 +601,63 @@ extension MailStore {
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
         Task { await self.sync(accountId: apiAccountId) }
+    }
+
+    /// The message `send` builds from these fields, as envelope and
+    /// content: the plain send joins them (`MIMEBuilder.build`), signing
+    /// signs the content and wraps it (`signedRawMessage`).
+    private func outgoingMessage(from accountId: String, fromEmail: String,
+                                 to: String, cc: String, bcc: String, subject: String,
+                                 body: String, replyTo message: Message?, forward: Bool,
+                                 attachments: [MIMEBuilder.Attachment],
+                                 replacingDraft draft: Message?, messageId: String,
+                                 signatureStyle: ComposeSignatureStyle?)
+        -> (envelope: MIMEBuilder.Envelope, content: MIMEBuilder.Content,
+            apiAccountId: String, identityEmail: String) {
+        let threadParent = forward ? nil : message
+        // Replies must send through the mailbox that owns the thread.
+        // A mismatched From account used to pass a foreign threadId → Gmail 404.
+        // Brand-new mail (even with an autosave draft on another mailbox)
+        // honors `accountId` so a From change is not rewritten to the
+        // original mailbox's default send-as.
+        let apiAccountId = SendIdentityResolver.apiAccountId(
+            requested: accountId,
+            replyAccountId: threadParent?.accountId,
+            draftAccountId: draft?.accountId)
+        let identityEmail = fromEmail.isEmpty ? apiAccountId : fromEmail
+        // No style given (a draft sent as it is): the one the draft was
+        // saved with; none recorded anywhere is an earlier build's (#79).
+        let style = signatureStyle ?? ComposeSignature.markedStyle(in: draft?.bodyHTML) ?? .legacy
+        let bodyHTML = htmlAlternative(body: body,
+                                       forwardOf: forward ? message : nil,
+                                       replyTo: forward ? nil : message,
+                                       draft: draft, accountId: accountId,
+                                       signatureStyle: style)
+        let envelope = MIMEBuilder.Envelope(
+            from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
+            to: to, cc: cc, bcc: bcc, subject: subject,
+            inReplyTo: threadParent?.messageIdHeader,
+            references: threadParent?.referencesHeader ?? draft?.referencesHeader,
+            messageId: messageId)
+        let content = MIMEBuilder.Content(bodyText: body, bodyHTML: bodyHTML, attachments: attachments)
+        return (envelope, content, apiAccountId, identityEmail)
+    }
+
+    /// `p` as an OpenPGP-signed message (RFC 3156), built and signed now,
+    /// before the undo window starts, with the key of the address it is
+    /// sent from (DEC-097). `passphrase` nil: the one remembered for
+    /// signing, if still fresh. Throws, with nothing sent or stored, when
+    /// it cannot be signed; the caller keeps the message in compose.
+    func signedRawMessage(for p: PendingSend, passphrase: Data?) async throws -> Data {
+        let built = outgoingMessage(
+            from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
+            subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
+            attachments: p.attachments, replacingDraft: p.replacingDraft,
+            messageId: p.messageId, signatureStyle: p.signatureStyle)
+        return try await openPGP.signedMessage(built.envelope, built.content,
+                                               accountId: built.apiAccountId,
+                                               address: built.identityEmail,
+                                               passphrase: passphrase)
     }
 
     private enum SentCheck {

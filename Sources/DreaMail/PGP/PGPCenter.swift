@@ -66,6 +66,11 @@ final class PGPCenter {
 
     @ObservationIgnored private var inFlight: Set<String> = []
     let passphrases = PGPPassphrases()
+    /// Signing passphrases, five minutes from last use (DEC-097).
+    let signingPassphrases: PGPSigningPassphrases
+    /// Bumped when signing passphrases are forgotten (lock, sleep, keys or
+    /// account gone), so a signing that was in flight does not put one back.
+    @ObservationIgnored private var signingEpoch = 0
     let secrets: any PGPSecretKeyStorage
     private let database: any DatabaseWriter
     let enabled: Bool
@@ -86,8 +91,10 @@ final class PGPCenter {
     init(database: any DatabaseWriter, enabled: Bool = PGPFeatures.isEnabled,
          secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys(),
          defaults: UserDefaults = .standard,
+         signingPassphrases: PGPSigningPassphrases = PGPSigningPassphrases(),
          makeEngine: @escaping (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:)) {
         self.database = database
+        self.signingPassphrases = signingPassphrases
         self.enabled = enabled
         self.secrets = secrets
         self.defaults = defaults
@@ -113,6 +120,7 @@ final class PGPCenter {
 
     func lockedOrAsleep() {
         passphrases.forgetAll()
+        forgetSigningPassphrases(accountId: nil)
         wrongPassphrase = []
         readings = [:]
         order = []
@@ -316,7 +324,97 @@ final class PGPCenter {
     /// Results read with the old keys no longer stand.
     private func keysChanged(accountId: String) {
         keysRevision &+= 1
+        forgetSigningPassphrases(accountId: accountId)
         forgetReadings { $0.accountId == accountId }
+    }
+
+    // MARK: - Signing in compose (scope C, plan item 6)
+
+    /// The key `address` of `accountId` signs with: the identity's key
+    /// (`pgpIdentity`), only when its secret half is stored. Nil with the
+    /// switch off, without one, or when the keys cannot be read.
+    func signingKey(accountId: String, address: String) async -> PGPKeyReference? {
+        guard enabled else { return nil }
+        let normalized = PGPIdentityTable.normalized(address)
+        return try? await database.read { db -> PGPKeyReference? in
+            guard let key = try PGPIdentityTable.identities(db, accountId: accountId)[normalized],
+                  try PGPKeyRecord.filter(Column("accountId") == accountId
+                                              && Column("fingerprint") == key.fingerprint
+                                              && Column("hasSecretKey") == true).fetchCount(db) > 0
+            else { return nil }
+            return key
+        }
+    }
+
+    /// Whether signing with `key` can go ahead without asking the
+    /// passphrase (one typed less than five minutes ago).
+    func hasSigningPassphrase(accountId: String, key: PGPKeyReference) -> Bool {
+        enabled && signingPassphrases.has(PGPSecretKeyOwner(accountId: accountId, key: key))
+    }
+
+    /// The message signed by the key of `address` (RFC 3156
+    /// `multipart/signed`): the content's entity signed exactly as it is
+    /// sent, the hash the engine used as `micalg`. `passphrase` nil: the
+    /// one remembered for signing; none throws `.passphraseRequired`.
+    /// A passphrase that worked is remembered for five minutes; a wrong one
+    /// is forgotten. Throws with no bytes on any failure: the caller sends
+    /// nothing.
+    func signedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
+                       accountId: String, address: String, passphrase: Data?) async throws -> Data {
+        guard enabled else { throw PGPOutboundError.unavailable }
+        guard let key = await signingKey(accountId: accountId, address: address) else {
+            throw PGPOutboundError.noSecretKey
+        }
+        let owner = PGPSecretKeyOwner(accountId: accountId, key: key)
+        guard let passphrase = passphrase ?? signingPassphrases.take(owner), !passphrase.isEmpty else {
+            throw PGPOutboundError.passphraseRequired
+        }
+        let entity = try PGPMIMEBuilder.entity(content)
+        // The engine reads the passphrase from its store: one that holds
+        // this passphrase only, for this call only.
+        let single = PGPPassphrases()
+        single.set(passphrase, accountId: accountId)
+        defer { single.forgetAll() }
+        let engine = makeEngine(DatabasePGPKeyStore(accountId: accountId, database: database,
+                                                    secrets: secrets, passphrases: single))
+        let epoch = signingEpoch
+        let signature: PGPDetachedSignature
+        do {
+            signature = try await engine.signDetached(entity.bytes, signer: key)
+        } catch {
+            if PGPComposeSigning.asksForPassphrase(error) { signingPassphrases.forget(owner) }
+            throw error
+        }
+        guard let micalg = PGPMIMEBuilder.Micalg(rawValue: signature.hash.micalg) else {
+            throw PGPOutboundError.malformed
+        }
+        let raw = try PGPMIMEBuilder.signed(envelope, entity: entity, signature: signature.armored,
+                                            micalg: micalg)
+        if epoch == signingEpoch {
+            signingPassphrases.set(passphrase, for: owner)
+            scheduleSigningPassphrasePurge()
+        }
+        return raw
+    }
+
+    /// `nil`: every account.
+    private func forgetSigningPassphrases(accountId: String?) {
+        signingEpoch &+= 1
+        if let accountId {
+            signingPassphrases.forget(accountId: accountId)
+        } else {
+            signingPassphrases.forgetAll()
+        }
+    }
+
+    /// Wipes a passphrase nobody used for five minutes, without waiting for
+    /// the next signing.
+    private func scheduleSigningPassphrasePurge() {
+        let passphrases = signingPassphrases
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: UInt64((PGPSigningPassphrases.lifetime + 1) * 1_000_000_000))
+            passphrases.purgeExpired()
+        }
     }
 
     // MARK: - Accounts
@@ -328,6 +426,7 @@ final class PGPCenter {
             defaults.removeObject(forKey: Self.settingsAccountKey)
         }
         passphrases.forget(accountId: accountId)
+        forgetSigningPassphrases(accountId: accountId)
         wrongPassphrase.remove(accountId)
         forgetReadings { $0.accountId == accountId }
     }

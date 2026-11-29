@@ -119,6 +119,15 @@ struct ComposeView: View {
     @State private var aiOperation: AIComposeOperation = .draft
     @State private var aiRequestInstructions = ""
     @State private var error: String?
+    /// OpenPGP "Sign" (DEC-097, behind `DREAMAIL_PGP`): off until the user
+    /// turns it on, on again for a signed message brought back by undo.
+    @State private var signOn = false
+    /// The key the From address signs with; nil when it has none.
+    @State private var signKey: PGPKeyReference?
+    /// The send or schedule waiting for the signing passphrase.
+    @State private var signPrompt: ComposeSignedFinish?
+    @State private var signPassphrase = ""
+    @State private var signPassphraseWrong = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
         case idle, loading([String]), ready([String]), failed(String), dismissed
@@ -805,6 +814,16 @@ struct ComposeView: View {
             }
             scheduleAutosave()
         }
+        .task(id: "\(fromAccountId)|\(fromEmail)") {
+            guard PGPFeatures.isEnabled && !fromAccountId.isEmpty else { return }
+            signKey = await store.openPGP.signingKey(
+                accountId: fromAccountId, address: fromEmail.isEmpty ? fromAccountId : fromEmail)
+        }
+        .sheet(item: $signPrompt) { kind in
+            signPassphraseSheet(kind)
+                // However the sheet goes, the typed text goes with it.
+                .onDisappear { signPassphrase = "" }
+        }
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
@@ -1391,6 +1410,15 @@ struct ComposeView: View {
 
             signatureConflictNotice
 
+            if signsOutgoing {
+                Label(signStatusText,
+                      systemImage: signKey == nil ? "exclamationmark.triangle" : "checkmark.seal")
+                    .font(.system(size: 11))
+                    .foregroundStyle(signKey == nil ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("compose.signStatus")
+            }
+
             // Priority split: right cluster (draft status + trash + Send) is
             // fixedSize so it never clips under the card's topLeading frame;
             // left tools (attach / snippets / format) take only the remainder
@@ -1516,6 +1544,26 @@ struct ComposeView: View {
                 // trash stays glued to Send — status-between-them left a large
                 // empty hole when idle (screenshot).
                 HStack(spacing: 10) {
+                    // OpenPGP "Sign", left of Send as Gmail's S/MIME controls
+                    // (analysis 6.1). Shown while on even without a key, so a
+                    // From change never turns it off unseen.
+                    if PGPFeatures.isEnabled && (signKey != nil || signOn) {
+                        Button {
+                            signOn.toggle()
+                        } label: {
+                            Image(systemName: signOn ? "checkmark.seal.fill" : "checkmark.seal")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(signOn ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.secondary))
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("s", modifiers: [.command, .option])
+                        .help(signOn ? "Sign with OpenPGP: on (⌥⌘S)" : "Sign with OpenPGP: off (⌥⌘S)")
+                        .accessibilityLabel(signOn ? "Sign: on" : "Sign: off")
+                        .accessibilityIdentifier("compose.sign")
+                    }
+
                     // Draft status — dismiss is the header ✕
                     // (and Esc). Slot always sized; paint only after typing.
                     draftStatusLabel
@@ -1788,6 +1836,8 @@ struct ComposeView: View {
             subject = r.subject
             setBody(r.body, caretUTF16: 0)
             restoredAttachments = r.attachments
+            // A signed message brought back is signed again when resent.
+            signOn = PGPFeatures.isEnabled && r.rawMessage != nil
             initialBody = ""   // an undone send always counts as content
             focusBody()
             return
@@ -3092,6 +3142,7 @@ struct ComposeView: View {
         // Unmount immediately: do not wait on an in-flight createDraft round-trip
         // (that made post-Send `e` archive feel stuck behind Gmail). Body comes
         // from the editor; liveDraft is the last *completed* autosave id.
+        if signsOutgoing { return requestSignature(.send) }
         guard beginFinish(.send) else { return }
         guard let pending = buildPendingSend() else {
             // Not sendable (empty To:) — re-enable the card.
@@ -3103,6 +3154,123 @@ struct ComposeView: View {
         close()
     }
 
+    // MARK: OpenPGP signing (DEC-097)
+
+    /// Sign is on: every send and schedule is signed first, or not sent.
+    private var signsOutgoing: Bool { PGPFeatures.isEnabled && signOn }
+
+    /// The line above the footer while Sign is on (analysis 6.3).
+    private var signStatusText: String {
+        guard let fingerprint = signKey?.fingerprint else {
+            return "Can’t sign: no OpenPGP key for this address"
+        }
+        let head = fingerprint.prefix(8)
+        return "Signed with your key \(head.prefix(4)) \(head.dropFirst(4))…"
+    }
+
+    /// Signs now with a passphrase typed less than five minutes ago, or
+    /// asks for it first.
+    private func requestSignature(_ kind: ComposeSignedFinish) {
+        guard !didFinish, signPrompt == nil else { return }
+        if let signKey, store.openPGP.hasSigningPassphrase(accountId: fromAccountId, key: signKey) {
+            finishSigned(kind, passphrase: nil)
+        } else {
+            signPassphraseWrong = false
+            if case .schedule = kind {
+                // The date sheet is still closing: a sheet asked for in the
+                // same moment may not appear.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    guard !didFinish else { return }
+                    signPrompt = kind
+                }
+            } else {
+                signPrompt = kind
+            }
+        }
+    }
+
+    /// The message is built, signed and only then queued (undo window) or
+    /// scheduled, carrying the signed bytes: nothing is signed again and no
+    /// passphrase is asked later. Any failure leaves it in the card, unsent.
+    private func finishSigned(_ kind: ComposeSignedFinish, passphrase: Data?) {
+        guard beginFinish(kind.finish) else { return }
+        guard let unsigned = buildPendingSend() else {
+            abortFinish()
+            return
+        }
+        Task { @MainActor in
+            var pending = unsigned
+            do {
+                pending.rawMessage = try await store.signedRawMessage(for: unsigned, passphrase: passphrase)
+            } catch {
+                abortFinish()
+                if PGPComposeSigning.asksForPassphrase(error) {
+                    signPassphraseWrong = passphrase != nil
+                    signPrompt = kind
+                } else {
+                    self.error = PGPComposeSigning.message(for: error)
+                }
+                return
+            }
+            switch kind {
+            case .send:
+                retireLocalDraft()
+                store.queueSend(pending)
+            case .schedule(let date):
+                guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id) else {
+                    abortFinish()
+                    return
+                }
+                localDraft = nil
+            }
+            close()
+        }
+    }
+
+    private func signPassphraseSheet(_ kind: ComposeSignedFinish) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Sign this message")
+                .font(.headline)
+            Text("Enter the passphrase of your OpenPGP key.")
+                .font(.system(size: 12))
+            SecureField("Passphrase", text: $signPassphrase)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 280)
+                .onSubmit { submitSignPassphrase(kind) }
+                .accessibilityIdentifier("compose.signPassphrase")
+            if signPassphraseWrong {
+                Text("That passphrase didn’t unlock your key.")
+                    .font(.system(size: 11)).foregroundStyle(.red)
+            }
+            Text("Remembered in memory for 5 minutes for signing; never saved.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) {
+                    signPassphrase = ""
+                    signPrompt = nil
+                }
+                .keyboardShortcut(.cancelAction)
+                Button(kind.finish == .send ? "Sign and Send" : "Sign and Schedule") {
+                    submitSignPassphrase(kind)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(signPassphrase.isEmpty)
+            }
+        }
+        .padding(20)
+    }
+
+    private func submitSignPassphrase(_ kind: ComposeSignedFinish) {
+        guard !signPassphrase.isEmpty else { return }
+        // Bytes at once; the field's text goes now.
+        let passphrase = Data(signPassphrase.utf8)
+        signPassphrase = ""
+        signPrompt = nil
+        finishSigned(kind, passphrase: passphrase)
+    }
+
     /// The Outbox copy is superseded once the content is queued as mail
     /// (undo-send restores from `PendingSend`, not from the Outbox row).
     private func retireLocalDraft() {
@@ -3112,6 +3280,7 @@ struct ComposeView: View {
     }
 
     private func scheduleSend(at date: Date) {
+        if signsOutgoing { return requestSignature(.schedule(date)) }
         guard beginFinish(.schedule) else { return }
         guard let pending = buildPendingSend(),
               store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id) else {
@@ -3120,6 +3289,26 @@ struct ComposeView: View {
         }
         localDraft = nil
         close()
+    }
+}
+
+/// A send or schedule that waits for its OpenPGP signature.
+private enum ComposeSignedFinish: Identifiable, Equatable {
+    case send
+    case schedule(Date)
+
+    var id: String {
+        switch self {
+        case .send: return "send"
+        case .schedule(let date): return "schedule-\(date.timeIntervalSince1970)"
+        }
+    }
+
+    var finish: ComposeFinish {
+        switch self {
+        case .send: return .send
+        case .schedule: return .schedule
+        }
     }
 }
 
