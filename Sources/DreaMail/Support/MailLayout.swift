@@ -42,13 +42,6 @@ enum MailLayout {
     static let threePaneMinimumWidth: CGFloat = resolvedThreePaneMinimumWidth(
         environment: ProcessInfo.processInfo.environment)
 
-    /// TEMPORARY diagnostic (UI tests only): "nofill" turns off the field
-    /// filling the column, "noemptytoolbar" the empty pane's toolbar.
-    static let uiTestExperiment: String = {
-        let env = ProcessInfo.processInfo.environment
-        return env["DREAMAIL_UI_TEST"] == "1" ? (env["DREAMAIL_UI_TEST_EXPERIMENT"] ?? "") : ""
-    }()
-
     static func resolvedThreePaneMinimumWidth(environment: [String: String]) -> CGFloat {
         if environment["DREAMAIL_UI_TEST"] == "1",
            let raw = environment["DREAMAIL_THREE_PANE_MIN_WIDTH"],

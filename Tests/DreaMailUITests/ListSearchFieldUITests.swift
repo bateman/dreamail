@@ -10,9 +10,8 @@ final class ListSearchFieldUITests: XCTestCase {
     /// `threePaneMinWidth` lowers the three-pane threshold (UI tests only):
     /// the CI screen (1024 pt) is narrower than the real one (1080 pt).
     private func launch(paneHidden: Bool?, openStyle: String = "readingPane",
-                        threePaneMinWidth: Int? = nil, experiment: String? = nil) -> XCUIApplication {
+                        threePaneMinWidth: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        if let experiment { app.launchEnvironment["DREAMAIL_UI_TEST_EXPERIMENT"] = experiment }
         if let threePaneMinWidth {
             app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = String(threePaneMinWidth)
         }
@@ -499,17 +498,6 @@ final class ListSearchFieldUITests: XCTestCase {
         assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
         assertMouseReach(app, "three panes, conversation open")
     }
-
-    /// TEMPORARY diagnostic: typing in the field, three panes with nothing
-    /// selected, with one of the two changes turned off.
-    private func typingExperiment(_ experiment: String) {
-        let app = launch(paneHidden: false, threePaneMinWidth: 900, experiment: experiment)
-        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
-        print("ListSearchField experiment \(experiment): empty pane \(app.staticTexts["Select a conversation"].exists), field \(element(app, "listSearchBox").frame)")
-        assertMouseReach(app, "experiment \(experiment)")
-    }
-    func testExperimentTypingNoFill() { typingExperiment("nofill") }
-    func testExperimentTypingNoEmptyToolbar() { typingExperiment("noemptytoolbar") }
 
     /// The window away from the screen's origin, as on the owner's Mac where
     /// #130's field never showed (cause not reproduced): a guard, not a

@@ -369,7 +369,8 @@ struct ContentView: View {
             // blank item without shared glass stays in every layout.
             ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
                 .pmHideSharedBackground()
-            if layoutMode != .list {
+            // Three panes: on the reading pane's column (`mailboxLayout`).
+            if layoutMode != .list, layoutMode != .threePane {
                 ToolbarItemGroup { paneButtons }
             }
         }
@@ -738,7 +739,19 @@ struct ContentView: View {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)
             } detail: {
+                // The pane buttons belong to this column, declared here, with
+                // or without a conversation. As root items they joined the
+                // reading pane only while a conversation's toolbar was there;
+                // with nothing selected they went to the list column, before
+                // the search field (owner's report). A blank toolbar item on
+                // the empty pane brought them back but cost the search field
+                // its focus at the first click or letter (CI runs
+                // 46246836419, 46247942383).
                 detailPane(compact: false)
+                    .toolbarRole(.editor)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .principal) { paneButtons }
+                    }
             }
         case .threadFocus:
             // Full-app conversation: no sidebar / list chrome.
@@ -962,7 +975,7 @@ struct ContentView: View {
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
             trailingButtons: layoutMode == .list ? paneButtons : nil,
-            fillsColumn: layoutMode == .threePane && MailLayout.uiTestExperiment != "nofill"))
+            fillsColumn: layoutMode == .threePane))
     }
 
     @ViewBuilder
@@ -1113,22 +1126,6 @@ private struct DetailPaneHost: View, Equatable {
                 Text("Select a conversation")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .foregroundStyle(.secondary)
-                    // The empty pane keeps a toolbar of its own, as an open
-                    // conversation has (`ThreadDetailToolbar`). With none, the
-                    // window's pane toggle and focus button had no column to
-                    // join and went to the list column, before the search
-                    // field (three panes, nothing selected: owner's report).
-                    // `.automatic`, not `.principal`: a second principal item
-                    // beside the search field's cost the field its focus at
-                    // the first typed letter (CI run 46245328730).
-                    .toolbar {
-                        if MailLayout.uiTestExperiment != "noemptytoolbar" {
-                            ToolbarItem(placement: .automatic) {
-                                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                            }
-                            .pmHideSharedBackground()
-                        }
-                    }
             }
         }
         .background(Color.mailContent)
