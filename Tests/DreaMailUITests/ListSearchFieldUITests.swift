@@ -476,7 +476,11 @@ final class ListSearchFieldUITests: XCTestCase {
         let scale = Double(cg.width) / Double(frame.width)
         let y = Int((field.frame.midY - frame.minY) * scale)
         let x0 = Int((field.frame.maxX + 2 - frame.minX) * scale)
-        let x1 = Int((divider.frame.midX + 24 - frame.minX) * scale)
+        // Up to the pane toggle's capsule, which now starts a few points
+        // after the divider (its glass edge is no line).
+        let toggle = app.toolbars.buttons.matching(NSPredicate(format: "label ENDSWITH 'Reading Pane'")).firstMatch
+        let end = min(divider.frame.midX + 24, toggle.exists ? toggle.frame.minX - 10 : .infinity)
+        let x1 = Int((end - frame.minX) * scale)
         func lum(_ x: Int) -> Double {
             guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return 0 }
             return Double(c.redComponent + c.greenComponent + c.blueComponent) * 255 / 3

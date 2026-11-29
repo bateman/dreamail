@@ -62,11 +62,13 @@ struct ContentView: View {
     /// Measured frames for PreferenceKey-aligned inline compose.
     @State private var readingPaneFrame: CGRect = .zero
     /// Window x of the pane buttons' edges in the reading pane's toolbar,
-    /// and their distance from the pane's start while a conversation is
-    /// open (`EmptyPaneToolbar`).
+    /// their distance from the pane's start while the pane is empty, and
+    /// the blank after them while a conversation is open, with the
+    /// conversation and pane width it was found for (`EmptyPaneToolbar`).
     @State private var paneButtonsMinX: CGFloat?
     @State private var paneButtonsMaxX: CGFloat?
     @State private var paneButtonsInset: CGFloat = EmptyPaneToolbar.defaultInset
+    @State private var openPaneFiller: (key: String, width: CGFloat) = ("", 0)
     @State private var composeHostFrame: CGRect = .zero
     @State private var detailSelectionTask: Task<Void, Never>?
     /// Last browse keyDown's auto-repeat flag — single presses open at 0 ms;
@@ -270,7 +272,8 @@ struct ContentView: View {
 
     private var interactionLayer: some View {
         baseLayout
-        .onChange(of: paneButtonsMinX) { notePaneButtonsInset() }
+        .onChange(of: paneButtonsMinX) { alignPaneButtons() }
+        .onChange(of: readingPaneFrame) { alignPaneButtons() }
         .onPreferenceChange(ReadingPaneFrameKey.self) { frame in
             readingPaneFrame = frame
             // Pathological short panes: float compose instead of a 0-height dock.
@@ -374,8 +377,13 @@ struct ContentView: View {
             // sidebar collapsed, the rail's top band was gone
             // (TopBandSeamUITests, CI runs 46166175036 to 46170718725). A
             // blank item without shared glass stays in every layout.
-            ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
-                .pmHideSharedBackground()
+            // Not with three panes: there the field and the pane buttons
+            // fill it, and the blank took the reading pane's first 36 pt on
+            // macOS 27, where the empty pane's buttons then no longer fit.
+            if layoutMode != .threePane {
+                ToolbarItem { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
+                    .pmHideSharedBackground()
+            }
             // Three panes: on the reading pane's column (`mailboxLayout`).
             if layoutMode != .list, layoutMode != .threePane {
                 ToolbarItemGroup { paneButtons }
@@ -794,8 +802,8 @@ struct ContentView: View {
                                            ? EmptyPaneToolbar.fillerWidth(
                                                paneWidth: readingPaneFrame.width,
                                                buttonsWidth: paneButtonsWidth,
-                                               inset: paneButtonsInset)
-                                           : 0,
+                                               inset: EmptyPaneToolbar.defaultInset)
+                                           : openPaneFillerWidth,
                                            height: 1)
                                     .accessibilityHidden(true)
                             }
@@ -1035,14 +1043,35 @@ struct ContentView: View {
         return paneButtonsMaxX - paneButtonsMinX
     }
 
-    /// With a conversation open, remembers where its toolbar puts the pane
-    /// buttons, for the empty pane to put them at the same place.
-    private func notePaneButtonsInset() {
-        guard !readingPaneIsEmptyColumn, let paneButtonsMinX, readingPaneFrame.width > 1,
-              let inset = EmptyPaneToolbar.measuredInset(buttonsMinX: paneButtonsMinX,
-                                                         paneMinX: readingPaneFrame.minX),
-              inset != paneButtonsInset else { return }
-        paneButtonsInset = inset
+    /// The conversation and pane width the open pane's blank is found for:
+    /// another of either starts it again from nothing.
+    private var openPaneFillerKey: String {
+        "\(store.openedThreadId ?? "")|\(Int(readingPaneFrame.width))"
+    }
+
+    private var openPaneFillerWidth: CGFloat {
+        openPaneFiller.key == openPaneFillerKey ? openPaneFiller.width : 0
+    }
+
+    /// The empty pane's buttons sit where its toolbar can put them (centred
+    /// item, `EmptyPaneToolbar.fillerWidth`): remembered there. With a
+    /// conversation open its toolbar centres the buttons with Previous/Next
+    /// and pushes them toward its own items, far from the pane's start on a
+    /// wide pane (macOS 27): the blank after them grows until they sit where
+    /// they sat in the empty pane.
+    private func alignPaneButtons() {
+        guard let paneButtonsMinX else { return }
+        let inset = (paneButtonsMinX - readingPaneFrame.minX).rounded()
+        guard inset >= 0, inset < readingPaneFrame.width else { return }
+        if readingPaneIsEmptyColumn {
+            if inset != paneButtonsInset { paneButtonsInset = inset }
+            return
+        }
+        let width = EmptyPaneToolbar.openFiller(current: openPaneFillerWidth, inset: inset,
+                                                target: paneButtonsInset,
+                                                paneWidth: readingPaneFrame.width,
+                                                buttonsWidth: paneButtonsWidth)
+        if width != openPaneFillerWidth { openPaneFiller = (openPaneFillerKey, width) }
     }
 
     private var listColumnWithSearch: some View {

@@ -168,11 +168,15 @@ final class EmptyPaneToolbarTests: XCTestCase {
         XCTAssertEqual(e.fillerWidth(paneWidth: 100, buttonsWidth: 94, inset: 16), 0)
     }
 
-    /// The conversation's inset is kept only when it lies in the pane's start.
-    func testMeasuredInset() {
+    /// The blank grows by half the buttons' distance past the target,
+    /// stays near it, steps back when they went before it, and stays
+    /// between nothing and the empty pane's blank.
+    func testOpenFiller() {
         let e = EmptyPaneToolbar.self
-        XCTAssertEqual(e.measuredInset(buttonsMinX: 749, paneMinX: 693), 56)
-        XCTAssertNil(e.measuredInset(buttonsMinX: 600, paneMinX: 693))
-        XCTAssertNil(e.measuredInset(buttonsMinX: 1_200, paneMinX: 693))
+        XCTAssertEqual(e.openFiller(current: 0, inset: 196, target: 24, paneWidth: 648, buttonsWidth: 94), 86)
+        XCTAssertEqual(e.openFiller(current: 170, inset: 25.5, target: 24, paneWidth: 648, buttonsWidth: 94), 170)
+        XCTAssertEqual(e.openFiller(current: 170, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 154)
+        XCTAssertEqual(e.openFiller(current: 10, inset: 9, target: 24, paneWidth: 648, buttonsWidth: 94), 0)
+        XCTAssertEqual(e.openFiller(current: 500, inset: 500, target: 24, paneWidth: 648, buttonsWidth: 94), 648 - 32 - 94)
     }
 }
