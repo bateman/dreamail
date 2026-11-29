@@ -35,5 +35,6 @@ final class OpenPGPSettingsUITests: XCTestCase {
             .matching(identifier: "settings.pane.openPGP").firstMatch.exists)
         XCTAssertFalse(settings.staticTexts["OpenPGP keys"].exists)
         XCTAssertFalse(settings.buttons["Import public key…"].exists)
+        XCTAssertFalse(settings.buttons["Generate key…"].exists)
     }
 }

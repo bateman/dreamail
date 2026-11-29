@@ -6,6 +6,9 @@ final class MemorySecretKeys: PGPSecretKeyStorage, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [PGPSecretKeyOwner: Data] = [:]
     var refusesDeletes = false
+    var refusesWrites = false
+    /// Called before each write, outside the lock.
+    var beforeWrite: ((PGPSecretKeyOwner) -> Void)?
 
     var stored: [PGPSecretKeyOwner: Data] {
         lock.lock(); defer { lock.unlock() }
@@ -18,7 +21,9 @@ final class MemorySecretKeys: PGPSecretKeyStorage, @unchecked Sendable {
     }
 
     func setSecretKey(_ armored: Data, of owner: PGPSecretKeyOwner) throws {
+        beforeWrite?(owner)
         lock.lock(); defer { lock.unlock() }
+        if refusesWrites { throw KeychainError.status(-25299) }
         items[owner] = armored
     }
 

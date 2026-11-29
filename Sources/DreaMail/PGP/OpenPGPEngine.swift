@@ -60,6 +60,11 @@ protocol OpenPGPEngine: Sendable {
     /// passphrase; their public halves are stored as certificates too.
     func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary]
 
+    /// Reads secret keys exactly as `importSecretKeys` does (secret and
+    /// public halves) and stores nothing: whether a key just made would
+    /// import. Throws where that import would.
+    func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary]
+
     /// Every stored key.
     func keys() async throws -> [PGPKeySummary]
 
@@ -178,6 +183,13 @@ enum PGPEngineError: Error, Sendable, Equatable {
     /// refused Keychain, a database error). Nothing is known about the
     /// message; it is checked again later.
     case keysUnavailable
+}
+
+extension OpenPGPEngine {
+    /// Engines that never read a key just made (test stand-ins) refuse.
+    func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
+        throw PGPEngineError.unavailable
+    }
 }
 
 /// The engine of a build without an OpenPGP library: every call refuses.

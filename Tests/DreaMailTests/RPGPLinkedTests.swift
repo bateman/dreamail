@@ -368,6 +368,53 @@ final class RPGPLinkedTests: XCTestCase {
         preconditionFailure("the last attempt returns or throws")
     }
 
+    /// The backup's revocation file is neutralized as GnuPG does it:
+    /// imported as it is, it revokes nothing; with the colon removed, it
+    /// does (so it is a real revocation).
+    func testTheRevocationFileImportedAsItIsRevokesNothing() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
+                                           into: engine)
+        // The stored certificate, not `keys()`: that lists the secret key
+        // first, which carries no revocation.
+        func storedValidity() async throws -> PGPKeyValidity? {
+            let stored = try await engine.store.certificate(alice.summary.key)
+            let cert = try XCTUnwrap(stored)
+            return try await engine.inspectKeys(cert).first { $0.key == alice.summary.key }?.validity
+        }
+        // The check of a key just made reads it as the import did.
+        let readBack = try await engine.readSecretKeys(alice.secretKey)
+        XCTAssertEqual(readBack.map(\.key), [alice.summary.key])
+        let file = PGPKeyBackup.contents(.revocation, of: alice)
+        // The library finds armor after the colon: DreaMail refuses the file.
+        do {
+            _ = try await engine.importKeys(file)
+            XCTFail("a neutralized revocation must not be imported")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
+        do {
+            _ = try await engine.importSecretKeys(file)
+            XCTFail("nor imported as a secret key")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
+        do {
+            _ = try await engine.inspectKeys(file)
+            XCTFail("nor shown for import")
+        } catch {
+            XCTAssertEqual(error as? PGPEngineError, .malformed)
+        }
+        let afterNeutralized = try await storedValidity()
+        XCTAssertEqual(afterNeutralized, .valid)
+
+        let text = String(decoding: file, as: UTF8.self)
+        let restored = Data(text.replacingOccurrences(of: ":-----BEGIN ", with: "-----BEGIN ").utf8)
+        _ = try await engine.importKeys(restored)
+        let afterRestored = try await storedValidity()
+        XCTAssertEqual(afterRestored, .revoked)
+    }
+
     func testAGeneratedKeySignsAndItsSignatureVerifies() async throws {
         let (engine, secrets, passphrases, q) = try makeEngine()
         let capabilities = try await engine.capabilities()

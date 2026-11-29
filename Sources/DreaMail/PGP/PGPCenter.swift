@@ -258,6 +258,61 @@ final class PGPCenter {
         try await engine(accountId: accountId).deleteKey(key)
     }
 
+    /// The key each sending address of `accountId` uses.
+    func identities(accountId: String) async throws -> [String: PGPKeyReference] {
+        guard enabled else { return [:] }
+        return try await database.read { try PGPIdentityTable.identities($0, accountId: accountId) }
+    }
+
+    // MARK: - Key generation (scope C)
+
+    /// Makes a new key for `address` under `passphrase` and stores nothing:
+    /// the caller has the user save the backup, then calls `keep`. The key
+    /// must read back as the key made, through the same path as an import
+    /// (`readSecretKeys`); a failure of the
+    /// library, or a key that does not read back (rPGP's 0x00 seed defect,
+    /// about one Ed25519 key in 256), makes a new one, twice at most.
+    func generateKey(accountId: String, name: String, address: String,
+                     passphrase: Data) async throws -> PGPGeneratedKey {
+        guard enabled else { throw PGPOutboundError.unavailable }
+        let request = PGPKeyGenerationRequest(userID: PGPKeyGeneration.userID(name: name, address: address))
+        let engine = engine(accountId: accountId)
+        for attempt in 1...Self.generationAttempts {
+            try Task.checkCancellation()
+            let last = attempt == Self.generationAttempts
+            let key: PGPGeneratedKey
+            do {
+                key = try await engine.generateKey(request, passphrase: passphrase)
+            } catch PGPOutboundError.internalFailure where !last {
+                continue
+            } catch PGPOutboundError.malformed where !last {
+                continue
+            }
+            let readBack = try? await engine.readSecretKeys(key.secretKey)
+            if readBack?.map(\.key) == [key.summary.key] { return key }
+            if last { break }
+        }
+        throw PGPOutboundError.malformed
+    }
+
+    nonisolated static let generationAttempts = 3
+
+    /// Stores a key `generateKey` made, as the account's key for `address`,
+    /// only once `backup` is complete. Cancelling the backup is not calling
+    /// this: nothing of the key is stored.
+    func keep(_ key: PGPGeneratedKey, backup: PGPKeyBackup, accountId: String, address: String) async throws {
+        guard enabled else { throw PGPOutboundError.unavailable }
+        // The files must still hold the backup now (not deleted, replaced
+        // or overwritten since they were saved).
+        var checked = backup
+        checked.recheck(of: key)
+        guard checked.isComplete else { throw PGPKeyGenerationError.backupMissing }
+        let store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        defer { keysChanged(accountId: accountId) }
+        try await store.addGeneratedKey(key, address: address)
+    }
+
     /// Results read with the old keys no longer stand.
     private func keysChanged(accountId: String) {
         keysRevision &+= 1
