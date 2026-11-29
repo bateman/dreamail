@@ -89,7 +89,7 @@ enum AccountLifecycle {
     /// - Ask AI conversations that drew on its mail, and every
     ///   conversation from before provenance was recorded (`ChatProvenance`).
     static func purgeAccount(_ db: Database, id: String) throws {
-        for table in ["pendingThreadOp", "localDraft", "scheduledSend", "savedView"] {
+        for table in ["pendingThreadOp", "localDraft", "encryptedDraft", "scheduledSend", "savedView"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId = ?",
                            arguments: [id])
         }
@@ -265,7 +265,8 @@ enum AccountLifecycle {
     /// that never ran. Called at launch. An empty account id is left alone:
     /// it is not an account that was removed.
     static func purgeOrphanRows(_ db: Database) throws {
-        for table in ["pendingThreadOp", "localDraft", "scheduledSend", "savedView", "deletedMessage"] {
+        for table in ["pendingThreadOp", "localDraft", "encryptedDraft", "scheduledSend", "savedView",
+                      "deletedMessage"] {
             try db.execute(sql: """
                 DELETE FROM \(table)
                 WHERE accountId IS NOT NULL AND accountId != ''

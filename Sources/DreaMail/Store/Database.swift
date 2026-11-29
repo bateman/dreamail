@@ -3083,6 +3083,14 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v74") { db in
             try db.alter(table: "scheduledSend") { t in t.add(column: "rawMessage", .blob) }
         }
+        // v75: drafts of encrypted messages, on this Mac only
+        // (`EncryptedDraft`, DEC-097); empty with the switch off. A queued
+        // encrypted message keeps only its encrypted bytes: the rows from
+        // before lose their cleartext columns.
+        m.registerMigration("v75") { db in
+            try PGPLocalDrafts.createTable(db)
+            try ScheduledSend.dropCleartextOfEncryptedRows(db)
+        }
         return m
     }
 }

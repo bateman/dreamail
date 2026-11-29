@@ -41,6 +41,10 @@ extension MailStore {
         /// Whether `rawMessage` was also signed, for undo to restore Sign
         /// as it was. In memory only; nil (a scheduled row) reads as signed.
         var rawMessageSigned: Bool? = nil
+        /// The fields above hold the message as written, so it can come
+        /// back into compose. False for one read back from an encrypted
+        /// scheduled row, which keeps only `rawMessage` (analysis 6.5).
+        var restorable = true
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -63,6 +67,8 @@ extension MailStore {
                 createdAt: Date(), messageId: messageId,
                 signatureStyle: signatureStyle?.storageValue,
                 rawMessage: rawMessage)
+                // Encrypted: only the encrypted bytes are stored.
+                .keepingOnlyEncryptedRaw()
         }
     }
 
@@ -111,10 +117,12 @@ extension MailStore {
     }
 
     /// Whether `p` may come back into the compose window: not an encrypted
-    /// message in a build without OpenPGP, where compose would save it to
-    /// Gmail and send it in cleartext.
+    /// message read back from Scheduled, which keeps only its encrypted
+    /// bytes, nor one in a build without OpenPGP, where compose would save
+    /// it to Gmail and send it in cleartext.
     private func reopensInCompose(_ p: PendingSend) -> Bool {
-        PGPComposeEncryption.canReopenInCompose(raw: p.rawMessage, pgpEnabled: PGPFeatures.isEnabled)
+        p.restorable
+            && PGPComposeEncryption.canReopenInCompose(raw: p.rawMessage, pgpEnabled: PGPFeatures.isEnabled)
     }
 
     /// `p` as a Scheduled row due now.
@@ -375,7 +383,8 @@ extension MailStore {
 
     /// Persist a composed message to go out at `date`. Survives relaunch;
     /// anything overdue sends on next launch.
-    func scheduleSend(_ p: PendingSend, at date: Date, retiringLocalID: Int64?) -> Bool {
+    func scheduleSend(_ p: PendingSend, at date: Date, retiringLocalID: Int64?,
+                      retiringEncryptedID: Int64? = nil) -> Bool {
         guard !demoMode else {
             showNotice("Scheduled sending is disabled in the demo inbox")
             return false
@@ -386,6 +395,7 @@ extension MailStore {
                 try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
                 try row.insert(db)
                 if let retiringLocalID { _ = try LocalDraft.deleteOne(db, key: retiringLocalID) }
+                if let retiringEncryptedID { _ = try EncryptedDraft.deleteOne(db, key: retiringEncryptedID) }
             }
         } catch {
             lastError = "Couldn’t schedule this message: \(error.localizedDescription)"
@@ -394,6 +404,10 @@ extension MailStore {
         if let retiringLocalID {
             if composingLocalDraftId == retiringLocalID { composingLocalDraftId = nil }
             reloadLocalDrafts()
+        }
+        if let retiringEncryptedID {
+            if composingEncryptedDraftId == retiringEncryptedID { composingEncryptedDraftId = nil }
+            reloadEncryptedDrafts()
         }
         reloadScheduledSends()
         // The autosaved draft may not be in the message table yet; hand over
@@ -407,9 +421,10 @@ extension MailStore {
 
     /// Pull a scheduled message back into compose (nothing is lost).
     func editScheduledSend(_ s: ScheduledSend) {
-        // An encrypted message cannot be edited in a build without OpenPGP:
-        // compose would save and send it in cleartext. Send now or delete.
-        guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {
+        // An encrypted message cannot be edited: only its encrypted bytes
+        // are kept (and in a build without OpenPGP compose would save and
+        // send it in cleartext). Send now or delete.
+        guard PGPComposeEncryption.canReopenInCompose(row: s, pgpEnabled: PGPFeatures.isEnabled) else {
             showNotice(PGPComposeEncryption.cannotEditEncryptedNotice)
             return
         }
@@ -474,7 +489,8 @@ extension MailStore {
                            attachments: s.attachments, replacingDraft: draft,
                            messageId: messageId,
                            signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
-                           rawMessage: s.rawMessage)
+                           rawMessage: s.rawMessage,
+                           restorable: !s.holdsEncryptedRaw)
     }
 
     private func armScheduledSendTimer() {
@@ -1172,6 +1188,132 @@ extension MailStore {
             showNotice(uploadedCount == 1 ? "Offline draft uploaded to Drafts"
                                           : "\(uploadedCount) offline drafts uploaded to Drafts")
         }
+    }
+
+    // MARK: - Encrypted drafts (on this Mac only, DEC-097)
+
+    func reloadEncryptedDrafts() {
+        encryptedDrafts = (try? db.read {
+            try PGPLocalDrafts.all($0, enabled: PGPFeatures.isEnabled)
+        }) ?? []
+    }
+
+    /// Saves the draft of an encrypted message on this Mac only: never to
+    /// Gmail and never to the Outbox (analysis 6.5). Once it is saved, and
+    /// only then, the Gmail draft the message had (`server`) is deleted, as
+    /// Gmail's Discard draft does, and the Outbox copy (`outboxCopy`,
+    /// cleartext waiting to upload) goes. Nil when it could not be saved;
+    /// nothing was deleted then.
+    func persistEncryptedDraft(_ draft: EncryptedDraft, server: Message?,
+                               outboxCopy: LocalDraft?, silent: Bool) async -> EncryptedDraft? {
+        guard PGPFeatures.isEnabled, !demoMode, cacheAcceptsWrites(silent: silent) else { return nil }
+        let row = PGPLocalDrafts.recording(serverDraftAccountId: server?.accountId,
+                                           gmailId: server?.gmailId, in: draft)
+        let saved: EncryptedDraft
+        do {
+            saved = try await PGPLocalDrafts.save(row, in: db) { account, gmailId in
+                await self.deleteServerDraft(accountId: account, gmailMessageId: gmailId)
+            }
+        } catch {
+            if !silent { lastError = "Draft not saved: \(error.localizedDescription)" }
+            return nil
+        }
+        if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }
+        reloadEncryptedDrafts()
+        if !silent { showNotice(EncryptedDraft.savedNotice) }
+        return saved
+    }
+
+    /// Reopen an encrypted draft in compose, with Encrypt on (and Sign as
+    /// it was). The row stays until the editor sends or discards it.
+    func editEncryptedDraft(_ row: EncryptedDraft) {
+        guard PGPFeatures.isEnabled else { return }
+        // Already open: that card comes forward; two editors on one row
+        // would overwrite each other.
+        if let id = row.id, composingEncryptedDraftId == id, composeRequest != nil {
+            if composeMinimized { composeMode = .expanded }
+            return
+        }
+        let replyTo = row.replyToMessageId.flatMap { messageBody(id: $0) }
+        // A Gmail draft still to delete stays with the card, which deletes
+        // it at its next save (or the send does, once Gmail has the message).
+        let server = row.serverDraftMessageId.flatMap { messageBody(id: $0) }
+        let restore = PendingSend(accountId: row.accountId, fromEmail: row.effectiveFromEmail,
+                                  to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
+                                  subject: row.subject, body: row.body,
+                                  replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
+                                  attachments: row.attachments, replacingDraft: server,
+                                  signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
+        var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
+                                     editDraft: server, restore: restore)
+        request.encryptedDraft = row
+        openCompose(request)
+    }
+
+    /// Delete an encrypted draft (Discard, or its message was sent or
+    /// scheduled). A Gmail draft it still had to delete is tried once more:
+    /// nothing records it after this.
+    func deleteEncryptedDraft(_ row: EncryptedDraft, silent: Bool = false) {
+        guard let id = row.id else { return }
+        // As stored now: the open card may have recorded a Gmail draft since.
+        let stored = try? db.read { try EncryptedDraft.fetchOne($0, key: id) }
+        try? db.write { db in _ = try EncryptedDraft.deleteOne(db, key: id) }
+        if composingEncryptedDraftId == id { composingEncryptedDraftId = nil }
+        reloadEncryptedDrafts()
+        let last = stored ?? row
+        if let gmailId = last.serverDraftGmailId {
+            let account = last.serverDraftAccountId ?? last.accountId
+            Task { _ = await self.deleteServerDraft(accountId: account, gmailMessageId: gmailId) }
+        }
+        if !silent { showNotice(EncryptedDraft.discardedNotice) }
+    }
+
+    /// Delete a Gmail draft by its message id: the local row first (as
+    /// `deleteUnderlyingDraft`), then Gmail. True when Gmail no longer has
+    /// it (deleted now, or already gone); false when Gmail could not be
+    /// asked, so the caller keeps it to try again.
+    func deleteServerDraft(accountId: String, gmailMessageId: String) async -> Bool {
+        guard !demoMode else { return true }
+        let localId = "\(accountId):\(gmailMessageId)"
+        let found = try? await db.read { db in try Message.filter(Column("id") == localId).fetchOne(db) }
+        if let local = found, ForwardComposer.isLiveDraft(local.labelIds) {
+            removeLocalDraftMessage(local, refreshList: false)
+        }
+        do {
+            let gmail = client(for: accountId)
+            let refs = try await gmail.listDrafts().map { (id: $0.id, messageId: $0.message.id) }
+            if let draftId = ForwardComposer.remoteDraftId(forGmailMessageId: gmailMessageId, drafts: refs) {
+                try await gmail.deleteDraft(id: draftId)
+            }
+            return true
+        } catch {
+            if OfflinePolicy.shouldDefer(error) { isOffline = true }
+            return false
+        }
+    }
+
+    /// Delete the Gmail drafts that encrypted drafts still record (a
+    /// deletion that found no network), skipping the one open in compose
+    /// (its editor retries at each save). Stops at the first connectivity
+    /// failure. Called with the offline flushes.
+    func retryServerDraftDeletions() async {
+        guard PGPFeatures.isEnabled, !demoMode, !isShuttingDown,
+              cacheAcceptsWrites(silent: true) else { return }
+        let rows = (try? await db.read { try PGPLocalDrafts.awaitingServerDelete($0) }) ?? []
+        guard !rows.isEmpty else { return }
+        for row in rows where row.id != composingEncryptedDraftId {
+            guard !isShuttingDown else { break }
+            guard let id = row.id, let gmailId = row.serverDraftGmailId else { continue }
+            guard await deleteServerDraft(accountId: row.serverDraftAccountId ?? row.accountId,
+                                          gmailMessageId: gmailId) else {
+                if isOffline { break }
+                continue
+            }
+            try? await db.write { db in
+                try PGPLocalDrafts.markServerDraftDeleted(db, id: id, gmailId: gmailId)
+            }
+        }
+        reloadEncryptedDrafts()
     }
 
     /// Lightweight sync after a silent autosave session ends (✕ / Esc / replace).

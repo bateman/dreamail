@@ -54,7 +54,11 @@ struct SidebarSystemRows {
         case .starred: return store.unreadCounts["starred"]
         case .snoozed: return store.unreadCounts["snoozed"]
         // Count is total drafts (not unread).
-        case .drafts: return store.unreadCounts["drafts"]
+        case .drafts:
+            // With the drafts of encrypted messages kept on this Mac, as
+            // Drafts lists them (none with the switch off).
+            guard !store.encryptedDrafts.isEmpty else { return store.unreadCounts["drafts"] }
+            return (store.unreadCounts["drafts"] ?? 0) + store.encryptedDrafts.count
         case .scheduled: return store.scheduledSends.count
         case .outbox: return store.localDrafts.count
         case .reminders: return store.unreadCounts["reminders"]

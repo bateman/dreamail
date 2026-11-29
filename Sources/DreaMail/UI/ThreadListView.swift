@@ -395,6 +395,13 @@ struct ThreadListView: View {
                 multiSelectBar
                 Divider()
             }
+            // Drafts of encrypted messages, on this Mac only (DEC-097): not
+            // Gmail threads and not in the search index, so not while
+            // searching. None with the switch off.
+            if showsEncryptedDrafts {
+                EncryptedDraftsSection()
+                Divider()
+            }
             // ScrollViewReader counters the star-into-Priority scroll jump
             // (NSTableView keeps the selected row visible after re-partition).
             ScrollViewReader { proxy in
@@ -456,11 +463,15 @@ struct ThreadListView: View {
             }
         }
         .overlay {
-            if groupedThreadCount == 0 {
+            if groupedThreadCount == 0 && !showsEncryptedDrafts {
                 emptyState
             }
         }
         // Undo toast and notice toast (both bottom-leading) live in ContentView.
+    }
+
+    private var showsEncryptedDrafts: Bool {
+        store.selectedView == .drafts && store.committedSearch.isEmpty && !store.encryptedDrafts.isEmpty
     }
 
     /// Compact bulk-action strip when one or more checkboxes are on.

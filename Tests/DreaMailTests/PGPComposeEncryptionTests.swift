@@ -435,12 +435,14 @@ final class PGPComposeEncryptionTests: XCTestCase {
     }
 
     /// With Encrypt on no draft is written to Gmail or the Outbox (DEC-097,
-    /// analysis 6.5; local encrypted drafts are plan item 8): every save in
-    /// the compose window goes through `performPersist`, which returns first,
-    /// and checks again after its last await, right before the write; the
-    /// debounce is not armed and a pending one is cancelled when Encrypt
-    /// goes on. Off again, autosave resumes.
-    func testWithEncryptOnNoDraftIsWrittenAnywhere() throws {
+    /// analysis 6.5): every save in the compose window goes through
+    /// `performPersist`, which hands it to the local path first, and the
+    /// Gmail path checks again after its last await, right before the
+    /// write. The local path itself is covered by `PGPLocalDraftsTests`.
+    /// Turning Encrypt on saves on this Mac now; off again, autosave to
+    /// Gmail resumes; closing keeps the draft on this Mac, with no
+    /// "close without saving" question.
+    func testWithEncryptOnNoDraftIsWrittenToGmailOrTheOutbox() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         // The only writers: Gmail drafts (create/update, offline Outbox
         // fallback inside `persistDraft`) and the demo's saveDraft.
@@ -448,16 +450,16 @@ final class PGPComposeEncryptionTests: XCTestCase {
             XCTAssertEqual(compose.components(separatedBy: writer).count - 1, 1, writer)
         }
         let start = try XCTUnwrap(compose.range(of: "private func performPersist(silent: Bool, syncAfter: Bool) async {"))
-        let end = try XCTUnwrap(compose.range(of: "private func saveDraftIfNeeded()", range: start.upperBound..<compose.endIndex))
+        let end = try XCTUnwrap(compose.range(of: "private var attachmentSourcesStillLoading: [Message] {", range: start.upperBound..<compose.endIndex))
         let body = String(compose[start.upperBound..<end.lowerBound])
-        let first = try XCTUnwrap(body.range(of: "guard !encryptsOutgoing else { return }"))
-        XCTAssertLessThan(body.distance(from: body.startIndex, to: first.lowerBound), 300,
-                          "the first thing performPersist does")
-        let late = try XCTUnwrap(body.range(of: "// Encrypt turned on while the attachments loaded: nothing is written.\n        guard !encryptsOutgoing else {"))
+        let first = try XCTUnwrap(body.range(of: "if encryptsOutgoing { return await performEncryptedPersist(silent: silent) }"))
+        let late = try XCTUnwrap(body.range(of: "// it on this Mac).\n        guard !encryptsOutgoing else {"))
+        XCTAssertLessThan(first.lowerBound, late.lowerBound)
         // Each write as its statement starts (the write's own await is
         // after these).
         for writer in ["_ = try? await store.saveDraft(", "let outcome = await store.persistDraft("] {
             let at = try XCTUnwrap(body.range(of: writer), writer)
+            XCTAssertLessThan(first.lowerBound, at.lowerBound, writer)
             XCTAssertLessThan(late.lowerBound, at.lowerBound, writer)
             // No await between the late check and the write, but the demo's
             // own write (it returns), which sits before the real one.
@@ -465,22 +467,17 @@ final class PGPComposeEncryptionTests: XCTestCase {
                 .replacingOccurrences(of: "_ = try? await store.saveDraft(", with: "")
             XCTAssertFalse(between.contains("await "), writer)
         }
-        let autosave = try XCTUnwrap(compose.range(of: "private func scheduleAutosave() {"))
-        XCTAssertTrue(compose[autosave.upperBound...].prefix(700).contains("guard !encryptsOutgoing else { return }"))
         let toggle = try XCTUnwrap(compose.range(of: "private func toggleEncrypt() {"))
-        let toggleBody = compose[toggle.upperBound...].prefix(600)
+        let toggleBody = compose[toggle.upperBound...].prefix(1400)
         XCTAssertTrue(toggleBody.contains("autosaveTask?.cancel()"))
-        XCTAssertTrue(toggleBody.contains("} else if hasContent {\n            // Drafts are saved again as usual.\n            scheduleAutosave()"))
-        // Closing with Encrypt on asks first, then closes without saving
-        // (a failed earlier save cannot keep the card open).
-        XCTAssertTrue(compose.contains("if encryptsOutgoing && hasContent && !confirmed {\n            showingEncryptedCloseConfirmation = true"))
-        let close = try XCTUnwrap(compose.range(of: "private func saveAndClose(confirmed: Bool = false) {"))
-        let closeBody = String(compose[close.upperBound...].prefix(1600))
-        let skip = try XCTUnwrap(closeBody.range(of: "if encryptsOutgoing {\n            // Nothing to save"))
-        let persist = try XCTUnwrap(closeBody.range(of: "await enqueuePersist(silent: false, syncAfter: true)"))
-        XCTAssertLessThan(skip.lowerBound, persist.lowerBound)
-        XCTAssertTrue(closeBody[skip.upperBound..<persist.lowerBound].contains("close()\n            }\n            return"))
-        XCTAssertEqual(PGPComposeEncryption.draftNotSavedLabel, "Not saved")
+        XCTAssertTrue(toggleBody.contains("if hasContent {\n                Task { @MainActor in await enqueuePersist(silent: true, syncAfter: false) }"))
+        XCTAssertTrue(toggleBody.contains("} else if hasContent {\n            // Drafts are saved to Gmail again as usual.\n            scheduleAutosave()"))
+        // No more "Not saved" and no close confirmation: the draft is kept.
+        XCTAssertFalse(compose.contains("draftNotSaved"))
+        XCTAssertFalse(compose.contains("showingEncryptedCloseConfirmation"))
+        XCTAssertTrue(compose.contains("case .savedOnThisMac:\n                Text(EncryptedDraft.savedLabel)"))
+        XCTAssertLessThanOrEqual(EncryptedDraft.savedLabel.count, ComposeDraftStatusLayout.widthSizerLabel.count,
+                                 "fits the reserved status slot")
     }
 
     /// AI off with Encrypt on (analysis 6.6): no entry shown, and every
@@ -528,7 +525,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertFalse(store[undo.upperBound..<undoEnd.lowerBound].contains("parkInScheduled"))
         for (entry, check) in [
             ("private func restoreFailedSend(", "guard reopensInCompose(p) else { return parkInScheduled(p) }"),
-            ("func editScheduledSend(_ s: ScheduledSend) {", "guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {"),
+            ("func editScheduledSend(_ s: ScheduledSend) {", "guard PGPComposeEncryption.canReopenInCompose(row: s, pgpEnabled: PGPFeatures.isEnabled) else {"),
         ] {
             let at = try XCTUnwrap(store.range(of: entry), entry)
             let body = store[at.upperBound...]
@@ -544,8 +541,9 @@ final class PGPComposeEncryptionTests: XCTestCase {
                       "the scheduled sweep holds it rather than restoring it")
     }
 
-    /// A card whose encrypted text is saved nowhere is not replaced: a new
-    /// compose, undo, or a failed send's restore leave it in place.
+    /// A card whose encrypted text could not be saved on this Mac is not
+    /// replaced: a new compose, undo, or a failed send's restore leave it
+    /// in place.
     func testACardWithUnsavedEncryptedTextIsNotReplaced() throws {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
         let open = try XCTUnwrap(store.range(of: "func openCompose(_ request: ComposeRequest,"))
@@ -571,7 +569,8 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let clear = try XCTUnwrap(store.range(of: "func clearComposeRequest() {"))
         XCTAssertTrue(store[clear.upperBound...].prefix(500).contains("composeRequest = undoneSendsWaiting.removeFirst().restoredCompose"))
         let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertTrue(view.contains("private var holdsUnsavedEncryptedText: Bool { encryptsOutgoing && hasContent && !didFinish }"))
+        // Only a card whose encrypted text could not be saved on this Mac.
+        XCTAssertTrue(view.contains("encryptsOutgoing && hasContent && !didFinish && (store.demoMode || draftStatus == .failed)"))
         XCTAssertTrue(view.contains(".onChange(of: holdsUnsavedEncryptedText, initial: true)"))
     }
 
