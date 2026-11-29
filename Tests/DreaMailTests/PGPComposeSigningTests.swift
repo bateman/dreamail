@@ -264,6 +264,84 @@ final class PGPComposeSigningTests: XCTestCase {
         XCTAssertFalse(cache.has(b))
     }
 
+    /// Wipes waiting to run, by delay.
+    private final class Later: @unchecked Sendable {
+        private let lock = NSLock()
+        private var queued: [(TimeInterval, @Sendable () -> Void)] = []
+        var delays: [TimeInterval] { lock.withLock { queued.map(\.0) } }
+        func add(_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) {
+            lock.withLock { queued.append((delay, work)) }
+        }
+        func runAll() {
+            let all = lock.withLock { () -> [(TimeInterval, @Sendable () -> Void)] in
+                defer { queued = [] }
+                return queued
+            }
+            for (_, work) in all { work() }
+        }
+    }
+
+    /// A passphrase taken for a signing that then fails (too large, key
+    /// expired, entity refused) still leaves memory five minutes on,
+    /// without another signing.
+    func testATakenPassphraseIsWipedOnTimeEvenWhenSigningFails() async throws {
+        let f = try await makeFixture()
+        let later = Later()
+        let cache = PGPSigningPassphrases(now: { f.clock.now }, after: later.add)
+        let center = PGPCenter(database: f.db, enabled: true, secrets: MemorySecretKeys(),
+                               signingPassphrases: cache, makeEngine: { _ in f.engine })
+        let owner = PGPSecretKeyOwner(accountId: account, key: alice)
+        cache.set(pw, for: owner)
+        later.runAll()
+        f.clock.advance(4 * 60)
+        f.engine.signature = .failure(.tooLarge)
+        do {
+            _ = try await center.signedMessage(envelope, content, accountId: account, address: account,
+                                               passphrase: nil)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, .tooLarge)
+        }
+        XCTAssertEqual(later.delays, [PGPSigningPassphrases.lifetime + 1], "the take started a wipe")
+        XCTAssertEqual(cache.storedCount, 1)
+        f.clock.advance(PGPSigningPassphrases.lifetime + 1)
+        later.runAll()
+        XCTAssertEqual(cache.storedCount, 0, "wiped by the timer, not by a later read")
+    }
+
+    // MARK: - Sign on never sends in cleartext
+
+    func testASignedMessageGoesOutAsSignedAndIsNeverRebuilt() {
+        let signed = Data("signed".utf8)
+        var built = 0
+        let out = MailStore.outgoingRaw(signed: signed) { built += 1; return Data("plain".utf8) }
+        XCTAssertEqual(out, signed)
+        XCTAssertEqual(built, 0)
+        XCTAssertEqual(MailStore.outgoingRaw(signed: nil) { Data("plain".utf8) }, Data("plain".utf8))
+    }
+
+    /// With Sign on, both ways out of the compose window (send and
+    /// schedule) go through signing, and only the signed message is queued.
+    func testComposeSendsAndSchedulesOnlyTheSignedMessage() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        for kind in [".send", ".schedule(date)"] {
+            XCTAssertTrue(compose.contains("if signsOutgoing { return requestSignature(\(kind)) }"), kind)
+        }
+        let start = try XCTUnwrap(compose.range(of: "private func finishSigned("))
+        let end = try XCTUnwrap(compose.range(of: "private func signPassphraseSheet(", range: start.upperBound..<compose.endIndex))
+        let body = String(compose[start.upperBound..<end.lowerBound])
+        let signing = try XCTUnwrap(body.range(of: "pending.rawMessage = try await store.signedRawMessage("))
+        for queued in ["store.queueSend(pending)", "store.scheduleSend(pending,"] {
+            let at = try XCTUnwrap(body.range(of: queued), queued)
+            XCTAssertLessThan(signing.lowerBound, at.lowerBound, queued)
+            XCTAssertEqual(body.components(separatedBy: queued).count, 2, "once, after signing: \(queued)")
+        }
+        // The catch returns before anything is queued.
+        let failure = try XCTUnwrap(body.range(of: "} catch {"))
+        let back = try XCTUnwrap(body.range(of: "return\n", range: failure.upperBound..<body.endIndex))
+        XCTAssertLessThan(back.lowerBound, try XCTUnwrap(body.range(of: "store.queueSend(pending)")).lowerBound)
+    }
+
     // MARK: - The send queue keeps the signed bytes (v74)
 
     func testV74AddsTheRawMessageColumn() throws {

@@ -126,8 +126,15 @@ struct ComposeView: View {
     @State private var signKey: PGPKeyReference?
     /// The send or schedule waiting for the signing passphrase.
     @State private var signPrompt: ComposeSignedFinish?
+    /// A signed schedule whose passphrase sheet opens once the date sheet
+    /// has gone.
+    @State private var pendingSignPrompt: ComposeSignedFinish?
     @State private var signPassphrase = ""
     @State private var signPassphraseWrong = false
+    /// Signing in flight: the card is locked and nothing is queued yet.
+    /// Not a finish: autosave keeps the draft, so a failed signing loses
+    /// nothing (`beginFinish` comes only after the signature).
+    @State private var isSigning = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
         case idle, loading([String]), ready([String]), failed(String), dismissed
@@ -440,7 +447,7 @@ struct ComposeView: View {
         // the last-saved fingerprint, so a stale timer can't flip status later.
         autosaveTask?.cancel()
         autosaveTask = nil
-        guard !didFinish else { return }
+        guard !didFinish, !isSigning else { return }
         // Demo has nowhere to persist; don't claim "Draft saved".
         guard !store.demoMode else {
             draftStatus = .idle
@@ -814,10 +821,9 @@ struct ComposeView: View {
             }
             scheduleAutosave()
         }
-        .task(id: "\(fromAccountId)|\(fromEmail)") {
-            guard PGPFeatures.isEnabled && !fromAccountId.isEmpty else { return }
-            signKey = await store.openPGP.signingKey(
-                accountId: fromAccountId, address: fromEmail.isEmpty ? fromAccountId : fromEmail)
+        .task(id: "\(signingAccountId)|\(signingAddress)") {
+            guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
+            signKey = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
         }
         .sheet(item: $signPrompt) { kind in
             signPassphraseSheet(kind)
@@ -845,7 +851,13 @@ struct ComposeView: View {
             // with the primary just because identities loaded late).
             ensureFromSelection(preferCurrent: true)
         }
-        .sheet(isPresented: presenting(.schedule)) {
+        .sheet(isPresented: presenting(.schedule), onDismiss: {
+            // A signed schedule asks its passphrase once this sheet is gone.
+            if let next = pendingSignPrompt {
+                pendingSignPrompt = nil
+                signPrompt = next
+            }
+        }) {
             // Same natural-language picker as snooze (type "tomorrow 9am"),
             // with send-time presets. Past dates are filtered out.
             DatePickSheet(
@@ -1634,11 +1646,14 @@ struct ComposeView: View {
         }
         // Lock the whole form while Send/discard awaits persist so keys aren't
         // typed into a finishing draft (and so the card reads as non-interactive).
-        .disabled(didFinish)
+        // Also while signing: what is signed is what the card shows.
+        .disabled(didFinish || isSigning)
     }
 
     private var cannotSend: Bool {
         fromEmail.isEmpty || fromAccountId.isEmpty
+            // Sign on without a key: the status line is red (analysis 6.3).
+            || (signsOutgoing && signKey == nil)
             || loadingAttachments   // forwarded files still downloading
             || (toTokens.isEmpty && !toDraft.contains("@")
                 && bccTokens.isEmpty && !bccDraft.contains("@"))
@@ -3168,51 +3183,74 @@ struct ComposeView: View {
         return "Signed with your key \(head.prefix(4)) \(head.dropFirst(4))…"
     }
 
+    /// The mailbox and address signing uses: the same resolution as the
+    /// send (`SendIdentityResolver`), so the key shown is the key used.
+    private var signingAccountId: String {
+        SendIdentityResolver.apiAccountId(
+            requested: fromAccountId,
+            replyAccountId: request.forward ? nil : request.replyTo?.accountId,
+            draftAccountId: liveDraft?.accountId)
+    }
+
+    private var signingAddress: String { fromEmail.isEmpty ? signingAccountId : fromEmail }
+
     /// Signs now with a passphrase typed less than five minutes ago, or
-    /// asks for it first.
+    /// asks for it first. No key, or nobody to send to: says so, asks
+    /// nothing.
     private func requestSignature(_ kind: ComposeSignedFinish) {
-        guard !didFinish, signPrompt == nil else { return }
-        if let signKey, store.openPGP.hasSigningPassphrase(accountId: fromAccountId, key: signKey) {
+        guard !didFinish, !isSigning, signPrompt == nil, pendingSignPrompt == nil else { return }
+        guard let signKey else {
+            error = PGPComposeSigning.message(for: PGPOutboundError.noSecretKey)
+            return
+        }
+        guard !cannotSend else { return }
+        error = nil
+        signPassphraseWrong = false
+        if store.openPGP.hasSigningPassphrase(accountId: signingAccountId, key: signKey) {
             finishSigned(kind, passphrase: nil)
+        } else if case .schedule = kind {
+            // The date sheet is closing; its onDismiss opens this one.
+            pendingSignPrompt = kind
         } else {
-            signPassphraseWrong = false
-            if case .schedule = kind {
-                // The date sheet is still closing: a sheet asked for in the
-                // same moment may not appear.
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 350_000_000)
-                    guard !didFinish else { return }
-                    signPrompt = kind
-                }
-            } else {
-                signPrompt = kind
-            }
+            signPrompt = kind
         }
     }
 
     /// The message is built, signed and only then queued (undo window) or
     /// scheduled, carrying the signed bytes: nothing is signed again and no
-    /// passphrase is asked later. Any failure leaves it in the card, unsent.
+    /// passphrase is asked later. Any failure leaves it in the card,
+    /// unsent, with its draft. From the sheet, the sheet stays open until
+    /// the signature is made, and a wrong passphrase is said there.
     private func finishSigned(_ kind: ComposeSignedFinish, passphrase: Data?) {
-        guard beginFinish(kind.finish) else { return }
-        guard let unsigned = buildPendingSend() else {
-            abortFinish()
-            return
-        }
+        guard !didFinish, !isSigning else { return }
+        isSigning = true
         Task { @MainActor in
+            var typed = passphrase
+            defer {
+                // Best effort: this copy of the typed bytes goes now.
+                if let count = typed?.count, count > 0 { typed?.resetBytes(in: 0..<count) }
+                isSigning = false
+            }
+            // A save already on its way finishes first, so the draft the
+            // message replaces is the one that exists.
+            await awaitPersistIdle()
+            guard let unsigned = buildPendingSend() else { return }
             var pending = unsigned
             do {
-                pending.rawMessage = try await store.signedRawMessage(for: unsigned, passphrase: passphrase)
+                pending.rawMessage = try await store.signedRawMessage(for: unsigned, passphrase: typed)
             } catch {
-                abortFinish()
                 if PGPComposeSigning.asksForPassphrase(error) {
-                    signPassphraseWrong = passphrase != nil
+                    signPassphraseWrong = typed != nil
                     signPrompt = kind
                 } else {
+                    signPrompt = nil
                     self.error = PGPComposeSigning.message(for: error)
                 }
+                if hasContent { scheduleAutosave() }
                 return
             }
+            signPrompt = nil
+            guard beginFinish(kind.finish) else { return }
             switch kind {
             case .send:
                 retireLocalDraft()
@@ -3238,36 +3276,41 @@ struct ComposeView: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 280)
                 .onSubmit { submitSignPassphrase(kind) }
+                .disabled(isSigning)
                 .accessibilityIdentifier("compose.signPassphrase")
-            if signPassphraseWrong {
+            if signPassphraseWrong && !isSigning {
                 Text("That passphrase didn’t unlock your key.")
                     .font(.system(size: 11)).foregroundStyle(.red)
             }
             Text("Remembered in memory for 5 minutes for signing; never saved.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
+                if isSigning { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     signPassphrase = ""
                     signPrompt = nil
                 }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isSigning)
                 Button(kind.finish == .send ? "Sign and Send" : "Sign and Schedule") {
                     submitSignPassphrase(kind)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(signPassphrase.isEmpty)
+                .disabled(signPassphrase.isEmpty || isSigning)
             }
         }
         .padding(20)
+        // Not dismissed by Esc mid-signing: the result comes back here.
+        .interactiveDismissDisabled(isSigning)
     }
 
     private func submitSignPassphrase(_ kind: ComposeSignedFinish) {
-        guard !signPassphrase.isEmpty else { return }
-        // Bytes at once; the field's text goes now.
+        guard !signPassphrase.isEmpty, !isSigning else { return }
+        // Bytes at once; the field's text goes now. The sheet stays open
+        // until the signature is made.
         let passphrase = Data(signPassphrase.utf8)
         signPassphrase = ""
-        signPrompt = nil
         finishSigned(kind, passphrase: passphrase)
     }
 

@@ -392,7 +392,6 @@ final class PGPCenter {
                                             micalg: micalg)
         if epoch == signingEpoch {
             signingPassphrases.set(passphrase, for: owner)
-            scheduleSigningPassphrasePurge()
         }
         return raw
     }
@@ -404,16 +403,6 @@ final class PGPCenter {
             signingPassphrases.forget(accountId: accountId)
         } else {
             signingPassphrases.forgetAll()
-        }
-    }
-
-    /// Wipes a passphrase nobody used for five minutes, without waiting for
-    /// the next signing.
-    private func scheduleSigningPassphrasePurge() {
-        let passphrases = signingPassphrases
-        Task.detached(priority: .utility) {
-            try? await Task.sleep(nanoseconds: UInt64((PGPSigningPassphrases.lifetime + 1) * 1_000_000_000))
-            passphrases.purgeExpired()
         }
     }
 

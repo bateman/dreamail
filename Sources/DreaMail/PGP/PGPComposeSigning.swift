@@ -20,10 +20,20 @@ final class PGPSigningPassphrases: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [PGPSecretKeyOwner: Entry] = [:]
     private let now: @Sendable () -> Date
+    /// Runs the closure after the delay: the wipe of a passphrase nobody
+    /// uses again.
+    private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
-    /// `now` is for tests.
-    init(now: @escaping @Sendable () -> Date = { Date() }) {
+    /// `now` and `after` are for tests.
+    init(now: @escaping @Sendable () -> Date = { Date() },
+         after: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+            = PGPSigningPassphrases.afterDelay) {
         self.now = now
+        self.after = after
+    }
+
+    static func afterDelay(_ seconds: TimeInterval, _ work: @escaping @Sendable () -> Void) {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     /// The passphrase, if used less than `lifetime` ago; the use starts the
@@ -34,6 +44,7 @@ final class PGPSigningPassphrases: @unchecked Sendable {
         guard var entry = entries[owner] else { return nil }
         entry.lastUse = now()
         entries[owner] = entry
+        scheduleWipe()
         return entry.passphrase
     }
 
@@ -44,10 +55,23 @@ final class PGPSigningPassphrases: @unchecked Sendable {
         return entries[owner] != nil
     }
 
+    /// Entries held right now, expired or not (tests).
+    var storedCount: Int {
+        lock.lock(); defer { lock.unlock() }
+        return entries.count
+    }
+
     func set(_ passphrase: Data, for owner: PGPSecretKeyOwner) {
         lock.lock(); defer { lock.unlock() }
         wipe(owner)
         entries[owner] = Entry(passphrase: passphrase, lastUse: now())
+        scheduleWipe()
+    }
+
+    /// Every take and set starts five minutes: whatever follows (a failed
+    /// signing included), the passphrase leaves memory when they are over.
+    private func scheduleWipe() {
+        after(Self.lifetime + 1) { [weak self] in self?.purgeExpired() }
     }
 
     func forget(_ owner: PGPSecretKeyOwner) {

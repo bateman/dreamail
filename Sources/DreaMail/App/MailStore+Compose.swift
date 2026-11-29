@@ -412,9 +412,7 @@ extension MailStore {
                            attachments: s.attachments, replacingDraft: draft,
                            messageId: messageId,
                            signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
-                           // An empty id is a row from before v40, which
-                           // has no raw message either (v74).
-                           rawMessage: s.messageId.isEmpty ? nil : s.rawMessage)
+                           rawMessage: s.rawMessage)
     }
 
     private func armScheduledSendTimer() {
@@ -566,17 +564,14 @@ extension MailStore {
             draftAccountId: draft?.accountId)
         // A signed message goes out as it was signed: nothing is rebuilt
         // (or changed) after signing.
-        let raw: Data
-        if let rawMessage {
-            raw = rawMessage
-        } else {
+        let raw = Self.outgoingRaw(signed: rawMessage) {
             let built = outgoingMessage(
                 from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
                 subject: subject, body: body, replyTo: message, forward: forward,
                 attachments: attachments, replacingDraft: draft,
                 messageId: messageId ?? MIMEBuilder.makeMessageID(),
                 signatureStyle: signatureStyle)
-            raw = MIMEBuilder.build(built.envelope, built.content)
+            return MIMEBuilder.build(built.envelope, built.content)
         }
         // A reply keeps its thread; so does a draft that lives in one — but
         // only when the local composite is owned by apiAccountId. Stale /
@@ -601,6 +596,13 @@ extension MailStore {
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
         Task { await self.sync(accountId: apiAccountId) }
+    }
+
+    /// The bytes `send` hands to Gmail: the signed message when there is
+    /// one, exactly as signed (`build` is not called); otherwise `build`'s.
+    static func outgoingRaw(signed: Data?, build: () -> Data) -> Data {
+        if let signed { return signed }
+        return build()
     }
 
     /// The message `send` builds from these fields, as envelope and
