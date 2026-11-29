@@ -252,6 +252,52 @@ final class PGPCenter {
         return imported
     }
 
+    /// Notices for keys this app cannot sign with or encrypt to (DEC-097),
+    /// by key, for the confirmation screen (`data` is the file `inspect`
+    /// read). Nothing is stored or changed. Empty with the switch off, and
+    /// when the library offers no outbound profile: nothing is known then.
+    func outboundNotices(for data: Data, keys: [PGPKeySummary], accountId: String) async -> [PGPKeyReference: String] {
+        guard await offersOutbound(accountId: accountId) else { return [:] }
+        return Self.notices(keys, PGPOutboundUsabilityReader.read(data))
+    }
+
+    /// The same for the stored keys of `accountId`, for the key list. The
+    /// secret half is read only to see how it is protected, and only when a
+    /// key has one; a Keychain that is locked or refuses leaves the
+    /// certificate's verdict alone.
+    func outboundNotices(stored keys: [PGPKeySummary], accountId: String) async -> [PGPKeyReference: String] {
+        guard !keys.isEmpty, await offersOutbound(accountId: accountId) else { return [:] }
+        let store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        guard let certificates = try? await store.certificates() else { return [:] }
+        var found = PGPOutboundUsabilityReader.read(certificates)
+        if keys.contains(where: \.hasSecretKey), let secret = try? await store.secretKeys() {
+            for (key, own) in PGPOutboundUsabilityReader.read(secret) {
+                var merged = own
+                merged.canEncrypt = own.canEncrypt || (found[key]?.canEncrypt ?? false)
+                found[key] = merged
+            }
+        }
+        return Self.notices(keys, found)
+    }
+
+    private func offersOutbound(accountId: String) async -> Bool {
+        guard enabled, let capabilities = try? await engine(accountId: accountId).capabilities() else { return false }
+        return !capabilities.profiles.isEmpty
+    }
+
+    private static func notices(_ keys: [PGPKeySummary],
+                                _ found: [PGPKeyReference: PGPOutboundUsability]) -> [PGPKeyReference: String] {
+        var notices: [PGPKeyReference: String] = [:]
+        for key in keys {
+            if let usability = found[key.key],
+               let text = PGPOutboundUsabilityReader.notice(usability, key: key) {
+                notices[key.key] = text
+            }
+        }
+        return notices
+    }
+
     func delete(_ key: PGPKeyReference, accountId: String) async throws {
         guard enabled else { throw PGPEngineError.unavailable }
         defer { keysChanged(accountId: accountId) }
