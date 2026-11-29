@@ -84,7 +84,11 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
                                 "-accentColor", accent ?? "",
                                 "-sidebarDensity", density,
                                 "-NSQuitAlwaysKeepsWindows", "NO",
-                                "-threadOpenStyle", "readingPane"]
+                                "-threadOpenStyle", "readingPane",
+                                // The pane shown: the stored flag outlives a launch (Esc and the pane
+                                // button hide it), and a hidden pane opens conversations
+                                // full window, without the sidebar (CI run 46315530164).
+                                "-readingPaneHidden", "NO"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
