@@ -58,7 +58,11 @@ final class LabelColorStyleTests: XCTestCase {
             for surface in LabelPillStyle.Surface.allCases {
                 for colors in Self.allColorCases {
                     let style = LabelPillStyle.resolve(colors, appearance: appearance, surface: surface)
-                    guard LabelRGB(hexString: colors.background) != nil else { continue }
+                    guard LabelRGB(hexString: colors.background) != nil else {
+                        XCTAssertEqual(style.text, LabelPillStyle.neutralText(appearance),
+                                       "\(colors) \(appearance) \(surface)")
+                        continue
+                    }
                     if let own = LabelRGB(hexString: colors.text) {
                         XCTAssertEqual(style.text, own, "\(colors) \(appearance) \(surface)")
                     } else {
@@ -337,6 +341,7 @@ final class LabelColorStyleTests: XCTestCase {
                 let read = LabelPillStyle.resolve(colors, appearance: appearance, surface: .readRow)
                 XCTAssertEqual(read.fill, unread.fill, bg)
                 XCTAssertEqual(read.text, unread.text, bg)
+                XCTAssertGreaterThanOrEqual(read.text.contrast(with: read.fill), 4.5, bg)
                 XCTAssertTrue(read.needsBorder || LabelPillStyle.fillStandsOut(read.fill, on: wash), bg)
             }
         }
