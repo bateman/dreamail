@@ -454,7 +454,9 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertLessThan(body.distance(from: body.startIndex, to: first.lowerBound), 300,
                           "the first thing performPersist does")
         let late = try XCTUnwrap(body.range(of: "// Encrypt turned on while the attachments loaded: nothing is written.\n        guard !encryptsOutgoing else {"))
-        for writer in ["store.persistDraft(", "store.saveDraft("] {
+        // Each write as its statement starts (the write's own await is
+        // after these).
+        for writer in ["_ = try? await store.saveDraft(", "let outcome = await store.persistDraft("] {
             let at = try XCTUnwrap(body.range(of: writer), writer)
             XCTAssertLessThan(late.lowerBound, at.lowerBound, writer)
             // No await between the late check and the write.
@@ -466,9 +468,100 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let toggleBody = compose[toggle.upperBound...].prefix(600)
         XCTAssertTrue(toggleBody.contains("autosaveTask?.cancel()"))
         XCTAssertTrue(toggleBody.contains("} else if hasContent {\n            // Drafts are saved again as usual.\n            scheduleAutosave()"))
-        // Closing with Encrypt on asks first; it never saves.
+        // Closing with Encrypt on asks first, then closes without saving
+        // (a failed earlier save cannot keep the card open).
         XCTAssertTrue(compose.contains("if encryptsOutgoing && hasContent && !confirmed {\n            showingEncryptedCloseConfirmation = true"))
+        let close = try XCTUnwrap(compose.range(of: "private func saveAndClose(confirmed: Bool = false) {"))
+        let closeBody = String(compose[close.upperBound...].prefix(1600))
+        let skip = try XCTUnwrap(closeBody.range(of: "if encryptsOutgoing {\n            // Nothing to save"))
+        let persist = try XCTUnwrap(closeBody.range(of: "await enqueuePersist(silent: false, syncAfter: true)"))
+        XCTAssertLessThan(skip.lowerBound, persist.lowerBound)
+        XCTAssertTrue(closeBody[skip.upperBound..<persist.lowerBound].contains("close()\n            }\n            return"))
         XCTAssertEqual(PGPComposeEncryption.draftNotSavedLabel, "Not saved")
+    }
+
+    /// AI off with Encrypt on (analysis 6.6): no entry shown, and every
+    /// request on the body refused where it starts.
+    func testWithEncryptOnNoAIRequestIsMade() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("if composeToolVisible(.ai) && !encryptsOutgoing {"))
+        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 2,
+                       "the footer and the suggestions, both gated")
+        let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
+        XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
+        for entry in ["private func draftWithAI() {", "private func inlineEdit("] {
+            let at = try XCTUnwrap(compose.range(of: entry), entry)
+            XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing else { return }"), entry)
+        }
+        let start = try XCTUnwrap(compose.range(of: "private func startAIProposal("))
+        XCTAssertTrue(compose[start.upperBound...].prefix(300).contains("guard !encryptsOutgoing else { return }"))
+        // Every streamed request on the body goes through startAIProposal;
+        // the only other one is the suggestions (thread text, gated above).
+        XCTAssertEqual(compose.components(separatedBy: "LLMTaskRunner.stream(").count - 1, 2)
+        let toggle = try XCTUnwrap(compose.range(of: "private func toggleEncrypt() {"))
+        XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("stopAIProposal()"))
+    }
+
+    /// An encrypted queued message never comes back into compose in a
+    /// build without OpenPGP: compose there would save and send it in
+    /// cleartext. Edit is refused; send now skips the undo window; a failed
+    /// send stays in Scheduled.
+    func testWithoutOpenPGPAnEncryptedQueuedMessageNeverReopensInCompose() async throws {
+        let f = try await makeFixture()
+        let encrypted = try await encrypt(f)
+        let signed = Data("Content-Type: multipart/signed\r\n\r\nx".utf8)
+        XCTAssertFalse(PGPComposeEncryption.canReopenInCompose(raw: encrypted, pgpEnabled: false))
+        XCTAssertTrue(PGPComposeEncryption.canReopenInCompose(raw: encrypted, pgpEnabled: true))
+        XCTAssertTrue(PGPComposeEncryption.canReopenInCompose(raw: signed, pgpEnabled: false))
+        XCTAssertTrue(PGPComposeEncryption.canReopenInCompose(raw: nil, pgpEnabled: false))
+
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        // Every way back into compose checks first.
+        XCTAssertEqual(store.components(separatedBy: "composeRequest = p.restoredCompose").count - 1, 3)
+        for (entry, check) in [
+            ("func cancelPendingSend() {", "guard reopensInCompose(p) else { return parkInScheduled(p) }"),
+            ("private func restoreFailedSend(", "guard reopensInCompose(p), !composeHoldsUnsavedEncryptedText else { return parkInScheduled(p) }"),
+            ("func editScheduledSend(_ s: ScheduledSend) {", "guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {"),
+        ] {
+            let at = try XCTUnwrap(store.range(of: entry), entry)
+            let body = store[at.upperBound...]
+            let checkAt = try XCTUnwrap(body.range(of: check), entry)
+            let reopen = try XCTUnwrap(body.range(of: "composeRequest = p.restoredCompose"), entry)
+            XCTAssertLessThan(checkAt.lowerBound, reopen.lowerBound, entry)
+        }
+        let now = try XCTUnwrap(store.range(of: "func sendScheduledNow(_ s: ScheduledSend) {"))
+        let nowBody = store[now.upperBound...]
+        XCTAssertLessThan(try XCTUnwrap(nowBody.range(of: "guard reopensInCompose(p) else {")).lowerBound,
+                          try XCTUnwrap(nowBody.range(of: "queueSend(p)")).lowerBound)
+        XCTAssertTrue(store.contains("composeIsOpen: composeRequest != nil || !reopensInCompose(p),"),
+                      "the scheduled sweep holds it rather than restoring it")
+    }
+
+    /// A card whose encrypted text is saved nowhere is not replaced: a new
+    /// compose, undo, or a failed send's restore leave it in place.
+    func testACardWithUnsavedEncryptedTextIsNotReplaced() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        let open = try XCTUnwrap(store.range(of: "func openCompose(_ request: ComposeRequest,"))
+        let openBody = store[open.upperBound...]
+        XCTAssertLessThan(try XCTUnwrap(openBody.range(of: "guard composeMayBeReplaced(by: request.id) else { return }")).lowerBound,
+                          try XCTUnwrap(openBody.range(of: "composeRequest = req")).lowerBound)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        let undo = try XCTUnwrap(compose.range(of: "func cancelPendingSend() {"))
+        XCTAssertLessThan(try XCTUnwrap(compose[undo.upperBound...].range(of: "guard composeMayBeReplaced() else { return }")).lowerBound,
+                          try XCTUnwrap(compose[undo.upperBound...].range(of: "takePendingSend()")).lowerBound)
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(view.contains("private var holdsUnsavedEncryptedText: Bool { encryptsOutgoing && hasContent && !didFinish }"))
+        XCTAssertTrue(view.contains(".onChange(of: holdsUnsavedEncryptedText, initial: true)"))
+    }
+
+    func testTheSendersOwnAddressUsesTheIdentityKey() async throws {
+        let ownSecond = FakeOpenPGPEngine.key("A2A2 0000 TEST ONLY 0000 A2A2", ["Alice <alice@example.org>"])
+        let f = try await makeFixture(stored: [FakeOpenPGPEngine.alice, ownSecond, Self.bob])
+        let readiness = await f.center.encryptionReadiness(accountId: account, address: account,
+                                                           recipients: ["bob@example.net", "alice@example.org"])
+        XCTAssertEqual(readiness?.recipients.map(\.state), [.ready(Self.bob.key), .ready(alice)],
+                       "two own keys name the address; the identity's is used")
+        XCTAssertEqual(readiness?.isReady, true)
     }
 
     /// With Encrypt and Sign off the message is built exactly as before.

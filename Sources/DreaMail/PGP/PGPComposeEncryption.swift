@@ -109,8 +109,23 @@ enum PGPComposeEncryption {
     /// or the Outbox (DEC-097, analysis 6.5) until encrypted local drafts
     /// exist (plan item 8).
     static let draftNotSavedLabel = "Not saved"
-    static let draftNotSavedExplanation = "Encrypted messages aren’t saved as drafts yet, so nothing of this "
-        + "message is saved to Gmail. A draft saved before you turned on encryption stays in Drafts."
+    static let draftNotSavedExplanation = "Encrypted messages aren’t saved as drafts yet: nothing you write "
+        + "from now on is saved to Gmail. A draft saved before you turned on encryption, a save that was "
+        + "already under way, or an offline copy from before can still reach Gmail Drafts."
+
+    /// Whether a queued message (`raw`, its final bytes) may come back into
+    /// the compose window: never an encrypted one in a build without
+    /// OpenPGP, where compose could not encrypt it again and would save and
+    /// send it in cleartext.
+    static func canReopenInCompose(raw: Data?, pgpEnabled: Bool) -> Bool {
+        guard let raw else { return true }
+        return pgpEnabled || !isEncrypted(raw: raw)
+    }
+
+    static let cannotEditEncryptedNotice = "This message is encrypted and can’t be edited in this build. "
+        + "Send it now or delete it."
+    static let keptInScheduledNotice = "The unsent message is kept in Scheduled."
+    static let composeBusyNotice = "Send or close the encrypted message first: it isn’t saved as a draft."
 
     /// Shown when Encrypt is on and there are Bcc recipients (DEC-097:
     /// refused for now, separate copies later).

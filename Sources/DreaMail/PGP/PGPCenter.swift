@@ -504,10 +504,14 @@ final class PGPCenter {
                 PGPRecipientReadiness(address: $0, state: .unchecked)
             })
         }
+        let ownAddress = PGPIdentityTable.normalized(address)
         var out: [PGPRecipientReadiness] = []
         for address in recipients {
             if Task.isCancelled { return nil }
-            var state = PGPComposeEncryption.candidate(for: address, in: stored)
+            // The sender's own address uses the identity's key, whatever
+            // other own keys name it.
+            var state: PGPRecipientState = address == ownAddress ? .ready(own)
+                : PGPComposeEncryption.candidate(for: address, in: stored)
             if sender.isReady, let key = state.key {
                 guard let checked = await planned([key]) else { return nil }
                 state = checked
@@ -536,7 +540,10 @@ final class PGPCenter {
         guard envelope.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PGPMIMEBuilder.BuildError.bccNotAllowed
         }
-        let recipients = PGPComposeEncryption.recipientAddresses(to: envelope.to, cc: envelope.cc)
+        // The headers as the message will carry them (`MIMEBuilder.clean`),
+        // so the plan covers exactly who it is addressed to.
+        let recipients = PGPComposeEncryption.recipientAddresses(to: MIMEBuilder.clean(envelope.to),
+                                                                 cc: MIMEBuilder.clean(envelope.cc))
         guard !recipients.isEmpty else { throw PGPComposeEncryptionError.noRecipients }
         guard let readiness = await encryptionReadiness(accountId: accountId, address: address,
                                                         recipients: recipients) else {

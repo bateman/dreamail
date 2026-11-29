@@ -38,6 +38,9 @@ extension MailStore {
         /// again. Nil: the message is built from the fields above at send
         /// time.
         var rawMessage: Data? = nil
+        /// Whether `rawMessage` was also signed, for undo to restore Sign
+        /// as it was. In memory only; nil (a scheduled row) reads as signed.
+        var rawMessageSigned: Bool? = nil
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -92,11 +95,40 @@ extension MailStore {
         sendWindow = SendWindow(message: pending, undo: undo, timer: timer)
     }
 
-    /// Undo: pull the message back into compose, nothing sent.
+    /// Undo: pull the message back into compose, nothing sent. Not while
+    /// the open card holds encrypted text saved nowhere: undo would replace
+    /// that card, so the send goes on and the notice says why.
     func cancelPendingSend() {
+        guard composeMayBeReplaced() else { return }
         guard let p = takePendingSend() else { return }
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
+        guard reopensInCompose(p) else { return parkInScheduled(p) }
         composeRequest = p.restoredCompose
+    }
+
+    /// Whether `p` may come back into the compose window: not an encrypted
+    /// message in a build without OpenPGP, where compose would save it to
+    /// Gmail and send it in cleartext.
+    private func reopensInCompose(_ p: PendingSend) -> Bool {
+        PGPComposeEncryption.canReopenInCompose(raw: p.rawMessage, pgpEnabled: PGPFeatures.isEnabled)
+    }
+
+    /// Keep `p` in Scheduled, due now, when it cannot come back into
+    /// compose: the sweep sends it (still encrypted) or holds it with its
+    /// retry backoff, and the user can send it now or delete it there.
+    private func parkInScheduled(_ p: PendingSend) {
+        let row = p.scheduled(at: Date())
+        do {
+            try db.write { db in
+                try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
+                try row.insert(db)
+            }
+        } catch {
+            lastError = "Couldn’t keep the unsent message: \(error.localizedDescription)"
+            return
+        }
+        reloadScheduledSends()
+        showNotice(PGPComposeEncryption.keptInScheduledNotice)
     }
 
     /// Send the queued message now (window elapsed, or the app is quitting).
@@ -167,6 +199,9 @@ extension MailStore {
     private func restoreFailedSend(_ p: PendingSend, error: Error) {
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         lastError = "Send failed: \(error.localizedDescription)"
+        // An encrypted message without OpenPGP in this build, or a card
+        // holding encrypted text saved nowhere: kept in Scheduled instead.
+        guard reopensInCompose(p), !composeHoldsUnsavedEncryptedText else { return parkInScheduled(p) }
         composeRequest = p.restoredCompose
     }
 
@@ -359,15 +394,28 @@ extension MailStore {
 
     /// Pull a scheduled message back into compose (nothing is lost).
     func editScheduledSend(_ s: ScheduledSend) {
-        guard takeScheduledSend(s) else { return }
+        // An encrypted message cannot be edited in a build without OpenPGP:
+        // compose would save and send it in cleartext. Send now or delete.
+        guard PGPComposeEncryption.canReopenInCompose(raw: s.rawMessage, pgpEnabled: PGPFeatures.isEnabled) else {
+            showNotice(PGPComposeEncryption.cannotEditEncryptedNotice)
+            return
+        }
+        guard composeMayBeReplaced(), takeScheduledSend(s) else { return }
         let p = pendingSend(from: s)
         composeRequest = p.restoredCompose
     }
 
-    /// Skip the wait: goes through the normal undo-send window.
+    /// Skip the wait: goes through the normal undo-send window, except an
+    /// encrypted message in a build without OpenPGP, which could not come
+    /// back into compose on undo: it goes now, as it is.
     func sendScheduledNow(_ s: ScheduledSend) {
         guard takeScheduledSend(s) else { return }
         let p = pendingSend(from: s)
+        guard reopensInCompose(p) else {
+            showNotice("Sending…")
+            Task { await self.performSend(p) }
+            return
+        }
         queueSend(p)
     }
 
@@ -518,7 +566,9 @@ extension MailStore {
                 } catch {
                     failure = error
                     action = ScheduledSendPolicy.action(
-                        afterSendFailure: error, composeIsOpen: composeRequest != nil,
+                        // Held in Scheduled, as with an open card, when it
+                        // cannot come back into compose.
+                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p),
                         failingSince: previous?.since, now: now)
                 }
             }

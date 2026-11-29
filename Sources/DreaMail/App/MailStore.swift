@@ -446,6 +446,25 @@ final class MailStore {
     /// The Outbox draft open in compose right now — the reconnect flush must
     /// not upload it underneath the editor.
     @ObservationIgnored var composingLocalDraftId: Int64?
+    /// The compose card whose text is saved nowhere: Encrypt is on, so no
+    /// draft is kept (DEC-097, until local encrypted drafts). Replacing
+    /// that card would lose the text, so nothing replaces it.
+    @ObservationIgnored var composeUnsavedEncryptedRequestId: UUID?
+
+    /// The open card holds encrypted text saved nowhere.
+    var composeHoldsUnsavedEncryptedText: Bool {
+        guard let id = composeUnsavedEncryptedRequestId else { return false }
+        return composeRequest?.id == id
+    }
+
+    /// Whether a new card may replace the open one; if not, the open one
+    /// comes forward and says why.
+    func composeMayBeReplaced(by id: UUID? = nil) -> Bool {
+        guard composeHoldsUnsavedEncryptedText, composeRequest?.id != id else { return true }
+        if !composeFinishing { composeMode = .expanded }
+        showNotice(PGPComposeEncryption.composeBusyNotice)
+        return false
+    }
     var composeRequest: ComposeRequest? {
         didSet {
             guard oldValue?.id != composeRequest?.id else { return }
@@ -1354,6 +1373,7 @@ struct ComposeRequest: Identifiable {
     /// `composeRequest` directly instead.
     func openCompose(_ request: ComposeRequest,
                      readingPaneHidden: Bool? = nil) {
+        guard composeMayBeReplaced(by: request.id) else { return }
         var req = request
         let paneHidden = readingPaneHidden ?? readingPaneHiddenForCompose
         req.presentation = ComposePlacement.preferred(

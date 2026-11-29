@@ -675,6 +675,14 @@ struct ComposeView: View {
             return
         }
         guard beginFinish(.saveAndClose) else { return }
+        if encryptsOutgoing {
+            // Nothing to save; a save already on its way finishes first.
+            Task { @MainActor in
+                await awaitPersistIdle()
+                close()
+            }
+            return
+        }
         Task { @MainActor in
             await enqueuePersist(silent: false, syncAfter: true)
             if draftStatus == .failed, store.composeRequest?.id == request.id {
@@ -819,6 +827,9 @@ struct ComposeView: View {
             if let id = localDraft?.id, store.composingLocalDraftId == id {
                 store.composingLocalDraftId = nil
             }
+            if store.composeUnsavedEncryptedRequestId == request.id {
+                store.composeUnsavedEncryptedRequestId = nil
+            }
             if store.composeRequest?.id == request.id { store.slashPickerVisible = false }
             autosaveTask?.cancel()
             suggestionsTask?.cancel()
@@ -872,6 +883,15 @@ struct ComposeView: View {
                 accountId: signingAccountId, address: signingAddress, recipients: encryptionRecipients),
                !Task.isCancelled {
                 encryptReadiness = (checkID, readiness)
+            }
+        }
+        // While its text is saved nowhere (Encrypt on), nothing may
+        // replace this card (`MailStore.composeMayBeReplaced`).
+        .onChange(of: holdsUnsavedEncryptedText, initial: true) { _, holds in
+            if holds {
+                store.composeUnsavedEncryptedRequestId = request.id
+            } else if store.composeUnsavedEncryptedRequestId == request.id {
+                store.composeUnsavedEncryptedRequestId = nil
             }
         }
         .sheet(item: $signPrompt) { kind in
@@ -1565,7 +1585,9 @@ struct ComposeView: View {
 
                     // Instructions and the generated preview stay out of the
                     // live draft until the user chooses Use draft.
-                    if composeToolVisible(.ai) {
+                    // AI off with Encrypt on: the text would go to the
+                    // provider in cleartext (analysis 6.6).
+                    if composeToolVisible(.ai) && !encryptsOutgoing {
                         footerButton(
                             drafting ? "hourglass" : ComposeToolbarItem.ai.systemImage,
                             help: ComposeToolbarItem.ai.help,
@@ -1955,9 +1977,9 @@ struct ComposeView: View {
             setBody(r.body, caretUTF16: 0)
             restoredAttachments = r.attachments
             // A signed or encrypted message brought back is protected the
-            // same way again when resent (an encrypted one also signed, as
-            // Encrypt turns Sign on).
-            signOn = PGPFeatures.isEnabled && r.rawMessage != nil
+            // same way again when resent: Sign as it was on undo, on for a
+            // scheduled encrypted row (Encrypt turns Sign on).
+            signOn = PGPFeatures.isEnabled && r.rawMessage != nil && (r.rawMessageSigned ?? true)
             encryptOn = PGPFeatures.isEnabled
                 && r.rawMessage.map(PGPComposeEncryption.isEncrypted(raw:)) == true
             initialBody = ""   // an undone send always counts as content
@@ -2411,6 +2433,7 @@ struct ComposeView: View {
             && request.restore == nil
             && suggestRepliesEnabled
             && composeToolVisible(.ai)
+            && !encryptsOutgoing
     }
 
     private var authoredHeadIsEmpty: Bool {
@@ -2533,7 +2556,7 @@ struct ComposeView: View {
     }
 
     private func draftWithAI() {
-        guard !drafting, !didFinish else { return }
+        guard !drafting, !didFinish, !encryptsOutgoing else { return }
         let head = String(body_[..<authoredHeadEnd])
         let intent = aiInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
         guard original != nil || !intent.isEmpty || !head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2592,7 +2615,7 @@ struct ComposeView: View {
     /// no selection. The quoted original is never included by default.
     private func inlineEdit(_ edit: LLMPrompts.InlineEdit, tone: String? = nil,
                              range: NSRange? = nil) {
-        guard !drafting, !didFinish else { return }
+        guard !drafting, !didFinish, !encryptsOutgoing else { return }
         let headLength = (String(body_[..<authoredHeadEnd]) as NSString).length
         let selection = range ?? currentBodySelection() ?? NSRange(location: 0, length: headLength)
         guard selection.length > 0 else { return }
@@ -2606,6 +2629,8 @@ struct ComposeView: View {
 
     private func startAIProposal(prompt: String, range: NSRange,
                                  resolved: LLMTaskRunner.Resolved?) {
+        // Every AI request on the body starts here: none with Encrypt on.
+        guard !encryptsOutgoing else { return }
         guard let proposal = ComposeAIProposal(body: body_, range: range) else { return }
         stopAIProposal()
         dismissSuggestions()
@@ -3285,6 +3310,9 @@ struct ComposeView: View {
     /// sent; never sent unencrypted instead.
     private var encryptsOutgoing: Bool { PGPFeatures.isEnabled && encryptOn }
 
+    /// Encrypt is on and the card holds text: it is saved nowhere.
+    private var holdsUnsavedEncryptedText: Bool { encryptsOutgoing && hasContent && !didFinish }
+
     /// Sign or Encrypt is on: the message is protected before it is queued.
     private var protectsOutgoing: Bool { signsOutgoing || encryptsOutgoing }
 
@@ -3345,9 +3373,8 @@ struct ComposeView: View {
     }
 
     private var encryptStatusText: String {
-        let line = PGPComposeEncryption.statusLine(signKey == nil ? nil : currentEncryptReadiness,
-                                                   hasBcc: hasBccRecipients)
-        if signKey == nil { return "Can’t encrypt: no OpenPGP key for this address" }
+        guard signKey != nil else { return "Can’t encrypt: no OpenPGP key for this address" }
+        let line = PGPComposeEncryption.statusLine(currentEncryptReadiness, hasBcc: hasBccRecipients)
         return encryptionBlocksSend || !signsOutgoing ? line : line + ", signed"
     }
 
@@ -3366,9 +3393,13 @@ struct ComposeView: View {
     private func toggleEncrypt() {
         encryptOn.toggle()
         if encryptOn {
-            // A save waiting on its debounce does not go out now.
+            // A save waiting on its debounce does not go out now, and
+            // an AI request in flight stops (analysis 6.6).
             autosaveTask?.cancel()
             autosaveTask = nil
+            draftStatus = .idle
+            stopAIProposal()
+            dismissSuggestions()
             if signKey != nil { signOn = true }
             error = nil
         } else if hasContent {
@@ -3429,7 +3460,7 @@ struct ComposeView: View {
                         .frame(width: 14)
                     Text(address).font(.system(size: 12))
                     Spacer(minLength: 12)
-                    Text(state?.label ?? "Checking…")
+                    Text(state.map(recipientStateText) ?? "Checking…")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
@@ -3451,13 +3482,17 @@ struct ComposeView: View {
                 }
                 .accessibilityIdentifier("compose.encryptionImportKey")
                 Spacer()
-                if signKey != nil || encryptOn {
-                    Button(encryptOn ? "Turn off encryption" : "Encrypt") { toggleEncrypt() }
-                }
+                Button(encryptOn ? "Turn off encryption" : "Encrypt") { toggleEncrypt() }
             }
         }
         .padding(14)
         .frame(width: 340)
+    }
+
+    /// The popover's state text; a ready key with its short fingerprint.
+    private func recipientStateText(_ state: PGPRecipientState) -> String {
+        guard let fingerprint = state.key?.fingerprint else { return state.label }
+        return "\(state.label) · \(fingerprint.prefix(4)) \(fingerprint.dropFirst(4).prefix(4))…"
     }
 
     /// Protects now with a passphrase typed less than five minutes ago, or
@@ -3525,6 +3560,7 @@ struct ComposeView: View {
                 if encrypting {
                     pending.rawMessage = try await store.encryptedRawMessage(
                         for: unprotected, sign: signing, passphrase: typed)
+                    pending.rawMessageSigned = signing
                 } else {
                     pending.rawMessage = try await store.signedRawMessage(for: unprotected, passphrase: typed)
                 }
