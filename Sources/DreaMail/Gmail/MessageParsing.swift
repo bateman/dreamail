@@ -45,7 +45,9 @@ enum MessageParser {
         }
     }
 
-    static func parse(_ g: GMessage, accountId: String) -> (Message, [AttachmentRow]) {
+    /// `pgp` is the build's OpenPGP switch: with it off nothing is looked at.
+    static func parse(_ g: GMessage, accountId: String,
+                      pgp: Bool = PGPFeatures.isEnabled) -> (Message, [AttachmentRow]) {
         func header(_ name: String) -> String {
             g.payload?.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
         }
@@ -71,7 +73,7 @@ enum MessageParser {
 
         let millis = Double(g.internalDate ?? "0") ?? 0
         let labels = g.labelIds ?? []
-        let message = Message(
+        var message = Message(
             id: localId,
             accountId: accountId,
             gmailId: g.id,
@@ -101,6 +103,12 @@ enum MessageParser {
                 .filter { !$0.isEmpty }
                 .joined(separator: ", ")
         )
+        // OpenPGP (switch on): decided from the MIME structure only, never a
+        // signature verdict. The ciphertext is not a snippet.
+        if PGPDisplay.looksEncrypted(PGPInspection.findings(inGmail: g.payload, enabled: pgp)) {
+            message.isEncrypted = true
+            message.snippet = PGPDisplay.encryptedSnippet
+        }
         return (message, attachments)
     }
 

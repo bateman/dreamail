@@ -76,14 +76,16 @@ final class SecureDeleteTests: XCTestCase {
     private func insertMessage(_ db: Database, account: String, gmailId: String,
                                subject: String, body: String, daysAgo: Double = 1) throws {
         let id = "\(account):\(gmailId)"
-        try Message(
-            id: id, accountId: account, gmailId: gmailId,
-            threadId: "\(account):t-\(gmailId)", fromHeader: "Sender <s@example.com>",
-            toHeader: account, ccHeader: "", subject: subject,
-            date: Date().addingTimeInterval(-daysAgo * 86_400),
-            snippet: "", bodyText: "", bodyHTML: nil, messageIdHeader: "",
-            referencesHeader: "", labelIds: "INBOX", isUnread: false,
-            hasAttachment: false).insert(db)
+        // Raw SQL: the helper also runs against an old schema (v48), which
+        // the `Message` record's later columns do not exist in.
+        try db.execute(sql: """
+            INSERT INTO message (id, accountId, gmailId, threadId, fromHeader, toHeader,
+                ccHeader, bccHeader, subject, date, snippet, bodyText, messageIdHeader,
+                referencesHeader, labelIds, isUnread, hasAttachment)
+            VALUES (?, ?, ?, ?, 'Sender <s@example.com>', ?, '', '', ?, ?, '', '', '', '',
+                'INBOX', 0, 0)
+            """, arguments: [id, account, gmailId, "\(account):t-\(gmailId)", account, subject,
+                             Date().addingTimeInterval(-daysAgo * 86_400)])
         try MessageBody(messageId: id, bodyText: body, bodyHTML: nil).insert(db)
     }
 

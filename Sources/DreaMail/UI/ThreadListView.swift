@@ -2033,12 +2033,18 @@ struct ThreadRowLabelChip: Equatable {
 struct ThreadRowDisplay: Equatable {
     let subject: String
     let snippet: String
+    /// Padlock and label: only with the build switch on.
+    let isEncrypted: Bool
+    /// The snippet is the "Encrypted message" stand-in: shown in italics.
+    let snippetIsEncrypted: Bool
     let accessibilityLabel: String
     let labels: [ThreadRowLabelChip]
 
     init(thread: MailThread, labels: [ThreadRowLabelChip]) {
         subject = thread.subject.isEmpty ? "(no subject)" : thread.subject.decodingHTMLEntities()
         snippet = thread.snippet.decodingHTMLEntities()
+        isEncrypted = PGPFeatures.isEnabled && thread.isEncrypted
+        snippetIsEncrypted = isEncrypted && thread.snippet == Message.encryptedSnippet
         self.labels = labels
         let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
         var parts = [thread.isUnread ? "Unread" : "Read", participants,
@@ -2046,6 +2052,7 @@ struct ThreadRowDisplay: Equatable {
         parts.append(thread.messageCount == 1
             ? "1 message" : "\(thread.messageCount) messages")
         if thread.hasAttachment { parts.append("Has attachment") }
+        if isEncrypted { parts.append("Encrypted") }
         if thread.isStarred { parts.append("Starred") }
         if thread.reminderAt != nil { parts.append("Reminder set") }
         // Captures "today" at layout time; the list recomputes on
@@ -2186,6 +2193,7 @@ struct ThreadRow: View, Equatable {
                     .fontWeight(thread.isUnread ? .semibold : .medium)
                     .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9))
                  + Text("  \(model.display.snippet)")
+                    .italic(model.display.snippetIsEncrypted)
                     .foregroundColor(inked(.secondary, emphasis: 0.8)))
                     .font(.system(size: 14 * fontScale))
                     .lineLimit(1)
@@ -2236,6 +2244,13 @@ struct ThreadRow: View, Equatable {
                     Text("+\(model.userLabels.count - 2)")
                         .font(.system(size: 11 * fontScale).monospacedDigit())
                         .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                }
+                if model.display.isEncrypted {
+                    // From the MIME structure alone, never a signature verdict.
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
+                        .help("Encrypted message")
+                        .accessibilityIdentifier("threadRowEncrypted")
                 }
                 if thread.hasAttachment {
                     Image(systemName: "paperclip")

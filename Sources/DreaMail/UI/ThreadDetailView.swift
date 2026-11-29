@@ -2547,7 +2547,7 @@ struct MessageCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let reading = pgpReading {
-                PGPIndicatorButton(reading: reading, onDecryptPart: { checkPGP(decryptPart: true) })
+                PGPIndicatorButton(reading: reading, accountId: message.accountId, onDecryptPart: { checkPGP(decryptPart: true) })
             } else if pgpCandidate, store.openPGP.uncheckable.contains(message.id) {
                 PGPUncheckableIndicator()
             }
