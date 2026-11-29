@@ -322,9 +322,21 @@ struct RPGPReply: Decodable, Equatable {
         let created: Int64
         let expires: Int64?
         let validity: String
+        let subkeys: [Subkey]?
+
+        /// What the library says a subkey can do outbound.
+        struct Subkey: Decodable, Equatable {
+            let canSign: Bool?
+            let canEncrypt: Bool?
+
+            enum CodingKeys: String, CodingKey {
+                case canSign = "can_sign_outbound"
+                case canEncrypt = "can_encrypt_outbound"
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
-            case fingerprint, created, expires, validity
+            case fingerprint, created, expires, validity, subkeys
             case userIDs = "user_ids"
             case hasSecret = "has_secret"
         }
@@ -335,7 +347,9 @@ struct RPGPReply: Decodable, Equatable {
                           created: Date(timeIntervalSince1970: TimeInterval(created)),
                           expires: expires.map { Date(timeIntervalSince1970: TimeInterval($0)) },
                           // An unknown state is not trusted.
-                          validity: PGPKeyValidity(rawValue: validity) ?? .unsupported)
+                          validity: PGPKeyValidity(rawValue: validity) ?? .unsupported,
+                          canSignOutbound: subkeys?.contains { $0.canSign == true } ?? false,
+                          canEncryptOutbound: subkeys?.contains { $0.canEncrypt == true } ?? false)
         }
     }
 

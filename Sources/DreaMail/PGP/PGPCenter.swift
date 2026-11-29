@@ -252,6 +252,56 @@ final class PGPCenter {
         return imported
     }
 
+    /// Notices for keys this app cannot sign with or encrypt to (DEC-097),
+    /// by key, for the confirmation screen: only the library's verdict on
+    /// each key (`inspect`'s flags). Nothing is stored or changed. Empty
+    /// with the switch off, and when the library offers no outbound
+    /// profile: nothing is known then.
+    func outboundNotices(for keys: [PGPKeySummary], accountId: String) async -> [PGPKeyReference: String] {
+        guard await offersOutbound(accountId: accountId) else { return [:] }
+        return Self.notices(keys) { $0.canEncryptOutbound }
+    }
+
+    /// The same for the stored keys, for the key list. Signing is the
+    /// library's flag; whether the key takes encrypted mail is asked of
+    /// the library as a dry run (`planEncryption` to the key alone), which
+    /// reads no secret key and needs no passphrase. A key whose answer is
+    /// not known (the store cannot be read) gets no notice.
+    func outboundNotices(stored keys: [PGPKeySummary], accountId: String) async -> [PGPKeyReference: String] {
+        guard !keys.isEmpty, await offersOutbound(accountId: accountId) else { return [:] }
+        let engine = engine(accountId: accountId)
+        var encrypts: [PGPKeyReference: Bool] = [:]
+        for key in keys where key.validity == .valid {
+            do {
+                _ = try await engine.planEncryption(PGPEncryptionRequest(sender: key.key, recipients: []))
+                encrypts[key.key] = true
+            } catch PGPOutboundError.keysUnavailable, PGPOutboundError.unavailable {
+                continue
+            } catch is CancellationError {
+                return [:]
+            } catch {
+                encrypts[key.key] = false
+            }
+        }
+        return Self.notices(keys.filter { encrypts[$0.key] != nil }) { encrypts[$0.key] ?? true }
+    }
+
+    private func offersOutbound(accountId: String) async -> Bool {
+        guard enabled, let capabilities = try? await engine(accountId: accountId).capabilities() else { return false }
+        return !capabilities.profiles.isEmpty
+    }
+
+    private static func notices(_ keys: [PGPKeySummary],
+                                canEncrypt: (PGPKeySummary) -> Bool) -> [PGPKeyReference: String] {
+        var notices: [PGPKeyReference: String] = [:]
+        for key in keys {
+            if let text = PGPOutboundNotice.text(for: key, canEncrypt: canEncrypt(key)) {
+                notices[key.key] = text
+            }
+        }
+        return notices
+    }
+
     func delete(_ key: PGPKeyReference, accountId: String) async throws {
         guard enabled else { throw PGPEngineError.unavailable }
         defer { keysChanged(accountId: accountId) }
