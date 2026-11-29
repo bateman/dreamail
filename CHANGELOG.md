@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.3.0 (rPGP `pgp` 0.21.1);
+  docs/DEPENDENCIES.md has the pin and its checks.
 - **Label text in Gmail's colour.** Label chips now draw the text colour the
   label has in Gmail, as Gmail does (white on teal stays white), instead of
   switching to black or white for contrast. (#135)
