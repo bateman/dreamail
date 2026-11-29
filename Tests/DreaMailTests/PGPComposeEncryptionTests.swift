@@ -459,8 +459,11 @@ final class PGPComposeEncryptionTests: XCTestCase {
         for writer in ["_ = try? await store.saveDraft(", "let outcome = await store.persistDraft("] {
             let at = try XCTUnwrap(body.range(of: writer), writer)
             XCTAssertLessThan(late.lowerBound, at.lowerBound, writer)
-            // No await between the late check and the write.
-            XCTAssertFalse(body[late.upperBound..<at.lowerBound].contains("await "), writer)
+            // No await between the late check and the write, but the demo's
+            // own write (it returns), which sits before the real one.
+            let between = String(body[late.upperBound..<at.lowerBound])
+                .replacingOccurrences(of: "_ = try? await store.saveDraft(", with: "")
+            XCTAssertFalse(between.contains("await "), writer)
         }
         let autosave = try XCTUnwrap(compose.range(of: "private func scheduleAutosave() {"))
         XCTAssertTrue(compose[autosave.upperBound...].prefix(700).contains("guard !encryptsOutgoing else { return }"))
