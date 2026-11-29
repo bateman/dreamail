@@ -76,3 +76,17 @@ enum ListHeaderLayout {
                            max: Swift.min(fieldMaxWidth, room), hidden: false)
     }
 }
+
+/// The empty reading pane's toolbar: width of the blank principal item that
+/// follows the pane buttons, so the centred cluster spans the column and the
+/// buttons start `margin` after its leading edge.
+enum EmptyPaneToolbar {
+    /// A toolbar button's width (CI: the pane toggle 45 pt, focus 41 pt).
+    static let buttonWidth: CGFloat = 45
+    /// Room kept at each end of the column (no overflow into a » menu).
+    static let margin: CGFloat = 16
+
+    static func fillerWidth(paneWidth: CGFloat, buttons: Int) -> CGFloat {
+        max(0, (paneWidth - 2 * margin - CGFloat(buttons) * buttonWidth).rounded(.down))
+    }
+}

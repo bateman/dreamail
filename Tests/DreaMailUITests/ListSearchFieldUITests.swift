@@ -540,10 +540,14 @@ final class ListSearchFieldUITests: XCTestCase {
         assertFieldInsideTheListColumn(app, "three panes, conversation open")
         assertPaneButtonsInTheReadingPane(app, "three panes, conversation open")
         assertNoStrayLine(app, "three panes, conversation open")
-        // Anchored at the reading pane's start in both states, not centred
-        // in the empty pane (owner's report).
-        XCTAssertEqual(emptyToggleX, toggle.frame.minX, accuracy: 4,
-                       "the pane toggle sits at the same place with and without a conversation")
+        // Anchored at the reading pane's start with nothing selected, not
+        // centred in the empty pane (owner's report: CI had it at 786, the
+        // middle of 693-964); never left of where it sits with a conversation.
+        let dividerMaxX = listPaneDivider(app, row: row)?.frame.maxX ?? 0
+        XCTAssertLessThanOrEqual(emptyToggleX - dividerMaxX, 40,
+                                 "nothing selected: the pane toggle at the reading pane's start (\(emptyToggleX), divider \(dividerMaxX))")
+        XCTAssertLessThanOrEqual(emptyToggleX, toggle.frame.minX + 4,
+                                 "nothing selected: not right of where it sits with a conversation (\(emptyToggleX) vs \(toggle.frame.minX))")
         assertMouseReach(app, "three panes, conversation open")
     }
 

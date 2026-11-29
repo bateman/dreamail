@@ -755,22 +755,24 @@ struct ContentView: View {
                     .toolbarRole(.editor)
                     .toolbar {
                         ToolbarItemGroup(placement: .principal) { paneButtons }
-                        // Alone in the empty pane, the principal group was
-                        // centred in the column (CI: 786 pt against 749 with
-                        // a conversation, whose actions fill the trailing
-                        // side). A blank automatic item there keeps the buttons
-                        // at the column's start (CI run 46277448941: 57 pt after
-                        // the divider, as with a conversation; a flexible
-                        // spacer did not move them). Declared here, not inside
-                        // the empty pane: there a blank item cost the search
-                        // field its focus (CI run 46246836419).
-                        // The pane's own test (`DetailPaneHost`): an opened id
-                        // whose thread is not in the list (another mailbox
-                        // since) also shows the empty pane (CI run 46279425039).
-                        if store.openedThreadId.flatMap({ id in
-                            store.threads.first(where: { $0.id == id }) }) == nil {
-                            ToolbarItem(placement: .automatic) {
-                                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                        // Alone in the empty pane, the principal group is
+                        // centred in the column (CI: 786 pt, the centre of
+                        // 693-964): with a conversation the trailing actions
+                        // push it to the start. A blank principal item after
+                        // the buttons, as wide as the rest of the column but a
+                        // small margin, puts them at the column's start: the
+                        // centred cluster then spans the column. Neither a
+                        // flexible spacer nor a 1 pt automatic item moved them
+                        // (CI runs 46275757125, 46280905441). Declared here,
+                        // not inside the empty pane: there a blank item cost
+                        // the search field its focus (CI run 46246836419).
+                        if readingPaneIsEmptyColumn {
+                            ToolbarItem(placement: .principal) {
+                                Color.clear
+                                    .frame(width: EmptyPaneToolbar.fillerWidth(
+                                        paneWidth: readingPaneFrame.width,
+                                        buttons: AIFeatures.isEnabled ? 3 : 2), height: 1)
+                                    .accessibilityHidden(true)
                             }
                             .pmHideSharedBackground()
                         }
@@ -993,6 +995,13 @@ struct ContentView: View {
         } else {
             ThreadListView()
         }
+    }
+
+    /// The reading pane shows "Select a conversation" (`DetailPaneHost`'s own
+    /// test): no opened thread, or one no longer in the list (another
+    /// mailbox since: CI run 46279425039).
+    private var readingPaneIsEmptyColumn: Bool {
+        store.openedThreadId.flatMap { id in store.threads.first(where: { $0.id == id }) } == nil
     }
 
     private var listColumnWithSearch: some View {

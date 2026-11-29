@@ -156,3 +156,15 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertEqual(listOnly.max, L.fieldMaxWidth)
     }
 }
+
+final class EmptyPaneToolbarTests: XCTestCase {
+    /// The blank item fills the column but the buttons and the margins.
+    func testFillerWidth() {
+        let e = EmptyPaneToolbar.self
+        XCTAssertEqual(e.fillerWidth(paneWidth: 272, buttons: 2), 272 - 2 * e.margin - 2 * e.buttonWidth)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 600, buttons: 3), 600 - 2 * e.margin - 3 * e.buttonWidth)
+        // Not measured yet, or narrower than the buttons: nothing.
+        XCTAssertEqual(e.fillerWidth(paneWidth: 0, buttons: 2), 0)
+        XCTAssertEqual(e.fillerWidth(paneWidth: 80, buttons: 2), 0)
+    }
+}
