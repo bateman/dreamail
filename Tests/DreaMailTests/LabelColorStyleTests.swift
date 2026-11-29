@@ -50,14 +50,25 @@ final class LabelColorStyleTests: XCTestCase {
 
     // MARK: - Contrast over the full palette
 
-    func testTextIsReadableOnFillForEveryPairInBothAppearances() {
+    /// A label's own text color is drawn as is (as Gmail does); black or
+    /// white is chosen only for a colored label without a valid text color,
+    /// and then it is readable.
+    func testTextIsTheLabelsOwnColorForEveryPairInBothAppearances() {
         for appearance in LabelPillStyle.Appearance.allCases {
             for surface in LabelPillStyle.Surface.allCases {
                 for colors in Self.allColorCases {
                     let style = LabelPillStyle.resolve(colors, appearance: appearance, surface: surface)
-                    let ratio = style.text.contrast(with: style.fill)
-                    if ratio < LabelPillStyle.minimumTextContrast {
-                        XCTFail("\(colors) \(appearance) \(surface): text contrast \(ratio)")
+                    guard LabelRGB(hexString: colors.background) != nil else {
+                        XCTAssertEqual(style.text, LabelPillStyle.neutralText(appearance),
+                                       "\(colors) \(appearance) \(surface)")
+                        continue
+                    }
+                    if let own = LabelRGB(hexString: colors.text) {
+                        XCTAssertEqual(style.text, own, "\(colors) \(appearance) \(surface)")
+                    } else {
+                        let ratio = style.text.contrast(with: style.fill)
+                        XCTAssertGreaterThanOrEqual(ratio, LabelPillStyle.minimumTextContrast,
+                                                    "\(colors) \(appearance) \(surface)")
                     }
                 }
             }
@@ -98,34 +109,48 @@ final class LabelColorStyleTests: XCTestCase {
         }
     }
 
-    func testGmailTextColorIsKeptWhenReadable() {
-        // Gmail's own pairs from its label color picker.
+    func testGmailTextColorIsAlwaysKept() {
+        // Gmail's own pairs from its label color picker, readable or not.
         let pairs = [("#fad165", "#000000"), ("#4a86e8", "#ffffff"),
-                     ("#000000", "#ffffff"), ("#16a766", "#ffffff"), ("#fb4c2f", "#ffffff")]
+                     ("#000000", "#ffffff"), ("#16a766", "#ffffff"), ("#fb4c2f", "#ffffff"),
+                     ("#2da2bb", "#ffffff")]
         for (bg, text) in pairs {
-            let fill = LabelRGB(hexString: bg)!
             let own = LabelRGB(hexString: text)!
-            let style = LabelPillStyle.resolve(LabelColors(background: bg, text: text), appearance: .light)
-            if own.contrast(with: fill) >= 4.5 {
-                XCTAssertEqual(style.text, own, "\(bg)/\(text)")
-            } else {
-                XCTAssertNotEqual(style.text, own, "\(bg)/\(text)")
+            for appearance in LabelPillStyle.Appearance.allCases {
+                let style = LabelPillStyle.resolve(LabelColors(background: bg, text: text), appearance: appearance)
+                XCTAssertEqual(style.text, own, "\(bg)/\(text) \(appearance)")
             }
         }
-        // #fad165 with black text: 4.5:1 easily, so Gmail's black stays.
-        XCTAssertEqual(LabelPillStyle.resolve(LabelColors(background: "#fad165", text: "#000000"),
-                                              appearance: .dark).text, .black)
     }
 
-    func testUnreadableGmailTextFallsBackToBlackOrWhite() {
-        // The owner's case: pale yellow text on a pale yellow fill.
+    /// White on #2da2bb is 3.0:1, yet the chip keeps Gmail's white in both themes.
+    func testWhiteOnTealStaysWhiteInLightAndDark() {
+        let colors = LabelColors(background: "#2da2bb", text: "#ffffff")
+        let fill = LabelRGB(hexString: "#2da2bb")!
+        XCTAssertLessThan(LabelRGB.white.contrast(with: fill), LabelPillStyle.minimumTextContrast)
+        for appearance in LabelPillStyle.Appearance.allCases {
+            let style = LabelPillStyle.resolve(colors, appearance: appearance)
+            XCTAssertEqual(style.text, .white, "\(appearance)")
+            XCTAssertEqual(style.fill, fill, "\(appearance)")
+        }
+    }
+
+    func testUnreadableGmailTextIsStillDrawnAsIs() {
+        // Pale yellow text on a pale yellow fill: kept, not replaced.
         let style = LabelPillStyle.resolve(LabelColors(background: "#fad165", text: "#fce8b3"),
                                            appearance: .light)
         XCTAssertEqual(style.fill, LabelRGB(hexString: "#fad165"))
-        XCTAssertEqual(style.text, .black)
+        XCTAssertEqual(style.text, LabelRGB(hexString: "#fce8b3"))
         let dark = LabelPillStyle.resolve(LabelColors(background: "#1c4587", text: "#285bac"),
                                           appearance: .light)
-        XCTAssertEqual(dark.text, .white)
+        XCTAssertEqual(dark.text, LabelRGB(hexString: "#285bac"))
+    }
+
+    func testColoredLabelWithoutTextColorFallsBackToBlackOrWhite() {
+        let pale = LabelPillStyle.resolve(LabelColors(background: "#fad165", text: nil), appearance: .light)
+        XCTAssertEqual(pale.text, .black)
+        let deep = LabelPillStyle.resolve(LabelColors(background: "#1c4587", text: "#zzzzzz"), appearance: .dark)
+        XCTAssertEqual(deep.text, .white)
     }
 
     func testNoColorIsNeutralGreyWithReadableText() {
@@ -594,31 +619,6 @@ final class LabelColorStyleTests: XCTestCase {
     func testWritingStillRefusesPairsOutsideTheApiPalette() {
         for pair in Self.sentPairs {
             XCTAssertNil(GmailLabelColor(background: pair.background, text: pair.text), "\(pair)")
-        }
-    }
-
-    /// The custom color dialog's preview draws the chosen pair as it is, as
-    /// Gmail does; every other chip keeps the contrast rule.
-    func testExactTextKeepsALowContrastChoice() {
-        // Light grey text on orange: under 4.5:1.
-        let colors = LabelColors(background: "#ffad47", text: "#efefef")
-        let own = LabelRGB(hexString: "#efefef")!
-        let fill = LabelRGB(hexString: "#ffad47")!
-        XCTAssertLessThan(own.contrast(with: fill), LabelPillStyle.minimumTextContrast)
-        for appearance in LabelPillStyle.Appearance.allCases {
-            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true).text, own)
-            XCTAssertNotEqual(LabelPillStyle.resolve(colors, appearance: appearance).text, own)
-            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true).fill, fill)
-        }
-    }
-
-    func testExactTextChangesNothingForAReadablePair() {
-        let colors = LabelColors(background: "#285bac", text: "#ffffff")
-        XCTAssertGreaterThanOrEqual(LabelRGB(hexString: "#ffffff")!.contrast(with: LabelRGB(hexString: "#285bac")!),
-                                    LabelPillStyle.minimumTextContrast)
-        for appearance in LabelPillStyle.Appearance.allCases {
-            XCTAssertEqual(LabelPillStyle.resolve(colors, appearance: appearance, exactText: true),
-                           LabelPillStyle.resolve(colors, appearance: appearance))
         }
     }
 }
