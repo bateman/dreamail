@@ -31,23 +31,96 @@ enum PGPReplyQuote {
         forward ? "Forward this message unencrypted?" : "Send your reply unencrypted?"
     }
 
-    /// What turning Encrypt off does to the message: its decrypted content
-    /// goes first. `removesWhatYouWrote`: the quote was changed, so text the
-    /// user wrote inside or below it goes too.
-    static func encryptOffMessage(removesWhatYouWrote: Bool) -> String {
-        let removed = removesWhatYouWrote
-            ? "Its decrypted quoted text and attachments will be removed, "
-                + "including what you wrote inside or below the quoted text."
-            : "Its decrypted quoted text and attachments will be removed."
-        return "The message you’re replying to or forwarding was encrypted. \(removed) "
-            + "The draft is then saved to Gmail."
-    }
+    /// What turning Encrypt off does to the message: the decrypted content
+    /// goes first. The whole quote goes, also the parts of a conversation
+    /// that were not encrypted; what the user wrote stays.
+    static let encryptOffMessage = "The message you’re replying to or forwarding was encrypted. "
+        + "The quoted text (the whole quoted conversation, if you forward one) and the attachments "
+        + "taken from the encrypted message will be removed; what you wrote stays. "
+        + "The draft is then saved to Gmail."
 
     static let encryptOffConfirm = "Remove and Turn Off Encryption"
+
+    /// The decrypted quote can't be told apart from the user's text any
+    /// more: Encrypt stays on, nothing is removed.
+    static let cannotRemove = "The decrypted text was changed, so it can’t be removed safely. "
+        + "Delete it yourself or start a new message."
 
     /// Shown when the original could not be decrypted: the reply starts
     /// without its text, never with the ciphertext as a quote.
     static let quoteLeftOut = "The quoted text is left out: the encrypted message couldn’t be decrypted."
+    static let forwardLeftOut = "The forwarded text and attachments are left out: "
+        + "the encrypted message couldn’t be decrypted."
+
+    /// Files inside the decrypted message that could not be carried along.
+    static func attachmentsOmitted(_ count: Int) -> String {
+        "Some attachments couldn't be loaded: \(count) inside the encrypted message couldn’t be read."
+    }
+
+    /// The quote of a reply or forward of `sources` (the original, or a
+    /// conversation oldest first). An encrypted message (`isEncrypted`) is
+    /// quoted from its decrypted text in `texts`; one without is left out
+    /// (a reply quotes nothing, a forward keeps its header block without
+    /// text). The same shape as `ReplyComposer.plainQuote` and
+    /// `ForwardComposer.forwardBlock`, so a plain quote is unchanged.
+    static func quote(of sources: [Message], texts: [String: String], forward: Bool,
+                      isEncrypted: (Message) -> Bool) -> String {
+        let shown = sources.map { message -> Message? in
+            guard isEncrypted(message) else { return message }
+            return texts[message.id].map { Self.quotable(message, text: $0) }
+        }
+        if forward {
+            let parts = zip(sources, shown).map { source, message in
+                ForwardComposer.Part(message: message ?? Self.quotable(source, text: ""))
+            }
+            return ForwardComposer.forwardBlock(parts: parts)
+        }
+        guard let message = shown.first ?? nil else { return "" }
+        return ReplyComposer.plainQuote(of: message)
+    }
+
+    /// What turning Encrypt off leaves of the message text.
+    enum Removal: Equatable {
+        /// The editor's text and the collapsed quote afterwards: the
+        /// decrypted quote is gone, what the user wrote is kept.
+        case kept(body: String, quotedTail: String)
+        /// The decrypted quote was changed: it can't be told apart from what
+        /// the user wrote, so nothing is removed and Encrypt stays on.
+        case refused
+    }
+
+    /// The text without `quote`, the decrypted quote put in the message
+    /// (nil: none). Only that exact text is removed, collapsed or inline,
+    /// with the blank lines around it: no guess at where a quote starts.
+    /// When it is not there verbatim, the text is left as it is only if no
+    /// line of it is left either (the user deleted it); otherwise refused.
+    static func removing(_ quote: String?, body: String, quotedTail: String) -> Removal {
+        guard let quote, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .kept(body: body, quotedTail: quotedTail)
+        }
+        let full = quotedTail.isEmpty ? body : body + "\n\n" + quotedTail
+        if quotedTail == quote { return .kept(body: body, quotedTail: "") }
+        if let range = full.range(of: quote, options: .backwards) {
+            var head = String(full[..<range.lowerBound])
+            while head.last?.isNewline == true { head.removeLast() }
+            var tail = String(full[range.upperBound...])
+            while tail.first?.isNewline == true { tail.removeFirst() }
+            let rest = tail.isEmpty ? head : (head.isEmpty ? tail : head + "\n\n" + tail)
+            return .kept(body: rest, quotedTail: "")
+        }
+        // Not there as it was put in: changed, or deleted by the user.
+        return keepsLines(of: quote, in: full) ? .refused : .kept(body: full, quotedTail: "")
+    }
+
+    /// Whether a line of `quote` (without its "> " marks, four characters
+    /// at least) is still in `text`.
+    static func keepsLines(of quote: String, in text: String) -> Bool {
+        quote.components(separatedBy: .newlines).contains { line in
+            let content = line.drop(while: { $0 == ">" || $0.isWhitespace })
+                .trimmingCharacters(in: .whitespaces)
+            return content.count >= 4 && text.contains(content)
+        }
+    }
 
     /// A copy of `message` with `text` as its body and no HTML: what the
     /// reply and forward quotes are built from (`ReplyComposer`,
@@ -89,10 +162,15 @@ enum PGPReplyQuote {
 
 extension PGPCenter {
     /// Whether a reply to or forward of `message` starts with Encrypt on:
-    /// the whole message is OpenPGP-encrypted, by its MIME structure alone.
-    /// False with the switch off.
+    /// the whole message is OpenPGP-encrypted, by its MIME structure, or,
+    /// for one synced before that was recorded (v72) or with the switch
+    /// off, by the reading pane's check of it. False with the switch off.
     func isEncryptedOriginal(_ message: Message) -> Bool {
-        enabled && message.isEncrypted == true
+        guard enabled else { return false }
+        if message.isEncrypted == true { return true }
+        guard let indicator = readings[message.id]?.indicator else { return false }
+        // Decrypted whole, or encrypted whole and not decrypted.
+        return indicator.showsLock || indicator.render.decryptedContent == .withheld
     }
 
     /// The decrypted text the reading pane holds for `message` now, if it

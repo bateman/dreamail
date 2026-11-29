@@ -214,6 +214,138 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertTrue(load.contains("return decrypted.attachments"))
     }
 
+    /// A message synced before its structure was recorded (v72), or with
+    /// the switch off, counts as encrypted once the reading pane checked it.
+    func testAnOlderMessageTheReadingPaneDecryptedCountsAsEncrypted() async throws {
+        let s = try makeSetup()
+        XCTAssertFalse(s.center.isEncryptedOriginal(message(encrypted: nil)))
+        await s.center.check(message(encrypted: nil), attachments: encryptedRows, fetchRaw: s.source.fetch)
+        XCTAssertTrue(s.center.isEncryptedOriginal(message(encrypted: nil)))
+        XCTAssertNotNil(s.center.cachedQuoteText(for: message(encrypted: nil)))
+        // Encrypted but not decrypted: still encrypted, never a cleartext reply.
+        let t = try makeSetup()
+        t.engine.decryption = .failure(.noSecretKey)
+        await t.center.check(message(encrypted: nil), attachments: encryptedRows, fetchRaw: t.source.fetch)
+        XCTAssertTrue(t.center.isEncryptedOriginal(message(encrypted: nil)))
+    }
+
+    // MARK: - Building and removing the quote
+
+    private func other(_ id: String, from: String = "Bob Example <bob@example.net>", body: String) -> Message {
+        var plain = message(encrypted: false)
+        plain.id = "a@x.com:\(id)"
+        plain.gmailId = id
+        plain.fromHeader = from
+        plain.bodyText = body
+        plain.bodyHTML = nil
+        return plain
+    }
+
+    private let isEncrypted: (Message) -> Bool = { $0.isEncrypted == true }
+
+    func testAReplyQuotesTheDecryptedTextOrNothing() {
+        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: "Secret plan"],
+                                        forward: false, isEncrypted: isEncrypted)
+        XCTAssertTrue(quote.hasSuffix("wrote:\n> Secret plan"), quote)
+        XCTAssertEqual(PGPReplyQuote.quote(of: [message()], texts: [:], forward: false, isEncrypted: isEncrypted), "",
+                       "not decrypted: no quote, never the ciphertext")
+        // A plain message is quoted exactly as before.
+        let plain = other("m2", body: "Hello")
+        XCTAssertEqual(PGPReplyQuote.quote(of: [plain], texts: [:], forward: false, isEncrypted: isEncrypted),
+                       ReplyComposer.plainQuote(of: plain))
+    }
+
+    /// Forward all of a conversation with a plain turn and an encrypted one
+    /// that didn't decrypt: the plain turn as before, the encrypted one with
+    /// its header block only.
+    func testForwardAllOfAMixedConversation() {
+        let plain = other("m0", body: "Plain turn")
+        let quote = PGPReplyQuote.quote(of: [plain, message()], texts: [:], forward: true, isEncrypted: isEncrypted)
+        XCTAssertEqual(quote, ForwardComposer.forwardBlock(parts: [
+            ForwardComposer.Part(message: plain),
+            ForwardComposer.Part(message: PGPReplyQuote.quotable(message(), text: "")),
+        ]))
+        XCTAssertTrue(quote.contains("Plain turn"))
+        XCTAssertFalse(quote.contains("BEGIN PGP"))
+        let decrypted = PGPReplyQuote.quote(of: [plain, message()], texts: [message().id: "Secret plan"],
+                                            forward: true, isEncrypted: isEncrypted)
+        XCTAssertTrue(decrypted.hasSuffix("\n\nSecret plan"), decrypted)
+    }
+
+    func testTheCollapsedQuoteIsRemovedAndTheTextKept() {
+        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: "Secret plan"],
+                                        forward: false, isEncrypted: isEncrypted)
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks, see below", quotedTail: quote),
+                       .kept(body: "Thanks, see below", quotedTail: ""))
+        // Nothing decrypted: the text stays as it is.
+        XCTAssertEqual(PGPReplyQuote.removing(nil, body: "Hi", quotedTail: "\nOn x wrote:\n> y"),
+                       .kept(body: "Hi", quotedTail: "\nOn x wrote:\n> y"))
+    }
+
+    /// Expanded and untouched, the exact quote goes; what the user wrote
+    /// above and below it stays.
+    func testTheExpandedQuoteIsRemovedOnlyAsItWasPutIn() {
+        let quote = PGPReplyQuote.quote(of: [message()], texts: [message().id: "Secret plan\nLine two"],
+                                        forward: false, isEncrypted: isEncrypted)
+        let expanded = "Thanks" + "\n\n" + quote
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: expanded, quotedTail: ""),
+                       .kept(body: "Thanks", quotedTail: ""))
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: expanded + "\n\nAnd a note below", quotedTail: ""),
+                       .kept(body: "Thanks\n\nAnd a note below", quotedTail: ""))
+        // Text added after its last line: the decrypted text still goes
+        // whole, what was added stays.
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: expanded + ", and my comment", quotedTail: ""),
+                       .kept(body: "Thanks\n\n, and my comment", quotedTail: ""))
+        // Edited inside: refused, nothing removed, Encrypt stays on.
+        let edited = expanded.replacingOccurrences(of: "> Secret plan", with: "> Secret plan (my note)")
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: edited, quotedTail: ""), .refused)
+        // The attribution line changed: refused too, no guess at a boundary.
+        let noAttribution = expanded.replacingOccurrences(of: " wrote:", with: " said:")
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: noAttribution, quotedTail: ""), .refused)
+        // Collapsed again after an edit: refused the same way.
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks",
+                                              quotedTail: String(edited.dropFirst("Thanks\n\n".count))), .refused)
+        // Deleted by the user: nothing decrypted is left, so it may go off.
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks", quotedTail: ""),
+                       .kept(body: "Thanks", quotedTail: ""))
+    }
+
+    /// A sender name with a line separator (which `ComposeQuote.quoteStart`
+    /// would miss) changes nothing: the exact text is found.
+    func testASenderNameWithALineSeparatorIsRemovedToo() {
+        var original = message()
+        original.fromHeader = "Alice\u{2028}Example <alice@example.org>"
+        let quote = PGPReplyQuote.quote(of: [original], texts: [original.id: "Secret plan"],
+                                        forward: false, isEncrypted: isEncrypted)
+        XCTAssertNil(ComposeQuote.quoteStart(in: "Thanks\n\n" + quote))
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks\n\n" + quote, quotedTail: ""),
+                       .kept(body: "Thanks", quotedTail: ""))
+        XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks", quotedTail: quote),
+                       .kept(body: "Thanks", quotedTail: ""))
+    }
+
+    /// The decrypted quote is kept with a draft saved on this Mac (v76), so
+    /// a draft whose original is gone still knows what to remove.
+    func testAnEncryptedDraftKeepsItsDecryptedQuote() async throws {
+        let database = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(database)
+        try await database.write { db in
+            try Account(id: "a@x.com", displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+        }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let draft = EncryptedDraft(
+            id: nil, accountId: "a@x.com", fromEmail: "", toHeader: "bob@example.net", ccHeader: "",
+            bccHeader: "", subject: "Re: Plan", body: "Thanks", replyToMessageId: nil, forward: false,
+            forwardAll: false, attachmentsJSON: ScheduledSend.encodeAttachments([]), signatureStyle: nil,
+            signed: true, createdAt: now, updatedAt: now, decryptedQuote: "\nOn x wrote:\n> Secret plan")
+        let saved = try await PGPLocalDrafts.save(draft, retiring: nil, in: database)
+        let id = try XCTUnwrap(saved.draft.id)
+        let back = try await database.read { db in try EncryptedDraft.fetchOne(db, key: id) }
+        XCTAssertEqual(back?.decryptedQuote, "\nOn x wrote:\n> Secret plan")
+        let columns = try await database.read { db in try db.columns(in: EncryptedDraft.databaseTableName).map(\.name) }
+        XCTAssertTrue(columns.contains("decryptedQuote"))
+    }
+
     // MARK: - The compose window
 
     /// A reply to or forward of an encrypted message opens with Encrypt on
@@ -224,13 +356,15 @@ final class PGPReplyForwardTests: XCTestCase {
         let appear = try section(compose, from: ".onAppear {", to: "installSlashKeyMonitor()")
         let known = try XCTUnwrap(appear.range(of:
             "encryptedOriginal = quoteSources.contains { store.openPGP.isEncryptedOriginal($0) }"))
+        let restored = try XCTUnwrap(appear.range(of:
+            "decryptedQuote = request.encryptedDraft?.decryptedQuote ?? request.restore?.decryptedQuote"))
         let prefill = try XCTUnwrap(appear.range(of: "prefill()"))
         XCTAssertLessThan(known.lowerBound, prefill.lowerBound)
+        XCTAssertLessThan(restored.lowerBound, prefill.lowerBound)
 
         let body = try section(compose, from: "private func prefill() {", to: "private var quoteSources: [Message] {")
         let on = try XCTUnwrap(body.range(of: "if encryptedOriginal {\n            encryptOn = true\n            signFollowsInheritedEncrypt = true\n        }"))
-        // Both the forward and the reply quotes are built after Encrypt is on.
-        let forward = try XCTUnwrap(body.range(of: "prefillQuote(from: attachmentSources)"))
+        let forward = try XCTUnwrap(body.range(of: "prefillForward(from: quoteSources)"))
         let reply = try XCTUnwrap(body.range(of: "prefillQuote(from: [original])"))
         XCTAssertLessThan(on.lowerBound, forward.lowerBound)
         XCTAssertLessThan(on.lowerBound, reply.lowerBound)
@@ -238,20 +372,30 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertFalse(body.contains("ReplyComposer.plainQuote("))
         XCTAssertFalse(body.contains("ForwardComposer.forwardBlock("))
         XCTAssertTrue(compose.contains("if signKey != nil && encryptOn { signOn = true }"))
+        let setter = try section(compose, from: "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {",
+                                 to: "// MARK: - Signature")
+        XCTAssertTrue(setter.contains("let quote = PGPReplyQuote.quote(of: sources, texts: texts, forward: request.forward,"))
+        XCTAssertTrue(setter.contains("if sources.contains(where: { center.isEncryptedOriginal($0) }) { decryptedQuote = quote }"))
 
         // Send waits for a quote still being decrypted.
         let cannot = try section(compose, from: "private var cannotSend: Bool {", to: "private var fixedMailboxAccountId: String? {")
         XCTAssertTrue(cannot.contains("|| decryptingQuote"))
-        // The quote decrypted late goes in only while Encrypt is still on.
-        let quote = try section(compose, from: "private func prefillQuote(from sources: [Message]) {",
-                                to: "private func quote(of sources: [Message], texts: [String: String]) -> String {")
-        let late = try XCTUnwrap(quote.range(of: "guard encryptsOutgoing, !didFinish else { return }"))
-        let inserted = try XCTUnwrap(quote.range(of: "setPrefilledQuote(quote(of: sources, texts: found))"))
-        XCTAssertLessThan(late.lowerBound, inserted.lowerBound)
-        let built = try section(compose, from: "private func quote(of sources: [Message], texts: [String: String]) -> String {",
-                                to: "private func setPrefilledQuote(_ quote: String) {")
-        XCTAssertTrue(built.contains("guard store.openPGP.isEncryptedOriginal(message) else { return message }"))
-        XCTAssertTrue(built.contains("PGPReplyQuote.quotable(message, text: $0)"))
+        // A quote decrypted late goes in only while Encrypt is still on.
+        for (start, end) in [("private func prefillQuote(from sources: [Message]) {", "private func prefillForward(from sources: [Message]) {"),
+                             ("private func prefillForward(from sources: [Message]) {", "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {")] {
+            let quote = try section(compose, from: start, to: end)
+            let late = try XCTUnwrap(quote.range(of: "guard encryptsOutgoing, !didFinish else { return }")
+                                     ?? quote.range(of: "let keepsDecrypted = encryptsOutgoing && !didFinish"), start)
+            let inserted = try XCTUnwrap(quote.range(of: "setPrefilledQuote(from: sources, texts: found)"), start)
+            XCTAssertLessThan(late.lowerBound, inserted.lowerBound, start)
+        }
+        // One decryption per encrypted message for a forward: text and files.
+        let forwardBody = try section(compose, from: "private func prefillForward(from sources: [Message]) {",
+                                      to: "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {")
+        XCTAssertEqual(forwardBody.components(separatedBy: "center.decryptedOriginal(").count - 1, 1)
+        XCTAssertTrue(forwardBody.contains("message, withAttachments: true, fetchRaw:"))
+        XCTAssertTrue(forwardBody.contains("error = PGPReplyQuote.attachmentsOmitted(omitted)"))
+        XCTAssertTrue(forwardBody.contains("error = PGPReplyQuote.forwardLeftOut"))
     }
 
     /// The decrypted quote and files never reach a Gmail draft or the
@@ -263,72 +407,79 @@ final class PGPReplyForwardTests: XCTestCase {
         let loading = try section(compose, from: "private var attachmentSourcesStillLoading: [Message] {",
                                   to: "private func withLoadedAttachments(")
         XCTAssertTrue(loading.contains("return quoteSources.filter { encryptsOutgoing || !store.openPGP.isEncryptedOriginal($0) }"))
-        let prefill = try section(compose, from: "private func prefillAttachments(of messages: [Message]) {",
-                                  to: "private func prefillAttachments(of message: Message) {")
-        XCTAssertTrue(prefill.contains("let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
-        XCTAssertTrue(prefill.contains("restoredAttachments.append(contentsOf: kept)"))
-        XCTAssertFalse(prefill.contains("restoredAttachments.append(contentsOf: collected)"))
+        let forward = try section(compose, from: "private func prefillForward(from sources: [Message]) {",
+                                  to: "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {")
+        XCTAssertTrue(forward.contains("let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
+        XCTAssertTrue(forward.contains("restoredAttachments.append(contentsOf: kept)"))
+        XCTAssertFalse(forward.contains("restoredAttachments.append(contentsOf: collected)"))
+        // Kept with the draft on this Mac and with an undone send.
+        let persist = try section(compose, from: "private func performEncryptedPersist(silent: Bool) async {",
+                                  to: "private func retireEncryptedDraft() {")
+        XCTAssertTrue(persist.contains("row.decryptedQuote = decryptedQuote"))
+        XCTAssertTrue(compose.contains("signatureStyle: outgoingSignatureStyle,\n                decryptedQuote: decryptedQuote)"))
 
         // The HTML part of an outgoing message never rebuilds Gmail's copy
-        // of an encrypted original (analysis 5.1).
+        // of an encrypted message (analysis 5.1).
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
         let html = try section(store, from: "private func htmlAlternative(body: String, forwardOf original: Message?,",
                                to: "func saveDraft(from accountId: String")
+        XCTAssertTrue(html.contains(".filter { !openPGP.isEncryptedOriginal($0) }"))
         let guardAt = try XCTUnwrap(html.range(of: "if quoted.contains(where: { openPGP.isEncryptedOriginal($0) }) {\n            return OutgoingHTML.build(body: body, forwardOf: nil, replyTo: nil, draft: draft, threadMessages: [],"))
         let upgrade = try XCTUnwrap(html.range(of: "return OutgoingHTML.build(body: body, forwardOf: original, replyTo: replyParent,"))
         XCTAssertLessThan(guardAt.lowerBound, upgrade.lowerBound)
-        let built = OutgoingHTML.base(body: "Thanks\n\n" + ReplyComposer.plainQuote(of: PGPReplyQuote.quotable(message(), text: "secret")),
-                                      forwardOf: nil, replyTo: nil, draft: nil, threadMessages: [])
-        XCTAssertFalse(built?.contains("BEGIN PGP") ?? false)
     }
 
-    /// Turning Encrypt off is asked first; the confirmation removes the
+    /// Turning Encrypt off is asked first, also for a draft or undone send
+    /// whose original is gone; the confirmation removes exactly the
     /// decrypted quote and files, then turns it off, before any save to
-    /// Gmail can start. Cancel changes nothing.
+    /// Gmail can start. A changed quote is refused. Cancel changes nothing.
     func testTurningEncryptOffRequiresTheExplicitStep() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        // Button, shortcut and popover all ask through one place.
+        let holds = try section(compose, from: "private var holdsDecryptedContent: Bool {", to: "\n    }\n")
+        XCTAssertTrue(holds.contains("decryptedQuote != nil || restoredAttachments.contains { $0.fromEncryptedOriginal == true }"))
         let request = try section(compose, from: "private func requestEncryptToggle() {",
                                   to: "private func turnOffEncryptionConfirmed() {")
-        XCTAssertTrue(request.contains("if encryptOn && encryptedOriginal {\n            confirmingEncryptOff = true\n        } else {\n            toggleEncrypt()\n        }"))
-        let button = try section(compose, from: "private var encryptButton: some View {", to: "private func requestEncryptToggle() {")
+        XCTAssertTrue(request.contains("guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else { return toggleEncrypt() }"))
+        XCTAssertTrue(request.contains("if decryptedQuoteRemoval == .refused {\n            error = PGPReplyQuote.cannotRemove\n        } else {\n            confirmingEncryptOff = true\n        }"))
+        let button = try section(compose, from: "private var encryptButton: some View {", to: "private var holdsDecryptedContent: Bool {")
         XCTAssertTrue(button.contains("Button {\n            requestEncryptToggle()\n        } label: {"))
         XCTAssertTrue(button.contains(".keyboardShortcut(\"e\", modifiers: [.command, .option])"))
         XCTAssertTrue(button.contains("Button(PGPReplyQuote.encryptOffConfirm, role: .destructive) { turnOffEncryptionConfirmed() }"))
         XCTAssertTrue(button.contains("Button(\"Cancel\", role: .cancel) { }"))
-        XCTAssertTrue(compose.contains("if encryptOn && encryptedOriginal {\n                        encryptOffAfterPopover = true\n                        showingEncryptionPopover = false"))
+        XCTAssertTrue(compose.contains("if encryptOn && (encryptedOriginal || holdsDecryptedContent) {\n                        encryptOffAfterPopover = true\n                        showingEncryptionPopover = false"))
         // toggleEncrypt is reached only from these places: the asking path,
-        // the confirmation, and the popover when nothing is to be asked.
+        // the confirmation, and the popover when nothing is asked.
         XCTAssertEqual(compose.components(separatedBy: "toggleEncrypt()").count - 1, 4,
                        "the definition, requestEncryptToggle, turnOffEncryptionConfirmed, the popover")
 
         let confirmed = try section(compose, from: "private func turnOffEncryptionConfirmed() {",
-                                    to: "private func removeDecryptedContent() {")
+                                    to: "private func removeDecryptedContent(body: String, quotedTail tail: String) {")
+        let refused = try XCTUnwrap(confirmed.range(of: "guard case .kept(let text, let tail) = decryptedQuoteRemoval else {"))
         let cancel = try XCTUnwrap(confirmed.range(of: "autosaveTask?.cancel()"))
-        let remove = try XCTUnwrap(confirmed.range(of: "removeDecryptedContent()"))
+        let remove = try XCTUnwrap(confirmed.range(of: "removeDecryptedContent(body: text, quotedTail: tail)"))
         let off = try XCTUnwrap(confirmed.range(of: "toggleEncrypt()"))
+        XCTAssertLessThan(refused.lowerBound, cancel.lowerBound)
         XCTAssertLessThan(cancel.lowerBound, remove.lowerBound)
         XCTAssertLessThan(remove.lowerBound, off.lowerBound)
         XCTAssertFalse(confirmed.contains("await "), "nothing can run between the removal and Encrypt off")
 
-        let removal = try section(compose, from: "private func removeDecryptedContent() {",
-                                  to: "private var quoteRemovalTakesUserText: Bool {")
-        XCTAssertTrue(removal.contains("quotedTail = \"\""))
-        XCTAssertTrue(removal.contains("if let start = quoteStartInBody {"))
-        XCTAssertTrue(removal.contains("restoredAttachments.removeAll { $0.fromEncryptedOriginal == true }"))
+        let removal = try section(compose, from: "private func removeDecryptedContent(body: String, quotedTail tail: String) {",
+                                  to: "/// The padlock on the recipients row")
+        for line in ["quotedTail = tail", "decryptedQuote = nil", "formatTarget.forgetUndo?()",
+                     "restoredAttachments.removeAll { $0.fromEncryptedOriginal == true }"] {
+            XCTAssertTrue(removal.contains(line), line)
+        }
         XCTAssertFalse(removal.contains("await "))
+        XCTAssertFalse(removal.contains("quoteStartInBody"), "no guess at where the quote starts")
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        XCTAssertTrue(editor.contains("self?.textView?.undoManager?.removeAllActions()"))
 
-        // The question says what goes, and when the user's own text goes too.
+        // The question says what goes.
         XCTAssertEqual(PGPReplyQuote.encryptOffTitle(forward: false), "Send your reply unencrypted?")
         XCTAssertEqual(PGPReplyQuote.encryptOffTitle(forward: true), "Forward this message unencrypted?")
-        let plain = PGPReplyQuote.encryptOffMessage(removesWhatYouWrote: false)
-        let edited = PGPReplyQuote.encryptOffMessage(removesWhatYouWrote: true)
-        for text in [plain, edited] {
-            XCTAssertTrue(text.contains("decrypted quoted text and attachments will be removed"), text)
-        }
-        XCTAssertFalse(plain.contains("what you wrote"))
-        XCTAssertTrue(edited.contains("including what you wrote inside or below the quoted text"))
-        XCTAssertTrue(compose.contains("Text(PGPReplyQuote.encryptOffMessage(removesWhatYouWrote: quoteRemovalTakesUserText))"))
+        XCTAssertTrue(PGPReplyQuote.encryptOffMessage.contains("attachments taken from the encrypted message will be removed"))
+        XCTAssertTrue(PGPReplyQuote.encryptOffMessage.contains("the whole quoted conversation"))
+        XCTAssertTrue(compose.contains("Text(PGPReplyQuote.encryptOffMessage)"))
     }
 
     private func rowCounts(_ database: DatabaseQueue) throws -> [String: Int] {

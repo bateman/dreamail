@@ -3093,6 +3093,11 @@ final class AppDatabase: @unchecked Sendable {
             try PGPLocalDrafts.createTables(db)
             try ScheduledSend.dropCleartextOfEncryptedRows(db)
         }
+        // v76: the decrypted quote an encrypted draft holds, so turning
+        // Encrypt off on a reopened draft removes exactly it (plan item 9).
+        m.registerMigration("v76") { db in
+            try PGPLocalDrafts.addDecryptedQuote(db)
+        }
         return m
     }
 }

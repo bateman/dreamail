@@ -31,6 +31,10 @@ struct EncryptedDraft: Codable, Identifiable, Hashable, FetchableRecord, Persist
     var signed: Bool
     var createdAt: Date
     var updatedAt: Date
+    /// The quote decrypted from the encrypted message this one replies to
+    /// or forwards, exactly as it was put in (v76, plan item 9): what
+    /// turning Encrypt off must remove first. Nil: none.
+    var decryptedQuote: String? = nil
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     var effectiveFromEmail: String {
@@ -65,6 +69,11 @@ struct PendingDraftDeletion: Codable, Identifiable, Hashable, FetchableRecord, P
 }
 
 enum PGPLocalDrafts {
+    /// v76: the decrypted quote a draft holds (`EncryptedDraft.decryptedQuote`).
+    static func addDecryptedQuote(_ db: Database) throws {
+        try db.alter(table: EncryptedDraft.databaseTableName) { t in t.add(column: "decryptedQuote", .text) }
+    }
+
     static func createTables(_ db: Database) throws {
         try db.create(table: EncryptedDraft.databaseTableName) { t in
             t.autoIncrementedPrimaryKey("id")
