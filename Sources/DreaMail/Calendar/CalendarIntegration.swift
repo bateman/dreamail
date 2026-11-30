@@ -568,7 +568,9 @@ final class CalendarIntegration {
     /// address as the guest (`CalendarInvitePlan.importBody`), answering
     /// `response` (the answer already given, if any). Looks the UID up again
     /// first, without the cache: an event already on a calendar is not
-    /// imported twice. The sender's title and place are cut short. Returns
+    /// imported twice, and one deleted from the primary calendar is not
+    /// brought back (`CalendarError.alreadyOnCalendar`); a failed lookup
+    /// imports nothing. The sender's title and place are cut short. Returns
     /// the findings with the event, so the card's route follows it.
     func addToCalendar(_ facts: CalendarInviteFacts, occurrence: String? = nil,
                        findings: CalendarInviteFindings, organizerIsSender: Bool,
@@ -588,6 +590,10 @@ final class CalendarIntegration {
             if let existing = try await service.locate(facts, chosen: chosen[accountId] ?? [],
                                                        messageId: messageId, accountId: accountId) {
                 updated.event = existing
+            } else if try await service.primaryHasEvent(facts) {
+                // Deleted, or not readable as the invitation's: never
+                // imported over (it could come back with the sender's text).
+                throw CalendarError.alreadyOnCalendar
             } else {
                 updated.event = try await service.addToCalendar(
                     Self.importable(facts), response: response, messageId: messageId,

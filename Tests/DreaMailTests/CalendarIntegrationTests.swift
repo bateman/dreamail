@@ -908,7 +908,8 @@ final class CalendarIntegrationTests: XCTestCase {
             sender, findings: findings, organizerIsSender: true, response: nil,
             messageId: "m1", accountId: account)
         XCTAssertEqual(updated.event?.eventId, "new1")
-        XCTAssertEqual(lookups(h), lookupsBefore + 1, "looked up again, without the cache")
+        XCTAssertEqual(lookups(h), lookupsBefore + 2,
+                       "looked up again without the cache, then with deleted events")
         let post = try XCTUnwrap(h.net.requests.first { $0.httpMethod == "POST" })
         XCTAssertTrue(post.url!.path.hasSuffix("/calendars/primary/events/import"), post.url!.path)
         let body = try XCTUnwrap(post.httpBody.flatMap { String(data: $0, encoding: .utf8) })
@@ -938,6 +939,34 @@ final class CalendarIntegrationTests: XCTestCase {
             messageId: "m1", accountId: account)
         XCTAssertEqual(updated.event?.eventId, "ev1")
         XCTAssertNil(h.net.requests.first { $0.httpMethod == "POST" }, "no second copy")
+    }
+
+    /// "Add to Calendar" never imports over a deleted event with the
+    /// invitation's UID, nor after a lookup that failed.
+    func testAddToCalendarDoesNotBringBackADeletedEvent() async throws {
+        let deleted = #"{"items":[{"id":"old1","status":"cancelled","iCalUID":"abc123@google.com"}]}"#
+        for (name, lookup) in [("deleted", (200, deleted)), ("refused", (403, "{}"))] {
+            let h = try harness()
+            try connect(h)
+            importingNet(h, deletedLookup: lookup)
+            let check = await h.integration.check(facts(), messageId: "m1", accountId: account)
+            let findings = try XCTUnwrap(check.findings, name)
+            do {
+                _ = try await h.integration.addToCalendar(
+                    facts(), findings: findings, organizerIsSender: true, response: nil,
+                    messageId: "m1", accountId: account)
+                XCTFail("\(name): nothing may be imported")
+            } catch {
+                if name == "deleted" {
+                    XCTAssertEqual(error as? CalendarError, .alreadyOnCalendar)
+                    XCTAssertEqual(CalendarIntegration.message(for: error),
+                                   "This event is already in Google Calendar, or was deleted from it. Nothing was added.")
+                } else {
+                    XCTAssertEqual(error as? CalendarError, .http(403, reason: nil), name)
+                }
+            }
+            XCTAssertEqual(posts(h).count, 0, name)
+        }
     }
 
     func testAddToCalendarRefusesAForwardedInvitation() async throws {

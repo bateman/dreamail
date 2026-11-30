@@ -14,6 +14,9 @@ enum CalendarError: LocalizedError, Equatable {
     case rateLimited(retryAfter: TimeInterval?)
     /// The user is not among the event's attendees, so has no answer to set.
     case notAnAttendee
+    /// The calendar already has an event with this UID, possibly deleted:
+    /// nothing is imported over it (`CalendarClient.hasEvent`).
+    case alreadyOnCalendar
     case keychainUnavailable(OSStatus)
     /// Any other HTTP failure: the status and Google's reason token, never
     /// the body (it can repeat event titles and addresses).
@@ -28,6 +31,8 @@ enum CalendarError: LocalizedError, Equatable {
             return "Calendar access was given for a different Google account. Try again and pick the same account."
         case .rateLimited: return "Google Calendar asked DreaMail to slow down. Try again shortly."
         case .notAnAttendee: return "You are not a guest of this event."
+        case .alreadyOnCalendar:
+            return "This event is already in Google Calendar, or was deleted from it. Nothing was added."
         case .keychainUnavailable(let status):
             return "DreaMail couldn't read the saved Calendar sign-in (Keychain error \(status))."
         case .http(403, let reason?) where Self.apiNotEnabledReasons.contains(reason):
