@@ -279,6 +279,11 @@ extension MailStore {
         }
         batches.close()
         endSyncStatus(progress)
+        // The pass can queue edits of its own (a muted conversation's new
+        // mail is archived on Gmail, `MutedThreads`): send them now, not one
+        // poll later.
+        await reloadPendingThreadOpCount()
+        if pendingThreadOpCount > 0, !isOffline { await flushPendingThreadOps() }
         // Always: `syncLabels` can rename/add a Gmail label without touching a
         // single thread row, and the sidebar renders from this.
         await reloadAccountsOffMain()

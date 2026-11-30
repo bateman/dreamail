@@ -1885,6 +1885,11 @@ struct ComposeRequest: Identifiable {
     /// the date (local only) is put back (`InboxMove.restoreSnoozeAfterRefusal`).
     @ObservationIgnored
     var endedSnoozes = InboxMove.EndedSnoozes()
+    /// Threads muted here whose archive Gmail has not taken yet: a refusal
+    /// ends the mute too, so no "Muted" chip stays on a conversation that is
+    /// back in the Inbox.
+    @ObservationIgnored
+    var pendingMutes = Set<String>()
     /// Rapid triage reconciles once after the user pauses instead of launching
     /// a full list/count query for every key press.
     @ObservationIgnored

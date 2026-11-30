@@ -135,6 +135,7 @@ extension MailStore {
             try await Self.perform(change, on: client, gmailThreadId: gmailThreadId)
             isOffline = false
             endedSnoozes.succeeded(threadId: "\(accountId):\(gmailThreadId)", change: change)
+            pendingMutes.remove("\(accountId):\(gmailThreadId)")
         } catch {
             switch RemoteThreadSend.disposition(for: error) {
             case .queueOffline:
@@ -193,10 +194,20 @@ extension MailStore {
         LocalThreadEdits.shared.forget(threadId: threadId)
         // A refused "Move to inbox" that ended a snooze gives the date back.
         let snooze = endedSnoozes.refused(threadId: threadId, change: refused)
+        // A refused mute ends the mute (`pendingMutes`).
+        let refusedMute = pendingMutes.remove(threadId) != nil
         let reverted = (try? await db.write { db -> Bool in
             let reverted = try refused.map {
                 try TrashedMessages.revertStoredRestores(db, accountId: accountId, change: $0)
             } ?? false
+            if refusedMute {
+                try MutedThreads.forget(db, accountId: accountId, gmailThreadId: gmailThreadId)
+            } else if let refused {
+                // A refused archive of a muted conversation's new mail: that
+                // mail stays in the Inbox and is not queued again.
+                try MutedThreads.keep(db, accountId: accountId, gmailThreadId: gmailThreadId,
+                                      refused: refused)
+            }
             try OptimisticThreadWrite.rederiveOrDelete(db, threadId: threadId, accountId: accountId)
             if let snooze {
                 try InboxMove.restoreSnoozeAfterRefusal(db, threadId: threadId, until: snooze)
@@ -257,6 +268,7 @@ extension MailStore {
                 shouldDelete = true
                 endedSnoozes.succeeded(threadId: "\(row.accountId):\(row.gmailThreadId)",
                                        change: change)
+                pendingMutes.remove("\(row.accountId):\(row.gmailThreadId)")
             } catch {
                 switch ThreadOpReplay.replayDisposition(
                     error: error, accountIsKnown: isKnownAccount(row.accountId),

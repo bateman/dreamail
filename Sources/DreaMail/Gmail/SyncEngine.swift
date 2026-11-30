@@ -1934,6 +1934,12 @@ actor SyncEngine {
             let labels = try ThreadLabel.filter(ids.contains(Column("threadId")))
                 .order(Column("labelId")).fetchAll(db)
             let labelsByThread = Dictionary(grouping: labels, by: \.threadId)
+            let mutes = try MutedThread
+                .filter(Column("accountId") == accountId)
+                .filter(ids.map { String($0.split(separator: ":").last ?? "") }
+                    .contains(Column("gmailThreadId")))
+                .fetchAll(db)
+            let muteByThread = Dictionary(uniqueKeysWithValues: mutes.map { ($0.gmailThreadId, $0) })
 
             for threadKey in chunk {
                 let gmailThreadId = String(threadKey.split(separator: ":").last ?? "")
@@ -1947,13 +1953,20 @@ actor SyncEngine {
                     messages = applyingLocalEdits(threadEdits, to: messages)
                 }
                 let existing = existingById[threadKey]
-                try MutedThreads.queueArchive(
-                    db, accountId: accountId, gmailThreadId: gmailThreadId,
-                    mutedAt: existing?.mutedAt, messages: messages)
+                // Muted on this Mac (`MutedThreads`): later mail skips the
+                // Inbox, as in Gmail. The record, not the row, says muted: a
+                // row deleted by a prune comes back muted.
+                let mute = muteByThread[gmailThreadId]
+                let verdict = mute.map {
+                    MutedThreads.verdict($0, accountId: accountId, messages: messages)
+                }
+                if let mute, let verdict { try MutedThreads.settle(db, mute, verdict: verdict) }
+                messages = MutedThreads.applying(verdict?.filed ?? [], to: messages)
                 derivationCount?()
-                guard let thread = deriveThread(
+                guard var thread = deriveThread(
                     threadKey: threadKey, gmailThreadId: gmailThreadId,
                     accountId: accountId, messages: messages, existing: existing) else { continue }
+                thread.mutedAt = verdict?.unmute == false ? mute?.mutedAt : nil
                 // Most touched threads come out identical (a label-only change on
                 // an old message, a replayed history record). Skipping the no-op
                 // UPDATE saves a page rewrite (and its SQLCipher encrypt + HMAC)
@@ -1974,11 +1987,8 @@ actor SyncEngine {
     /// Derives a thread row from its messages (sorted newest first).
     /// Pure — exercised directly by the test suite.
     static func deriveThread(threadKey: String, gmailThreadId: String, accountId: String,
-                             messages stored: [Message], existing: MailThread?) -> MailThread? {
-        guard !stored.isEmpty else { return nil }
-        // Muted on this Mac: later mail skips the Inbox, as in Gmail.
-        let every = MutedThreads.applying(
-            mutedAt: existing?.mutedAt, accountId: accountId, to: stored)
+                             messages every: [Message], existing: MailThread?) -> MailThread? {
+        guard !every.isEmpty else { return nil }
         // Discarded drafts are DRAFT+TRASH on individual messages. A naive
         // union would pin inTrash and hide the live conversation from Inbox
         // (Anna / Fund Expense case). Same for inDrafts — only live drafts.

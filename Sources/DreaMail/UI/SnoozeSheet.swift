@@ -194,7 +194,6 @@ struct SnoozeSheet: View {
     let snooze: (Date?) -> Void
     let cancel: () -> Void
 
-    /// The limit of a snooze set here: only this Mac knows the date.
     /// Daypart-aware list (this morning after midnight, drop evening past 6pm, …).
     private var presets: [DatePickSheet.Preset] {
         SnoozePresets.presets().map { .init(title: $0.title, date: $0.date) }

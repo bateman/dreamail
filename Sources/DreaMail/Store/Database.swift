@@ -3089,14 +3089,24 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v76") { db in
             try PGPLocalDrafts.addDecryptedQuote(db)
         }
-        // v77: mute on this Mac only, and the end of "Snoozed in Gmail" (the
-        // API exposes no snooze, so `in:snoozed` never listed anything).
-        // `mutedAt` cascades with the thread and the account. Local snoozes
-        // (`snoozeUntil`) are untouched.
+        // v77: mute on this Mac only (`MutedThread`, mirrored by
+        // `thread.mutedAt`), and the end of "Snoozed in Gmail" (the API
+        // exposes no snooze, so `in:snoozed` never listed anything). Local
+        // snoozes (`snoozeUntil`) are untouched. A conversation that still
+        // carries Gmail's MUTED label counts as muted from now.
         m.registerMigration("v77") { db in
+            try MutedThread.createTable(db)
             try db.alter(table: "thread") { t in
                 t.add(column: "mutedAt", .datetime)
             }
+            try db.execute(sql: """
+                UPDATE thread SET mutedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
+                WHERE ' ' || labelIds || ' ' LIKE '% MUTED %'
+                """)
+            try db.execute(sql: """
+                INSERT INTO mutedThread (accountId, gmailThreadId, mutedAt)
+                SELECT accountId, gmailThreadId, mutedAt FROM thread WHERE mutedAt IS NOT NULL
+                """)
             try db.execute(sql: "DROP INDEX IF EXISTS thread_gmail_snoozed")
             try db.execute(sql: "ALTER TABLE thread DROP COLUMN gmailSnoozed")
         }

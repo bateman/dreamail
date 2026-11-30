@@ -32,6 +32,7 @@ extension MailStore {
         let targets = all.filter { !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
         let action = ConversationAction.muteToggle(for: targets)
+        if action == .mute { pendingMutes.formUnion(targets.filter { !$0.isMuted }.map(\.id)) }
         let n = targets.count
         let noun = n == 1 ? "Conversation" : "\(n) conversations"
         run(ConversationActionRun(action, targets: targets),
