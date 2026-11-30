@@ -139,6 +139,13 @@ final class GmailSMTPTests: XCTestCase {
         XCTAssertTrue(server.closed)
     }
 
+    func testOtherAuthRefusalIsNotAPermissionFailure() async {
+        let server = FakeSMTPServer { line in
+            line.hasPrefix("AUTH") ? "534 5.7.9 Please log in with your web browser\r\n" : gmail(line)
+        }
+        await assertThrows(SMTPError.rejected(534, "5.7.9 Please log in with your web browser"), server)
+    }
+
     func testTemporaryRecipientRefusalIsTemporary() async {
         let server = FakeSMTPServer { line in
             line == "RCPT TO:<carol@example.net>" ? "450 4.2.1 Try later\r\n" : gmail(line)
@@ -152,6 +159,16 @@ final class GmailSMTPTests: XCTestCase {
             line == "<DATA>" ? "552 5.3.4 Message too big\r\n" : gmail(line)
         }
         await assertThrows(SMTPError.rejected(552, "5.3.4 Message too big"), server)
+    }
+
+    func testLostReplyAfterTheMessageIsAnUnknownOutcome() async {
+        // The server took the message and the connection dropped: never
+        // reported as a failure that compose or a retry would resend.
+        let silent = FakeSMTPServer { $0 == "<DATA>" ? nil : gmail($0) }
+        await assertThrows(SMTPError.outcomeUnknown, silent)
+        let garbled = FakeSMTPServer { $0 == "<DATA>" ? "OK!\r\n" : gmail($0) }
+        await assertThrows(SMTPError.outcomeUnknown, garbled)
+        XCTAssertEqual(RemoteFailureKind.classify(SMTPError.outcomeUnknown), .retryable)
     }
 
     func testGreetingOtherThan220IsAnError() async {
@@ -299,6 +316,13 @@ final class GmailSMTPTests: XCTestCase {
         XCTAssertFalse(SMTPError.rejected(550, "").isTemporary)
     }
 
+    func testSentCheckRightAfterAnSMTPAttemptIsNotTrusted() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: now.addingTimeInterval(-5), now: now))
+        XCTAssertFalse(ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: now.addingTimeInterval(-61), now: now))
+        XCTAssertFalse(ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: nil, now: now))
+    }
+
     func testMissingPermissionHoldsAScheduledRowWithoutBlockingTheAccount() {
         for error: Error in [SMTPError.authenticationFailed, OpenPGPSendPermissionError.notGranted] {
             XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: error, composeIsOpen: false,
@@ -371,6 +395,27 @@ final class OpenPGPSendAuthorizationTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? OpenPGPSendPermissionError, .notGranted)
         }
+    }
+
+    func testUnconfirmedAccountIsNotReportedAsCalendarOrRefusal() async {
+        let steps = OpenPGPSendAuthorization.Steps(
+            authorize: { _, _ in .init(refreshToken: "r", accessToken: "a", grantedScopes: OpenPGPSendAuthorization.scope) },
+            signedInEmail: { _ in throw CalendarError.http(503, reason: nil) },
+            saveRefreshToken: { _, _ in XCTFail("saved unchecked") })
+        do {
+            try await OpenPGPSendAuthorization.request(accountId: "a@example.com", steps: steps)
+            XCTFail("unchecked")
+        } catch {
+            XCTAssertEqual(error as? OpenPGPSendPermissionError, .accountUnchecked(.http(503, reason: nil)))
+            XCTAssertFalse(error.localizedDescription.contains("Calendar"))
+        }
+    }
+
+    func testRefusalNeverSuggestsSendingInClearWithEncrypt() {
+        let error = OpenPGPSendPermissionError.notGranted
+        XCTAssertFalse(OpenPGPSendAuthorization.refusedMessage(error, encrypting: true).contains("turn off"))
+        XCTAssertFalse(error.localizedDescription.lowercased().contains("turn off"))
+        XCTAssertTrue(OpenPGPSendAuthorization.refusedMessage(error, encrypting: false).contains("turn off Sign"))
     }
 
     func testPermissionIsReadFromItsOwnKeychainItem() {

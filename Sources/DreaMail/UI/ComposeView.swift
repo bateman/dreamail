@@ -3913,6 +3913,9 @@ struct ComposeView: View {
         guard !cannotSend else { return }
         // Sent over Gmail's SMTP server (DEC-104): Google's permission first,
         // asked for this account only, before anything is signed.
+        // `signingAccountId` is the mailbox SMTP authenticates as: the same
+        // `SendIdentityResolver` call `MailStore.send` makes, with the same
+        // From account, reply, forward and draft (`buildPendingSend`).
         guard store.hasOpenPGPSendPermission(accountId: signingAccountId) else {
             // From the date sheet, the alert waits until the sheet is gone.
             if case .schedule = kind, accessory == .schedule {
@@ -3941,6 +3944,7 @@ struct ComposeView: View {
     private func requestSendPermission(then kind: ComposeSignedFinish) {
         guard !didFinish, !isSigning else { return }
         let account = signingAccountId
+        let encrypting = encryptsOutgoing
         isSigning = true
         Task { @MainActor in
             do {
@@ -3949,7 +3953,7 @@ struct ComposeView: View {
                 requestProtection(kind)
             } catch {
                 isSigning = false
-                self.error = OpenPGPSendAuthorization.refusedMessage(error)
+                self.error = OpenPGPSendAuthorization.refusedMessage(error, encrypting: encrypting)
             }
         }
     }

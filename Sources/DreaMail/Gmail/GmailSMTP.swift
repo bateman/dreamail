@@ -67,9 +67,7 @@ enum GmailSMTP {
     /// The SASL XOAUTH2 initial response, base64: `user=<addr>^Aauth=Bearer
     /// <token>^A^A`.
     static func xoauth2(user: String, accessToken: String) -> String {
-        var bytes = Data("user=\(user)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}".utf8)
-        defer { bytes.resetBytes(in: 0..<bytes.count) }
-        return bytes.base64EncodedString()
+        Data("user=\(user)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}".utf8).base64EncodedString()
     }
 
     /// The DATA payload: every line break CRLF (a lone LF or CR becomes
@@ -77,7 +75,7 @@ enum GmailSMTP {
     /// then the final CRLF and the ".\r\n" terminator. The receiver undoes
     /// the dot-stuffing, so it gets the message's own bytes.
     static func dataPayload(_ raw: Data) -> Data {
-        var out = Data()
+        var out: [UInt8] = []
         out.reserveCapacity(raw.count + raw.count / 64 + 8)
         var atLineStart = true
         var previousWasCR = false
@@ -103,7 +101,7 @@ enum GmailSMTP {
         }
         if !atLineStart { out.append(contentsOf: [0x0D, 0x0A]) }
         out.append(contentsOf: Array(".\r\n".utf8))
-        return out
+        return Data(out)
     }
 
     /// Whether any byte is outside 7-bit ASCII (then `BODY=8BITMIME`).
@@ -145,8 +143,7 @@ enum GmailSMTP {
             throw SMTPError.unsupportedServer
         }
 
-        try await session.command("AUTH XOAUTH2 \(xoauth2(user: user, accessToken: accessToken))",
-                                  secret: true)
+        try await session.command("AUTH XOAUTH2 \(xoauth2(user: user, accessToken: accessToken))")
         var auth = try await session.read()
         if auth.code == 334 {
             // Google's error challenge (base64 JSON): an empty line ends
@@ -156,8 +153,10 @@ enum GmailSMTP {
         }
         switch auth.code {
         case 235: break
-        case 400..<500: throw SMTPError.temporary(auth.code, auth.summary)
-        default: throw SMTPError.authenticationFailed
+        // Only 535 says the token was refused; any other reply is not
+        // about the permission (no new consent asked for it).
+        case 535: throw SMTPError.authenticationFailed
+        default: throw SMTPError.reply(auth)
         }
 
         try await session.command("MAIL FROM:<\(mail.from)>" + (eightBit ? " BODY=8BITMIME" : ""))
@@ -171,9 +170,19 @@ enum GmailSMTP {
         }
         try await session.command("DATA")
         _ = try await session.read(expecting: 354)
-        try await transport.send(dataPayload(raw), timeout: SMTPSession.dataTimeout(bytes: raw.count))
-        // The server may take a while to scan a large message.
-        _ = try await session.read(expecting: 250, timeout: SMTPSession.finalReplyTimeout)
+        // From the first byte of the message on, only the server's reply
+        // says whether it was taken: a lost connection, a timeout or a
+        // garbled reply leaves it unknown, and the caller must look in Sent
+        // before ever sending it again.
+        do {
+            try await transport.send(dataPayload(raw), timeout: SMTPSession.dataTimeout(bytes: raw.count))
+            // The server may take a while to scan a large message.
+            _ = try await session.read(expecting: 250, timeout: SMTPSession.finalReplyTimeout)
+        } catch let error as SMTPError where error.isServerReply {
+            throw error
+        } catch {
+            throw SMTPError.outcomeUnknown
+        }
 
         // Delivered. A failed QUIT changes nothing.
         try? await session.command("QUIT")
@@ -206,6 +215,9 @@ enum SMTPError: LocalizedError, Equatable {
     /// The server did not speak SMTP as expected (garbled or oversized
     /// reply, early close). Whether the message went is unknown.
     case protocolError
+    /// The message was being handed over when the exchange broke: Gmail
+    /// may or may not have it. Never resent before Sent is checked.
+    case outcomeUnknown
     /// The server does not offer what is needed (XOAUTH2, 8BITMIME).
     case unsupportedServer
     /// The secure connection could not be set up.
@@ -225,6 +237,14 @@ enum SMTPError: LocalizedError, Equatable {
         return false
     }
 
+    /// A definite answer from the server (4xx or 5xx).
+    var isServerReply: Bool {
+        switch self {
+        case .temporary, .rejected: return true
+        default: return false
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .authenticationFailed:
@@ -235,6 +255,8 @@ enum SMTPError: LocalizedError, Equatable {
             return "Gmail refused the message (\(code) \(text))."
         case .protocolError:
             return "Gmail’s mail server answered in an unexpected way."
+        case .outcomeUnknown:
+            return "The connection to Gmail broke while the message was being sent. DreaMail checks Sent before trying again."
         case .unsupportedServer:
             return "Gmail’s mail server doesn’t offer the sign-in DreaMail needs."
         case .tls:
@@ -273,12 +295,8 @@ struct SMTPSession {
 
     init(transport: SMTPTransport) { self.transport = transport }
 
-    /// `secret`: the line carries a credential; it is wiped from this
-    /// copy once written.
-    func command(_ line: String, secret: Bool = false) async throws {
-        var data = Data((line + "\r\n").utf8)
-        defer { if secret { data.resetBytes(in: 0..<data.count) } }
-        try await transport.send(data, timeout: Self.commandTimeout)
+    func command(_ line: String) async throws {
+        try await transport.send(Data((line + "\r\n").utf8), timeout: Self.commandTimeout)
     }
 
     /// A reply that must carry `code`; any other is an error.
@@ -289,12 +307,14 @@ struct SMTPSession {
         return reply
     }
 
-    /// One reply, single- or multi-line (`250-…` lines, then `250 …`).
+    /// One reply, single- or multi-line (`250-…` lines, then `250 …`),
+    /// whole within `timeout`: a server trickling bytes cannot stretch it.
     mutating func read(timeout: Duration = SMTPSession.commandTimeout) async throws -> SMTPReply {
+        let deadline = ContinuousClock.now + timeout
         var code: Int?
         var lines: [String] = []
         while true {
-            let line = try await readLine(timeout: timeout)
+            let line = try await readLine(until: deadline)
             guard let parsed = Self.parse(line) else { throw SMTPError.protocolError }
             if let code, code != parsed.code { throw SMTPError.protocolError }
             code = parsed.code
@@ -319,7 +339,7 @@ struct SMTPSession {
         }
     }
 
-    private mutating func readLine(timeout: Duration) async throws -> String {
+    private mutating func readLine(until deadline: ContinuousClock.Instant) async throws -> String {
         while true {
             if let end = buffer.range(of: Data("\r\n".utf8)) {
                 let line = buffer.subdata(in: buffer.startIndex..<end.lowerBound)
@@ -328,7 +348,9 @@ struct SMTPSession {
                 return String(decoding: line, as: UTF8.self)
             }
             guard buffer.count <= GmailSMTP.maxReplyLineBytes else { throw SMTPError.protocolError }
-            let chunk = try await transport.receive(maxLength: 4096, timeout: timeout)
+            let left = deadline - ContinuousClock.now
+            guard left > .zero else { throw URLError(.timedOut) }
+            let chunk = try await transport.receive(maxLength: 4096, timeout: left)
             // Closed before the reply ended.
             guard !chunk.isEmpty else { throw SMTPError.protocolError }
             buffer.append(chunk)
@@ -359,12 +381,18 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
                                       port: NWEndpoint.Port(rawValue: port)!,
                                       using: parameters)
         let transport = NWSMTPTransport(connection: connection)
-        try await transport.start(timeout: timeout)
+        do {
+            try await transport.start(timeout: timeout)
+        } catch {
+            // A connection left waiting for a path would stay alive.
+            transport.close()
+            throw error
+        }
         return transport
     }
 
     private func start(timeout: Duration) async throws {
-        try await once(timeout: timeout) { finish in
+        let _: Void = try await once(timeout: timeout) { (finish: @escaping (Result<Void, Error>) -> Void) in
             self.connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
@@ -384,7 +412,7 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
     }
 
     func send(_ data: Data, timeout: Duration) async throws {
-        try await once(timeout: timeout) { finish in
+        let _: Void = try await once(timeout: timeout) { (finish: @escaping (Result<Void, Error>) -> Void) in
             self.connection.send(content: data, completion: .contentProcessed { error in
                 if let error { finish(.failure(Self.map(error))) } else { finish(.success(())) }
             })
@@ -392,7 +420,7 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
     }
 
     func receive(maxLength: Int, timeout: Duration) async throws -> Data {
-        try await once(timeout: timeout) { finish in
+        try await once(timeout: timeout) { (finish: @escaping (Result<Data, Error>) -> Void) in
             self.connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) {
                 data, _, _, error in
                 if let data, !data.isEmpty { return finish(.success(data)) }
@@ -404,7 +432,10 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
     }
 
     func close() {
-        queue.async { self.connection.cancel() }
+        queue.async {
+            self.connection.stateUpdateHandler = nil
+            self.connection.cancel()
+        }
     }
 
     /// Runs `body` on the queue and waits for its first `finish`, or for

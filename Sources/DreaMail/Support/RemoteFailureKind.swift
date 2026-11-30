@@ -21,11 +21,12 @@ enum RemoteFailureKind: Equatable {
     static func classify(_ error: Error) -> RemoteFailureKind {
         if TransientNetworkError.isTransient(error) { return .offline }
         if AccountLifecycle.isReauthRequired(error) { return .reauth }
-        // OpenPGP over SMTP (DEC-104): a 4xx, a garbled exchange or a failed
-        // TLS setup may pass; any other refusal will not.
+        // OpenPGP over SMTP (DEC-104): a 4xx, a garbled exchange, a failed
+        // TLS setup or an unknown outcome (Sent is checked first) may pass;
+        // any other refusal will not.
         if let smtp = error as? SMTPError {
             switch smtp {
-            case .temporary, .protocolError, .tls: return .retryable
+            case .temporary, .protocolError, .tls, .outcomeUnknown: return .retryable
             default: return .permanent
             }
         }

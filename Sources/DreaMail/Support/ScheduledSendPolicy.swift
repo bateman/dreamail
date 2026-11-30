@@ -87,6 +87,19 @@ enum ScheduledSendPolicy {
         }
     }
 
+    /// How long after an SMTP attempt a Sent check that finds nothing is
+    /// not trusted: Gmail files a message sent over SMTP in Sent by itself,
+    /// a little after accepting it.
+    static let sentCopyGrace: TimeInterval = 60
+
+    /// The Sent check found nothing, but the message went to SMTP less than
+    /// `sentCopyGrace` ago and its outcome may be "taken": wait and look
+    /// again rather than send it twice.
+    static func waitsForSentCopy(lastSMTPAttempt: Date?, now: Date = Date()) -> Bool {
+        guard let lastSMTPAttempt else { return false }
+        return now.timeIntervalSince(lastSMTPAttempt) < sentCopyGrace
+    }
+
     /// The OpenPGP send permission is missing or was refused by the server.
     static func needsSendPermission(_ error: Error) -> Bool {
         error as? OpenPGPSendPermissionError == .notGranted

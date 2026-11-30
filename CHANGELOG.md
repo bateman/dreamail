@@ -18,8 +18,9 @@ minor versions may still change behavior.
   asked for separately and only for an account that sends OpenPGP mail: at
   its first signed or encrypted send, or from Settings → OpenPGP keys
   (Allow… / Remove). Without it nothing is signed or sent, and the window
-  says why. A temporary refusal from Gmail keeps the message in Scheduled
-  and tries again. Sign with Bcc recipients is now refused like Encrypt:
+  says why. A temporary refusal from Gmail, or a connection that breaks
+  while the message is handed over, keeps it in Scheduled; it is sent again
+  only once Sent shows it did not arrive. Sign with Bcc recipients is now refused like Encrypt:
   over SMTP the Bcc line would reach everyone. Your own Google Cloud project
   must list the new scope (README). DEC-104.
 

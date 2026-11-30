@@ -27,7 +27,8 @@ final class PGPOutboundNoticeTests: XCTestCase {
         let queue = try DatabaseQueue()
         try AppDatabase.migrator.migrate(queue)
         return PGPCenter(database: queue, enabled: enabled, secrets: MemorySecretKeys(),
-                         makeEngine: { _ in engine })
+                         makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
     }
 
     func testWording() {

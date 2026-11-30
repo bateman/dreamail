@@ -200,7 +200,12 @@ extension MailStore {
                 isOffline = true
                 return .deferredOffline
             }
-            if (error as? SMTPError)?.isTemporary == true { return .deferredRetry }
+            // A 4xx, or a broken exchange after the message was handed
+            // over: kept in Scheduled, whose sweep checks Sent before any
+            // new try. Never back into compose, where it could go twice.
+            if let smtp = error as? SMTPError, smtp.isTemporary || smtp == .outcomeUnknown {
+                return .deferredRetry
+            }
             restoreFailedSend(p, error: error)
             return .failed
         }
@@ -252,7 +257,7 @@ extension MailStore {
 
     /// Park a send that found no network: a scheduled row due *now*, which
     /// the reconnect flush and the poll backstop both pick up.
-    private static let smtpRetryNotice = "Gmail couldn’t take the message now — it will be tried again"
+    private static let smtpRetryNotice = "Not sent yet — DreaMail checks Sent and tries again"
 
     private func queueSendForReconnect(_ p: PendingSend,
                                        notice: String = OfflinePolicy.queuedSendNotice) {
@@ -589,7 +594,12 @@ extension MailStore {
                 }
                 continue
             case .notSent:
-                break
+                // Gmail may not have filed an SMTP send in Sent yet.
+                if p.rawMessage != nil,
+                   ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[p.messageId], now: now) {
+                    holds[rowId] = .next(.retry, previous: previous, now: now)
+                    continue
+                }
             case .unknown(let error):
                 failure = error
                 action = ScheduledSendPolicy.action(
@@ -680,7 +690,7 @@ extension MailStore {
         // as they are; the API would rebuild its MIME (DEC-104). Gmail
         // threads it by its In-Reply-To and References headers.
         if rawMessage != nil {
-            try await sendOverSMTP(raw: raw, accountId: apiAccountId)
+            try await sendOverSMTP(raw: raw, accountId: apiAccountId, messageId: messageId)
         } else {
             let gmail = client(for: apiAccountId)
             do {
@@ -697,7 +707,7 @@ extension MailStore {
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
         if rawMessage != nil {
-            Task { await self.adoptSentCopy(messageId: messageId, accountId: apiAccountId) }
+            Task { await self.adoptSentCopy(accountId: apiAccountId) }
         } else {
             Task { await self.sync(accountId: apiAccountId) }
         }

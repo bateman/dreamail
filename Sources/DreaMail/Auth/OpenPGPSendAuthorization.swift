@@ -34,32 +34,33 @@ enum OpenPGPSendAuthorization {
     }
 
     /// The compose error when the consent did not give the permission.
-    static func refusedMessage(_ error: Error) -> String {
-        "Sign and Encrypt need Google’s permission to send OpenPGP mail from this account "
-            + "(\(error.localizedDescription)). The message was not sent; turn off Sign and Encrypt "
-            + "to send it without OpenPGP."
+    /// With Encrypt on it never suggests sending in clear (DEC-097).
+    static func refusedMessage(_ error: Error, encrypting: Bool) -> String {
+        let head = "The message was not sent: \(error.localizedDescription)"
+        return encrypting ? head : head + " To send it unsigned, turn off Sign."
     }
 
-    struct Tokens: Sendable {
-        var refreshToken: String
-        var accessToken: String
-        var grantedScopes: String?
-    }
+    /// Under "Remove" in Settings: what removing does, and does not, do.
+    static let removeNote = "Forgets the permission on this Mac; to withdraw it from Google, "
+        + "use your Google Account’s third-party access page."
 
-    /// The steps the request takes, injected so tests run without Google,
-    /// a browser or the Keychain.
-    struct Steps: Sendable {
-        var authorize: @Sendable (_ scopes: [String], _ loginHint: String) async throws -> Tokens
-        var signedInEmail: @Sendable (_ accessToken: String) async throws -> String
-        var saveRefreshToken: @Sendable (_ token: String, _ accountId: String) throws -> Void
-    }
+    /// The same browser consent, userinfo check and token response as the
+    /// Calendar grant (`CalendarAuthorization.Steps`); only where the token
+    /// is saved differs.
+    typealias Steps = CalendarAuthorization.Steps
 
     /// Asks Google for the permission, for `accountId` only, on an explicit
     /// user action. The token is kept only when it belongs to that account
     /// and grants the SMTP scope.
     static func request(accountId: String, steps: Steps) async throws {
         let tokens = try await steps.authorize([scope, CalendarScope.identity], accountId)
-        let email = try await steps.signedInEmail(tokens.accessToken)
+        let email: String
+        do {
+            email = try await steps.signedInEmail(tokens.accessToken)
+        } catch let error as CalendarError {
+            // Its texts name Calendar: said here without it.
+            throw OpenPGPSendPermissionError.accountUnchecked(error)
+        }
         guard email.caseInsensitiveCompare(accountId) == .orderedSame else {
             throw OpenPGPSendPermissionError.wrongAccount
         }
@@ -108,38 +109,30 @@ enum OpenPGPSendPermissionError: LocalizedError, Equatable {
     case notGranted
     /// The browser consented for another Google account.
     case wrongAccount
+    /// Google did not say which account consented (network, 5xx).
+    case accountUnchecked(CalendarError)
 
     var errorDescription: String? {
         switch self {
         case .notGranted:
-            return "DreaMail isn’t allowed to send OpenPGP mail for this account. Allow it, or turn off Sign and Encrypt to send without OpenPGP."
+            return "DreaMail isn’t allowed to send OpenPGP mail for this account. "
+                + "Allow it at the next signed or encrypted send, or in Settings → OpenPGP keys."
         case .wrongAccount:
-            return "Google gave the permission for a different account. Try again and choose this account in the browser."
+            return "Google recorded the permission for a different Google account, not this one. "
+                + "Try again and choose this account in the browser; you can remove the other "
+                + "account’s permission on its Google Account third-party access page."
+        case .accountUnchecked:
+            return "Google didn’t confirm which account gave the permission. Try again."
         }
     }
 }
 
 extension OpenPGPSendAuthorization.Steps {
-    /// The app's steps: the loopback OAuth flow, userinfo and the Keychain.
-    static let live = OpenPGPSendAuthorization.Steps(
-        authorize: { scopes, hint in
-            let token = try await OAuthService().authorize(scopes: scopes, loginHint: hint)
-            guard let refresh = token.refresh_token else {
-                throw OAuthError.tokenExchangeFailed("no refresh_token returned")
-            }
-            return .init(refreshToken: refresh, accessToken: token.access_token,
-                         grantedScopes: token.scope)
-        },
-        signedInEmail: { access in
-            var req = URLRequest(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!)
-            req.setValue("Bearer \(access)", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await GoogleHTTP.session.data(for: req)
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  let email = (try? GoogleUserInfo.decode(data))?.email, !email.isEmpty else {
-                throw OpenPGPSendPermissionError.notGranted
-            }
-            return email
-        },
+    /// The app's steps: Calendar's browser consent and userinfo check, with
+    /// the token saved under the SMTP key.
+    static let openPGPSending = CalendarAuthorization.Steps(
+        authorize: CalendarAuthorization.Steps.live.authorize,
+        signedInEmail: CalendarAuthorization.Steps.live.signedInEmail,
         saveRefreshToken: { token, accountId in
             try Keychain.set(token, forKey: OpenPGPSendAuthorization.keychainKey(accountId: accountId))
         })

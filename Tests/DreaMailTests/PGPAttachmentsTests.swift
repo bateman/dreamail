@@ -245,7 +245,8 @@ final class PGPAttachmentsTests: XCTestCase {
         engine.decryption = .success(PGPDecryptionResult(plaintext: Self.decrypted, signatures: []))
         let center = PGPCenter(database: database, enabled: enabled, secrets: MemorySecretKeys(),
                                defaults: UserDefaults(suiteName: "PGPAttachmentsTests-\(UUID().uuidString)")!,
-                               makeEngine: { _ in engine })
+                               makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("PGPAttachmentsTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
