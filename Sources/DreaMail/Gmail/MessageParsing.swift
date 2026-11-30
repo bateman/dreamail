@@ -101,7 +101,8 @@ enum MessageParser {
             deliveredTo: allHeaders("Delivered-To")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-                .joined(separator: ", ")
+                .joined(separator: ", "),
+            precedence: header("Precedence")
         )
         // OpenPGP (switch on): decided from the MIME structure only, never a
         // signature verdict. The ciphertext is not a snippet.

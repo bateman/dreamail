@@ -11,9 +11,9 @@ minor versions may still change behavior.
   the import after an e-mail answer, now carry the invitation's
   description (meeting ID, passcode, dial-in) and its online-meeting link
   into Google Calendar, as Gmail does. The link comes from the Teams or
-  Outlook properties, Google Meet's, the `URL` property, the location, or
-  a Teams/Zoom/Meet/Webex/… link in the `URL` property, the location or
-  the description; only plain https links are kept. When the location has
+  Outlook properties, Google Meet's, or a Teams/Zoom/Meet/Webex/… link in
+  the `URL` property, the location or the description; only plain https
+  links are kept. When the location has
   no link, the link is added after its text (a Teams invitation reads
   "Microsoft Teams Meeting https://…"), and to the description when that
   lacks it. A Google Meet link becomes the event's Meet conference (Join
@@ -23,6 +23,20 @@ minor versions may still change behavior.
   `text<https://…>` links become `text https://…`), at most 8,000
   characters.
 
+- **Unsubscribe from the link in the message, as Gmail does.** Bulk mail
+  (`Precedence: bulk`/`list`, or in Promotions, Updates, Social or Forums)
+  that arrives without a usable `List-Unsubscribe` header, for example
+  through iCloud Hide My Email, which removes it, now shows Unsubscribe
+  when its HTML has exactly one unsubscribe link. `Precedence` counts only
+  when the sender passes Gmail's DMARC check. The link opens in the browser
+  after a confirmation that names its domain, says it comes from the
+  message and was not checked, and warns when it is not on the sender's
+  domain; never a one-click request or an email. Only HTTPS links without
+  credentials or IP addresses count. As in Gmail, Unsubscribe no longer
+  shows in Spam. The `Precedence`
+  header is now stored (migration v78) and filled in when an older message
+  is opened.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that
@@ -31,6 +45,15 @@ minor versions may still change behavior.
   it. A renamed label or view comes back under its new name. A search in
   progress now stays across every account switch (it was cleared when the
   switch left another account's label).
+
+- **OpenPGP key list without repeats** (behind the build switch): in
+  Settings → OpenPGP keys a key's name and address appear once, in the row
+  title. "For …" names only sending addresses the title does not show (an
+  alias, for example); the details no longer list the user IDs again; the
+  "nobody has verified them" note is dropped only for keys generated here
+  (a secret key with a sending address). User IDs also show zero-width and
+  other invisible format characters as visible escapes. The import
+  confirmation is unchanged.
 
 - **OpenPGP key types** (behind the build switch): Settings → OpenPGP keys
   shows each key's algorithms and version (e.g. "Ed25519 / X25519 · v6")

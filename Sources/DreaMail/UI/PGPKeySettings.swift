@@ -174,7 +174,7 @@ struct PGPKeySettings: View {
                 if key.hasSecretKey {
                     Text("Your key").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                let addresses = identities.filter { $0.value == key.key }.keys.sorted()
+                let addresses = PGPDisplay.forAddresses(key, identities: identities)
                 if !addresses.isEmpty {
                     Text("For \(addresses.joined(separator: ", "))")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -200,9 +200,12 @@ struct PGPKeySettings: View {
             }
             if expanded.contains(key.key) {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(key.userIDs, id: \.self) { Text(PGPDisplay.safeUserID($0)).font(.system(size: 12)) }
-                    Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    // The user IDs are all in the row title already, so
+                    // they are not listed again here.
+                    if PGPDisplay.showsUnverifiedNote(key, identities: identities) {
+                        Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
                     if let algorithm = PGPKeyAlgorithms.text(for: key) {
                         Text(algorithm)
                             .font(.system(size: 11))

@@ -558,7 +558,7 @@ struct ThreadDetailView: View {
             }
             .alert(
                 unsubscribeTarget.map {
-                    ListUnsubscribe.confirmationTitle(fromHeader: $0.fromHeader)
+                    ListUnsubscribe.confirmationTitle(for: $0)
                 } ?? "Unsubscribe?",
                 isPresented: Binding(
                     get: { unsubscribeTarget != nil },
@@ -578,7 +578,8 @@ struct ThreadDetailView: View {
                    let offer = ListUnsubscribe.offer(from: msg),
                    let action = offer.preferredAction {
                     Text(ListUnsubscribe.confirmationDetail(
-                        for: action, fallbackMailto: offer.mailto))
+                        for: action, fallbackMailto: offer.mailto,
+                        fromHeader: msg.fromHeader))
                 }
             }
             .confirmationDialog(
@@ -1143,6 +1144,10 @@ struct ThreadDetailView: View {
         bodyPrepByMessageId[id] = loaded.prep
         recoverAttachmentsIfNeeded(id: id)
         resolveCIDImagesIfNeeded(id: id)
+        // Pre-v78 rows: the body link is known only now (attempted once).
+        if ListUnsubscribe.needsHeaderRefresh(loaded.message) {
+            await refreshUnsubscribeHeaders(loaded.message)
+        }
     }
 
     /// Full re-fetch when this card has no attachment chips but Gmail may still
@@ -1454,11 +1459,12 @@ struct ThreadDetailView: View {
         backfillUnsubscribeHeaders()
     }
 
-    /// Pre-v37 rows have nil List-Unsubscribe. Fill the newest few so the
-    /// Gmail-style control appears without a full resync.
+    /// Pre-v37 rows have nil List-Unsubscribe (pre-v78: nil Precedence).
+    /// Fill the newest few so the Gmail-style control appears without a
+    /// full resync.
     private func backfillUnsubscribeHeaders() {
         let stale = messages
-            .filter { $0.listUnsubscribe == nil }
+            .filter(ListUnsubscribe.needsHeaderRefresh)
             .sorted { $0.date > $1.date }
             .prefix(3)
         for msg in stale {
@@ -1467,13 +1473,14 @@ struct ThreadDetailView: View {
     }
 
     private func refreshUnsubscribeHeaders(_ message: Message) async {
-        guard message.listUnsubscribe == nil else { return }
+        guard ListUnsubscribe.needsHeaderRefresh(message) else { return }
         guard !unsubscribeRefreshAttempted.contains(message.id) else { return }
         unsubscribeRefreshAttempted.insert(message.id)
         guard let headers = await store.refreshUnsubscribeHeaders(message) else { return }
         guard let idx = messages.firstIndex(where: { $0.id == message.id }) else { return }
-        messages[idx].listUnsubscribe = headers.0
-        messages[idx].listUnsubscribePost = headers.1
+        messages[idx].listUnsubscribe = headers.listUnsubscribe
+        messages[idx].listUnsubscribePost = headers.listUnsubscribePost
+        messages[idx].precedence = headers.precedence
         // Pre-v43 rows: Reply reads this (ReplyRecipients).
         messages[idx].replyToHeader = headers.replyTo
         // Pre-v47 rows: the "delivered to" row reads this (DeliveredAddress).
@@ -2889,7 +2896,7 @@ struct MessageCard: View {
             } else if expanded {
                 onNeedBody()
             }
-            if message.listUnsubscribe == nil {
+            if ListUnsubscribe.needsHeaderRefresh(message) {
                 onNeedUnsubscribeHeaders()
             }
         }
@@ -3352,7 +3359,7 @@ struct MessageCard: View {
 
     @ViewBuilder
     private var unsubscribeButton: some View {
-        if !inTrash, ListUnsubscribe.offer(from: message) != nil {
+        if !inTrash, !threadInSpam, ListUnsubscribe.offer(from: message) != nil {
             Button("Unsubscribe", action: onUnsubscribe)
                 .buttonStyle(.plain)
                 .font(.system(size: 12 * fontScale))

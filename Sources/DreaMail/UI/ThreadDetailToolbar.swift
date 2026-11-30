@@ -343,7 +343,8 @@ struct ThreadDetailToolbar: ViewModifier {
                                 }
                             }
                         }
-                        if let msg = ListUnsubscribe.preferredMessage(in: messages) {
+                        if !thread.inSpam,
+                           let msg = ListUnsubscribe.preferredMessage(in: messages) {
                             Button {
                                 model.actions?.unsubscribe(msg)
                             } label: {
