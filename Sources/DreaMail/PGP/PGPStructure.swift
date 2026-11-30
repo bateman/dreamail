@@ -153,6 +153,13 @@ enum PGPStructure {
                 walk(signed, path: path + [0], into: &out)
             }
             return
+        case "multipart/signed" where node.children.contains(where: { $0.contentType.mimeType == signatureProtocol }):
+            // An OpenPGP signature part under a `multipart/signed` that does
+            // not name the OpenPGP protocol (missing, another value, or not
+            // readable): not verified, but reported, so the message says
+            // "can't verify" instead of showing a bare `signature.asc`.
+            out.append(PGPLocatedFinding(.malformedMIME, path: path))
+            return
         case "multipart/encrypted" where protocolIs(type, encryptedProtocol):
             let wellFormed = trustworthy && isMIMEEncrypted(type: type, children: node.children.map(\.contentType))
             out.append(PGPLocatedFinding(wellFormed ? .mimeEncrypted : .malformedMIME, path: path))
