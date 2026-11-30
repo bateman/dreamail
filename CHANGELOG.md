@@ -31,6 +31,10 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **More Gmail shortcuts.** In compose: ⌘U underline, ⌘⇧7 numbered list,
+  ⌘] / ⌘[ indent and outdent, ⌘\ remove formatting. `g c` and `g k` open
+  Google Contacts and Google Tasks in the browser. (#153)
+
 - **A hidden reading pane stays hidden.** With the pane hidden, opening a
   conversation shows it full window, as Gmail's "No split" does; going back
   returns to the list, and the pane reopens only with its button or ⌥⌘0. (#149)
