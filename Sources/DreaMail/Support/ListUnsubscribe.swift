@@ -157,6 +157,14 @@ enum ListUnsubscribe {
         return oneClickRequest(url: url)
     }
 
+    static func isSafeOneClickURL(_ url: URL) -> Bool {
+        isSafeHTTPURL(url, requireHTTPS: true)
+    }
+
+    static func isSafeBrowserURL(_ url: URL) -> Bool {
+        isSafeHTTPURL(url, requireHTTPS: false)
+    }
+
     /// POST with no cookies or credentials; bounded HTTPS-only redirects.
     /// A 303 (not followed) means the POST was processed. Throws otherwise
     /// on non-2xx.
