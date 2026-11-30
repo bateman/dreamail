@@ -342,4 +342,97 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(html.contains("<blockquote"))
         XCTAssertTrue(html.contains("Thanks!"))
     }
+
+    // MARK: - Gmail formatting chords (underline, numbered list, indent, remove)
+
+    private func range(_ loc: Int, _ len: Int = 0) -> NSRange { NSRange(location: loc, length: len) }
+
+    func testUnderlineWrapsAndRendersTheTags() {
+        let r = Markdown.toggleWrap("say hi now", selection: range(4, 2), open: "<u>", close: "</u>")
+        XCTAssertEqual(r.text, "say <u>hi</u> now")
+        XCTAssertEqual(r.selection, range(7, 2))
+        let back = Markdown.toggleWrap(r.text, selection: r.selection, open: "<u>", close: "</u>")
+        XCTAssertEqual(back.text, "say hi now")
+        XCTAssertEqual(Markdown.inlineHTML("say <u>hi</u> now"), "say <u>hi</u> now")
+        XCTAssertEqual(Markdown.inlineHTML("**<u>x</u>** and <u>*y*</u>"),
+                       "<strong><u>x</u></strong> and <u><em>y</em></u>")
+        // Any other tag stays text.
+        XCTAssertEqual(Markdown.inlineHTML("<b>x</b>"), "&lt;b&gt;x&lt;/b&gt;")
+        XCTAssertTrue(Markdown.looksLikeMarkdown("a <u>b</u>"))
+        XCTAssertFalse(Markdown.looksLikeMarkdown("a <u> b"))
+    }
+
+    func testNumberedListNumbersStripsAndReplacesBullets() {
+        let numbered = Markdown.toggleNumberedList("a\nb\nc", selection: range(0, 3))
+        XCTAssertEqual(numbered.text, "1. a\n2. b\nc")
+        let all = Markdown.toggleNumberedList("a\nb\nc", selection: range(0, 5))
+        XCTAssertEqual(all.text, "1. a\n2. b\n3. c")
+        let stripped = Markdown.toggleNumberedList(all.text, selection: all.selection)
+        XCTAssertEqual(stripped.text, "a\nb\nc")
+        let fromBullets = Markdown.toggleNumberedList("- a\n- b", selection: range(0, 7))
+        XCTAssertEqual(fromBullets.text, "1. a\n2. b")
+        // A caret numbers its own line; a blank line in a selection is left.
+        XCTAssertEqual(Markdown.toggleNumberedList("a\nb", selection: range(3)).text, "a\n1. b")
+        XCTAssertEqual(Markdown.toggleNumberedList("a\n\nb", selection: range(0, 4)).text,
+                       "1. a\n\n2. b")
+        XCTAssertEqual(Markdown.toggleNumberedList("", selection: range(0)).text, "1. ")
+        XCTAssertEqual(Markdown.toggleNumberedList("  a", selection: range(0)).text, "  1. a")
+        XCTAssertTrue(Markdown.toHTML("1. a\n2. b").contains("<ol"))
+    }
+
+    func testIndentAddsAndRemovesTwoSpacesPerLine() {
+        let more = Markdown.indentLines("a\nb", selection: range(0, 3), outdent: false)
+        XCTAssertEqual(more.text, "  a\n  b")
+        XCTAssertEqual(more.selection, range(0, 7))
+        let less = Markdown.indentLines(more.text, selection: more.selection, outdent: true)
+        XCTAssertEqual(less.text, "a\nb")
+        // Caret: stays with its text; an empty line takes the spaces.
+        XCTAssertEqual(Markdown.indentLines("ab", selection: range(1), outdent: false).selection,
+                       range(3))
+        XCTAssertEqual(Markdown.indentLines("", selection: range(0), outdent: false).text, "  ")
+        // Nothing to remove: unchanged.
+        let none = Markdown.indentLines("ab", selection: range(1), outdent: true)
+        XCTAssertEqual(none.text, "ab")
+        XCTAssertEqual(none.selection, range(1))
+        // One space left over goes too, the caret never leaves its line.
+        XCTAssertEqual(Markdown.indentLines(" ab", selection: range(0), outdent: true).text, "ab")
+        XCTAssertEqual(Markdown.indentLines("a\n b", selection: range(2), outdent: true).selection,
+                       range(2))
+    }
+
+    func testIndentedListItemsNestInTheHTML() {
+        XCTAssertEqual(Markdown.toHTML("- a\n  - b\n  - c\n- d"),
+                       #"<ul dir="ltr"><li>a<ul dir="ltr"><li>b</li><li>c</li></ul></li><li>d</li></ul>"#)
+        XCTAssertEqual(Markdown.toHTML("1. a\n  - b"),
+                       #"<ol dir="ltr"><li>a<ul dir="ltr"><li>b</li></ul></li></ol>"#)
+        // A list indented as a whole is still one flat list.
+        XCTAssertEqual(Markdown.toHTML("  - a\n- b"), #"<ul dir="ltr"><li>a</li><li>b</li></ul>"#)
+        // A different kind on the same level starts a new list.
+        XCTAssertEqual(Markdown.toHTML("- a\n1. b"),
+                       #"<ul dir="ltr"><li>a</li></ul>"# + "\n" + #"<ol dir="ltr"><li>b</li></ol>"#)
+    }
+
+    func testIndentedParagraphKeepsItsIndentInTheHTML() {
+        XCTAssertEqual(Markdown.toHTML("**a**\n\n  b"),
+                       #"<p dir="ltr"><strong>a</strong></p>"# + "\n"
+                       + #"<p dir="ltr">&nbsp;&nbsp;b</p>"#)
+    }
+
+    func testRemoveFormattingStripsInlineMarkers() {
+        let text = "**bold** _it_ <u>un</u> ~~st~~ `a*b*` [l](https://example.com)"
+        let r = Markdown.removeInlineFormatting(text, selection: range(0, text.utf16.count))
+        XCTAssertEqual(r.text, "bold it un st a*b* [l](https://example.com)")
+        XCTAssertEqual(r.selection, range(0, r.text.utf16.count))
+        // Nested markers; a marker just outside the selected word goes too.
+        XCTAssertEqual(Markdown.removeInlineFormatting("**_x_** y", selection: range(3, 1)).text,
+                       "x y")
+        // Only the selected lines.
+        XCTAssertEqual(Markdown.removeInlineFormatting("**a**\n**b**", selection: range(2, 1)).text,
+                       "a\n**b**")
+        // A caret alone, and text without markers: unchanged.
+        XCTAssertEqual(Markdown.removeInlineFormatting("**a**", selection: range(2)).text, "**a**")
+        let plain = Markdown.removeInlineFormatting("a b", selection: range(0, 3))
+        XCTAssertEqual(plain.text, "a b")
+        XCTAssertEqual(plain.selection, range(0, 3))
+    }
 }

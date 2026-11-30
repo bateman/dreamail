@@ -34,6 +34,9 @@ enum Markdown {
         #"(?<![\w*])(\*)(?!\s)([^*\n]+)(?<!\s)(\*)(?![\w*])"#
     static let italicUnderscorePattern =
         #"(?<![\w_])(_)(?!\s)([^_\n]+)(?<!\s)(_)(?![\w_])"#
+    /// Underline (⌘U): Markdown has none, so the source keeps `<u>…</u>`.
+    /// Same groups as the emphasis patterns (1 open, 2 content, 3 close).
+    static let underlinePattern = #"(<u>)([^<\n]+)(</u>)"#
 
     // MARK: - Detection
 
@@ -44,6 +47,7 @@ enum Markdown {
         if text.contains("```") { return true }
         if text.contains("**") || text.contains("__") { return true }
         if text.contains("~~") { return true }
+        if text.range(of: underlinePattern, options: .regularExpression) != nil { return true }
         if text.range(of: #"\[.+?\]\(.+?\)"#, options: .regularExpression) != nil { return true }
         if text.range(of: #"(?m)^#{1,6}\s+\S"#, options: .regularExpression) != nil { return true }
         if text.range(of: #"(?m)^>\s"#, options: .regularExpression) != nil { return true }
@@ -188,38 +192,23 @@ enum Markdown {
                 continue
             }
 
-            // Unordered list.
-            if isUnorderedItem(line) {
-                var items: [String] = []
-                var plainItems: [String] = []
-                while i < lines.count, isUnorderedItem(lines[i]) {
-                    let stripped = stripListMarker(lines[i])
-                    plainItems.append(stripped)
-                    items.append(inlineHTML(stripped))
+            // Lists (bulleted and numbered, nested by indentation).
+            if listItem(line) != nil {
+                var items: [ListItem] = []
+                while i < lines.count, let item = listItem(lines[i]) {
+                    items.append(item)
                     i += 1
                 }
-                let dir = TextDirection.htmlDir(of: plainItems.joined(separator: "\n"))
-                html.append("<ul dir=\"\(dir)\">" + items.map { "<li>\($0)</li>" }.joined() + "</ul>")
-                continue
-            }
-
-            // Ordered list.
-            if isOrderedItem(line) {
-                // The typed number of the first item is content ("2. Agreed"
-                // answers question 2) and the plain part keeps it. Without
-                // `start` the recipient's client counts every list from 1.
-                let first = orderedItemNumber(line)
-                let start = first.map { $0 == 1 ? "" : " start=\"\($0)\"" } ?? ""
-                var items: [String] = []
-                var plainItems: [String] = []
-                while i < lines.count, isOrderedItem(lines[i]) {
-                    let stripped = stripOrderedMarker(lines[i])
-                    plainItems.append(stripped)
-                    items.append(inlineHTML(stripped))
-                    i += 1
+                // Depth is relative to the first item: a list indented as a
+                // whole is not a nested list.
+                let base = items[0].depth
+                items = items.map { ListItem(depth: max(0, $0.depth - base), ordered: $0.ordered,
+                                             number: $0.number, text: $0.text) }
+                var k = 0
+                while k < items.count {
+                    let depth = items[k].depth
+                    html.append(renderList(items, from: &k, depth: depth))
                 }
-                let dir = TextDirection.htmlDir(of: plainItems.joined(separator: "\n"))
-                html.append("<ol\(start) dir=\"\(dir)\">" + items.map { "<li>\($0)</li>" }.joined() + "</ol>")
                 continue
             }
 
@@ -230,7 +219,7 @@ enum Markdown {
                 if l.trimmingCharacters(in: .whitespaces).isEmpty { break }
                 if l.hasPrefix("```") || l.trimmingCharacters(in: .whitespaces).hasPrefix("$$") { break }
                 if parseHeading(l) != nil || isHorizontalRule(l) { break }
-                if l.hasPrefix(">") || isUnorderedItem(l) || isOrderedItem(l) { break }
+                if l.hasPrefix(">") || listItem(l) != nil { break }
                 para.append(l)
                 i += 1
             }
@@ -240,11 +229,67 @@ enum Markdown {
                 i += 1
             } else {
                 let plain = para.joined(separator: "\n")
-                let inner = para.map { inlineHTML($0) }.joined(separator: "<br>")
+                let inner = para.map { paragraphLineHTML($0) }.joined(separator: "<br>")
                 html.append(dirBlock("p", text: plain, inner: inner))
             }
         }
         return html.joined(separator: "\n")
+    }
+
+    private struct ListItem {
+        let depth: Int
+        let ordered: Bool
+        let number: Int?
+        let text: String
+    }
+
+    /// One list line. Depth is the indentation in two-space steps (a tab is
+    /// four spaces), the unit `indentLines` adds.
+    private static func listItem(_ line: String) -> ListItem? {
+        let ordered = isOrderedItem(line)
+        guard ordered || isUnorderedItem(line) else { return nil }
+        var width = 0
+        for ch in line {
+            if ch == " " { width += 1 } else if ch == "\t" { width += 4 } else { break }
+        }
+        return ListItem(depth: width / 2, ordered: ordered,
+                        number: ordered ? orderedItemNumber(line) : nil,
+                        text: ordered ? stripOrderedMarker(line) : stripListMarker(line))
+    }
+
+    /// One `<ul>` / `<ol>` starting at `items[i]` (at `depth`); deeper items
+    /// nest inside the `<li>` before them. Stops at a shallower item or at a
+    /// change of list kind on the same level. Always consumes `items[i]`.
+    private static func renderList(_ items: [ListItem], from i: inout Int, depth: Int) -> String {
+        let ordered = items[i].ordered
+        // The typed number of the first item is content ("2. Agreed"
+        // answers question 2) and the plain part keeps it. Without
+        // `start` the recipient's client counts every list from 1.
+        let start = items[i].number.map { $0 == 1 ? "" : " start=\"\($0)\"" } ?? ""
+        var lis: [String] = []
+        var plainItems: [String] = []
+        while i < items.count, items[i].depth == depth, items[i].ordered == ordered {
+            plainItems.append(items[i].text)
+            var li = inlineHTML(items[i].text)
+            i += 1
+            while i < items.count, items[i].depth > depth {
+                let inner = items[i].depth
+                li += renderList(items, from: &i, depth: inner)
+            }
+            lis.append("<li>\(li)</li>")
+        }
+        let dir = TextDirection.htmlDir(of: plainItems.joined(separator: "\n"))
+        let tag = ordered ? "ol" : "ul"
+        let attrs = ordered ? start : ""
+        return "<\(tag)\(attrs) dir=\"\(dir)\">" + lis.joined() + "</\(tag)>"
+    }
+
+    /// A paragraph line; leading spaces (⌘] on plain text) become `&nbsp;`
+    /// so the indentation survives in the HTML part.
+    private static func paragraphLineHTML(_ line: String) -> String {
+        let body = line.drop(while: { $0 == " " })
+        let lead = line.count - body.count
+        return String(repeating: "&nbsp;", count: lead) + inlineHTML(String(body))
     }
 
     /// `<tag dir="…">inner</tag>` from first-strong direction of plain `text`.
@@ -388,6 +433,113 @@ enum Markdown {
         if beforeLoc > 0, ns.character(at: beforeLoc - 1) == ch { return true }
         if afterEnd < ns.length, ns.character(at: afterEnd) == ch { return true }
         return false
+    }
+
+    /// The whole lines a selection touches (a caret counts as its line).
+    private static func lineBlock(_ ns: NSString, _ selection: NSRange) -> NSRange? {
+        guard selection.location != NSNotFound, selection.location <= ns.length else { return nil }
+        var start = selection.location
+        while start > 0, ns.character(at: start - 1) != 10 /* \n */ { start -= 1 }
+        var end = min(selection.location + max(selection.length, 0), ns.length)
+        let reachesIntoLine = end > start && end < ns.length && ns.character(at: end - 1) != 10
+        if selection.length == 0 || reachesIntoLine {
+            while end < ns.length, ns.character(at: end) != 10 { end += 1 }
+        }
+        return NSRange(location: start, length: end - start)
+    }
+
+    /// Gmail ⌘⇧7: numbers the selected lines 1., 2., … (replacing a bullet
+    /// or an old number); strips the numbers when every line has one.
+    static func toggleNumberedList(_ text: String,
+                                   selection: NSRange) -> (text: String, selection: NSRange) {
+        let ns = text as NSString
+        guard let block = lineBlock(ns, selection) else { return (text, selection) }
+        if ns.length == 0 { return ("1. ", NSRange(location: 0, length: 3)) }
+        let lines = ns.substring(with: block).components(separatedBy: "\n")
+        let filled = lines.filter { !$0.isEmpty }
+        let numbered = #"^[ \t]*\d+\.[ \t]"#
+        let allNumbered = !filled.isEmpty
+            && filled.allSatisfy { $0.range(of: numbered, options: .regularExpression) != nil }
+        var n = 0
+        let newLines: [String] = lines.map { line in
+            if line.isEmpty && !filled.isEmpty { return line }
+            let indent = String(line.prefix { $0 == " " || $0 == "\t" })
+            var body = String(line.dropFirst(indent.count))
+            if let r = body.range(of: #"^([-*+]|\d+\.)[ \t]+"#, options: .regularExpression) {
+                body.removeSubrange(r)
+            }
+            if allNumbered { return indent + body }
+            n += 1
+            return indent + "\(n). " + body
+        }
+        let replacement = newLines.joined(separator: "\n")
+        return (ns.replacingCharacters(in: block, with: replacement),
+                NSRange(location: block.location, length: (replacement as NSString).length))
+    }
+
+    /// Gmail ⌘] / ⌘[: two more / fewer leading spaces on each selected line
+    /// (a list item nests under the one above, see `renderList`). A caret
+    /// stays where it was in the text.
+    static func indentLines(_ text: String, selection: NSRange,
+                            outdent: Bool) -> (text: String, selection: NSRange) {
+        let ns = text as NSString
+        guard let block = lineBlock(ns, selection) else { return (text, selection) }
+        let lines = ns.substring(with: block).components(separatedBy: "\n")
+        let onlyEmpty = lines.allSatisfy { $0.isEmpty }
+        let newLines: [String] = lines.map { line in
+            if outdent {
+                if line.hasPrefix("  ") { return String(line.dropFirst(2)) }
+                if line.hasPrefix(" ") || line.hasPrefix("\t") { return String(line.dropFirst()) }
+                return line
+            }
+            return line.isEmpty && !onlyEmpty ? line : "  " + line
+        }
+        let replacement = newLines.joined(separator: "\n")
+        guard replacement != ns.substring(with: block) else { return (text, selection) }
+        let result = ns.replacingCharacters(in: block, with: replacement)
+        let delta = (replacement as NSString).length - block.length
+        if selection.length == 0 {
+            // One line: the caret moves with its text, never before the line.
+            let caret = max(block.location, selection.location + delta)
+            return (result, NSRange(location: caret, length: 0))
+        }
+        return (result, NSRange(location: block.location, length: (replacement as NSString).length))
+    }
+
+    /// Gmail ⌘\: drops the inline markers (bold, italic, underline,
+    /// strikethrough, code) from the lines of a selection, so a marker just
+    /// outside the selected words goes too. Links, math, headings, quotes and
+    /// lists stay. A caret alone changes nothing.
+    static func removeInlineFormatting(_ text: String,
+                                       selection: NSRange) -> (text: String, selection: NSRange) {
+        let ns = text as NSString
+        guard selection.length > 0, let block = lineBlock(ns, selection) else {
+            return (text, selection)
+        }
+        let original = ns.substring(with: block)
+        guard !original.contains("\u{FFFC}") else { return (text, selection) }
+        // Code first and set aside: what sits inside backticks is literal.
+        var code: [String] = []
+        var work = replaceAll(original, regex: CompiledPattern.inlineCode) { m in
+            code.append(m[1])
+            return "\u{FFFC}\(code.count - 1)\u{FFFC}"
+        }
+        for _ in 0..<3 {
+            let before = work
+            for re in [CompiledPattern.boldStar, CompiledPattern.boldUnderscore,
+                       CompiledPattern.underline, CompiledPattern.italicStar,
+                       CompiledPattern.italicUnderscore] {
+                work = replaceAll(work, regex: re) { $0[2] }
+            }
+            work = replaceAll(work, regex: CompiledPattern.strikethrough) { $0[1] }
+            if work == before { break }
+        }
+        for (idx, literal) in code.enumerated() {
+            work = work.replacingOccurrences(of: "\u{FFFC}\(idx)\u{FFFC}", with: literal)
+        }
+        guard work != original else { return (text, selection) }
+        return (ns.replacingCharacters(in: block, with: work),
+                NSRange(location: block.location, length: (work as NSString).length))
     }
 
     // MARK: - Math helpers
@@ -770,6 +922,11 @@ enum Markdown {
             return protect("<a href=\"\(ComposeLinks.escapeAttribute(href))\" dir=\"ltr\">\(escapeHTML(text))</a>")
                 + trailing
         }
+        // Underline: only the tags are protected, so bold / italic inside
+        // (and around) it still render.
+        work = replaceAll(work, regex: CompiledPattern.underline) { m in
+            protect("<u>") + m[2] + protect("</u>")
+        }
         // Bold ** ** or __ __
         work = replaceAll(work, regex: CompiledPattern.boldStar) { m in
             protect("<strong>\(escapeHTML(m[2]))</strong>")
@@ -845,6 +1002,7 @@ enum Markdown {
         static let boldStar = compile(Markdown.boldStarPattern)
         static let boldUnderscore = compile(Markdown.boldUnderscorePattern)
         static let strikethrough = compile(#"~~([^~\n]+)~~"#)
+        static let underline = compile(Markdown.underlinePattern)
         static let italicStar = compile(Markdown.italicStarPattern)
         static let italicUnderscore = compile(Markdown.italicUnderscorePattern)
 

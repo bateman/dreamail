@@ -94,6 +94,27 @@ final class GmailShortcutReferenceTests: XCTestCase {
         XCTAssertNil(ShortcutSequences.goToTarget("c"), "g c (Contacts) has no view")
     }
 
+    /// `g c` / `g k` open Google's web apps; no key is both a mailbox and one.
+    func testGoToContactsAndTasksOpenTheWebApps() {
+        XCTAssertEqual(ShortcutSequences.goToExternal.map(\.key), ["c", "k"])
+        XCTAssertEqual(ShortcutSequences.externalTarget("c"), .contacts)
+        XCTAssertEqual(ShortcutSequences.externalTarget("k"), .tasks)
+        XCTAssertNil(ShortcutSequences.externalTarget("i"))
+        for entry in ShortcutSequences.goToExternal {
+            XCTAssertNil(ShortcutSequences.goToTarget(entry.key))
+        }
+        XCTAssertEqual(ShortcutSequences.External.contacts.url(accountEmail: nil).absoluteString,
+                       "https://contacts.google.com")
+        XCTAssertEqual(ShortcutSequences.External.tasks.url(accountEmail: nil).absoluteString,
+                       "https://tasks.google.com/tasks/")
+        XCTAssertEqual(ShortcutSequences.External.contacts.url(accountEmail: "").absoluteString,
+                       "https://contacts.google.com")
+        let account = ShortcutSequences.External.contacts.url(accountEmail: "ron@example.com")
+        XCTAssertEqual(account.host, "contacts.google.com")
+        XCTAssertEqual(URLComponents(url: account, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "authuser" }?.value, "ron@example.com")
+    }
+
     func testSelectSequencesMatchGmail() {
         XCTAssertEqual(ShortcutSequences.select.map(\.key), ["a", "n", "r", "u", "s", "t"])
         XCTAssertEqual(ShortcutSequences.selection("a"), .selectAll)

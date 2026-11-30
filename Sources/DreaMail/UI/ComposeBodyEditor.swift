@@ -210,6 +210,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         case bold, italic, strikethrough, code, math, link
         case heading1, heading2, heading3
         case quote, bullet
+        case underline, numbered, indentMore, indentLess, removeFormatting
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -376,6 +377,14 @@ struct ComposeBodyEditor: NSViewRepresentable {
             case .heading3: result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "### ")
             case .quote:    result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "> ")
             case .bullet:   result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "- ")
+            case .underline:
+                result = Markdown.toggleWrap(source, selection: sel, open: "<u>", close: "</u>")
+            case .numbered: result = Markdown.toggleNumberedList(source, selection: sel)
+            case .indentMore:
+                result = Markdown.indentLines(source, selection: sel, outdent: false)
+            case .indentLess:
+                result = Markdown.indentLines(source, selection: sel, outdent: true)
+            case .removeFormatting: result = Markdown.removeInlineFormatting(source, selection: sel)
             }
             guard result.text != source || result.selection != sel else { return }
             // Replace only the changed span so undo is a small step.
@@ -421,12 +430,14 @@ struct ComposeBodyEditor: NSViewRepresentable {
         private static let reBoldStar = try! NSRegularExpression(pattern: Markdown.boldStarPattern)
         private static let reBoldUnder = try! NSRegularExpression(pattern: Markdown.boldUnderscorePattern)
         private static let reStrike = try! NSRegularExpression(pattern: #"~~[^~\n]+~~"#)
+        private static let reUnderline = try! NSRegularExpression(pattern: Markdown.underlinePattern)
         private static let reItalicStar = try! NSRegularExpression(pattern: Markdown.italicStarPattern)
         private static let reItalicUnder = try! NSRegularExpression(pattern: Markdown.italicUnderscorePattern)
         private static let reLineMarker = try! NSRegularExpression(pattern: #"(?m)^(\s*)(>|\d+\.|[-*+])(\s)"#)
         private static let reDimBoldStar = reBoldStar
         private static let reDimBoldUnder = reBoldUnder
         private static let reDimStrike = try! NSRegularExpression(pattern: #"(~~)([^~\n]+)(~~)"#)
+        private static let reDimUnderline = reUnderline
         private static let reDimItalicStar = reItalicStar
         private static let reDimItalicUnder = reItalicUnder
         private static let reDimCode = try! NSRegularExpression(pattern: #"(`)([^`\n]+)(`)"#)
@@ -500,6 +511,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             apply(reBoldStar, attrs: [.font: bold])
             apply(reBoldUnder, attrs: [.font: bold])
             apply(reStrike, attrs: [.strikethroughStyle: NSUnderlineStyle.single.rawValue])
+            apply(reUnderline, attrs: [.underlineStyle: NSUnderlineStyle.single.rawValue])
             apply(reItalicStar, attrs: [.obliqueness: 0.15])
             apply(reItalicUnder, attrs: [.obliqueness: 0.15])
             // Present links as normal rich-text anchors. The backing string
@@ -530,6 +542,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             dimMarkers(in: storage, string: ns, re: reDimBoldStar)
             dimMarkers(in: storage, string: ns, re: reDimBoldUnder)
             dimMarkers(in: storage, string: ns, re: reDimStrike)
+            dimMarkers(in: storage, string: ns, re: reDimUnderline)
             dimMarkers(in: storage, string: ns, re: reDimItalicStar)
             dimMarkers(in: storage, string: ns, re: reDimItalicUnder)
             dimMarkers(in: storage, string: ns, re: reDimCode)
@@ -882,6 +895,11 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         case .heading3: onFormat?(.heading3)
         case .bullet: onFormat?(.bullet)
         case .quote: onFormat?(.quote)
+        case .underline: onFormat?(.underline)
+        case .numbered: onFormat?(.numbered)
+        case .indentMore: onFormat?(.indentMore)
+        case .indentLess: onFormat?(.indentLess)
+        case .removeFormatting: onFormat?(.removeFormatting)
         }
         return true
     }

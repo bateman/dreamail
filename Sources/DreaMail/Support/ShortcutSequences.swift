@@ -47,6 +47,41 @@ enum ShortcutSequences {
         ("p", .promotions, "Promotions"),
     ]
 
+    /// Google services DreaMail has no view for. Gmail's `g c` opens Google
+    /// Contacts in a new tab and `g k` opens its Tasks panel; here both open
+    /// the web app in the default browser.
+    enum External: Equatable {
+        case contacts, tasks
+
+        func url(accountEmail: String?) -> URL {
+            var parts = URLComponents()
+            parts.scheme = "https"
+            switch self {
+            case .contacts:
+                parts.host = "contacts.google.com"
+            case .tasks:
+                parts.host = "tasks.google.com"
+                parts.path = "/tasks/"
+            }
+            // `authuser` takes the e-mail address: the account the user is
+            // reading, whatever its order in the browser's sign-in list.
+            if let email = accountEmail, !email.isEmpty {
+                parts.queryItems = [URLQueryItem(name: "authuser", value: email)]
+            }
+            return parts.url ?? URL(string: "https://\(parts.host ?? "google.com")")!
+        }
+    }
+
+    /// `g` + key for `External`. Fixed like the rest of the sequences.
+    static let goToExternal: [(key: String, target: External, title: String)] = [
+        ("c", .contacts, "Contacts (Google Contacts in the browser)"),
+        ("k", .tasks, "Tasks (Google Tasks in the browser)"),
+    ]
+
+    static func externalTarget(_ key: String) -> External? {
+        goToExternal.first { $0.key == key }?.target
+    }
+
     /// `*` + key, all Gmail's. Acts on the conversations loaded in the list.
     static let select: [(key: String, selection: Selection, title: String)] = [
         ("a", .selectAll, "Select all conversations"),
@@ -84,6 +119,7 @@ struct ShortcutKeyRouter {
         /// `g` or `*`: wait for the second key.
         case armed(ShortcutSequences.Prefix)
         case goTo(MailboxView)
+        case openExternal(ShortcutSequences.External)
         case select(ShortcutSequences.Selection)
         /// The key after a prefix matched no sequence. It is eaten, never
         /// run as its own shortcut (`* r` must not reply, `g l` must not
@@ -115,7 +151,8 @@ struct ShortcutKeyRouter {
             pending = nil
             switch armed {
             case .goTo:
-                return ShortcutSequences.goToTarget(key).map(Route.goTo) ?? .swallowed
+                if let view = ShortcutSequences.goToTarget(key) { return .goTo(view) }
+                return ShortcutSequences.externalTarget(key).map(Route.openExternal) ?? .swallowed
             case .select:
                 return ShortcutSequences.selection(key).map(Route.select) ?? .swallowed
             }

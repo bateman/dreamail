@@ -10,7 +10,8 @@ struct ShortcutsHelpView: View {
     /// come from the same tables `MailStore.handleKey` runs.
     private static let fixed: [(section: String, rows: [(key: String, title: String)])] = [
         ("Go to (press g, then…)",
-         ShortcutSequences.goTo.map { (key: "g \($0.key)", title: $0.title) }),
+         ShortcutSequences.goTo.map { (key: "g \($0.key)", title: $0.title) }
+            + ShortcutSequences.goToExternal.map { (key: "g \($0.key)", title: $0.title) }),
         ("Select (press *, then…)",
          ShortcutSequences.select.map { (key: "* \($0.key)", title: $0.title) }),
         ("Formatting (in compose)",

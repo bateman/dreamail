@@ -4339,6 +4339,9 @@ struct ComposeRequest: Identifiable {
         case .goTo(let view):
             goTo(view)
             return true
+        case .openExternal(let target):
+            NSWorkspace.shared.open(target.url(accountEmail: activeAccountId))
+            return true
         case .select(let selection):
             checkVisibleThreads(selection)
             return true
