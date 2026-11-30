@@ -160,6 +160,35 @@ jobs:
           path: build/dd.noindex
           key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
 
+  # The next toolchain, ahead of the runner move: the app built with Xcode 27
+  # (Swift 6.4) and warnings as errors, as the test job builds it. Advisory
+  # only: `continue-on-error` keeps a red build here from failing the run,
+  # so a new Xcode 27 warning shows up early without blocking a merge. No
+  # build cache: a cold build, with nothing saved for the other jobs.
+  build-xcode-27:
+    name: Build with Xcode 27 (advisory)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 25
+    env:
+      # The image's default is 27.1; 27.2 is what the owner builds with.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A fixed, checksummed release; the log and job summary record it.
+      - name: Install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
+
+      - name: Build app
+        run: |
+          xcodebuild -version
+          make build WARNINGS_AS_ERRORS=1
+
   ui-test:
     # The suite in parallel shards, each on its own runner. The matrix is
     # the only place that sets how many: .github/scripts/ui-shards.py splits

@@ -47,6 +47,23 @@ code in those folders. Longer term this set becomes a Swift package both
 targets import. When you touch parser/DB/search/sync-derivation logic, add or
 update a test.
 
+CI builds with Xcode 26 (`macos-26`). A second job, *Build with Xcode 27
+(advisory)*, builds the app with Xcode 27.2 on the `xcode-27` image and
+warnings as errors; it never fails the run, so read its result yourself.
+
+### UI tests on macOS 27
+
+Two behaviours seen in local runs on macOS 27 (Xcode 27.2), not yet handled
+by the suite:
+
+- `XCUIElement.press(forDuration:thenDragTo:)` does not drag;
+  `click(forDuration:thenDragTo:)` does.
+- AppKit keeps split-view widths (the `NSSplitView` autosave and the
+  `NSWindow Frame` entries) from one UI-test launch to the next.
+  `UITestLaunchDefaults` clears only the app's own keys, not AppKit's
+  (`NS…`, `Apple…`), so it does not reset them: a test that moves a divider
+  changes the layout the next launch starts from.
+
 ## Code layout
 
 ```
