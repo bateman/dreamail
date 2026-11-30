@@ -94,7 +94,9 @@ enum ListUnsubscribe {
     /// is nil) or when neither the header nor, for bulk mail, the body
     /// yields a safe action. The header always wins over the body.
     static func offer(from message: Message) -> Offer? {
-        guard let header = message.listUnsubscribe else { return nil }
+        // Gmail offers no Unsubscribe in Spam: there it would only lend an
+        // app button to a phishing link.
+        guard !isSpam(message), let header = message.listUnsubscribe else { return nil }
         var offer = parse(
             listUnsubscribe: header,
             listUnsubscribePost: message.listUnsubscribePost ?? "")
@@ -111,10 +113,21 @@ enum ListUnsubscribe {
     /// costs no fetch).
     static func needsHeaderRefresh(_ message: Message) -> Bool {
         guard let header = message.listUnsubscribe else { return true }
-        return header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let headerAction = parse(
+            listUnsubscribe: header,
+            listUnsubscribePost: message.listUnsubscribePost ?? "").preferredAction
+        // `Precedence` counts only with a DMARC pass (`looksBulk`), so an
+        // unauthenticated sender is not worth a fetch either.
+        return headerAction == nil
             && message.precedence == nil
+            && message.senderAuth == true
+            && !isSpam(message)
             && !hasBulkCategory(labelIds: message.labelIds)
             && cachedBodyLink(for: message) != nil
+    }
+
+    static func isSpam(_ message: Message) -> Bool {
+        message.labelIds.split(separator: " ").contains("SPAM")
     }
 
     /// Newest message in `messages` that has a usable unsubscribe action.
@@ -129,12 +142,45 @@ enum ListUnsubscribe {
         return "Unsubscribe from emails from \(name)?"
     }
 
+    /// A body link names the From address's domain, not the display name,
+    /// which the sender writes freely.
+    static func confirmationTitle(for message: Message) -> String {
+        if case .bodyLink? = offer(from: message)?.preferredAction {
+            let domain = senderDomain(fromHeader: message.fromHeader)
+            return "Unsubscribe from emails from \(domain.isEmpty ? "this sender" : domain)?"
+        }
+        return confirmationTitle(fromHeader: message.fromHeader)
+    }
+
+    static func senderDomain(fromHeader: String) -> String {
+        let email = MessageParser.emailAddress(fromHeader)
+        guard let at = email.lastIndex(of: "@") else { return "" }
+        return String(email[email.index(after: at)...]).lowercased()
+    }
+
+    /// The domain a host belongs to, as a person should read it: the last
+    /// two labels, or three under a common second level of a country code
+    /// (`co.uk`, `com.au`). A heuristic, not the Public Suffix List; enough
+    /// that `paypal.com.account.evil.example` reads as `evil.example`.
+    static func registrableDomain(_ host: String) -> String {
+        let labels = host.lowercased().split(separator: ".").map(String.init)
+        guard labels.count > 2 else { return labels.joined(separator: ".") }
+        let tld = labels[labels.count - 1], second = labels[labels.count - 2]
+        let take = tld.count == 2 && countrySecondLevels.contains(second) ? 3 : 2
+        return labels.suffix(take).joined(separator: ".")
+    }
+
+    private static let countrySecondLevels: Set<String> = [
+        "co", "com", "net", "org", "gov", "edu", "ac", "ne", "or", "go",
+    ]
+
     /// `fallbackMailto`: the offer's mailto, used when the one-click request
     /// is refused, so the confirmation names the address that may be sent to.
     /// The one-click URL is always safe to open, so the browser is the last
     /// route.
     static func confirmationDetail(for action: Action,
-                                   fallbackMailto: Mailto? = nil) -> String {
+                                   fallbackMailto: Mailto? = nil,
+                                   fromHeader: String = "") -> String {
         switch action {
         case .oneClick:
             let base = "DreaMail will tell this mailing list to stop sending you email. The sender must honor the request."
@@ -148,7 +194,16 @@ enum ListUnsubscribe {
         case .open:
             return "DreaMail will open the sender's unsubscribe page in your browser."
         case .bodyLink(let url):
-            return "This message has no unsubscribe header. DreaMail will open the unsubscribe link from its text, on \(url.host ?? "an unknown site"), in your browser."
+            let host = url.host ?? ""
+            let domain = registrableDomain(host)
+            var text = "Opens a link on \(domain)"
+            if host != domain { text += " (\(host))" }
+            text += " in your browser. The link comes from the message itself, not from an unsubscribe header, and DreaMail hasn't checked it."
+            let sender = senderDomain(fromHeader: fromHeader)
+            if !sender.isEmpty, registrableDomain(sender) != domain {
+                text += " It isn't on the sender's domain (\(sender))."
+            }
+            return text
         }
     }
 
@@ -256,12 +311,17 @@ enum ListUnsubscribe {
     // MARK: - Body link (Gmail's fallback for bulk mail without the header)
 
     /// Bulk as Gmail judges it, from what we store: `Precedence: bulk` or
-    /// `list`, or one of Gmail's category labels other than Primary.
+    /// `list` from an authenticated sender, or one of Gmail's category
+    /// labels other than Primary.
     static func looksBulk(_ message: Message) -> Bool {
         let precedence = (message.precedence ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return precedence == "bulk" || precedence == "list"
-            || hasBulkCategory(labelIds: message.labelIds)
+        // The sender writes `Precedence`: it counts only with Gmail's
+        // aligned DMARC pass, as invitations do (DEC-102). Categories are
+        // Gmail's own verdict.
+        let declared = (precedence == "bulk" || precedence == "list")
+            && message.senderAuth == true
+        return declared || hasBulkCategory(labelIds: message.labelIds)
     }
 
     static func hasBulkCategory(labelIds: String) -> Bool {
@@ -280,8 +340,11 @@ enum ListUnsubscribe {
     /// to a preference page, not an unsubscribe.
     static let bodyLinkPhrases: Set<String> = [
         "unsubscribe", "unsubscribe here", "click here to unsubscribe",
-        "unsubscribe from this list", "opt out", "opt-out",
-        "annulla iscrizione", "annulla l'iscrizione", "disiscriviti",
+        "unsubscribe from this list", "unsubscribe from this mailing list",
+        "unsubscribe from these emails", "unsubscribe instantly",
+        "opt out", "opt-out",
+        "annulla iscrizione", "annulla l'iscrizione", "annulla la tua iscrizione",
+        "disiscriviti", "disiscriviti qui", "cancellati", "cancellati dalla newsletter",
         "cancella iscrizione", "cancella l'iscrizione",
     ]
 
@@ -289,7 +352,7 @@ enum ListUnsubscribe {
     /// footer, and the work stays bounded on huge bodies.
     static let bodyScanLimit = 128 * 1024
     static let maxBodyLinkLength = 2048
-    private static let maxAnchors = 2000
+    static let maxAnchors = 2000
 
     /// The one unsubscribe link of `html`, or nil when there is none or
     /// several different ones. Only HTTPS, no credentials, no IP-literal or
@@ -312,12 +375,17 @@ enum ListUnsubscribe {
     static func normalizedLinkText(_ inner: String) -> String {
         let text = MessageParser.decodeEntities(
             replacing(tagRegex, in: inner, with: " "))
-        return text.replacingOccurrences(of: "\u{2019}", with: "'")
+        let visible = String(String.UnicodeScalarView(text.unicodeScalars.filter {
+            !zeroWidth.contains($0.value)
+        }))
+        return visible.replacingOccurrences(of: "\u{2019}", with: "'")
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
             .lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!:»›>").union(.whitespaces))
     }
+
+    private static let zeroWidth: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0xFEFF]
 
     /// Normalised (lowercase scheme and host, no fragment) safe HTTPS URL.
     static func safeBodyLinkURL(_ rawHref: String) -> URL? {
@@ -385,13 +453,18 @@ enum ListUnsubscribe {
             let lt = next("<", from: attrsStart, cached: &nextLT)
             guard gt - attrsStart <= 4096, lt > gt else { continue }
             let innerStart = gt + 1
-            let close = next("</a", from: innerStart, cached: &nextClose)
+            // `</a` must be followed by optional whitespace and `>`
+            // (`</abbr>`, `</aside>` are skipped; the search only moves on).
+            var close = next("</a", from: innerStart, cached: &nextClose)
+            var end = 0
+            while close != Int.max {
+                end = close + 3
+                while end < length, isHTMLSpace(ns.character(at: end)) { end += 1 }
+                if end < length, ns.character(at: end) == 0x3E { break }
+                close = next("</a", from: close + 1, cached: &nextClose)
+            }
             guard close != Int.max else { break }
             guard close - innerStart <= 2000 else { continue }
-            // `</a` must be followed by optional whitespace and `>`.
-            var end = close + 3
-            while end < length, isHTMLSpace(ns.character(at: end)) { end += 1 }
-            guard end < length, ns.character(at: end) == 0x3E else { continue }
             out.append((
                 attrs: ns.substring(with: NSRange(location: attrsStart, length: gt - attrsStart)),
                 inner: ns.substring(with: NSRange(location: innerStart, length: close - innerStart))))
@@ -404,12 +477,37 @@ enum ListUnsubscribe {
         c == 0x20 || (0x09...0x0D).contains(c)
     }
 
-    private static func hrefValue(_ attrs: String) -> String? {
-        let ns = attrs as NSString
-        guard let m = hrefRegex.firstMatch(
-            in: attrs, range: NSRange(location: 0, length: ns.length)) else { return nil }
-        for group in 1...3 where m.range(at: group).location != NSNotFound {
-            return ns.substring(with: m.range(at: group))
+    /// The first `href` attribute, read attribute by attribute so a value
+    /// inside another attribute (`title="href=…"`) is never taken.
+    static func hrefValue(_ attrs: String) -> String? {
+        let chars = Array(attrs.unicodeScalars)
+        var i = 0
+        func isSpace(_ c: Unicode.Scalar) -> Bool { c.properties.isWhitespace }
+        while i < chars.count {
+            while i < chars.count, isSpace(chars[i]) || chars[i] == "/" { i += 1 }
+            let nameStart = i
+            while i < chars.count, !isSpace(chars[i]), chars[i] != "=", chars[i] != "/" { i += 1 }
+            let name = String(String.UnicodeScalarView(chars[nameStart..<i])).lowercased()
+            while i < chars.count, isSpace(chars[i]) { i += 1 }
+            var value: String?
+            if i < chars.count, chars[i] == "=" {
+                i += 1
+                while i < chars.count, isSpace(chars[i]) { i += 1 }
+                if i < chars.count, chars[i] == "\"" || chars[i] == "'" {
+                    let quote = chars[i]
+                    i += 1
+                    let valueStart = i
+                    while i < chars.count, chars[i] != quote { i += 1 }
+                    value = String(String.UnicodeScalarView(chars[valueStart..<i]))
+                    i += 1
+                } else {
+                    let valueStart = i
+                    while i < chars.count, !isSpace(chars[i]) { i += 1 }
+                    value = String(String.UnicodeScalarView(chars[valueStart..<i]))
+                }
+            }
+            if name == "href" { return value }
+            if name.isEmpty && value == nil { i += 1 }
         }
         return nil
     }
@@ -421,9 +519,6 @@ enum ListUnsubscribe {
             withTemplate: template)
     }
 
-    private static let hrefRegex = try! NSRegularExpression(
-        pattern: #"(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
-        options: [.caseInsensitive])
     private static let tagRegex = try! NSRegularExpression(pattern: "<[^>]*>")
 
     /// `offer(from:)` runs on every render of the reading pane; the scan
@@ -432,9 +527,8 @@ enum ListUnsubscribe {
 
     private static func cachedBodyLink(for message: Message) -> URL? {
         guard let html = message.bodyHTML, !html.isEmpty else { return nil }
-        // Length plus a hash of the footer: cheap, and a rewritten body
-        // (inlined images) gets its own entry.
-        let key = "\(message.id)#\(html.utf8.count)#\(String(decoding: html.utf8.suffix(4096), as: UTF8.self).hashValue)"
+        // A rewritten body (inlined images) changes length: its own entry.
+        let key = "\(message.id)#\(html.utf8.count)"
         if let hit = bodyLinkCache.get(key) { return hit }
         let link = bodyLink(inHTML: html)
         bodyLinkCache.set(key, link)

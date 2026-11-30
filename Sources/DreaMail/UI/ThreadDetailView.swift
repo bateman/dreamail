@@ -558,7 +558,7 @@ struct ThreadDetailView: View {
             }
             .alert(
                 unsubscribeTarget.map {
-                    ListUnsubscribe.confirmationTitle(fromHeader: $0.fromHeader)
+                    ListUnsubscribe.confirmationTitle(for: $0)
                 } ?? "Unsubscribe?",
                 isPresented: Binding(
                     get: { unsubscribeTarget != nil },
@@ -578,7 +578,8 @@ struct ThreadDetailView: View {
                    let offer = ListUnsubscribe.offer(from: msg),
                    let action = offer.preferredAction {
                     Text(ListUnsubscribe.confirmationDetail(
-                        for: action, fallbackMailto: offer.mailto))
+                        for: action, fallbackMailto: offer.mailto,
+                        fromHeader: msg.fromHeader))
                 }
             }
             .confirmationDialog(
@@ -1143,6 +1144,10 @@ struct ThreadDetailView: View {
         bodyPrepByMessageId[id] = loaded.prep
         recoverAttachmentsIfNeeded(id: id)
         resolveCIDImagesIfNeeded(id: id)
+        // Pre-v78 rows: the body link is known only now (attempted once).
+        if ListUnsubscribe.needsHeaderRefresh(loaded.message) {
+            await refreshUnsubscribeHeaders(loaded.message)
+        }
     }
 
     /// Full re-fetch when this card has no attachment chips but Gmail may still
@@ -3354,7 +3359,7 @@ struct MessageCard: View {
 
     @ViewBuilder
     private var unsubscribeButton: some View {
-        if !inTrash, ListUnsubscribe.offer(from: message) != nil {
+        if !inTrash, !threadInSpam, ListUnsubscribe.offer(from: message) != nil {
             Button("Unsubscribe", action: onUnsubscribe)
                 .buttonStyle(.plain)
                 .font(.system(size: 12 * fontScale))

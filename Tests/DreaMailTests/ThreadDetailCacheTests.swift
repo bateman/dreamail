@@ -498,6 +498,22 @@ final class ThreadDetailCacheTests: XCTestCase {
         XCTAssertTrue(payload.messages.filter(ListUnsubscribe.needsHeaderRefresh).isEmpty)
     }
 
+    /// A metadata payload without `Precedence` must not wipe a stored one.
+    func testHeadersOnlyUpsertKeepsStoredPrecedence() async throws {
+        let pool = try makeMailPool()
+        try await pool.write { db in
+            var full = self.fixtureMessage(id: "m1", labels: "INBOX")
+            full.precedence = "bulk"
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: full, attachments: [])])
+            var meta = self.fixtureMessage(id: "m1", labels: "INBOX")
+            meta.precedence = ""
+            _ = try SyncEngine.upsertPending(
+                db, items: [.init(message: meta, attachments: [], headersOnly: true)])
+        }
+        let stored = try await pool.read { try Message.fetchOne($0, key: "m1") }
+        XCTAssertEqual(stored?.precedence, "bulk")
+    }
+
     // MARK: - Resolved cid: images
 
     private func cidBody(_ marker: String = "img") -> CIDInlinedBody {
