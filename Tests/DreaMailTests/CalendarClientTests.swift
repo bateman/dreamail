@@ -151,7 +151,7 @@ final class CalendarClientTests: XCTestCase {
         XCTAssertEqual(query(net.requests[0])["fields"], "attendees")
         let patch = net.requests[1]
         XCTAssertEqual(patch.url?.absoluteString,
-                       "https://www.googleapis.com/calendar/v3/calendars/primary/events/ev%2F1?sendUpdates=none")
+                       "https://www.googleapis.com/calendar/v3/calendars/primary/events/ev%2F1?sendUpdates=all")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: patch.httpBody ?? Data()) as? [String: Any])
         XCTAssertEqual(Array(body.keys), ["attendees"], "a patch touches nothing else")
         let attendees = try XCTUnwrap(body["attendees"] as? [[String: Any]])

@@ -54,22 +54,39 @@ final class CalendarInvitePlanTests: XCTestCase {
 
     // MARK: - Where the answer goes
 
-    /// R1/S2: the e-mail always goes; the calendar is written too only when
-    /// Google's event is the invitation's.
-    func testTheEmailAlwaysGoesAndTheCalendarOnlyForTheSameEvent() {
+    /// One channel per answer (C-40 fix): the calendar when Google's event
+    /// is the invitation's and may be written, the e-mail in every other case.
+    func testTheCalendarAnswersOnlyForTheSameWritableEventAndTheEmailOtherwise() {
         XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(), canWrite: true),
-                       .calendarAndEmail(calendarId: "primary", eventId: "ev1"))
-        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: nil, canWrite: true), .emailOnly)
-        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(), canWrite: false), .emailOnly)
+                       .calendar(calendarId: "primary", eventId: "ev1"),
+                       "in Google Calendar and writable: the calendar answers, no e-mail")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: nil, canWrite: true), .emailOnly,
+                       "not in Google Calendar")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(), canWrite: false), .emailOnly,
+                       "read-only grant")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: nil, canWrite: false), .emailOnly,
+                       "not connected: nothing located, nothing writable")
         XCTAssertEqual(CalendarRSVPRoute.route(for: facts(single: true), event: located(), canWrite: true),
                        .emailOnly, "one occurrence of a series keeps the e-mail reply only")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(recurring: true), event: located(), canWrite: true),
+                       .calendar(calendarId: "primary", eventId: "ev1"), "a whole series answers on its master")
         var cancelled = facts()
         cancelled.isAnswerable = false
         XCTAssertEqual(CalendarRSVPRoute.route(for: cancelled, event: located(), canWrite: true),
                        .notAnswerable, "what #51 refuses to answer stays unanswered")
-        XCTAssertTrue(CalendarRSVPRoute.calendarAndEmail(calendarId: "p", eventId: "e").sendsEmail)
-        XCTAssertTrue(CalendarRSVPRoute.emailOnly.sendsEmail)
-        XCTAssertFalse(CalendarRSVPRoute.notAnswerable.sendsEmail)
+    }
+
+    /// Exactly one of calendar and e-mail answers: the e-mail is needed
+    /// unless the calendar was written, and never for an unanswerable one.
+    func testTheEmailIsNeededExactlyWhenTheCalendarDidNotAnswer() {
+        let onCalendar = CalendarRSVPRoute.calendar(calendarId: "p", eventId: "e")
+        func outcome(_ route: CalendarRSVPRoute, written: Bool) -> CalendarRSVPOutcome {
+            CalendarRSVPOutcome(route: route, calendarWritten: written, eventGone: false, calendarError: nil)
+        }
+        XCTAssertFalse(outcome(onCalendar, written: true).needsEmail, "written: no e-mail")
+        XCTAssertTrue(outcome(onCalendar, written: false).needsEmail, "write failed: fall back")
+        XCTAssertTrue(outcome(.emailOnly, written: false).needsEmail)
+        XCTAssertFalse(outcome(.notAnswerable, written: false).needsEmail)
     }
 
     /// S1 variant A: a forged REQUEST reuses the UID of a real event on the
@@ -114,30 +131,30 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertFalse(CalendarRSVPRoute.matches(facts(), located(span: off)))
     }
 
-    func testRespondWritesTheAnswerWithNoGoogleNotification() async {
+    func testRespondWritesTheAnswerAndLetsGoogleNotify() async {
         let net = CalendarStubTransport()
         net.respond = { request, _ in
             request.httpMethod == "GET" ? (200, Self.selfAttendee, [:]) : (200, "{}", [:])
         }
         let outcome = await service(net).respond(.declined, facts: facts(), event: located("work@x.com"))
         XCTAssertEqual(outcome, CalendarRSVPOutcome(
-            route: .calendarAndEmail(calendarId: "work@x.com", eventId: "ev1"),
+            route: .calendar(calendarId: "work@x.com", eventId: "ev1"),
             calendarWritten: true, eventGone: false, calendarError: nil))
         XCTAssertEqual(net.requests.map(\.httpMethod), ["GET", "PATCH"])
         XCTAssertEqual(path(net.requests[1]), "/calendar/v3/calendars/work@x.com/events/ev1",
                        "the answer goes on the calendar the event is in")
-        XCTAssertEqual(net.requests[1].url?.query, "sendUpdates=none")
+        XCTAssertEqual(net.requests[1].url?.query, "sendUpdates=all")
     }
 
-    /// R3: a failed calendar write never holds back the e-mail.
-    func testAFailedCalendarWriteStillLeavesTheEmailToSend() async {
+    /// A failed calendar write leaves the e-mail to answer instead.
+    func testAFailedCalendarWriteLeavesTheEmailToSend() async {
         for (status, body, gone) in [(404, "{}", true), (500, "{}", false), (403, "{}", false)] {
             let net = CalendarStubTransport()
             net.respond = { request, _ in
                 request.httpMethod == "GET" ? (200, Self.selfAttendee, [:]) : (status, body, [:])
             }
             let outcome = await service(net).respond(.accepted, facts: facts(), event: located())
-            XCTAssertTrue(outcome.route.sendsEmail, "\(status)")
+            XCTAssertTrue(outcome.needsEmail, "\(status)")
             XCTAssertFalse(outcome.calendarWritten, "\(status)")
             XCTAssertEqual(outcome.eventGone, gone, "\(status): forget the event only when it is gone")
             XCTAssertNotNil(outcome.calendarError)
@@ -148,7 +165,7 @@ final class CalendarInvitePlanTests: XCTestCase {
         let net = CalendarStubTransport()
         net.respond = { _, _ in (200, #"{"attendees":[{"email":"org@y.com"}]}"#, [:]) }
         let outcome = await service(net).respond(.accepted, facts: facts(), event: located())
-        XCTAssertTrue(outcome.route.sendsEmail)
+        XCTAssertTrue(outcome.needsEmail)
         XCTAssertFalse(outcome.calendarWritten)
         XCTAssertEqual(outcome.calendarError, .notAnAttendee)
         XCTAssertEqual(net.requests.map(\.httpMethod), ["GET"], "no PATCH")
@@ -158,6 +175,7 @@ final class CalendarInvitePlanTests: XCTestCase {
         let net = CalendarStubTransport()
         let outcome = await service(net).respond(.accepted, facts: facts(), event: nil)
         XCTAssertEqual(outcome.route, .emailOnly)
+        XCTAssertTrue(outcome.needsEmail)
         XCTAssertEqual(net.requests.count, 0)
     }
 
@@ -184,7 +202,7 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertEqual(found.organizerEmail, "org@y.com")
         XCTAssertEqual(found.span, meeting)
         XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: found, canWrite: true),
-                       .calendarAndEmail(calendarId: "team@group", eventId: "series"))
+                       .calendar(calendarId: "team@group", eventId: "series"))
     }
 
     func testLocateSkipsACalendarItCannotReadAndReturnsNilWhenAbsent() async throws {

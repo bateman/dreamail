@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Gmail-style calendar invite card: title, when, where, and
 /// Accept / Decline / Maybe. Loads the `.ics` attachment, parses it, and
-/// posts an iTIP METHOD:REPLY via `MailStore.rsvpToInvite`.
+/// posts an iTIP METHOD:REPLY via `MailStore.rsvpToInvite` unless the
+/// answer goes on Google Calendar instead (`MailStore.answerInvite`).
 ///
 /// RSVP does not write to any local calendar — use **Open in Calendar** (or
 /// Save / Quick Look) to hand the original `.ics` to Calendar.app.
@@ -197,9 +198,9 @@ struct CalendarInviteCard: View {
     /// invite would otherwise make the user answer a third party unseen).
     ///
     /// With Google Calendar connected, the line follows the route the
-    /// buttons take (`CalendarRSVPRoute`): the e-mail always, first, and
-    /// the calendar too when it holds this very event. Until the calendar
-    /// is checked the answer goes by e-mail only, and the line says so.
+    /// buttons take (`CalendarRSVPRoute`): the calendar when it holds this
+    /// very event, the e-mail otherwise, never both. Until the calendar is
+    /// checked the answer goes by e-mail only, and the line says so.
     @ViewBuilder
     private func replyRecipientNote(_ invite: CalendarInvite) -> some View {
         let sender = MessageParser.emailAddress(message.fromHeader)
@@ -374,7 +375,7 @@ struct CalendarInviteCard: View {
                           invite: CalendarInvite) -> String {
         let org = invite.organizerEmail.isEmpty ? "the organizer" : invite.organizerEmail
         switch answerRoute(invite) {
-        case .calendarAndEmail: return "\(status.buttonTitle) in Google Calendar and email \(org)"
+        case .calendar: return "\(status.buttonTitle) in Google Calendar, which lets \(org) know"
         case .emailOnly, .notAnswerable: return "\(status.buttonTitle) and email \(org)"
         }
     }

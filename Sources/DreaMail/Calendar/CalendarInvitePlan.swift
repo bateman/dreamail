@@ -49,18 +49,18 @@ struct CalendarInviteFacts: Equatable, Sendable {
     }
 }
 
-/// Where the answer to an invitation goes. The iTIP e-mail is always sent
-/// (#51's path): every field that could tell "the organizer already sees it
-/// in Google Calendar" (PRODID, the UID, the organizer Google copies from the
-/// ICS) is written by the sender, so none of them may drop the e-mail. The
-/// e-mail goes first; once it went, the answer is also written on the
-/// user's calendar, with Google asked to notify nobody, when Google holds the
-/// very event the invitation describes (`CalendarIntegration.answer`).
+/// Where the answer to an invitation goes: exactly one channel, so the
+/// organizer gets one notification, as with Gmail on the web. When Google
+/// holds the very event the invitation describes (matched on Google's own
+/// UID, organizer and time) and the user may write it, the answer is written
+/// there and Google notifies the organizer; no e-mail goes. Otherwise the
+/// iTIP e-mail (#51's path) is the answer. A failed calendar write falls back
+/// to the e-mail (`CalendarRSVPOutcome.needsEmail`).
 enum CalendarRSVPRoute: Equatable, Sendable {
     /// The invitation offers no answer (`CalendarInvite.isActionable`).
     case notAnswerable
-    /// Send the e-mail, then write the answer on this event.
-    case calendarAndEmail(calendarId: String, eventId: String)
+    /// Write the answer on this event; Google notifies the organizer.
+    case calendar(calendarId: String, eventId: String)
     /// The e-mail only: Calendar not connected or read-only, the event is not
     /// in Google Calendar or is not the one the invitation describes, or one
     /// occurrence of a series.
@@ -69,7 +69,9 @@ enum CalendarRSVPRoute: Equatable, Sendable {
     /// Google's event is the invitation's when UID, organizer and time all
     /// agree. A UID is enough for a sender to point at a real event on the
     /// user's calendar; organizer and time must match too, or the answer to
-    /// a forged invitation would change a real event.
+    /// a forged invitation would change a real event. The organizer compared
+    /// is Google's, and Google notifies that organizer, so a forged
+    /// invitation cannot be accepted without the real organizer seeing it.
     static func matches(_ facts: CalendarInviteFacts, _ event: CalendarInviteEventRecord) -> Bool {
         guard !facts.uid.isEmpty, event.iCalUID == facts.uid,
               let organizer = event.organizerEmail, !organizer.isEmpty,
@@ -85,14 +87,12 @@ enum CalendarRSVPRoute: Equatable, Sendable {
         guard canWrite, !facts.isSingleOccurrence, let event, matches(facts, event) else {
             return .emailOnly
         }
-        return .calendarAndEmail(calendarId: event.calendarId, eventId: event.eventId)
+        return .calendar(calendarId: event.calendarId, eventId: event.eventId)
     }
-
-    var sendsEmail: Bool { self != .notAnswerable }
 }
 
 /// What writing the answer on the calendar did. Never an error: a failed
-/// calendar write must not hold back the e-mail.
+/// calendar write falls back to the e-mail.
 struct CalendarRSVPOutcome: Equatable, Sendable {
     var route: CalendarRSVPRoute
     /// The answer is now on the calendar.
@@ -102,6 +102,12 @@ struct CalendarRSVPOutcome: Equatable, Sendable {
     /// Why the calendar write failed, for the notice; nil on success or
     /// when nothing was to be written.
     var calendarError: CalendarError?
+
+    /// The e-mail is the answer: the route says so, or the calendar was
+    /// not written. Exactly one of calendar and e-mail answers.
+    var needsEmail: Bool {
+        route != .notAnswerable && !calendarWritten
+    }
 }
 
 enum CalendarInvitePlan {
@@ -225,12 +231,11 @@ struct CalendarInviteService: Sendable {
     }
 
     /// Writes the answer on the calendar when the route says so. Never
-    /// throws: whatever happens here, the caller sends the e-mail when
-    /// `route.sendsEmail`.
+    /// throws: the caller sends the e-mail when `needsEmail`.
     func respond(_ response: CalendarResponse, facts: CalendarInviteFacts,
                  event: CalendarInviteEventRecord?) async -> CalendarRSVPOutcome {
         let route = CalendarRSVPRoute.route(for: facts, event: event, canWrite: grant.canWriteEvents)
-        guard case .calendarAndEmail(let calendarId, let eventId) = route else {
+        guard case .calendar(let calendarId, let eventId) = route else {
             return CalendarRSVPOutcome(route: route, calendarWritten: false, eventGone: false,
                                        calendarError: nil)
         }

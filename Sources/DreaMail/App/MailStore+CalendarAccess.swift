@@ -41,10 +41,11 @@ extension MailStore {
         Task { await CalendarIntegration.shared.forget(accountId: accountId) }
     }
 
-    /// Accept / Decline / Maybe on an invitation card. The e-mail reply goes
-    /// first and always (#51's path, DEC-049); only then, and only for the
-    /// calendar that holds this very event, is the answer also written in
-    /// Google Calendar. A failed calendar write is only reported. Returns
+    /// Accept / Decline / Maybe on an invitation card, through one channel
+    /// only (`CalendarRSVPRoute`), as Gmail on the web: on the Google
+    /// calendar that holds this very event, where Google notifies the
+    /// organizer, or else by the e-mail reply (#51's path). A failed
+    /// calendar write falls back to the e-mail and is reported. Returns
     /// what happened, nil when Calendar took no part.
     @discardableResult
     func answerInvite(_ invite: CalendarInvite, status: CalendarInvite.RSVP,
@@ -59,14 +60,17 @@ extension MailStore {
             findings: check?.findings, accountId: message.accountId) {
                 await rsvpToInvite(invite, status: status, message: message)
             }
-        if let failure = result.calendarFailure {
+        if result.calendarWritten {
+            await recordRSVP(status, invite: invite, message: message)
+            showNotice("\(status.subjectPrefix) — saved in Google Calendar, which lets \(invite.organizerEmail) know")
+        } else if let failure = result.calendarFailure, result.emailSent {
             lastError = Self.calendarNotUpdatedMessage(failure)
         }
         return result
     }
 
     static func calendarNotUpdatedMessage(_ failure: String) -> String {
-        "The reply was e-mailed, but Google Calendar was not updated: " + failure
+        "Google Calendar was not updated, so the reply was e-mailed instead: " + failure
     }
 
     /// "Add to calendar" on the invitation card. Returns the new findings,

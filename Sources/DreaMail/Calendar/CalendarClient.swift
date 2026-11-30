@@ -442,9 +442,10 @@ actor CalendarClient {
 
     // MARK: Answering an invitation
 
-    /// Sets the user's own answer on an event in their calendar, asking
-    /// Google to e-mail nobody (`sendUpdates=none`): the iTIP e-mail is the
-    /// one answer the organizer gets. The attendees array is read and
+    /// Sets the user's own answer on an event in their calendar and lets
+    /// Google notify the organizer (`sendUpdates=all`), as Gmail on the web
+    /// does: this is the one answer the organizer gets, no iTIP e-mail goes
+    /// (`CalendarRSVPRoute`). The attendees array is read and
     /// written back whole (Calendar replaces arrays on patch), changing only
     /// the user's `responseStatus`; every other field of every attendee is
     /// kept as Google sent it.
@@ -453,7 +454,7 @@ actor CalendarClient {
         let path = "/calendars/\(Self.pathSegment(calendarId))/events/\(Self.pathSegment(eventId))"
         let current = try await send("GET", path, query: ["fields": "attendees"])
         let attendees = try Self.attendees(settingSelfResponse: response, in: current)
-        _ = try await send("PATCH", path, query: ["sendUpdates": "none"],
+        _ = try await send("PATCH", path, query: ["sendUpdates": "all"],
                            jsonBody: ["attendees": attendees])
     }
 

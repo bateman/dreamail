@@ -302,7 +302,7 @@ final class CalendarIntegrationTests: XCTestCase {
         XCTAssertEqual(findings.event?.calendarId, "primary")
         XCTAssertEqual(findings.availability?.isFree, true, "the invitation is not its own conflict")
         XCTAssertEqual(findings.route(for: facts()),
-                       .calendarAndEmail(calendarId: "primary", eventId: "ev1"))
+                       .calendar(calendarId: "primary", eventId: "ev1"))
         XCTAssertFalse(findings.canAddToCalendar(facts(), organizerIsSender: true))
         let tableExists = try await h.db.read { try $0.tableExists("calendarInviteEvent") }
         XCTAssertFalse(tableExists)
@@ -414,70 +414,78 @@ final class CalendarIntegrationTests: XCTestCase {
         XCTAssertEqual(h.keychain.reads, [])
     }
 
-    // MARK: - Answering: e-mail first, then the calendar
+    // MARK: - Answering: one channel, the calendar when it holds the event
 
-    func testTheEmailGoesFirstThenTheCalendarWithGoogleToldToEmailNobody() async throws {
-        let h = try harness()
-        try connect(h)
+    private func answeringNet(_ h: Harness, patchStatus: Int = 200, readStatus: Int = 200) {
         h.net.respond = { request, _ in
             if request.httpMethod == "GET", Fixture.query(request, "fields") == "attendees" {
-                return (200, #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
+                return readStatus == 200
+                    ? (200, #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
+                    : (readStatus, "{}", [:])
             }
             if request.httpMethod == "GET" { return (200, Fixture.inviteEventJSON, [:]) }
-            return (200, "{}", [:])
+            return (patchStatus, "{}", [:])
         }
-        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
-        let before = h.net.requests.count
-        let probe = EmailProbe()
-        let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) {
-            probe.sent += 1
-            probe.requestsBefore.append(h.net.requests.count)
-            return true
-        }
-        XCTAssertEqual(probe.sent, 1, "the e-mail goes exactly once")
-        XCTAssertEqual(probe.requestsBefore, [before], "and before any calendar request")
-        XCTAssertTrue(result.emailSent)
-        XCTAssertTrue(result.calendarWritten)
-        XCTAssertNil(result.calendarFailure)
-        let patch = try XCTUnwrap(h.net.requests.first { $0.httpMethod == "PATCH" })
-        XCTAssertEqual(Fixture.query(patch, "sendUpdates"), "none")
     }
 
-    func testAFailedEmailWritesNothingOnTheCalendar() async throws {
+    /// The owner's C-40 defect: Maybe on an event in Google Calendar reached
+    /// the organizer twice (Google's notice and the iTIP e-mail). Now the
+    /// calendar answers alone, and Google is asked to notify the organizer.
+    func testOnTheCalendarNoEmailGoesAndGoogleNotifies() async throws {
+        for response in [CalendarResponse.accepted, .declined, .tentative] {
+            let h = try harness()
+            try connect(h)
+            answeringNet(h)
+            let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+            var sent = 0
+            let result = await h.integration.answer(response, facts: facts(), findings: findings,
+                                                    accountId: account) { sent += 1; return true }
+            XCTAssertEqual(sent, 0, "\(response): no e-mail when the calendar answered")
+            XCTAssertTrue(result.calendarWritten, "\(response)")
+            XCTAssertFalse(result.emailSent, "\(response)")
+            XCTAssertNil(result.calendarFailure, "\(response)")
+            let patch = try XCTUnwrap(h.net.requests.first { $0.httpMethod == "PATCH" })
+            XCTAssertEqual(Fixture.query(patch, "sendUpdates"), "all")
+        }
+    }
+
+    func testAFailedCalendarWriteFallsBackToTheEmail() async throws {
+        for (read, patch) in [(500, 200), (200, 500), (200, 403)] {
+            let h = try harness()
+            try connect(h)
+            answeringNet(h, patchStatus: patch, readStatus: read)
+            let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+            let probe = EmailProbe()
+            let result = await h.integration.answer(.declined, facts: facts(), findings: findings,
+                                                    accountId: account) {
+                probe.sent += 1
+                probe.requestsBefore.append(h.net.requests.count)
+                return true
+            }
+            XCTAssertEqual(probe.sent, 1, "\(read)/\(patch): the e-mail answers instead, once")
+            XCTAssertTrue(result.emailSent)
+            XCTAssertFalse(result.calendarWritten)
+            let failure = try XCTUnwrap(result.calendarFailure)
+            XCTAssertTrue(failure.contains(String(read == 200 ? patch : read)), failure)
+            XCTAssertEqual(probe.requestsBefore, [h.net.requests.count],
+                           "the e-mail goes after the calendar attempt, with nothing after it")
+        }
+    }
+
+    func testAFailedFallbackEmailReportsNothingSent() async throws {
         let h = try harness()
         try connect(h)
-        h.net.respond = { _, _ in (200, Fixture.inviteEventJSON, [:]) }
+        answeringNet(h, patchStatus: 500)
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
-        let before = h.net.requests.count
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account) { sent += 1; return false }
         XCTAssertEqual(sent, 1)
-        XCTAssertEqual(result, .notSent)
-        XCTAssertEqual(h.net.requests.count, before, "no calendar request after a failed e-mail")
-    }
-
-    func testAFailedCalendarWriteIsOnlyReported() async throws {
-        let h = try harness()
-        try connect(h)
-        h.net.respond = { request, _ in
-            if Fixture.query(request, "fields") == "attendees" { return (500, "{}", [:]) }
-            return (200, Fixture.inviteEventJSON, [:])
-        }
-        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
-        var sent = 0
-        let result = await h.integration.answer(.declined, facts: facts(), findings: findings,
-                                                accountId: account) { sent += 1; return true }
-        XCTAssertEqual(sent, 1)
-        XCTAssertTrue(result.emailSent)
+        XCTAssertFalse(result.emailSent)
         XCTAssertFalse(result.calendarWritten)
-        let failure = try XCTUnwrap(result.calendarFailure)
-        XCTAssertTrue(failure.contains("500"), failure)
-        XCTAssertNil(h.net.requests.first { $0.httpMethod == "PATCH" })
     }
 
-    func testAGoneEventIsLookedUpAgain() async throws {
+    func testAGoneEventIsLookedUpAgainAndTheEmailAnswers() async throws {
         let h = try harness()
         try connect(h)
         h.net.respond = { request, _ in
@@ -485,13 +493,34 @@ final class CalendarIntegrationTests: XCTestCase {
             return (200, Fixture.inviteEventJSON, [:])
         }
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+        var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) { true }
+                                                accountId: account) { sent += 1; return true }
         XCTAssertTrue(result.eventGone)
+        XCTAssertEqual(sent, 1, "the e-mail answers instead")
         XCTAssertNil(result.calendarFailure, "nothing to report: the card looks again")
         let before = lookups(h)
         _ = await h.integration.check(facts(), messageId: "m1", accountId: account)
         XCTAssertEqual(lookups(h), before + 1, "the cached location was dropped")
+    }
+
+    func testAPausedAccountAnswersByEmail() async throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = try harness(now: { clock })
+        try connect(h)
+        answeringNet(h)
+        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+        XCTAssertNotNil(findings)
+        h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
+        clock = clock.addingTimeInterval(1)
+        _ = await h.integration.check(facts(uid: "other"), messageId: "m2", accountId: account)
+        let before = h.net.requests.count
+        var sent = 0
+        let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
+                                                accountId: account) { sent += 1; return true }
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(result.calendarFailure, CalendarIntegration.pausedMessage)
+        XCTAssertEqual(h.net.requests.count, before, "nothing is sent to Calendar while paused")
     }
 
     func testWithoutACheckTheAnswerGoesByEmailOnly() async throws {
@@ -681,11 +710,11 @@ final class CalendarIntegrationTests: XCTestCase {
         XCTAssertEqual(CalendarAnswerNote.text(route: .emailOnly, accountId: account,
                                                from: "me@alias.com", organizer: "org@x.com"),
                        "Reply from me@alias.com goes to org@x.com")
-        let both = CalendarAnswerNote.text(
-            route: .calendarAndEmail(calendarId: "primary", eventId: "e"), accountId: account,
-            from: "me@alias.com", organizer: "org@x.com")
-        XCTAssertTrue(both.hasPrefix("Reply from me@alias.com goes to org@x.com"), both)
-        XCTAssertTrue(both.contains("will also be saved in Google Calendar (a@x.com)"), both)
+        XCTAssertEqual(CalendarAnswerNote.text(
+            route: .calendar(calendarId: "primary", eventId: "e"), accountId: account,
+            from: "me@alias.com", organizer: "org@x.com"),
+            "The answer is saved in Google Calendar (a@x.com), which lets org@x.com know",
+            "one channel: no e-mail is announced")
     }
 
     func testErrorsMapToTheCardStates() {
