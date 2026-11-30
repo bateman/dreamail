@@ -30,11 +30,16 @@ enum CalendarError: LocalizedError, Equatable {
         case .notAnAttendee: return "You are not a guest of this event."
         case .keychainUnavailable(let status):
             return "DreaMail couldn't read the saved Calendar sign-in (Keychain error \(status))."
+        case .http(403, let reason?) where Self.apiNotEnabledReasons.contains(reason):
+            return "Google Calendar API is not enabled for this app's Google Cloud project."
         case .http(let code, let reason):
             return "Google Calendar error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Calendar sent a response DreaMail could not read."
         }
     }
+
+    /// Google's reasons for a project where the Calendar API is switched off.
+    static let apiNotEnabledReasons: Set<String> = ["accessNotConfigured", "SERVICE_DISABLED"]
 
     /// Maps a non-2xx response. Pure, for the hostless tests.
     static func classify(status: Int, body: Data, retryAfterHeader: String?) -> CalendarError {

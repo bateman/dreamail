@@ -296,6 +296,15 @@ final class CalendarClientTests: XCTestCase {
         let text = server.errorDescription ?? ""
         XCTAssertFalse(text.contains("offsite"), text)
         XCTAssertFalse(text.contains("alice"), text)
+        let disabled = CalendarError.classify(status: 403, body: body("accessNotConfigured"),
+                                              retryAfterHeader: nil)
+        XCTAssertEqual(disabled, .http(403, reason: "accessNotConfigured"))
+        XCTAssertEqual(disabled.errorDescription,
+                       "Google Calendar API is not enabled for this app's Google Cloud project.")
+        let serviceDisabled = Data(#"{"error":{"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}"#.utf8)
+        XCTAssertEqual(CalendarError.classify(status: 403, body: serviceDisabled, retryAfterHeader: nil)
+                        .errorDescription,
+                       "Google Calendar API is not enabled for this app's Google Cloud project.")
         XCTAssertEqual(CalendarError.classify(status: 400, body: Data("not json".utf8), retryAfterHeader: nil),
                        .http(400, reason: nil))
     }
