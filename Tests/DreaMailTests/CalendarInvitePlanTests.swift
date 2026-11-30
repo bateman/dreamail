@@ -331,7 +331,7 @@ final class CalendarInvitePlanTests: XCTestCase {
 
     func testImportBodyKeepsTheUIDAndTimesAndListsTheUserAsGuest() throws {
         let rome = TimeZone(identifier: "Europe/Rome")!
-        let timed = try XCTUnwrap(CalendarInvitePlan.importBody(facts(), attendeeEmail: "a@x.com", zone: rome))
+        let timed = try XCTUnwrap(CalendarInvitePlan.importBody(facts(), ownerEmail: "a@x.com", zone: rome))
         XCTAssertEqual(timed["iCalUID"] as? String, "uid-1@google.com")
         XCTAssertEqual(timed["summary"] as? String, "Review")
         XCTAssertEqual(timed["location"] as? String, "Room 2")
@@ -343,15 +343,42 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertEqual((timed["extendedProperties"] as? [String: [String: String]])?["private"],
                        [CalendarInvitePlan.importedMarker: "1"], "the copy is marked as DreaMail's")
 
-        let allDay = try XCTUnwrap(CalendarInvitePlan.importBody(facts(allDay: true), attendeeEmail: "a@x.com",
+        let allDay = try XCTUnwrap(CalendarInvitePlan.importBody(facts(allDay: true), ownerEmail: "a@x.com",
                                                                  zone: rome))
         XCTAssertEqual((allDay["start"] as? [String: String])?["date"], "2026-01-05")
         XCTAssertEqual((allDay["end"] as? [String: String])?["date"], "2026-01-06")
 
         var noTime = facts()
         noTime.span = nil
-        XCTAssertNil(CalendarInvitePlan.importBody(noTime, attendeeEmail: "a@x.com", zone: rome))
-        XCTAssertNil(CalendarInvitePlan.importBody(facts(), attendeeEmail: "", zone: rome))
+        XCTAssertNil(CalendarInvitePlan.importBody(noTime, ownerEmail: "a@x.com", zone: rome))
+        XCTAssertNil(CalendarInvitePlan.importBody(facts(), ownerEmail: "", zone: rome))
+    }
+
+    /// Imported after an e-mail answer, the guest carries that answer, so
+    /// Google Calendar shows it at once.
+    func testImportBodyCarriesTheAnswer() throws {
+        let utc = TimeZone(identifier: "UTC")!
+        for response in [CalendarResponse.accepted, .tentative, .declined] {
+            let body = try XCTUnwrap(CalendarInvitePlan.importBody(facts(), ownerEmail: "a@x.com",
+                                                                   response: response, zone: utc))
+            XCTAssertEqual(body["attendees"] as? [[String: String]],
+                           [["email": "a@x.com", "responseStatus": response.rawValue]])
+        }
+    }
+
+    /// As Gmail: Yes and Maybe add the invitation; No does not (DEC-102).
+    func testOnlyYesAndMaybeAddTheInvitation() {
+        XCTAssertTrue(CalendarInvitePlan.importsWithAnswer(.accepted))
+        XCTAssertTrue(CalendarInvitePlan.importsWithAnswer(.tentative))
+        XCTAssertFalse(CalendarInvitePlan.importsWithAnswer(.declined))
+    }
+
+    func testTheRefusedGuestHasAClearMessage() {
+        let body = Data(#"{"error":{"errors":[{"reason":"participantIsNeitherOrganizerNorAttendee"}]}}"#.utf8)
+        let error = CalendarError.classify(status: 400, body: body, retryAfterHeader: nil)
+        XCTAssertEqual(error, .http(400, reason: "participantIsNeitherOrganizerNorAttendee"))
+        XCTAssertEqual(error.errorDescription,
+                       "Google Calendar did not accept this account as a guest of the event.")
     }
 
     func testAddToCalendarIsOfferedOnlyWhenItMakesSense() {
@@ -387,7 +414,7 @@ final class CalendarInvitePlanTests: XCTestCase {
             }
         }
         let s = service(net)
-        let record = try await s.addToCalendar(facts(), attendeeEmail: "a@x.com",
+        let record = try await s.addToCalendar(facts(),
                                                messageId: "a@x.com:m1", accountId: "a@x.com")
         XCTAssertEqual(record.eventId, "new1")
         XCTAssertEqual(record.calendarId, "primary")
@@ -422,7 +449,7 @@ final class CalendarInvitePlanTests: XCTestCase {
         let net = CalendarStubTransport()
         do {
             _ = try await service(net, scopes: [CalendarScope.eventsFreeBusy])
-                .addToCalendar(facts(), attendeeEmail: "a@x.com", messageId: "m", accountId: "a@x.com")
+                .addToCalendar(facts(), messageId: "m", accountId: "a@x.com")
             XCTFail("needs calendar.events")
         } catch {
             XCTAssertEqual(error as? CalendarError, .notGranted(.writeEvents))

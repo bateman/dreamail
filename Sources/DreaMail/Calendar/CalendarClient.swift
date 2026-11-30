@@ -14,6 +14,9 @@ enum CalendarError: LocalizedError, Equatable {
     case rateLimited(retryAfter: TimeInterval?)
     /// The user is not among the event's attendees, so has no answer to set.
     case notAnAttendee
+    /// The calendar already has an event with this UID, possibly deleted:
+    /// nothing is imported over it (`CalendarClient.hasEvent`).
+    case alreadyOnCalendar
     case keychainUnavailable(OSStatus)
     /// Any other HTTP failure: the status and Google's reason token, never
     /// the body (it can repeat event titles and addresses).
@@ -28,10 +31,14 @@ enum CalendarError: LocalizedError, Equatable {
             return "Calendar access was given for a different Google account. Try again and pick the same account."
         case .rateLimited: return "Google Calendar asked DreaMail to slow down. Try again shortly."
         case .notAnAttendee: return "You are not a guest of this event."
+        case .alreadyOnCalendar:
+            return "This event is already in Google Calendar, or was deleted from it. Nothing was added."
         case .keychainUnavailable(let status):
             return "DreaMail couldn't read the saved Calendar sign-in (Keychain error \(status))."
         case .http(403, let reason?) where Self.apiNotEnabledReasons.contains(reason):
             return "Google Calendar API is not enabled for this app's Google Cloud project."
+        case .http(400, "participantIsNeitherOrganizerNorAttendee"?):
+            return "Google Calendar did not accept this account as a guest of the event."
         case .http(let code, let reason):
             return "Google Calendar error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Calendar sent a response DreaMail could not read."
@@ -440,14 +447,28 @@ actor CalendarClient {
         return result.events.filter { $0.status != "cancelled" }
     }
 
+    /// Whether the calendar holds any event with this UID, deleted ones
+    /// included (`showDeleted`). Asked before an import, which must never
+    /// land on a deleted event: `events.import` with its UID could bring it
+    /// back with the sender's text. An empty or over-long UID counts as
+    /// present, so nothing is imported under it.
+    func hasEvent(calendarId: String, iCalUID: String) async throws -> Bool {
+        try require(.events)
+        guard !iCalUID.isEmpty, iCalUID.utf8.count <= Self.maxUIDBytes else { return true }
+        let result = try await pagedEvents(calendarId: calendarId,
+                                           query: ["iCalUID": iCalUID, "showDeleted": "true"])
+        return !result.events.isEmpty
+    }
+
     /// "Add to calendar" for an invitation Google did not put on the
     /// calendar: `events.import` keeps the invitation's UID, so the organizer's
-    /// later updates match it, and lists the user as a guest so the answer
-    /// can be written on it. The body is `CalendarInvitePlan.importBody`.
-    func importEvent(calendarId: String, facts: CalendarInviteFacts, attendeeEmail: String,
-                     zone: TimeZone) async throws -> GCalendarEvent {
+    /// later updates match it, and lists the calendar's owner as a guest.
+    /// Sends no notification. The body is `CalendarInvitePlan.importBody`.
+    func importEvent(calendarId: String, facts: CalendarInviteFacts, ownerEmail: String,
+                     response: CalendarResponse? = nil, zone: TimeZone) async throws -> GCalendarEvent {
         try require(.writeEvents)
-        guard let body = CalendarInvitePlan.importBody(facts, attendeeEmail: attendeeEmail, zone: zone) else {
+        guard let body = CalendarInvitePlan.importBody(facts, ownerEmail: ownerEmail, response: response,
+                                                       zone: zone) else {
             throw CalendarError.badResponse
         }
         let data = try await send("POST", "/calendars/\(Self.pathSegment(calendarId))/events/import",
@@ -525,6 +546,24 @@ actor CalendarClient {
                 throw error
             }
         }
+    }
+
+    /// The user's own answer on an event that is the user's copy
+    /// (`GCalendarEvent.isImportedCopy`), after the e-mail answered: only
+    /// the user's `responseStatus` changes, with `sendUpdates=none`, so
+    /// nobody is notified; the e-mail was the organizer's notice. Same read,
+    /// ETag and own-event refusal as `respond`.
+    func setOwnResponseQuietly(calendarId: String, eventId: String, response: CalendarResponse,
+                               selfEmail: String) async throws {
+        try require(.writeEvents)
+        let path = "/calendars/\(Self.pathSegment(calendarId))/events/\(Self.pathSegment(eventId))"
+        let current = try await send("GET", path, query: ["fields": Self.answerFields])
+        let etag = try Self.etagRefusingOwnEvent(current)
+        let attendees = try Self.attendees(settingSelfResponse: response, in: current,
+                                           selfEmail: selfEmail)
+        _ = try await send("PATCH", path, query: ["sendUpdates": "none"],
+                           headers: etag.map { ["If-Match": $0] } ?? [:],
+                           jsonBody: ["attendees": attendees])
     }
 
     static let answerFields = "attendees,etag,organizer"
