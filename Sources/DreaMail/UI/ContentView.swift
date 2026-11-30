@@ -760,8 +760,8 @@ struct ContentView: View {
             } content: {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)
-                    // Inside the split view, so the probe finds its controller.
-                    .background(SplitColumnPrioritiesApplier())
+                    // Inside the split view, so the holder finds it.
+                    .background(SplitDividerHolder())
             } detail: {
                 // The pane buttons belong to this column, declared here, with
                 // or without a conversation. As root items they joined the

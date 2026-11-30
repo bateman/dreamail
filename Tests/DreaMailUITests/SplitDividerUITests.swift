@@ -36,44 +36,46 @@ final class SplitDividerUITests: XCTestCase {
                     thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
-    /// 1|2 must leave the reading pane alone; 2|3 must leave the sidebar alone.
-    /// 1|2 goes first and to the left: the list grows, so no column sits at its
-    /// minimum and the pane is not the only one that could give way.
+    /// 2|3 must leave the sidebar alone; 1|2 must leave the reading pane alone.
+    /// 2|3 goes first and far to the left: the list reaches its minimum, so
+    /// without the fix the rest of the drag moves the sidebar. 1|2 then goes
+    /// to the left too (the list grows, no column is at its minimum).
     func testDividersChangeOnlyTheirNeighbours() {
         let app = launch()
         let window = app.windows.firstMatch
         let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
+        let probe = app.descendants(matching: .any).matching(identifier: "splitDividerProbe").firstMatch
         var found = dividers(app)
         guard found.count == 2 else {
             XCTFail("expected the sidebar | list and list | pane dividers, found \(found.count) (window \(window.frame)): "
                     + window.splitters.allElementsBoundByIndex.map { "\($0.frame)" }.joined(separator: ", "))
             return
         }
-        func widths(_ when: String) {
+        func report(_ when: String) {
             let d = dividers(app).map { $0.frame }
-            print("SplitDivider [\(when)]: window \(window.frame), dividers \(d), sidebar \(anchor.frame)")
+            print("SplitDivider [\(when)]: window \(window.frame), dividers \(d), sidebar \(anchor.frame), probe \(String(describing: probe.exists ? probe.value : nil))")
         }
-        widths("before")
+        report("before")
+        // 2|3: the sidebar keeps its width.
+        let sidebarBefore = anchor.frame
+        let dividerBefore = found[1].frame.minX
+        drag(found[1], by: -200)
+        found = dividers(app)
+        report("after 2|3 drag")
+        XCTAssertEqual(found.count, 2)
+        XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
+        XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
+        XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
         // 1|2: the reading pane keeps its width.
         let paneBefore = window.frame.maxX - found[1].frame.maxX
         let firstBefore = found[0].frame.minX
         drag(found[0], by: -30)
         found = dividers(app)
-        widths("after 1|2 drag")
+        report("after 1|2 drag")
         XCTAssertEqual(found.count, 2)
         XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
                        "dragging 1|2 moved the reading pane (\(paneBefore) -> \(window.frame.maxX - found[1].frame.maxX))")
-        // 2|3: the sidebar keeps its width.
-        let sidebarBefore = anchor.frame
-        let dividerBefore = found[1].frame.minX
-        drag(found[1], by: -30)
-        found = dividers(app)
-        widths("after 2|3 drag")
-        XCTAssertEqual(found.count, 2)
-        XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
-        XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
-        XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
     }
 }
