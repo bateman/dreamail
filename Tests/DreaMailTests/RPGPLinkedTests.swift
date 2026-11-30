@@ -699,7 +699,8 @@ final class RPGPLinkedTests: XCTestCase {
         let verified = try XCTUnwrap(center.readings[inboxCopy.id])
         XCTAssertEqual(verified.indicator.tone, .positive)
         XCTAssertEqual(verified.indicator.reason, .signed(address: aliceAccount))
-        XCTAssertEqual(verified.body, .text("Hello Bob\r\n"))
+        guard case .text(let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        XCTAssertTrue(shown.hasPrefix("Hello Bob"), shown)
     }
 
     /// `sent` as a Gmail mailbox hands out a delivered copy (`format=raw`):

@@ -2586,12 +2586,15 @@ struct MessageCard: View {
     @ViewBuilder
     private var senderBadge: some View {
         let side = metrics.senderBadgeSize
+        // On a collapsed row the row's own button lies over it, as Gmail:
+        // a click opens the message; the details open from the open header.
         if let reading = pgpReading {
             PGPIndicatorButton(reading: reading, accountId: message.accountId,
-                               onDecryptPart: { checkPGP(decryptPart: true) })
+                               onDecryptPart: { checkPGP(decryptPart: true) },
+                               symbolSize: metrics.senderBadgeSymbolSize)
                 .frame(width: side, height: side)
         } else if pgpCandidate, store.openPGP.uncheckable.contains(message.id) {
-            PGPUncheckableIndicator()
+            PGPUncheckableIndicator(symbolSize: metrics.senderBadgeSymbolSize)
                 .frame(width: side, height: side)
         } else if Self.showsSenderBadgeProbe {
             // UI tests only: OpenPGP is off in their build, so the slot is
@@ -3442,9 +3445,9 @@ struct MessageCard: View {
 
     /// A clickable participant: name + address, opening a menu
     /// (draft to them, search their mail, copy, VIP, split, block).
-    @ViewBuilder
     /// `fillsWidth` false: the menu hugs its label, so whatever follows it
     /// in the row (the sender badge) sits right after the name.
+    @ViewBuilder
     private func participantMenu(_ raw: String, nameSize: CGFloat = 12.5,
                                  nameWeight: Font.Weight = .regular,
                                  fillsWidth: Bool = true) -> some View {

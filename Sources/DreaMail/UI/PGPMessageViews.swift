@@ -11,6 +11,8 @@ struct PGPIndicatorButton: View {
     let accountId: String
     /// The user asks to decrypt an encrypted part of a larger message.
     let onDecryptPart: () -> Void
+    /// The symbol's point size: the message header scales it with the text.
+    var symbolSize: CGFloat = 12
     @State private var showingDetails = false
 
     var body: some View {
@@ -20,7 +22,7 @@ struct PGPIndicatorButton: View {
             } label: {
                 Label(summary.title, systemImage: summary.symbol)
                     .labelStyle(.iconOnly)
-                    .font(.system(size: 12))
+                    .font(.system(size: symbolSize))
                     .foregroundStyle(Self.color(reading.indicator.tone))
             }
             .buttonStyle(.plain)
@@ -109,10 +111,12 @@ private struct PGPDetailsView: View {
 /// A message that may be OpenPGP but could not be checked just now (no raw
 /// message, unreadable keys): neutral, and remote content stays blocked.
 struct PGPUncheckableIndicator: View {
+    var symbolSize: CGFloat = 12
+
     var body: some View {
         let text = PGPBodyNotice.cannotCheckNow.text
         Image(systemName: "questionmark.circle")
-            .font(.system(size: 12))
+            .font(.system(size: symbolSize))
             .foregroundStyle(.secondary)
             .help(text)
             .accessibilityLabel(text)
