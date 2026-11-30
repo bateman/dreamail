@@ -2148,6 +2148,10 @@ struct MessageCard: View {
     private static let cardSpace = "messageCard"
     private static let exposesRowFrame =
         ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+    /// UI tests only: a stand-in in the sender badge's slot
+    /// (`DREAMAIL_UI_TEST_SENDER_BADGE=1`), to measure the name row with it.
+    private static let showsSenderBadgeProbe = exposesRowFrame
+        && ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST_SENDER_BADGE"] == "1"
     /// Per-message opt-in when policy is ask/vip and the sender isn't allowed.
     @State private var loadRemoteImages = false
     /// Manual escape hatch: render multipart plain text instead of HTML.
@@ -2457,22 +2461,28 @@ struct MessageCard: View {
             VStack(alignment: .leading, spacing: metrics.lineSpacing) {
                 HStack(alignment: .center, spacing: 8) {
                     // Sole flexible child: the name takes the width the date
-                    // leaves and truncates at its tail.
-                    Group {
-                        if expanded {
-                            participantMenu(message.fromHeader, nameSize: 14,
-                                            nameWeight: .semibold)
-                        } else {
-                            Text(senderName)
-                                .font(.system(size: metrics.nameFontSize,
-                                              weight: .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    // leaves and truncates at its tail. The OpenPGP badge
+                    // follows the name, as Gmail's verified-sender check,
+                    // in a fixed slot: the date and the controls keep their
+                    // place with or without it.
+                    HStack(alignment: .center, spacing: 4) {
+                        Group {
+                            if expanded {
+                                participantMenu(message.fromHeader, nameSize: 14,
+                                                nameWeight: .semibold, fillsWidth: false)
+                            } else {
+                                Text(senderName)
+                                    .font(.system(size: metrics.nameFontSize,
+                                                  weight: .semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("messageSender")
+                        senderBadge
                     }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("messageSender")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if inTrash {
                         Text("In Trash")
                             .font(.system(size: metrics.dateFontSize, weight: .medium))
@@ -2565,12 +2575,32 @@ struct MessageCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let reading = pgpReading {
-                PGPIndicatorButton(reading: reading, accountId: message.accountId, onDecryptPart: { checkPGP(decryptPart: true) })
-            } else if pgpCandidate, store.openPGP.uncheckable.contains(message.id) {
-                PGPUncheckableIndicator()
-            }
             headerActions
+        }
+    }
+
+    /// Right after the sender's name, in both states: the OpenPGP verdict
+    /// once the message is checked (`PGPCenter`), or "can't check now".
+    /// One fixed square, so the name row does not reflow around it. Nothing,
+    /// and no space, otherwise (always with the build switch off).
+    @ViewBuilder
+    private var senderBadge: some View {
+        let side = metrics.senderBadgeSize
+        if let reading = pgpReading {
+            PGPIndicatorButton(reading: reading, accountId: message.accountId,
+                               onDecryptPart: { checkPGP(decryptPart: true) })
+                .frame(width: side, height: side)
+        } else if pgpCandidate, store.openPGP.uncheckable.contains(message.id) {
+            PGPUncheckableIndicator()
+                .frame(width: side, height: side)
+        } else if Self.showsSenderBadgeProbe {
+            // UI tests only: OpenPGP is off in their build, so the slot is
+            // measured with a stand-in of the same size.
+            Color.clear
+                .frame(width: side, height: side)
+                .accessibilityElement()
+                .accessibilityLabel("Sender badge")
+                .accessibilityIdentifier("messageSenderBadge")
         }
     }
 
@@ -3413,8 +3443,11 @@ struct MessageCard: View {
     /// A clickable participant: name + address, opening a menu
     /// (draft to them, search their mail, copy, VIP, split, block).
     @ViewBuilder
+    /// `fillsWidth` false: the menu hugs its label, so whatever follows it
+    /// in the row (the sender badge) sits right after the name.
     private func participantMenu(_ raw: String, nameSize: CGFloat = 12.5,
-                                 nameWeight: Font.Weight = .regular) -> some View {
+                                 nameWeight: Font.Weight = .regular,
+                                 fillsWidth: Bool = true) -> some View {
         let email = MessageParser.emailAddress(raw)
         let name = store.participantDisplayName(fromHeader: raw)
         let showEmail = name.lowercased() != email.lowercased()
@@ -3497,7 +3530,7 @@ struct MessageCard: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
         .help(email)
     }
 
