@@ -113,8 +113,14 @@ enum GmailSMTP {
     /// lowercased, folded lines joined, the first field of each name kept.
     static func topHeaders(of raw: Data) -> [String: String] {
         var fields: [(name: String, value: String)] = []
-        for line in String(decoding: raw, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
-            let text = line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+        // Split on the bytes: as a String, CRLF is one Character and would
+        // never match "\n".
+        let crlf = raw.range(of: Data("\r\n\r\n".utf8))?.upperBound
+        let lf = raw.range(of: Data("\n\n".utf8), in: raw.startIndex..<(crlf ?? raw.endIndex))?.upperBound
+        let block = raw[raw.startIndex..<([crlf, lf].compactMap { $0 }.min() ?? raw.endIndex)]
+        for line in block.split(separator: 0x0A, omittingEmptySubsequences: false) {
+            let bytes = line.last == 0x0D ? line.dropLast() : line
+            let text = String(decoding: bytes, as: UTF8.self)
             if text.isEmpty { break }
             if let first = text.first, first == " " || first == "\t" {
                 if !fields.isEmpty { fields[fields.count - 1].value += " " + text.trimmingCharacters(in: .whitespaces) }
