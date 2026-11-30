@@ -60,19 +60,32 @@ final class SidebarSelectionMemoryTests: XCTestCase {
         var memory = SidebarSelectionMemory()
         memory.remember(.sent, for: a)
         memory.remember(.starred, for: b)
-        memory.remember(.label(account: a, labelId: "Label_1", name: "Work"), for: nil)
         memory.forget(account: a)
         XCTAssertNil(memory.views[.account(a)], "no entry left for the removed account")
         XCTAssertEqual(memory.view(for: a, exists: always), .inbox,
                        "an address added again starts on the Inbox")
         XCTAssertEqual(memory.view(for: b, exists: always), .starred, "others are untouched")
-        // The all-accounts entry pointed at the removed account's label: the
-        // label is gone with it, so `exists` sends it to the Inbox.
-        let removedLabelGone: (MailboxView) -> Bool = {
-            if case .label(let owner, _, _) = $0 { return owner != self.a }
-            return true
-        }
-        XCTAssertEqual(memory.view(for: nil, exists: removedLabelGone), .inbox)
+    }
+
+    func testRemovedAccountsViewsLeaveOtherScopes() {
+        var memory = SidebarSelectionMemory()
+        // All accounts on A's label, B on a saved view of A.
+        memory.remember(.label(account: a, labelId: "Label_1", name: "Work"), for: nil)
+        memory.remember(.saved(7, "A's receipts"), for: b)
+        memory.forget(account: a, savedViewIds: [7])
+        XCTAssertTrue(memory.views.isEmpty, "nothing of A is left under another scope")
+        XCTAssertEqual(memory.view(for: nil, exists: always), .inbox)
+        XCTAssertEqual(memory.view(for: b, exists: always), .inbox)
+    }
+
+    func testForgetKeepsOtherAccountsViews() {
+        var memory = SidebarSelectionMemory()
+        let bLabel = MailboxView.label(account: b, labelId: "Label_2", name: "Home")
+        memory.remember(bLabel, for: nil)
+        memory.remember(.saved(8, "B's view"), for: b)
+        memory.forget(account: a, savedViewIds: [7])
+        XCTAssertEqual(memory.view(for: nil, exists: always), bLabel)
+        XCTAssertEqual(memory.view(for: b, exists: always), .saved(8, "B's view"))
     }
 
     func testForgetAll() {

@@ -1777,9 +1777,12 @@ struct ComposeRequest: Identifiable {
     private func sidebarViewExists(_ view: MailboxView) -> Bool {
         switch view {
         case .label(let owner, let labelId, _):
-            return labelsById[owner]?[labelId] != nil
+            // A removed account's labels stay indexed until its purge ends.
+            return isKnownAccount(owner) && labelsById[owner]?[labelId] != nil
         case .saved(let viewId, _):
-            return visibleSavedViews.contains { $0.id == viewId }
+            return visibleSavedViews.contains {
+                $0.id == viewId && ($0.accountId.map(isKnownAccount) ?? true)
+            }
         case .account(let owner):
             return isKnownAccount(owner)
         default:

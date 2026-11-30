@@ -356,12 +356,16 @@ extension MailStore {
         if AccountLifecycle.viewIsScopedToRemovedAccount(viewAccount: viewAccount, removed: id) {
             selectedView = .inbox
         }
+        // DEC-019: every remembered view of it leaves memory, before the
+        // switch below could restore one (its saved views and labels are
+        // still loaded until the purge ends).
+        sidebarSelections.forget(
+            account: id,
+            savedViewIds: Set(savedViews.filter { $0.accountId == id }.compactMap(\.id)))
         if AccountLifecycle.activeAccountAfterRemoval(active: activeAccountId, removed: id)
             != activeAccountId {
             setActiveAccount(nil)
         }
-        // DEC-019: the view it was last on leaves memory with it.
-        sidebarSelections.forget(account: id)
         let badgeRaw = Self.badgeScope.rawValue
         if AccountLifecycle.badgeScopeRawAfterRemoval(raw: badgeRaw, removed: id) != badgeRaw {
             // The reload at the end of `removeAccount` recounts the badge.

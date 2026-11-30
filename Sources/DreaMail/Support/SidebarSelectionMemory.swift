@@ -30,10 +30,18 @@ struct SidebarSelectionMemory {
         return view
     }
 
-    /// A removed account leaves memory (DEC-019); views of all accounts
-    /// that pointed at it fall back to the Inbox through `exists`.
-    mutating func forget(account: String) {
+    /// A removed account leaves memory (DEC-019): its own entry, and every
+    /// entry of another scope that shows one of its views (its inbox, a
+    /// label, or a saved view of it: `savedViewIds`).
+    mutating func forget(account: String, savedViewIds: Set<Int64> = []) {
         views[.account(account)] = nil
+        views = views.filter { _, view in
+            switch view {
+            case .account(let owner), .label(let owner, _, _): return owner != account
+            case .saved(let id, _): return !savedViewIds.contains(id)
+            default: return true
+            }
+        }
     }
 
     mutating func forgetAll() {
