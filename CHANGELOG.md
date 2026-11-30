@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
+  docs/DEPENDENCIES.md has the pin and its checks.
 - **OpenPGP sending groundwork** (not visible yet, behind the build
   switch): dreamail-openpgp 0.3.0 integrated (#137); a builder for RFC 3156
   signed and encrypted messages (#138); the outbound engine API: key
