@@ -2,11 +2,11 @@ import Foundation
 import Network
 import Security
 
-/// Sends one OpenPGP message through Gmail's SMTP server (DEC-104).
+/// Sends one signed or encrypted message through Gmail's SMTP server (DEC-104).
 ///
 /// Gmail's API rebuilds the MIME of a message before delivering it, which
 /// breaks RFC 3156 signatures and encrypted messages; SMTP delivers the
-/// bytes as they are. Only OpenPGP messages come here; every other message
+/// bytes as they are. Only signed or encrypted messages come here; every other message
 /// still goes through `GmailClient.send(raw:)`.
 ///
 /// One message per connection: implicit TLS on 465, EHLO, AUTH XOAUTH2,
@@ -29,15 +29,15 @@ enum GmailSMTP {
     /// addresses in its To and Cc headers. A message with a Bcc header is
     /// refused: SMTP would deliver the header itself to every recipient.
     static func envelope(of raw: Data) throws -> SMTPEnvelope {
-        let headers = RawMIME.parse(topHeaderBlock(of: raw))
-        if headers.header("bcc") != nil { throw SMTPError.bccHeader }
-        guard let fromHeader = headers.header("from") else { throw SMTPError.badAddress }
+        let headers = topHeaders(of: raw)
+        if headers["bcc"] != nil { throw SMTPError.bccHeader }
+        guard let fromHeader = headers["from"] else { throw SMTPError.badAddress }
         let from = MessageParser.emailAddress(fromHeader).trimmingCharacters(in: .whitespaces)
         guard isPlainAddress(from) else { throw SMTPError.badAddress }
         var seen: Set<String> = []
         var recipients: [String] = []
         for field in ["to", "cc"] {
-            for entry in MessageParser.splitAddresses(headers.header(field) ?? "") {
+            for entry in MessageParser.splitAddresses(headers[field] ?? "") {
                 let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { continue }
                 let address = MessageParser.emailAddress(trimmed).trimmingCharacters(in: .whitespaces)
@@ -109,12 +109,24 @@ enum GmailSMTP {
         raw.contains { $0 >= 0x80 }
     }
 
-    /// The bytes up to and including the first empty line.
-    private static func topHeaderBlock(of raw: Data) -> Data {
-        let crlf = raw.range(of: Data("\r\n\r\n".utf8))?.upperBound
-        let lf = raw.range(of: Data("\n\n".utf8), in: raw.startIndex..<(crlf ?? raw.endIndex))?.upperBound
-        let end = [crlf, lf].compactMap { $0 }.min() ?? raw.endIndex
-        return raw.subdata(in: raw.startIndex..<end)
+    /// The top-level header fields, up to the first empty line: names
+    /// lowercased, folded lines joined, the first field of each name kept.
+    static func topHeaders(of raw: Data) -> [String: String] {
+        var fields: [(name: String, value: String)] = []
+        for line in String(decoding: raw, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
+            let text = line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+            if text.isEmpty { break }
+            if let first = text.first, first == " " || first == "\t" {
+                if !fields.isEmpty { fields[fields.count - 1].value += " " + text.trimmingCharacters(in: .whitespaces) }
+                continue
+            }
+            guard let colon = text.firstIndex(of: ":") else { continue }
+            fields.append((text[..<colon].trimmingCharacters(in: .whitespaces).lowercased(),
+                           text[text.index(after: colon)...].trimmingCharacters(in: .whitespaces)))
+        }
+        var headers: [String: String] = [:]
+        for field in fields where headers[field.name] == nil { headers[field.name] = field.value }
+        return headers
     }
 
     // MARK: - The conversation
@@ -248,7 +260,7 @@ enum SMTPError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .authenticationFailed:
-            return "Google no longer allows DreaMail to send OpenPGP mail for this account. Allow it again to send signed or encrypted messages."
+            return "Google no longer allows DreaMail to send signed or encrypted mail for this account. Allow it again to send signed or encrypted messages."
         case .temporary(let code, let text):
             return "Gmail couldn’t take the message right now (\(code) \(text)). It will be tried again."
         case .rejected(let code, let text):

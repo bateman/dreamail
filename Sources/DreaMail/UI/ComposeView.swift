@@ -3944,7 +3944,7 @@ struct ComposeView: View {
                 Button("Continue in Browser") { requestSendPermission(then: kind) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(OpenPGPSendAuthorization.explanation(accountId: signingAccountId))
+                Text(SMTPSendAuthorization.explanation(accountId: signingAccountId))
             }
     }
 
@@ -3963,7 +3963,7 @@ struct ComposeView: View {
                 requestProtection(kind)
             } catch {
                 isSigning = false
-                self.error = OpenPGPSendAuthorization.refusedMessage(error, encrypting: encrypting)
+                self.error = SMTPSendAuthorization.refusedMessage(error, encrypting: encrypting)
             }
         }
     }

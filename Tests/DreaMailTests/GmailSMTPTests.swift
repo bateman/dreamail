@@ -335,7 +335,7 @@ final class GmailSMTPTests: XCTestCase {
     }
 
     func testMissingPermissionHoldsAScheduledRowWithoutBlockingTheAccount() {
-        for error: Error in [SMTPError.authenticationFailed, OpenPGPSendPermissionError.notGranted] {
+        for error: Error in [SMTPError.authenticationFailed, SMTPSendPermissionError.notGranted] {
             XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: error, composeIsOpen: false,
                                                       failingSince: nil),
                            .hold(.sendPermission))
@@ -347,11 +347,11 @@ final class GmailSMTPTests: XCTestCase {
     }
 }
 
-final class OpenPGPSendAuthorizationTests: XCTestCase {
+final class SMTPSendAuthorizationTests: XCTestCase {
     private func steps(email: String = "a@example.com", scopes: String?,
-                       saved: @escaping @Sendable (String) -> Void = { _ in }) -> OpenPGPSendAuthorization.Steps {
+                       saved: @escaping @Sendable (String) -> Void = { _ in }) -> SMTPSendAuthorization.Steps {
         .init(authorize: { requested, hint in
-                  XCTAssertEqual(requested, [OpenPGPSendAuthorization.scope, CalendarScope.identity])
+                  XCTAssertEqual(requested, [SMTPSendAuthorization.scope, CalendarScope.identity])
                   XCTAssertEqual(hint, "a@example.com")
                   return .init(refreshToken: "r", accessToken: "a", grantedScopes: scopes)
               },
@@ -360,80 +360,80 @@ final class OpenPGPSendAuthorizationTests: XCTestCase {
     }
 
     func testGrantIsKeptOnlyForTheAccountAndWithTheScope() async throws {
-        try await OpenPGPSendAuthorization.request(
+        try await SMTPSendAuthorization.request(
             accountId: "a@example.com",
             steps: steps(scopes: "https://mail.google.com/ https://www.googleapis.com/auth/userinfo.email"))
         do {
-            try await OpenPGPSendAuthorization.request(accountId: "a@example.com",
+            try await SMTPSendAuthorization.request(accountId: "a@example.com",
                                                        steps: steps(email: "b@example.com", scopes: "https://mail.google.com/"))
             XCTFail("another account")
         } catch {
-            XCTAssertEqual(error as? OpenPGPSendPermissionError, .wrongAccount)
+            XCTAssertEqual(error as? SMTPSendPermissionError, .wrongAccount)
         }
         do {
-            try await OpenPGPSendAuthorization.request(
+            try await SMTPSendAuthorization.request(
                 accountId: "a@example.com",
                 steps: steps(scopes: "https://www.googleapis.com/auth/userinfo.email",
                              saved: { _ in XCTFail("saved without the scope") }))
             XCTFail("scope unticked")
         } catch {
-            XCTAssertEqual(error as? OpenPGPSendPermissionError, .notGranted)
+            XCTAssertEqual(error as? SMTPSendPermissionError, .notGranted)
         }
     }
 
     func testAccessTokenRefreshesEachTimeAndForgetsARevokedGrant() async throws {
-        let key = OpenPGPSendAuthorization.keychainKey(accountId: "a@example.com")
-        let token = try await OpenPGPSendAuthorization.accessToken(
+        let key = SMTPSendAuthorization.keychainKey(accountId: "a@example.com")
+        let token = try await SMTPSendAuthorization.accessToken(
             accountId: "a@example.com", read: { _ in .value("r") }, refresh: { _ in "fresh" },
             forget: { _ in XCTFail("nothing to forget") })
         XCTAssertEqual(token, "fresh")
 
         var forgotten: String?
         do {
-            _ = try await OpenPGPSendAuthorization.accessToken(
+            _ = try await SMTPSendAuthorization.accessToken(
                 accountId: "a@example.com", read: { _ in .value("r") },
                 refresh: { _ in throw OAuthError.invalidGrant }, forget: { forgotten = $0 })
             XCTFail("revoked")
         } catch {
-            XCTAssertEqual(error as? OpenPGPSendPermissionError, .notGranted)
+            XCTAssertEqual(error as? SMTPSendPermissionError, .notGranted)
         }
         XCTAssertEqual(forgotten, key)
 
         do {
-            _ = try await OpenPGPSendAuthorization.accessToken(
+            _ = try await SMTPSendAuthorization.accessToken(
                 accountId: "a@example.com", read: { _ in .notFound }, refresh: { _ in "x" })
             XCTFail("none saved")
         } catch {
-            XCTAssertEqual(error as? OpenPGPSendPermissionError, .notGranted)
+            XCTAssertEqual(error as? SMTPSendPermissionError, .notGranted)
         }
     }
 
     func testUnconfirmedAccountIsNotReportedAsCalendarOrRefusal() async {
-        let steps = OpenPGPSendAuthorization.Steps(
-            authorize: { _, _ in .init(refreshToken: "r", accessToken: "a", grantedScopes: OpenPGPSendAuthorization.scope) },
+        let steps = SMTPSendAuthorization.Steps(
+            authorize: { _, _ in .init(refreshToken: "r", accessToken: "a", grantedScopes: SMTPSendAuthorization.scope) },
             signedInEmail: { _ in throw CalendarError.http(503, reason: nil) },
             saveRefreshToken: { _, _ in XCTFail("saved unchecked") })
         do {
-            try await OpenPGPSendAuthorization.request(accountId: "a@example.com", steps: steps)
+            try await SMTPSendAuthorization.request(accountId: "a@example.com", steps: steps)
             XCTFail("unchecked")
         } catch {
-            XCTAssertEqual(error as? OpenPGPSendPermissionError, .accountUnchecked(.http(503, reason: nil)))
+            XCTAssertEqual(error as? SMTPSendPermissionError, .accountUnchecked(.http(503, reason: nil)))
             XCTAssertFalse(error.localizedDescription.contains("Calendar"))
         }
     }
 
     func testRefusalNeverSuggestsSendingInClearWithEncrypt() {
-        let error = OpenPGPSendPermissionError.notGranted
-        XCTAssertFalse(OpenPGPSendAuthorization.refusedMessage(error, encrypting: true).contains("turn off"))
+        let error = SMTPSendPermissionError.notGranted
+        XCTAssertFalse(SMTPSendAuthorization.refusedMessage(error, encrypting: true).contains("turn off"))
         XCTAssertFalse(error.localizedDescription.lowercased().contains("turn off"))
-        XCTAssertTrue(OpenPGPSendAuthorization.refusedMessage(error, encrypting: false).contains("turn off Sign"))
+        XCTAssertTrue(SMTPSendAuthorization.refusedMessage(error, encrypting: false).contains("turn off Sign"))
     }
 
     func testPermissionIsReadFromItsOwnKeychainItem() {
-        XCTAssertFalse(OpenPGPSendAuthorization.isGranted(accountId: "a@example.com") { _ in .notFound })
-        XCTAssertTrue(OpenPGPSendAuthorization.isGranted(accountId: "a@example.com") { key in
+        XCTAssertFalse(SMTPSendAuthorization.isGranted(accountId: "a@example.com") { _ in .notFound })
+        XCTAssertTrue(SMTPSendAuthorization.isGranted(accountId: "a@example.com") { key in
             key == "smtpRefreshToken.a@example.com" ? .value("r") : .notFound
         })
-        XCTAssertTrue(OpenPGPSendAuthorization.isGranted(accountId: "a@example.com") { _ in .unavailable(-25308) })
+        XCTAssertTrue(SMTPSendAuthorization.isGranted(accountId: "a@example.com") { _ in .unavailable(-25308) })
     }
 }

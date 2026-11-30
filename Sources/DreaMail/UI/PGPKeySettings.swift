@@ -72,8 +72,8 @@ struct PGPKeySettings: View {
                         .accessibilityIdentifier("settings.openPGP.allowSendPermission")
                 }
             }
-            Text(sendPermission ? OpenPGPSendAuthorization.removeNote
-                                : OpenPGPSendAuthorization.explanation(accountId: accountId))
+            Text(sendPermission ? SMTPSendAuthorization.removeNote
+                                : SMTPSendAuthorization.explanation(accountId: accountId))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             if let sendPermissionError {
                 Text(sendPermissionError).font(.system(size: 11)).foregroundStyle(.red)

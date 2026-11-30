@@ -1,6 +1,6 @@
 import Foundation
 
-/// Google's permission to send one account's OpenPGP messages through
+/// Google's permission to send one account's signed or encrypted messages through
 /// Gmail's SMTP server (DEC-104). SMTP with OAuth (XOAUTH2) accepts only
 /// the full-mail scope, `https://mail.google.com/`, which the Gmail sign-in
 /// does not ask for.
@@ -8,10 +8,10 @@ import Foundation
 /// Desktop apps cannot extend an existing grant (see `CalendarAuthorization`),
 /// so this is a second consent with only this scope and its own refresh
 /// token, asked for one account at a time: when the user first sends a
-/// signed or encrypted message from it, or allows it in Settings → OpenPGP.
+/// signed or encrypted message from it, or allows it in Settings.
 /// The Gmail sign-in and its token never change; an account that does not
-/// use OpenPGP is never asked.
-enum OpenPGPSendAuthorization {
+/// sign or encrypt is never asked.
+enum SMTPSendAuthorization {
     static let scope = "https://mail.google.com/"
 
     /// The refresh token's Keychain key, next to the Gmail and Calendar ones.
@@ -59,12 +59,12 @@ enum OpenPGPSendAuthorization {
             email = try await steps.signedInEmail(tokens.accessToken)
         } catch let error as CalendarError {
             // Its texts name Calendar: said here without it.
-            throw OpenPGPSendPermissionError.accountUnchecked(error)
+            throw SMTPSendPermissionError.accountUnchecked(error)
         }
         guard email.caseInsensitiveCompare(accountId) == .orderedSame else {
-            throw OpenPGPSendPermissionError.wrongAccount
+            throw SMTPSendPermissionError.wrongAccount
         }
-        guard grantsSMTP(tokens.grantedScopes) else { throw OpenPGPSendPermissionError.notGranted }
+        guard grantsSMTP(tokens.grantedScopes) else { throw SMTPSendPermissionError.notGranted }
         try steps.saveRefreshToken(tokens.refreshToken, accountId)
     }
 
@@ -92,19 +92,19 @@ enum OpenPGPSendAuthorization {
         let stored: String
         switch read(key) {
         case .value(let value): stored = value
-        case .notFound: throw OpenPGPSendPermissionError.notGranted
+        case .notFound: throw SMTPSendPermissionError.notGranted
         case .unavailable(let status): throw KeychainError.status(status)
         }
         do {
             return try await refresh(stored)
         } catch OAuthError.invalidGrant {
             forget(key)
-            throw OpenPGPSendPermissionError.notGranted
+            throw SMTPSendPermissionError.notGranted
         }
     }
 }
 
-enum OpenPGPSendPermissionError: LocalizedError, Equatable {
+enum SMTPSendPermissionError: LocalizedError, Equatable {
     /// No permission saved, or Google withdrew it.
     case notGranted
     /// The browser consented for another Google account.
@@ -115,8 +115,8 @@ enum OpenPGPSendPermissionError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .notGranted:
-            return "DreaMail isn’t allowed to send OpenPGP mail for this account. "
-                + "Allow it at the next signed or encrypted send, or in Settings → OpenPGP keys."
+            return "DreaMail isn’t allowed to send signed or encrypted mail for this account. "
+                + "Allow it at the next signed or encrypted send, or in Settings, where your signing keys are."
         case .wrongAccount:
             return "Google recorded the permission for a different Google account, not this one. "
                 + "Try again and choose this account in the browser; you can remove the other "
@@ -127,13 +127,13 @@ enum OpenPGPSendPermissionError: LocalizedError, Equatable {
     }
 }
 
-extension OpenPGPSendAuthorization.Steps {
+extension SMTPSendAuthorization.Steps {
     /// The app's steps: Calendar's browser consent and userinfo check, with
     /// the token saved under the SMTP key.
     static let openPGPSending = CalendarAuthorization.Steps(
         authorize: CalendarAuthorization.Steps.live.authorize,
         signedInEmail: CalendarAuthorization.Steps.live.signedInEmail,
         saveRefreshToken: { token, accountId in
-            try Keychain.set(token, forKey: OpenPGPSendAuthorization.keychainKey(accountId: accountId))
+            try Keychain.set(token, forKey: SMTPSendAuthorization.keychainKey(accountId: accountId))
         })
 }

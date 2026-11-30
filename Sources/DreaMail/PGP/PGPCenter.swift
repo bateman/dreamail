@@ -119,7 +119,7 @@ final class PGPCenter {
          signingPassphrases: PGPSigningPassphrases = PGPSigningPassphrases(),
          makeEngine: @escaping (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:),
          forgetSendPermission: @escaping (String) -> Void = {
-             Keychain.delete(OpenPGPSendAuthorization.keychainKey(accountId: $0))
+             Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: $0))
          }) {
         self.database = database
         self.forgetSendPermission = forgetSendPermission
