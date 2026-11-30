@@ -93,6 +93,17 @@ struct CalendarInvite: Equatable, Sendable {
     /// address and `PARTSTAT`).
     var replyAttendeeEmail: String? = nil
     var replyPartstat: String? = nil
+    /// Values of the properties that name the online meeting
+    /// (`meetingLinkProperties`), by name; unchecked, written by the sender.
+    /// `CalendarMeetingLink` keeps only a safe https link.
+    var meetingLinkValues: [String: String] = [:]
+
+    /// Properties naming the meeting's link, most specific first: Teams,
+    /// Outlook's conference link, Google Meet, then the generic `URL`.
+    static let meetingLinkProperties = [
+        "X-MICROSOFT-SKYPETEAMSMEETINGURL", "X-MICROSOFT-ONLINEMEETINGCONFLINK",
+        "X-GOOGLE-CONFERENCE", "URL",
+    ]
 
     /// True when Accept / Decline / Maybe should be offered.
     /// Gmail is conservative: only METHOD:REQUEST is actionable. PUBLISH /
@@ -612,8 +623,8 @@ struct CalendarInvite: Equatable, Sendable {
                                   limit: Limits.maxDisplayLength)
         let location = displaySafe(unescape(props["LOCATION"]?.value ?? ""),
                                    limit: Limits.maxDisplayLength)
-        let description = String(unescape(props["DESCRIPTION"]?.value ?? "")
-            .prefix(Limits.maxDescriptionLength))
+        let description = scalarPrefix(unescape(props["DESCRIPTION"]?.value ?? ""),
+                                       limit: Limits.maxDescriptionLength)
         let sequence = min(Limits.maxSequence,
                            max(0, Int(props["SEQUENCE"]?.value.trimmingCharacters(in: .whitespaces) ?? "") ?? 0))
 
@@ -640,7 +651,7 @@ struct CalendarInvite: Equatable, Sendable {
             String($0.value.trimmingCharacters(in: .whitespaces).prefix(Limits.maxRuleLength))
         }
 
-        return CalendarInvite(
+        var invite = CalendarInvite(
             method: Method(raw: methodRaw),
             uid: uid,
             summary: summary.isEmpty ? "Calendar event" : summary,
@@ -659,28 +670,81 @@ struct CalendarInvite: Equatable, Sendable {
             status: props["STATUS"]?.value.trimmingCharacters(in: .whitespaces).uppercased() ?? "",
             recurrenceRule: rule
         )
+        // Bounded before it is kept: a longer value is no usable link.
+        for name in meetingLinkProperties {
+            if let value = props[name]?.value, value.utf8.count <= CalendarMeetingLink.maxLength * 2 {
+                invite.meetingLinkValues[name] = unescape(value)
+            }
+        }
+        return invite
     }
 
     /// Untrusted text bound for the card (and the reply's SUMMARY and
     /// LOCATION): no control, line-separator or bidirectional
     /// override characters (a right-to-left override in an organizer's name
     /// could make the address after it read as another one), newlines and
-    /// tabs as spaces, and a bounded length.
+    /// tabs as spaces, and a bounded length (Unicode scalars, `scalarPrefix`).
     static func displaySafe(_ value: String, limit: Int) -> String {
+        clean(value, multiline: false, limit: limit)
+    }
+
+    /// Untrusted multi-line text bound for the user's calendar (the
+    /// invitation's DESCRIPTION): as `displaySafe`, but line breaks kept
+    /// (CR LF, CR and the Unicode separators become LF), tabs kept, and
+    /// invisible characters that can hide text dropped (`invisible`).
+    static func textSafe(_ value: String, limit: Int) -> String {
+        clean(value, multiline: true, limit: limit)
+    }
+
+    private static func clean(_ value: String, multiline: Bool, limit: Int) -> String {
         var out = String.UnicodeScalarView()
+        var lastWasCR = false
         for u in value.unicodeScalars {
-            if u == "\n" || u == "\t" || u == "\r"
+            defer { lastWasCR = u == "\r" }
+            let breaksLine = u == "\n" || u == "\r"
                 || u.properties.generalCategory == .lineSeparator
-                || u.properties.generalCategory == .paragraphSeparator {
+                || u.properties.generalCategory == .paragraphSeparator
+            if !multiline, breaksLine || u == "\t" {
                 out.append(" ")
-            } else if isLineBreakingOrControl(u) || bidiControls.contains(u.value) {
+            } else if breaksLine {
+                if !(u == "\n" && lastWasCR) { out.append("\n") }
+            } else if u == "\t" {
+                out.append(u)
+            } else if isLineBreakingOrControl(u) || bidiControls.contains(u.value)
+                        || (multiline && isInvisible(u)) {
                 continue
             } else {
                 out.append(u)
             }
         }
-        let s = String(out).trimmingCharacters(in: .whitespaces)
-        return s.count > limit ? String(s.prefix(limit)) + "…" : s
+        let s = String(out).trimmingCharacters(in: multiline ? .whitespacesAndNewlines : .whitespaces)
+        let cut = scalarPrefix(s, limit: limit)
+        return cut.unicodeScalars.count < s.unicodeScalars.count ? cut + "…" : s
+    }
+
+    /// The longest prefix of whole characters with at most `limit` Unicode
+    /// scalars. Counting characters instead would let one character carry
+    /// any number of combining marks.
+    static func scalarPrefix(_ value: String, limit: Int) -> String {
+        var count = 0
+        var end = value.startIndex
+        while end < value.endIndex {
+            let next = value.index(after: end)
+            count += value.unicodeScalars[end..<next].count
+            if count > limit { break }
+            end = next
+        }
+        return String(value[..<end])
+    }
+
+    /// Zero-width space and non-joiner, word joiner and invisible operators,
+    /// byte-order mark, tag characters: they can hide text. The zero-width
+    /// joiner stays (emoji sequences).
+    private static func isInvisible(_ u: Unicode.Scalar) -> Bool {
+        switch u.value {
+        case 0x200B, 0x200C, 0x2060...0x2064, 0xFEFF, 0xE0000...0xE007F: return true
+        default: return false
+        }
     }
 
     /// LRM, RLM, ALM and the embedding / override / isolate controls.
