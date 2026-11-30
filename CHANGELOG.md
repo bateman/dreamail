@@ -31,6 +31,10 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **A hidden reading pane stays hidden.** With the pane hidden, opening a
+  conversation shows it full window, as Gmail's "No split" does; going back
+  returns to the list, and the pane reopens only with its button or ⌥⌘0. (#149)
+
 - **Builds survive a new OpenPGP library pin.** `make` clears only the
   stale Swift module cache when the DreaMailRPGP pin changes, instead of
   failing on the old header until `make clean`. (#148)
