@@ -356,9 +356,16 @@ final class PGPCenter {
         return Self.notices(keys.filter { encrypts[$0.key] != nil }) { encrypts[$0.key] ?? true }
     }
 
+    /// The key types the library can generate, as it lists them; none
+    /// when OpenPGP is off or the library does not answer.
+    func keyProfiles(accountId: String) async -> [PGPKeyProfile] {
+        guard enabled, let capabilities = try? await engine(accountId: accountId).capabilities() else { return [] }
+        return capabilities.profiles
+    }
+
     private func offersOutbound(accountId: String) async -> Bool {
-        guard enabled, let capabilities = try? await engine(accountId: accountId).capabilities() else { return false }
-        return !capabilities.profiles.isEmpty
+        let profiles = await keyProfiles(accountId: accountId)
+        return !profiles.isEmpty
     }
 
     private static func notices(_ keys: [PGPKeySummary],
@@ -392,10 +399,11 @@ final class PGPCenter {
     /// (`readSecretKeys`); a failure of the
     /// library, or a key that does not read back (rPGP's 0x00 seed defect,
     /// about one Ed25519 key in 256), makes a new one, twice at most.
-    func generateKey(accountId: String, name: String, address: String,
+    func generateKey(accountId: String, name: String, address: String, profile: PGPKeyProfile = .modern,
                      passphrase: Data) async throws -> PGPGeneratedKey {
         guard enabled else { throw PGPOutboundError.unavailable }
-        let request = PGPKeyGenerationRequest(userID: PGPKeyGeneration.userID(name: name, address: address))
+        let request = PGPKeyGenerationRequest(userID: PGPKeyGeneration.userID(name: name, address: address),
+                                              profile: profile)
         let engine = engine(accountId: accountId)
         for attempt in 1...Self.generationAttempts {
             try Task.checkCancellation()
