@@ -403,6 +403,9 @@ final class MailStore {
         reloadThreads()
     }
     var activeAccountId: String?   // nil = all accounts (unified)
+    /// The view each account (and the all-accounts view) was last on, so a
+    /// switch comes back to it. In memory only, like `selectedView`.
+    @ObservationIgnored var sidebarSelections = SidebarSelectionMemory()
     var mailProgress = MailProgress()
     var syncStatus: String { mailProgress.message }
     var presentedError: PresentedError?
@@ -1761,10 +1764,26 @@ struct ComposeRequest: Identifiable {
             return
         }
         if reload {
-            setActiveAccount(scoped)
+            // A setting change, not a switch: the same view, one account.
+            setActiveAccount(scoped, keepView: true)
         } else {
             activeAccountId = scoped
             selectedView = view
+        }
+    }
+
+    /// Whether a remembered sidebar view is still there: its label, saved
+    /// view or account may have gone since.
+    private func sidebarViewExists(_ view: MailboxView) -> Bool {
+        switch view {
+        case .label(let owner, let labelId, _):
+            return labelsById[owner]?[labelId] != nil
+        case .saved(let viewId, _):
+            return visibleSavedViews.contains { $0.id == viewId }
+        case .account(let owner):
+            return isKnownAccount(owner)
+        default:
+            return true
         }
     }
 
@@ -1777,14 +1796,23 @@ struct ComposeRequest: Identifiable {
         return .inbox
     }
 
-    func setActiveAccount(_ requested: String?) {
+    /// - Parameter keepView: Stay on the view on screen instead of the one
+    ///   the new scope was last on (a setting change, not a switch).
+    func setActiveAccount(_ requested: String?, keepView: Bool = false) {
         let id = UnifiedInbox.scope(requested: requested, enabled: unifiedInboxEnabled,
                                     railOrder: accounts.map(\.id))
+        // The view being left is remembered for the scope being left (not
+        // for a removed account), and the new scope gets back its own:
+        // the Inbox the first time, or when that view is gone.
+        if activeAccountId.map(isKnownAccount) ?? true {
+            sidebarSelections.remember(selectedView, for: activeAccountId)
+        }
         activeAccountId = id
-        // A label belongs to one account: switching to another leaves it
-        // for that account's Inbox, as Gmail does.
+        let restored = keepView
+            ? selectedView : sidebarSelections.view(for: id, exists: sidebarViewExists)
+        // A label belongs to one account: never another account's.
         let next = CategoryRows.view(
-            viewAfterUnifiedSetting(SidebarScope.view(selectedView, afterSwitchingTo: id)),
+            viewAfterUnifiedSetting(SidebarScope.view(restored, afterSwitchingTo: id)),
             shown: categoryRowsShown)
         if next != selectedView { selectedView = next }
         refreshCategoryChips()
@@ -2319,6 +2347,7 @@ struct ComposeRequest: Identifiable {
         // The whole mailbox was just replaced under the cache.
         applyThreadContentChange(.everything)
         accountsNeedingReauth.removeAll()
+        sidebarSelections.forgetAll()
         selectedView = .inbox
         clearSelection()
         reloadAccounts()
@@ -2345,6 +2374,7 @@ struct ComposeRequest: Identifiable {
         // Demo mail was just deleted out from under the cache.
         applyThreadContentChange(.everything)
         accountsNeedingReauth.removeAll()
+        sidebarSelections.forgetAll()
         selectedView = .inbox
         clearSelection()
         // Drop any queued browser mailto: — demo teardown isn't a user close.

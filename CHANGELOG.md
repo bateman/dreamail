@@ -7,6 +7,12 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Sidebar view remembered per account.** Switching accounts no longer
+  carries one account's folder, label or view to the other: each account
+  comes back to the view it was last on (Inbox the first time, or when that
+  label or view is gone), and "All accounts" keeps its own. Kept in memory
+  only, like the view itself; a removed account's entry is dropped.
+
 - The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.
 - **OpenPGP sending groundwork** (not visible yet, behind the build

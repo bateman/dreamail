@@ -360,6 +360,8 @@ extension MailStore {
             != activeAccountId {
             setActiveAccount(nil)
         }
+        // DEC-019: the view it was last on leaves memory with it.
+        sidebarSelections.forget(account: id)
         let badgeRaw = Self.badgeScope.rawValue
         if AccountLifecycle.badgeScopeRawAfterRemoval(raw: badgeRaw, removed: id) != badgeRaw {
             // The reload at the end of `removeAccount` recounts the badge.
