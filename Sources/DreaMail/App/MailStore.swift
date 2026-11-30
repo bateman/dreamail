@@ -406,6 +406,9 @@ final class MailStore {
     /// The view each account (and the all-accounts view) was last on, so a
     /// switch comes back to it. In memory only, like `selectedView`.
     @ObservationIgnored var sidebarSelections = SidebarSelectionMemory()
+    /// Set by an account switch that changes the view: the view change
+    /// keeps the search, as a switch always did (ContentView reads it once).
+    @ObservationIgnored var keepSearchOnViewChange = false
     var mailProgress = MailProgress()
     var syncStatus: String { mailProgress.message }
     var presentedError: PresentedError?
@@ -1817,7 +1820,10 @@ struct ComposeRequest: Identifiable {
         let next = CategoryRows.view(
             viewAfterUnifiedSetting(SidebarScope.view(restored, afterSwitchingTo: id)),
             shown: categoryRowsShown)
-        if next != selectedView { selectedView = next }
+        if next != selectedView {
+            keepSearchOnViewChange = true
+            selectedView = next
+        }
         refreshCategoryChips()
         clearSelection()
         clearCheckedThreads()
