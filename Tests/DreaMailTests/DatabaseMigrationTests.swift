@@ -25,6 +25,7 @@ final class DatabaseMigrationTests: XCTestCase {
             XCTAssertTrue(messageCols.contains("listUnsubscribePost"), "v37 must add listUnsubscribePost")
             XCTAssertTrue(messageCols.contains("replyToHeader"), "v43 must add replyToHeader")
             XCTAssertTrue(messageCols.contains("deliveredTo"), "v47 must add deliveredTo")
+            XCTAssertTrue(messageCols.contains("precedence"), "v78 must add precedence")
             let chatCols = try db.columns(in: "chatMessage").map(\.name)
             XCTAssertTrue(chatCols.contains("thinkingBlocksJSON"),
                           "v38 must add thinkingBlocksJSON")
@@ -148,6 +149,8 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertNil(message?.replyToHeader)
         // v47: pre-existing rows have not recorded Delivered-To (NULL).
         XCTAssertNil(message?.deliveredTo)
+        // v78: pre-existing rows have not recorded Precedence (NULL).
+        XCTAssertNil(message?.precedence)
         if var message {
             message.replyToHeader = "Desk <desk@help.example>"
             try q.write { db in try message.save(db) }

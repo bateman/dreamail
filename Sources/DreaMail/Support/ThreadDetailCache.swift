@@ -884,7 +884,7 @@ actor ThreadDetailRepository {
                        '' AS bodyText, NULL AS bodyHTML,
                        messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
                        senderAuth, replyToHeader, deliveredTo, isEncrypted,
-                       listUnsubscribe, listUnsubscribePost
+                       listUnsubscribe, listUnsubscribePost, precedence
                 FROM message
                 WHERE threadId = ?
                 ORDER BY date
