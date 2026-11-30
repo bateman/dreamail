@@ -238,17 +238,18 @@ final class CalendarIntegration {
         await tokens.invalidate()
         // The calendar list names the primary calendar; without it (scope
         // unticked, offline) "primary" stands for it.
-        var calendars: [GCalendarListEntry] = []
+        var listed: [GCalendarListEntry] = []
         var apiNotEnabled: CalendarError?
         if grant.canListCalendars {
             do {
-                calendars = try await client(accountId, grant).calendars()
+                listed = try await client(accountId, grant).calendars()
             } catch let error as CalendarError where error.isAPINotEnabled {
                 // The grant is kept, but nothing will work: said once
                 // connected, not later as "not in your calendar".
                 apiNotEnabled = error
             } catch {}
         }
+        let calendars = listed
         let scopes = grant.scopes.sorted().joined(separator: " ")
         try await deps.database().write { db in
             try CalendarStore.saveGrant(db, accountId: accountId, scopes: scopes, at: Date(),
