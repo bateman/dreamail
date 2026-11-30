@@ -31,6 +31,11 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **One answer to an invitation.** With Google Calendar connected, an
+  answer to an event already in your calendar goes only to the calendar and
+  Google tells the organizer; otherwise only the e-mail reply goes. A clear
+  message when the Calendar API is not enabled. (#157)
+
 - **Mute and snooze work on this Mac.** Gmail's API supports neither, so
   `m` archives the conversation and DreaMail keeps later replies out of the
   Inbox, as Gmail does; snooze no longer pretends to sync with Gmail and says
