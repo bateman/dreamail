@@ -50,43 +50,55 @@ struct CalendarInviteFacts: Equatable, Sendable {
 }
 
 /// Where the answer to an invitation goes: exactly one channel, so the
-/// organizer gets one notification, as with Gmail on the web. When Google
-/// holds the very event the invitation describes (matched on Google's own
-/// UID, organizer and time) and the user may write it, the answer is written
-/// there and Google notifies the organizer; no e-mail goes. Otherwise the
-/// iTIP e-mail (#51's path) is the answer. A failed calendar write falls back
-/// to the e-mail (`CalendarRSVPOutcome.needsEmail`).
+/// organizer gets one notification, as with Gmail on the web. When the
+/// user's primary Google calendar holds the very event the invitation
+/// describes (matched on Google's own UID, organizer, time, title and
+/// place), as delivered by Google and organized by someone else, and the
+/// user may write it, the answer is written there and Google notifies the
+/// organizer; no e-mail goes. Otherwise the iTIP e-mail (#51's path) is the
+/// answer. A failed calendar write falls back to the e-mail
+/// (`CalendarRSVPOutcome.needsEmail`).
 enum CalendarRSVPRoute: Equatable, Sendable {
     /// The invitation offers no answer (`CalendarInvite.isActionable`).
     case notAnswerable
     /// Write the answer on this event; Google notifies the organizer.
     case calendar(calendarId: String, eventId: String)
-    /// The e-mail only: Calendar not connected or read-only, the event is not
-    /// in Google Calendar or is not the one the invitation describes, is
-    /// DreaMail's own imported copy ("Add to Google Calendar": Google would
-    /// notify nobody), or one occurrence of a series.
+    /// The e-mail only: Calendar not connected or read-only; the event is
+    /// not in Google Calendar, is not the one the invitation describes, is
+    /// on a calendar other than the user's primary (there Google's `self` is
+    /// that calendar's owner, not the user), is a copy ("Add to Google
+    /// Calendar": Google would notify nobody) or is the user's own; or one
+    /// occurrence of a series.
     case emailOnly
 
-    /// Google's event is the invitation's when UID, organizer and time all
-    /// agree. A UID is enough for a sender to point at a real event on the
-    /// user's calendar; organizer and time must match too, or the answer to
-    /// a forged invitation would change a real event. The organizer compared
-    /// is Google's, and Google notifies that organizer, so a forged
-    /// invitation cannot be accepted without the real organizer seeing it.
+    /// Google's event is the invitation's when UID, organizer, time, title
+    /// and place all agree. A UID is enough for a sender to point at a real
+    /// event on the user's calendar; organizer and time must match too, or
+    /// the answer to a forged invitation would change a real event. The
+    /// organizer compared is Google's, and Google notifies that organizer,
+    /// so a forged invitation cannot be accepted without the real organizer
+    /// seeing it. Title and place must match what the card shows, so the
+    /// user answers the event they read about.
     static func matches(_ facts: CalendarInviteFacts, _ event: CalendarInviteEventRecord) -> Bool {
         guard !facts.uid.isEmpty, event.iCalUID == facts.uid,
               let organizer = event.organizerEmail, !organizer.isEmpty,
               organizer.caseInsensitiveCompare(facts.organizerEmail) == .orderedSame,
+              same(facts.summary, event.summary), same(facts.location, event.location),
               let mine = facts.span, let theirs = event.span else { return false }
         return mine.sameTime(as: theirs)
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.trimmingCharacters(in: .whitespacesAndNewlines)
+            == b.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func route(for facts: CalendarInviteFacts,
                       event: CalendarInviteEventRecord?,
                       canWrite: Bool) -> CalendarRSVPRoute {
         guard facts.isAnswerable else { return .notAnswerable }
-        guard canWrite, !facts.isSingleOccurrence, let event, !event.isImportedCopy,
-              matches(facts, event) else {
+        guard canWrite, !facts.isSingleOccurrence, let event, event.calendarId == "primary",
+              !event.isImportedCopy, !event.organizerIsSelf, matches(facts, event) else {
             return .emailOnly
         }
         return .calendar(calendarId: event.calendarId, eventId: event.eventId)
@@ -104,12 +116,12 @@ struct CalendarRSVPOutcome: Equatable, Sendable {
     /// Why the calendar write failed, for the notice; nil on success or
     /// when nothing was to be written.
     var calendarError: CalendarError?
+    /// The write failed without reaching Google (offline, timeout).
+    var offline: Bool = false
 
-    /// The e-mail is the answer: the route says so, or the calendar was
-    /// not written. Exactly one of calendar and e-mail answers.
-    var needsEmail: Bool {
-        route != .notAnswerable && !calendarWritten
-    }
+    /// The e-mail is the answer unless the calendar was written. Exactly
+    /// one of calendar and e-mail answers.
+    var needsEmail: Bool { !calendarWritten }
 }
 
 enum CalendarInvitePlan {
@@ -247,7 +259,8 @@ struct CalendarInviteService: Sendable {
                                        calendarError: nil)
         }
         do {
-            try await client.respond(calendarId: calendarId, eventId: eventId, response: response)
+            try await client.respond(calendarId: calendarId, eventId: eventId, response: response,
+                                     selfEmail: event?.accountId ?? "")
             return CalendarRSVPOutcome(route: route, calendarWritten: true, eventGone: false,
                                        calendarError: nil)
         } catch let error as CalendarError {
@@ -256,8 +269,9 @@ struct CalendarInviteService: Sendable {
             return CalendarRSVPOutcome(route: route, calendarWritten: false, eventGone: gone,
                                        calendarError: error)
         } catch {
+            let offline = TransientNetworkError.isTransient(error)
             return CalendarRSVPOutcome(route: route, calendarWritten: false, eventGone: false,
-                                       calendarError: .badResponse)
+                                       calendarError: offline ? nil : .badResponse, offline: offline)
         }
     }
 
@@ -277,7 +291,7 @@ struct CalendarInviteService: Sendable {
     /// Errors that concern one calendar (gone, no access to its events), not
     /// the account: the other calendars are still checked.
     static func isPerCalendar(_ error: CalendarError) -> Bool {
-        if case .http(let code, _) = error { return code == 404 || code == 403 }
-        return false
+        guard case .http(let code, _) = error, !error.isAPINotEnabled else { return false }
+        return code == 404 || code == 403
     }
 }

@@ -150,7 +150,8 @@ final class CalendarFeaturesTests: XCTestCase {
         await assertSwitchedOff { _ = try await client.events(calendarId: "primary", iCalUID: "u@x") }
         await assertSwitchedOff { _ = try await client.freeBusy(calendarIds: ["primary"], in: window) }
         await assertSwitchedOff {
-            try await client.respond(calendarId: "primary", eventId: "e1", response: .accepted)
+            try await client.respond(calendarId: "primary", eventId: "e1", response: .accepted,
+                                selfEmail: "a@x.com")
         }
         XCTAssertEqual(net.requests.count, 0)
         XCTAssertEqual(keychain.reads, [])

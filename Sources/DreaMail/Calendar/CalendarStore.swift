@@ -59,14 +59,22 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
     var startAt: Date?
     var endAt: Date?
     var isAllDay: Bool
-    /// DreaMail imported it ("Add to Google Calendar"): a private copy, so
-    /// the answer goes by e-mail (`CalendarRSVPRoute`).
+    /// A copy, not the invitation Google delivered ("Add to Google
+    /// Calendar", `GCalendarEvent.isImportedCopy`): the answer goes by
+    /// e-mail (`CalendarRSVPRoute`).
     var isImportedCopy: Bool
+    /// The user organizes the event.
+    var organizerIsSelf: Bool
+    /// Title and place as Google Calendar has them, compared with the
+    /// invitation's before the answer goes on the calendar.
+    var summary: String
+    var location: String
     var checkedAt: Date
 
     init(messageId: String, accountId: String, calendarId: String, eventId: String,
          iCalUID: String, organizerEmail: String?, span: CalendarSpan?,
-         isImportedCopy: Bool = false, checkedAt: Date) {
+         isImportedCopy: Bool = false, organizerIsSelf: Bool = false,
+         summary: String = "", location: String = "", checkedAt: Date) {
         self.messageId = messageId
         self.accountId = accountId
         self.calendarId = calendarId
@@ -77,6 +85,9 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
         self.endAt = span?.end
         self.isAllDay = span?.isAllDay ?? false
         self.isImportedCopy = isImportedCopy
+        self.organizerIsSelf = organizerIsSelf
+        self.summary = summary
+        self.location = location
         self.checkedAt = checkedAt
     }
 
@@ -88,7 +99,10 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
                   eventId: event.id, iCalUID: iCalUID, organizerEmail: event.organizer?.email,
                   span: CalendarSpan.from(start: event.start, end: event.end,
                                           calendarTimeZone: calendarTimeZone, fallback: fallback),
-                  isImportedCopy: event.isImportedCopy, checkedAt: checkedAt)
+                  isImportedCopy: event.isImportedCopy,
+                  organizerIsSelf: event.organizer?.isSelf == true,
+                  summary: event.summary ?? "", location: event.location ?? "",
+                  checkedAt: checkedAt)
     }
 
     var span: CalendarSpan? {

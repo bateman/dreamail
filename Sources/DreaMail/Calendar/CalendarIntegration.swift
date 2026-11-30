@@ -224,7 +224,8 @@ final class CalendarIntegration {
     /// The separate Calendar consent in the browser, on an explicit user
     /// action. The first grant chooses the primary calendar; a reconnect
     /// keeps the user's choice. False when a consent for the account is
-    /// already open (nothing was done).
+    /// already open (nothing was done). Throws `isAPINotEnabled` after
+    /// saving the grant when the app's project has the Calendar API off.
     @discardableResult
     func connect(accountId: String) async throws -> Bool {
         guard deps.enabled else { throw CalendarError.switchedOff }
@@ -237,9 +238,17 @@ final class CalendarIntegration {
         await tokens.invalidate()
         // The calendar list names the primary calendar; without it (scope
         // unticked, offline) "primary" stands for it.
-        let calendars: [GCalendarListEntry] = grant.canListCalendars
-            ? ((try? await client(accountId, grant).calendars()) ?? [])
-            : []
+        var calendars: [GCalendarListEntry] = []
+        var apiNotEnabled: CalendarError?
+        if grant.canListCalendars {
+            do {
+                calendars = try await client(accountId, grant).calendars()
+            } catch let error as CalendarError where error.isAPINotEnabled {
+                // The grant is kept, but nothing will work: said once
+                // connected, not later as "not in your calendar".
+                apiNotEnabled = error
+            } catch {}
+        }
         let scopes = grant.scopes.sorted().joined(separator: " ")
         try await deps.database().write { db in
             try CalendarStore.saveGrant(db, accountId: accountId, scopes: scopes, at: Date(),
@@ -252,6 +261,7 @@ final class CalendarIntegration {
         pausedUntil[accountId] = nil
         forgetLocated(accountId)
         await load(accountId: accountId)
+        if let apiNotEnabled { throw apiNotEnabled }
         return true
     }
 
@@ -373,7 +383,7 @@ final class CalendarIntegration {
         if deps.enabled, let findings, case .connected(let grant) = status(for: accountId),
            case .calendar = findings.route(for: facts) {
             if isPaused(accountId) {
-                result.calendarFailure = Self.pausedMessage
+                result.calendarFailure = Self.slowDownMessage
             } else {
                 let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
                 let outcome = await service.respond(response, facts: facts, event: findings.event)
@@ -384,9 +394,11 @@ final class CalendarIntegration {
                 result.eventGone = outcome.eventGone
                 if outcome.eventGone {
                     located[LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)] = nil
+                } else if outcome.offline {
+                    result.calendarFailure = Self.offlineMessage
                 } else if let error = outcome.calendarError {
                     noteFailure(error, accountId: accountId)
-                    result.calendarFailure = Self.message(for: error)
+                    result.calendarFailure = Self.answerFailureMessage(for: error)
                 }
             }
         }
@@ -457,6 +469,16 @@ final class CalendarIntegration {
     private func checkNotPaused(_ accountId: String) throws {
         if isPaused(accountId) { throw CalendarError.rateLimited(retryAfter: nil) }
     }
+
+    /// Why the calendar did not take the answer, once the e-mail answers
+    /// instead: never "try again", which would invite a second answer.
+    static func answerFailureMessage(for error: CalendarError) -> String {
+        if case .rateLimited = error { return slowDownMessage }
+        return message(for: error)
+    }
+
+    static let slowDownMessage = "Google Calendar asked DreaMail to slow down."
+    static let offlineMessage = "You're offline — Google Calendar can't be reached."
 
     static var pausedMessage: String {
         CalendarError.rateLimited(retryAfter: nil).errorDescription ?? "Google Calendar is busy."
@@ -533,9 +555,7 @@ final class CalendarIntegration {
 
     /// A Calendar error as one sentence without any response body.
     static func message(for error: Error) -> String {
-        if TransientNetworkError.isTransient(error) {
-            return "You're offline — Google Calendar can't be reached."
-        }
+        if TransientNetworkError.isTransient(error) { return offlineMessage }
         switch error as? CalendarError {
         case .notGranted(.some(_))?: return missingScopeMessage
         case let calendarError?: return calendarError.errorDescription ?? "Google Calendar failed."

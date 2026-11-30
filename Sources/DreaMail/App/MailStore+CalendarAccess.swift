@@ -60,13 +60,34 @@ extension MailStore {
             findings: check?.findings, accountId: message.accountId) {
                 await rsvpToInvite(invite, status: status, message: message)
             }
-        if result.calendarWritten {
-            await recordRSVP(status, invite: invite, message: message)
-            showNotice("\(status.subjectPrefix) — saved in Google Calendar, which lets \(invite.organizerEmail) know")
-        } else if let failure = result.calendarFailure, result.emailSent {
-            lastError = Self.calendarNotUpdatedMessage(failure)
-        }
+        let feedback = Self.answerFeedback(result, status: status, organizer: invite.organizerEmail)
+        if feedback.recordAnswer { await recordRSVP(status, invite: invite, message: message) }
+        if let notice = feedback.notice { showNotice(notice) }
+        if let error = feedback.error { lastError = error }
         return result
+    }
+
+    /// What the app does once Calendar answered, or failed and the e-mail
+    /// answered instead. Pure, for the tests. The e-mail path (#51's
+    /// `rsvpToInvite`) records and announces itself, so it adds nothing
+    /// here but the reason the calendar was not used.
+    struct AnswerFeedback: Equatable {
+        var recordAnswer = false
+        var notice: String?
+        var error: String?
+    }
+
+    static func answerFeedback(_ result: CalendarAnswerResult, status: CalendarInvite.RSVP,
+                               organizer: String) -> AnswerFeedback {
+        if result.calendarWritten {
+            return AnswerFeedback(
+                recordAnswer: true,
+                notice: "\(status.subjectPrefix) — saved in Google Calendar, which lets \(organizer) know")
+        }
+        if let failure = result.calendarFailure, result.emailSent {
+            return AnswerFeedback(error: calendarNotUpdatedMessage(failure))
+        }
+        return AnswerFeedback()
     }
 
     static func calendarNotUpdatedMessage(_ failure: String) -> String {

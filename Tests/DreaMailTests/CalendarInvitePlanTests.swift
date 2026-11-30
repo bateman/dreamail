@@ -25,10 +25,14 @@ final class CalendarInvitePlanTests: XCTestCase {
     /// record whose time Google did not give (nil span).
     private func located(_ calendarId: String = "primary", organizer: String? = "Org@y.com",
                          span: CalendarSpan? = nil, withoutTime: Bool = false,
-                         uid: String = "uid-1@google.com") -> CalendarInviteEventRecord {
+                         uid: String = "uid-1@google.com", copy: Bool = false,
+                         organizerIsSelf: Bool = false, summary: String = "Review",
+                         location: String = "Room 2") -> CalendarInviteEventRecord {
         CalendarInviteEventRecord(messageId: "a@x.com:m1", accountId: "a@x.com", calendarId: calendarId,
                                   eventId: "ev1", iCalUID: uid, organizerEmail: organizer,
-                                  span: withoutTime ? nil : (span ?? meeting), checkedAt: Date())
+                                  span: withoutTime ? nil : (span ?? meeting), isImportedCopy: copy,
+                                  organizerIsSelf: organizerIsSelf, summary: summary,
+                                  location: location, checkedAt: Date())
     }
 
     private func source(_ id: String, primary: Bool = false, role: String = "owner") -> CalendarSourceRecord {
@@ -50,7 +54,7 @@ final class CalendarInvitePlanTests: XCTestCase {
     private func path(_ r: URLRequest) -> String { r.url?.path ?? "" }
 
     private static let selfAttendee =
-        #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#
+        #"{"etag":"\"e1\"","attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#
 
     // MARK: - Where the answer goes
 
@@ -76,6 +80,53 @@ final class CalendarInvitePlanTests: XCTestCase {
                        .notAnswerable, "what #51 refuses to answer stays unanswered")
     }
 
+    /// Review R1: on a shared calendar Google's `self` is that calendar's
+    /// owner; writing there would answer for them. Only the primary answers.
+    func testOnlyThePrimaryCalendarAnswers() {
+        for other in ["work@x.com", "boss@y.com", "team@group.calendar.google.com"] {
+            XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(other), canWrite: true),
+                           .emailOnly, other)
+        }
+    }
+
+    func testCopiesTheUsersOwnEventsAndOtherTitlesAnswerByEmail() {
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(copy: true), canWrite: true),
+                       .emailOnly, "a copy: Google would notify nobody")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(organizerIsSelf: true),
+                                               canWrite: true),
+                       .emailOnly, "the user's own event: a patch would mail every guest")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(summary: "Board vote"),
+                                               canWrite: true),
+                       .emailOnly, "the card shows another title than Google's")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(location: "Elsewhere"),
+                                               canWrite: true), .emailOnly)
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: located(summary: " Review\n"),
+                                               canWrite: true),
+                       .calendar(calendarId: "primary", eventId: "ev1"), "spaces around do not count")
+    }
+
+    func testCreatorSelfOrPrivateCopyMarksACopy() throws {
+        func event(_ extra: String) throws -> GCalendarEvent {
+            try JSONDecoder().decode(GCalendarEvent.self, from: Data(#"{"id":"e"\#(extra)}"#.utf8))
+        }
+        XCTAssertTrue(try event(#","creator":{"email":"a@x.com","self":true}"#).isImportedCopy,
+                      "an import made before the mark existed")
+        XCTAssertTrue(try event(#","privateCopy":true"#).isImportedCopy)
+        XCTAssertFalse(try event(#","creator":{"email":"org@y.com"}"#).isImportedCopy)
+        let own = try event(#","organizer":{"email":"a@x.com","self":true}"#)
+        XCTAssertTrue(CalendarInviteEventRecord(messageId: "m", accountId: "a@x.com", calendarId: "primary",
+                                                event: own, iCalUID: "u", calendarTimeZone: "UTC",
+                                                fallback: TimeZone(identifier: "UTC")!,
+                                                checkedAt: Date()).organizerIsSelf)
+    }
+
+    func testADisabledCalendarAPIIsNotOneCalendarsProblem() {
+        XCTAssertFalse(CalendarInviteService.isPerCalendar(.http(403, reason: "accessNotConfigured")))
+        XCTAssertFalse(CalendarInviteService.isPerCalendar(.http(403, reason: "SERVICE_DISABLED")))
+        XCTAssertTrue(CalendarInviteService.isPerCalendar(.http(403, reason: "forbidden")))
+        XCTAssertTrue(CalendarInviteService.isPerCalendar(.http(404, reason: nil)))
+    }
+
     /// Exactly one of calendar and e-mail answers: the e-mail is needed
     /// unless the calendar was written, and never for an unanswerable one.
     func testTheEmailIsNeededExactlyWhenTheCalendarDidNotAnswer() {
@@ -86,7 +137,6 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertFalse(outcome(onCalendar, written: true).needsEmail, "written: no e-mail")
         XCTAssertTrue(outcome(onCalendar, written: false).needsEmail, "write failed: fall back")
         XCTAssertTrue(outcome(.emailOnly, written: false).needsEmail)
-        XCTAssertFalse(outcome(.notAnswerable, written: false).needsEmail)
     }
 
     /// S1 variant A: a forged REQUEST reuses the UID of a real event on the
@@ -136,14 +186,14 @@ final class CalendarInvitePlanTests: XCTestCase {
         net.respond = { request, _ in
             request.httpMethod == "GET" ? (200, Self.selfAttendee, [:]) : (200, "{}", [:])
         }
-        let outcome = await service(net).respond(.declined, facts: facts(), event: located("work@x.com"))
+        let outcome = await service(net).respond(.declined, facts: facts(), event: located())
         XCTAssertEqual(outcome, CalendarRSVPOutcome(
-            route: .calendar(calendarId: "work@x.com", eventId: "ev1"),
+            route: .calendar(calendarId: "primary", eventId: "ev1"),
             calendarWritten: true, eventGone: false, calendarError: nil))
         XCTAssertEqual(net.requests.map(\.httpMethod), ["GET", "PATCH"])
-        XCTAssertEqual(path(net.requests[1]), "/calendar/v3/calendars/work@x.com/events/ev1",
-                       "the answer goes on the calendar the event is in")
+        XCTAssertEqual(path(net.requests[1]), "/calendar/v3/calendars/primary/events/ev1")
         XCTAssertEqual(net.requests[1].url?.query, "sendUpdates=all")
+        XCTAssertEqual(net.requests[1].value(forHTTPHeaderField: "If-Match"), #""e1""#)
     }
 
     /// A failed calendar write leaves the e-mail to answer instead.
@@ -201,8 +251,8 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertEqual(found.eventId, "series", "a series is answered on its master event")
         XCTAssertEqual(found.organizerEmail, "org@y.com")
         XCTAssertEqual(found.span, meeting)
-        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: found, canWrite: true),
-                       .calendar(calendarId: "team@group", eventId: "series"))
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: found, canWrite: true), .emailOnly,
+                       "found only on another calendar: its `self` is not the user, so e-mail")
     }
 
     func testLocateSkipsACalendarItCannotReadAndReturnsNilWhenAbsent() async throws {

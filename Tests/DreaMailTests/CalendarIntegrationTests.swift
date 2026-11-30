@@ -8,7 +8,7 @@ private enum Fixture {
     static func eventJSON(uid: String = "abc123@google.com", id: String = "ev1") -> String {
         """
         {"items":[{"id":"\(id)","status":"confirmed","iCalUID":"\(uid)",
-          "organizer":{"email":"org@x.com"},
+          "summary":"Review","location":"Room 2","organizer":{"email":"org@x.com"},
           "attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}],
           "start":{"dateTime":"2026-12-01T10:00:00Z"},"end":{"dateTime":"2026-12-01T11:00:00Z"}}]}
         """
@@ -166,6 +166,25 @@ final class CalendarIntegrationTests: XCTestCase {
     }
 
     // MARK: - Settings: connect, choose, disconnect, removal
+
+    func testConnectSaysWhenTheCalendarAPIIsNotEnabled() async throws {
+        let h = try harness()
+        h.net.respond = { _, _ in
+            (403, #"{"error":{"errors":[{"reason":"accessNotConfigured"}],"status":"PERMISSION_DENIED"}}"#, [:])
+        }
+        do {
+            try await h.integration.connect(accountId: account)
+            XCTFail("the disabled API must be reported")
+        } catch {
+            XCTAssertEqual((error as? CalendarError)?.isAPINotEnabled, true, "\(error)")
+            XCTAssertEqual(CalendarIntegration.message(for: error),
+                           "Google Calendar API is not enabled for this app's Google Cloud project.")
+        }
+        XCTAssertTrue(h.integration.status(for: account).isConnected, "the grant is kept")
+        let check = await h.integration.check(facts(), messageId: "m1", accountId: account)
+        XCTAssertEqual(check, .failed("Google Calendar API is not enabled for this app's Google Cloud project."),
+                       "not \"Not in your Google Calendar\"")
+    }
 
     func testConnectChoosesThePrimaryCalendarAndDisconnectForgetsEverything() async throws {
         let h = try harness()
@@ -519,8 +538,57 @@ final class CalendarIntegrationTests: XCTestCase {
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account) { sent += 1; return true }
         XCTAssertEqual(sent, 1)
-        XCTAssertEqual(result.calendarFailure, CalendarIntegration.pausedMessage)
+        XCTAssertEqual(result.calendarFailure, CalendarIntegration.slowDownMessage,
+                       "no \"try again\": the e-mail already answered")
         XCTAssertEqual(h.net.requests.count, before, "nothing is sent to Calendar while paused")
+    }
+
+    func testALostPatchWithNoSecondReadAnswersByEmailAndSaysOffline() async throws {
+        let lost = Flag()
+        let h0 = CalendarStubTransport()
+        h0.respond = { request, _ in
+            if request.httpMethod == "GET", Fixture.query(request, "fields") != nil {
+                return (200, #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
+            }
+            return (200, Fixture.inviteEventJSON, [:])
+        }
+        let transport = CalendarTransport { request in
+            if request.httpMethod == "PATCH" { lost.set(); throw URLError(.notConnectedToInternet) }
+            if lost.isSet { throw URLError(.notConnectedToInternet) }
+            return try await h0.transport.data(request)
+        }
+        let h = try harness(transport: transport)
+        try connect(h)
+        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+        XCTAssertEqual(findings?.route(for: facts()), .calendar(calendarId: "primary", eventId: "ev1"))
+        var sent = 0
+        let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
+                                                accountId: account) { sent += 1; return true }
+        XCTAssertEqual(sent, 1, "unconfirmed: the e-mail answers")
+        XCTAssertEqual(result.calendarFailure, CalendarIntegration.offlineMessage)
+    }
+
+    func testAnswerFeedbackRecordsAndAnnouncesTheCalendarAnswer() {
+        let written = CalendarAnswerResult(emailSent: false, calendarWritten: true,
+                                           calendarFailure: nil, eventGone: false)
+        XCTAssertEqual(MailStore.answerFeedback(written, status: .tentative, organizer: "org@example.com"),
+                       MailStore.AnswerFeedback(
+                        recordAnswer: true,
+                        notice: "Tentative — saved in Google Calendar, which lets org@example.com know"))
+        let fellBack = CalendarAnswerResult(emailSent: true, calendarWritten: false,
+                                            calendarFailure: "Google Calendar error 500", eventGone: false)
+        XCTAssertEqual(MailStore.answerFeedback(fellBack, status: .accepted, organizer: "org@example.com"),
+                       MailStore.AnswerFeedback(error: MailStore.calendarNotUpdatedMessage(
+                        "Google Calendar error 500")),
+                       "the e-mail path records and announces itself")
+        let byEmail = CalendarAnswerResult(emailSent: true, calendarWritten: false,
+                                           calendarFailure: nil, eventGone: false)
+        XCTAssertEqual(MailStore.answerFeedback(byEmail, status: .declined, organizer: "org@example.com"),
+                       MailStore.AnswerFeedback())
+        let neither = CalendarAnswerResult(emailSent: false, calendarWritten: false,
+                                           calendarFailure: "x", eventGone: false)
+        XCTAssertEqual(MailStore.answerFeedback(neither, status: .declined, organizer: "org@example.com"),
+                       MailStore.AnswerFeedback(), "the e-mail's own error stands")
     }
 
     func testWithoutACheckTheAnswerGoesByEmailOnly() async throws {

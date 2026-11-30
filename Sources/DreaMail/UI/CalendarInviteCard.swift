@@ -500,7 +500,9 @@ struct CalendarInviteCard: View {
                 // organizer twice (Google's own notice too): connecting
                 // Calendar answers it there, once.
                 calendarCaption(invite.isFromGoogleCalendar
-                    ? "Connect Google Calendar to answer there, so the organizer gets a single notice."
+                    ? (store.accounts.count > 1
+                        ? "Connect Google Calendar for \(message.accountId) to answer there, so the organizer gets a single notice."
+                        : "Connect Google Calendar to answer there, so the organizer gets a single notice.")
                     : "Google Calendar isn't connected for \(message.accountId).")
                 calendarLinkButton(connecting ? "Connecting…" : "Connect…") {
                     await connectCalendar(invite)

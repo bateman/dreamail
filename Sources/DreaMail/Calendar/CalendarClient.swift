@@ -41,6 +41,13 @@ enum CalendarError: LocalizedError, Equatable {
     /// Google's reasons for a project where the Calendar API is switched off.
     static let apiNotEnabledReasons: Set<String> = ["accessNotConfigured", "SERVICE_DISABLED"]
 
+    /// The app's Google Cloud project has the Calendar API switched off: an
+    /// error for the whole account, never for one calendar.
+    var isAPINotEnabled: Bool {
+        if case .http(403, let reason?) = self { return Self.apiNotEnabledReasons.contains(reason) }
+        return false
+    }
+
     /// Maps a non-2xx response. Pure, for the hostless tests.
     static func classify(status: Int, body: Data, retryAfterHeader: String?) -> CalendarError {
         let reason = Self.reason(in: body)
@@ -219,15 +226,26 @@ struct GEventAttendee: Decodable, Equatable, Sendable {
     }
 }
 
+/// An event's organizer or creator, as Google has it.
 struct GEventOrganizer: Decodable, Equatable, Sendable {
     let email: String?
+    /// True when it is the authenticated user.
+    let isSelf: Bool?
+
+    init(email: String?, isSelf: Bool? = nil) {
+        self.email = email
+        self.isSelf = isSelf
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case email
+        case isSelf = "self"
+    }
 }
 
 /// An event's `extendedProperties`; only the private ones are read.
 struct GExtendedProperties: Decodable, Equatable, Sendable {
     let privateValues: [String: String]?
-
-    init(privateValues: [String: String]?) { self.privateValues = privateValues }
 
     private enum CodingKeys: String, CodingKey { case privateValues = "private" }
 }
@@ -246,13 +264,16 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let attendees: [GEventAttendee]?
     /// As Google has it, not as the invitation's ICS claims.
     let organizer: GEventOrganizer?
+    let location: String?
+    let creator: GEventOrganizer?
+    let privateCopy: Bool?
     let extendedProperties: GExtendedProperties?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
          start: GEventDateTime?, end: GEventDateTime?, transparency: String? = nil,
          attendees: [GEventAttendee]? = nil, organizer: GEventOrganizer? = nil,
-         extendedProperties: GExtendedProperties? = nil) {
+         location: String? = nil) {
         self.id = id
         self.status = status
         self.summary = summary
@@ -263,14 +284,20 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.transparency = transparency
         self.attendees = attendees
         self.organizer = organizer
-        self.extendedProperties = extendedProperties
+        self.location = location
+        self.creator = nil
+        self.privateCopy = nil
+        self.extendedProperties = nil
     }
 
-    /// DreaMail's own copy from "Add to Google Calendar" (`events.import`,
-    /// marked by `CalendarInvitePlan.importBody`), not the invitation Google
-    /// delivered: Google does not answer the organizer for it.
+    /// Not the invitation Google delivered but a copy, for which Google
+    /// does not answer the organizer: DreaMail's own from "Add to Google
+    /// Calendar" (marked by `CalendarInvitePlan.importBody`), one the user
+    /// created themselves (an earlier import without the mark, or any
+    /// import), or a private copy.
     var isImportedCopy: Bool {
         extendedProperties?.privateValues?[CalendarInvitePlan.importedMarker] == "1"
+            || creator?.isSelf == true || privateCopy == true
     }
 
     /// The authenticated user's own answer, when they are a guest.
@@ -466,35 +493,81 @@ actor CalendarClient {
 
     // MARK: Answering an invitation
 
-    /// Sets the user's own answer on an event in their calendar and lets
-    /// Google notify the organizer (`sendUpdates=all`), as Gmail on the web
-    /// does: this is the one answer the organizer gets, no iTIP e-mail goes
-    /// (`CalendarRSVPRoute`). The attendees array is read and
-    /// written back whole (Calendar replaces arrays on patch), changing only
-    /// the user's `responseStatus`; every other field of every attendee is
-    /// kept as Google sent it.
-    func respond(calendarId: String, eventId: String, response: CalendarResponse) async throws {
+    /// Sets the user's own answer on an event in their primary calendar and
+    /// lets Google notify the organizer (`sendUpdates=all`), as Gmail on the
+    /// web does: this is the one answer the organizer gets, no iTIP e-mail
+    /// goes (`CalendarRSVPRoute`). The attendees array is read and written
+    /// back whole (Calendar replaces arrays on patch), changing only the
+    /// user's `responseStatus`, under the read's ETag so a concurrent change
+    /// is not overwritten (412 fails the write, the e-mail answers instead).
+    /// `selfEmail` must be the `self` attendee: on another person's calendar
+    /// `self` is that person. The user as organizer is refused: with
+    /// `sendUpdates=all` the patch would mail every guest.
+    ///
+    /// A patch that got no HTTP answer (timeout, lost connection) may have
+    /// been applied: the attendees are read once more, and if the answer is
+    /// there it counts as written; otherwise the original error is thrown.
+    func respond(calendarId: String, eventId: String, response: CalendarResponse,
+                 selfEmail: String) async throws {
         try require(.writeEvents)
         let path = "/calendars/\(Self.pathSegment(calendarId))/events/\(Self.pathSegment(eventId))"
-        let current = try await send("GET", path, query: ["fields": "attendees"])
-        let attendees = try Self.attendees(settingSelfResponse: response, in: current)
-        _ = try await send("PATCH", path, query: ["sendUpdates": "all"],
-                           jsonBody: ["attendees": attendees])
+        let current = try await send("GET", path, query: ["fields": Self.answerFields])
+        let etag = try Self.etagRefusingOwnEvent(current)
+        let attendees = try Self.attendees(settingSelfResponse: response, in: current,
+                                           selfEmail: selfEmail)
+        do {
+            _ = try await send("PATCH", path, query: ["sendUpdates": "all"],
+                               headers: etag.map { ["If-Match": $0] } ?? [:],
+                               jsonBody: ["attendees": attendees])
+        } catch let error where !(error is CalendarError) {
+            guard let again = try? await send("GET", path, query: ["fields": Self.answerFields]),
+                  Self.selfResponse(in: again, selfEmail: selfEmail) == response.rawValue else {
+                throw error
+            }
+        }
+    }
+
+    static let answerFields = "attendees,etag,organizer"
+
+    /// Pure: the event's ETag, after refusing an event the user organizes.
+    static func etagRefusingOwnEvent(_ eventJSON: Data) throws -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: eventJSON)) as? [String: Any] else {
+            throw CalendarError.badResponse
+        }
+        if ((object["organizer"] as? [String: Any])?["self"] as? Bool) == true {
+            throw CalendarError.notAnAttendee
+        }
+        return object["etag"] as? String
+    }
+
+    /// Pure: the user's own `responseStatus` in `eventJSON`, nil when absent.
+    static func selfResponse(in eventJSON: Data, selfEmail: String) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: eventJSON)) as? [String: Any],
+              let attendees = object["attendees"] as? [[String: Any]],
+              let mine = attendees.first(where: { isSelf($0, selfEmail) }) else { return nil }
+        return mine["responseStatus"] as? String
     }
 
     /// Pure: the attendees of `eventJSON` with the user's own entry set to
-    /// `response`. Throws `notAnAttendee` when no entry is the user's.
+    /// `response`. Throws `notAnAttendee` when no entry is the user's: the
+    /// `self` entry, with the user's address.
     static func attendees(settingSelfResponse response: CalendarResponse,
-                          in eventJSON: Data) throws -> [[String: Any]] {
+                          in eventJSON: Data, selfEmail: String) throws -> [[String: Any]] {
         guard let object = (try? JSONSerialization.jsonObject(with: eventJSON)) as? [String: Any] else {
             throw CalendarError.badResponse
         }
         var attendees = object["attendees"] as? [[String: Any]] ?? []
-        guard let index = attendees.firstIndex(where: { ($0["self"] as? Bool) == true }) else {
+        guard let index = attendees.firstIndex(where: { isSelf($0, selfEmail) }) else {
             throw CalendarError.notAnAttendee
         }
         attendees[index]["responseStatus"] = response.rawValue
         return attendees
+    }
+
+    private static func isSelf(_ attendee: [String: Any], _ selfEmail: String) -> Bool {
+        guard (attendee["self"] as? Bool) == true, let email = attendee["email"] as? String,
+              !selfEmail.isEmpty else { return false }
+        return email.caseInsensitiveCompare(selfEmail) == .orderedSame
     }
 
     // MARK: Requests
@@ -509,12 +582,14 @@ actor CalendarClient {
     }
 
     private func send(_ method: String, _ path: String, query: [String: String] = [:],
+                      headers: [String: String] = [:],
                       jsonBody: [String: Any]? = nil) async throws -> Data {
         var refreshedAfter401 = false
         while true {
             var request = URLRequest(url: try Self.url(path: path, query: query))
             request.httpMethod = method
             request.setValue("Bearer \(try await tokens.token())", forHTTPHeaderField: "Authorization")
+            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
             if let jsonBody {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONSerialization.data(withJSONObject: jsonBody)
