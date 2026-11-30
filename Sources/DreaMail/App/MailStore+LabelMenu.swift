@@ -274,6 +274,8 @@ extension MailStore {
                 for row in report.deleted { self.chips.dropLabel(row) }
             }
             self.endLabelEdit(ids)
+            self.sidebarSelections.forget(labels: report.deleted,
+                                          savedViewIds: Set(views.removed.compactMap(\.id)))
             self.reloadAccounts()
             self.reloadSavedViews()
             if let next = LabelSelection.afterRemoval(self.selectedView, removed: report.deleted,
