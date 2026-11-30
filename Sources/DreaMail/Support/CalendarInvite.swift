@@ -93,6 +93,17 @@ struct CalendarInvite: Equatable, Sendable {
     /// address and `PARTSTAT`).
     var replyAttendeeEmail: String? = nil
     var replyPartstat: String? = nil
+    /// Values of the properties that name the online meeting, in the order
+    /// they are tried (`meetingLinkProperties`); unchecked, written by the
+    /// sender. `CalendarMeetingLink` keeps only a safe https link.
+    var meetingLinkCandidates: [String] = []
+
+    /// Properties naming the meeting's link, most specific first: Teams,
+    /// Outlook's conference link, Google Meet, then the generic `URL`.
+    static let meetingLinkProperties = [
+        "X-MICROSOFT-SKYPETEAMSMEETINGURL", "X-MICROSOFT-ONLINEMEETINGCONFLINK",
+        "X-GOOGLE-CONFERENCE", "URL",
+    ]
 
     /// True when Accept / Decline / Maybe should be offered.
     /// Gmail is conservative: only METHOD:REQUEST is actionable. PUBLISH /
@@ -640,7 +651,7 @@ struct CalendarInvite: Equatable, Sendable {
             String($0.value.trimmingCharacters(in: .whitespaces).prefix(Limits.maxRuleLength))
         }
 
-        return CalendarInvite(
+        var invite = CalendarInvite(
             method: Method(raw: methodRaw),
             uid: uid,
             summary: summary.isEmpty ? "Calendar event" : summary,
@@ -659,6 +670,13 @@ struct CalendarInvite: Equatable, Sendable {
             status: props["STATUS"]?.value.trimmingCharacters(in: .whitespaces).uppercased() ?? "",
             recurrenceRule: rule
         )
+        // Bounded before it is kept: a longer value is no usable link.
+        invite.meetingLinkCandidates = meetingLinkProperties.compactMap { name in
+            guard let value = props[name]?.value,
+                  value.utf8.count <= CalendarMeetingLink.maxLength * 2 else { return nil }
+            return unescape(value)
+        }
+        return invite
     }
 
     /// Untrusted text bound for the card (and the reply's SUMMARY and
@@ -680,6 +698,32 @@ struct CalendarInvite: Equatable, Sendable {
             }
         }
         let s = String(out).trimmingCharacters(in: .whitespaces)
+        return s.count > limit ? String(s.prefix(limit)) + "…" : s
+    }
+
+    /// Untrusted multi-line text bound for the user's calendar (the
+    /// invitation's DESCRIPTION): the same characters dropped as in
+    /// `displaySafe`, but line breaks kept (CR LF, CR and the Unicode
+    /// separators become LF) and tabs kept, with a bounded length.
+    static func textSafe(_ value: String, limit: Int) -> String {
+        var out = String.UnicodeScalarView()
+        var lastWasCR = false
+        for u in value.unicodeScalars {
+            defer { lastWasCR = u == "\r" }
+            if u == "\n" {
+                if !lastWasCR { out.append("\n") }
+            } else if u == "\r" || u.properties.generalCategory == .lineSeparator
+                        || u.properties.generalCategory == .paragraphSeparator {
+                out.append("\n")
+            } else if u == "\t" {
+                out.append(u)
+            } else if isLineBreakingOrControl(u) || bidiControls.contains(u.value) {
+                continue
+            } else {
+                out.append(u)
+            }
+        }
+        let s = String(out).trimmingCharacters(in: .whitespacesAndNewlines)
         return s.count > limit ? String(s.prefix(limit)) + "…" : s
     }
 

@@ -7,6 +7,19 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Meeting link kept on imported invitations.** "Add to Calendar", and
+  the import after an e-mail answer, now carry the invitation's
+  description (meeting ID, passcode, dial-in) and its online-meeting link
+  into Google Calendar, as Gmail does. The link comes from the Teams or
+  Outlook properties, Google Meet's, the `URL` property, the location, or
+  the first Teams/Zoom/Meet/Webex/… link in the description; only plain
+  https links are kept. When the location has no link, the link is added
+  after its text (a Teams invitation reads "Microsoft Teams Meeting
+  https://…"), and to the description when that lacks it. A Google Meet
+  link also becomes the event's Meet conference (Join button); if Google
+  refuses it, the event is imported without it. The description is
+  cleaned of control characters and capped at 8,000 characters.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that
