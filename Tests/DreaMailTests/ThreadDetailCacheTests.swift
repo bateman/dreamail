@@ -481,6 +481,7 @@ final class ThreadDetailCacheTests: XCTestCase {
             var without = self.fixtureMessage(id: "m2", labels: "INBOX")
             without.listUnsubscribe = ""
             without.listUnsubscribePost = ""
+            without.precedence = ""
             _ = try SyncEngine.upsertPending(
                 db, items: [.init(message: withHeader, attachments: []),
                             .init(message: without, attachments: [])])
@@ -492,8 +493,25 @@ final class ThreadDetailCacheTests: XCTestCase {
                        ["<https://list.example/u>", ""])
         XCTAssertEqual(payload.messages.map(\.listUnsubscribePost),
                        ["List-Unsubscribe=One-Click", ""])
+        XCTAssertEqual(payload.messages.map(\.precedence), [nil, ""])
         // What `backfillUnsubscribeHeaders` selects.
-        XCTAssertTrue(payload.messages.filter { $0.listUnsubscribe == nil }.isEmpty)
+        XCTAssertTrue(payload.messages.filter(ListUnsubscribe.needsHeaderRefresh).isEmpty)
+    }
+
+    /// A metadata payload without `Precedence` must not wipe a stored one.
+    func testHeadersOnlyUpsertKeepsStoredPrecedence() async throws {
+        let pool = try makeMailPool()
+        try await pool.write { db in
+            var full = self.fixtureMessage(id: "m1", labels: "INBOX")
+            full.precedence = "bulk"
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: full, attachments: [])])
+            var meta = self.fixtureMessage(id: "m1", labels: "INBOX")
+            meta.precedence = ""
+            _ = try SyncEngine.upsertPending(
+                db, items: [.init(message: meta, attachments: [], headersOnly: true)])
+        }
+        let stored = try await pool.read { try Message.fetchOne($0, key: "m1") }
+        XCTAssertEqual(stored?.precedence, "bulk")
     }
 
     // MARK: - Resolved cid: images
