@@ -1046,15 +1046,8 @@ struct ComposeView: View {
                 // However the sheet goes, the typed text goes with it.
                 .onDisappear { signPassphrase = "" }
         }
-        .alert("Allow sending OpenPGP mail?",
-               isPresented: Binding(get: { sendPermissionPrompt != nil },
-                                    set: { if !$0 { sendPermissionPrompt = nil } }),
-               presenting: sendPermissionPrompt) { kind in
-            Button("Continue in Browser") { requestSendPermission(then: kind) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text(OpenPGPSendAuthorization.explanation(accountId: signingAccountId))
-        }
+        // Its own view, so this chain stays within the type checker's limit.
+        .background(sendPermissionAlertAnchor)
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
@@ -1076,17 +1069,7 @@ struct ComposeView: View {
             // with the primary just because identities loaded late).
             ensureFromSelection(preferCurrent: true)
         }
-        .sheet(isPresented: presenting(.schedule), onDismiss: {
-            // A signed schedule asks its passphrase once this sheet is gone.
-            if let next = pendingSignPrompt {
-                pendingSignPrompt = nil
-                signPrompt = next
-            }
-            if let next = pendingSendPermissionPrompt {
-                pendingSendPermissionPrompt = nil
-                sendPermissionPrompt = next
-            }
-        }) {
+        .sheet(isPresented: presenting(.schedule), onDismiss: scheduleSheetDismissed) {
             // Same natural-language picker as snooze (type "tomorrow 9am"),
             // with send-time presets. Past dates are filtered out.
             DatePickSheet(
@@ -3936,6 +3919,33 @@ struct ComposeView: View {
         } else {
             signPrompt = kind
         }
+    }
+
+    /// A signed schedule asks its passphrase, or the OpenPGP sending
+    /// permission, once the date sheet is gone.
+    private func scheduleSheetDismissed() {
+        if let next = pendingSignPrompt {
+            pendingSignPrompt = nil
+            signPrompt = next
+        }
+        if let next = pendingSendPermissionPrompt {
+            pendingSendPermissionPrompt = nil
+            sendPermissionPrompt = next
+        }
+    }
+
+    /// Asks for Google's permission to send OpenPGP mail (DEC-104).
+    private var sendPermissionAlertAnchor: some View {
+        Color.clear
+            .alert("Allow sending OpenPGP mail?",
+                   isPresented: Binding(get: { sendPermissionPrompt != nil },
+                                        set: { if !$0 { sendPermissionPrompt = nil } }),
+                   presenting: sendPermissionPrompt) { kind in
+                Button("Continue in Browser") { requestSendPermission(then: kind) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(OpenPGPSendAuthorization.explanation(accountId: signingAccountId))
+            }
     }
 
     /// The browser consent for sending OpenPGP mail from this account; the
