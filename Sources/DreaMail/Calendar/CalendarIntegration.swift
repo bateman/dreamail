@@ -82,31 +82,64 @@ struct CalendarInviteFindings: Equatable, Sendable {
 }
 
 /// The text under the RSVP buttons: where the answer goes, from whom.
-/// Pure, so each route's wording is tested. The e-mail always goes first
-/// (`CalendarIntegration.answer`); the calendar follows only when it holds
-/// this very event.
+/// Pure, so each route's wording is tested. One channel answers
+/// (`CalendarIntegration.answer`): Google Calendar when it holds this very
+/// event, the e-mail otherwise.
 enum CalendarAnswerNote {
     static func text(route: CalendarRSVPRoute, accountId: String, from: String,
                      organizer: String) -> String {
-        if case .calendarAndEmail = route {
-            return "Reply from \(from) goes to \(organizer); the answer will also be saved in Google Calendar (\(accountId))"
+        if case .calendar = route {
+            return "The answer is saved in Google Calendar (\(accountId)), which lets \(organizer) know"
         }
         return "Reply from \(from) goes to \(organizer)"
     }
 }
 
-/// What answering an invitation did (`CalendarIntegration.answer`).
+/// What answering an invitation did (`CalendarIntegration.answer`). At
+/// most one of `calendarWritten` and `emailSent` is true.
 struct CalendarAnswerResult: Equatable, Sendable {
     var emailSent: Bool
     var calendarWritten: Bool
-    /// The e-mail went but the calendar was not updated: why, without any
-    /// response body. Nil when nothing was to be written.
+    /// The calendar was to be written but was not, so the e-mail was tried
+    /// instead: why, without any response body. Nil when the calendar was
+    /// written or was not to be written.
     var calendarFailure: String?
     /// Google no longer has the event: the card looks it up again.
     var eventGone: Bool
 
     static let notSent = CalendarAnswerResult(emailSent: false, calendarWritten: false,
                                               calendarFailure: nil, eventGone: false)
+}
+
+/// What the app does once Calendar answered, or failed and the e-mail
+/// answered instead (`MailStore.answerInvite`). Pure, for the tests. The
+/// e-mail path (#51's `rsvpToInvite`) records and announces itself, so it
+/// adds nothing here but the reason the calendar was not used.
+struct CalendarAnswerFeedback: Equatable {
+    var recordAnswer = false
+    var notice: String?
+    var error: String?
+
+    init(recordAnswer: Bool = false, notice: String? = nil, error: String? = nil) {
+        self.recordAnswer = recordAnswer
+        self.notice = notice
+        self.error = error
+    }
+
+    init(_ result: CalendarAnswerResult, status: CalendarInvite.RSVP, organizer: String) {
+        if result.calendarWritten {
+            self.init(recordAnswer: true,
+                      notice: "\(status.subjectPrefix) — saved in Google Calendar, which lets \(organizer) know")
+        } else if let failure = result.calendarFailure, result.emailSent {
+            self.init(error: Self.calendarNotUpdatedMessage(failure))
+        } else {
+            self.init()
+        }
+    }
+
+    static func calendarNotUpdatedMessage(_ failure: String) -> String {
+        "Google Calendar was not updated, so the reply was e-mailed instead: " + failure
+    }
 }
 
 /// The Calendar integration as the app's UI sees it: connect and disconnect
@@ -222,7 +255,8 @@ final class CalendarIntegration {
     /// The separate Calendar consent in the browser, on an explicit user
     /// action. The first grant chooses the primary calendar; a reconnect
     /// keeps the user's choice. False when a consent for the account is
-    /// already open (nothing was done).
+    /// already open (nothing was done). Throws `isAPINotEnabled` after
+    /// saving the grant when the app's project has the Calendar API off.
     @discardableResult
     func connect(accountId: String) async throws -> Bool {
         guard deps.enabled else { throw CalendarError.switchedOff }
@@ -235,9 +269,18 @@ final class CalendarIntegration {
         await tokens.invalidate()
         // The calendar list names the primary calendar; without it (scope
         // unticked, offline) "primary" stands for it.
-        let calendars: [GCalendarListEntry] = grant.canListCalendars
-            ? ((try? await client(accountId, grant).calendars()) ?? [])
-            : []
+        var listed: [GCalendarListEntry] = []
+        var apiNotEnabled: CalendarError?
+        if grant.canListCalendars {
+            do {
+                listed = try await client(accountId, grant).calendars()
+            } catch let error as CalendarError where error.isAPINotEnabled {
+                // The grant is kept, but nothing will work: said once
+                // connected, not later as "not in your calendar".
+                apiNotEnabled = error
+            } catch {}
+        }
+        let calendars = listed
         let scopes = grant.scopes.sorted().joined(separator: " ")
         try await deps.database().write { db in
             try CalendarStore.saveGrant(db, accountId: accountId, scopes: scopes, at: Date(),
@@ -250,6 +293,7 @@ final class CalendarIntegration {
         pausedUntil[accountId] = nil
         forgetLocated(accountId)
         await load(accountId: accountId)
+        if let apiNotEnabled { throw apiNotEnabled }
         return true
     }
 
@@ -356,35 +400,41 @@ final class CalendarIntegration {
         }
     }
 
-    /// Accept / Decline / Maybe. The e-mail reply goes first (`sendEmail`,
-    /// #51's path): a slow or failing Calendar never delays or stops it.
-    /// Only once it went is the answer also written on the calendar that
-    /// holds this very event (`CalendarRSVPRoute`); a failed write is only
-    /// reported.
+    /// Accept / Decline / Maybe, through exactly one channel
+    /// (`CalendarRSVPRoute`): on the calendar that holds this very event,
+    /// where Google notifies the organizer, or else by the e-mail reply
+    /// (`sendEmail`, #51's path). A calendar write that fails, or an account
+    /// paused by a rate limit, falls back to the e-mail, so the organizer
+    /// always gets one answer and never two.
     func answer(_ response: CalendarResponse, facts: CalendarInviteFacts,
                 occurrence: String? = nil, findings: CalendarInviteFindings?,
                 accountId: String,
                 sendEmail: () async -> Bool) async -> CalendarAnswerResult {
         guard facts.isAnswerable else { return .notSent }
-        guard await sendEmail() else { return .notSent }
-        var result = CalendarAnswerResult(emailSent: true, calendarWritten: false,
-                                          calendarFailure: nil, eventGone: false)
-        guard deps.enabled, let findings, case .connected(let grant) = status(for: accountId),
-              case .calendarAndEmail = findings.route(for: facts) else { return result }
-        if isPaused(accountId) {
-            result.calendarFailure = Self.pausedMessage
-            return result
+        var result = CalendarAnswerResult.notSent
+        if deps.enabled, let findings, case .connected(let grant) = status(for: accountId),
+           case .calendar = findings.route(for: facts) {
+            if isPaused(accountId) {
+                result.calendarFailure = Self.slowDownMessage
+            } else {
+                let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
+                let outcome = await service.respond(response, facts: facts, event: findings.event)
+                if !outcome.needsEmail {
+                    result.calendarWritten = true
+                    return result
+                }
+                result.eventGone = outcome.eventGone
+                if outcome.eventGone {
+                    located[LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)] = nil
+                } else if outcome.offline {
+                    result.calendarFailure = Self.offlineMessage
+                } else if let error = outcome.calendarError {
+                    noteFailure(error, accountId: accountId)
+                    result.calendarFailure = Self.answerFailureMessage(for: error)
+                }
+            }
         }
-        let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
-        let outcome = await service.respond(response, facts: facts, event: findings.event)
-        result.calendarWritten = outcome.calendarWritten
-        result.eventGone = outcome.eventGone
-        if outcome.eventGone {
-            located[LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)] = nil
-        } else if let error = outcome.calendarError {
-            noteFailure(error, accountId: accountId)
-            result.calendarFailure = Self.message(for: error)
-        }
+        result.emailSent = await sendEmail()
         return result
     }
 
@@ -451,6 +501,16 @@ final class CalendarIntegration {
     private func checkNotPaused(_ accountId: String) throws {
         if isPaused(accountId) { throw CalendarError.rateLimited(retryAfter: nil) }
     }
+
+    /// Why the calendar did not take the answer, once the e-mail answers
+    /// instead: never "try again", which would invite a second answer.
+    static func answerFailureMessage(for error: CalendarError) -> String {
+        if case .rateLimited = error { return slowDownMessage }
+        return message(for: error)
+    }
+
+    static let slowDownMessage = "Google Calendar asked DreaMail to slow down."
+    static let offlineMessage = "You're offline — Google Calendar can't be reached."
 
     static var pausedMessage: String {
         CalendarError.rateLimited(retryAfter: nil).errorDescription ?? "Google Calendar is busy."
@@ -527,9 +587,7 @@ final class CalendarIntegration {
 
     /// A Calendar error as one sentence without any response body.
     static func message(for error: Error) -> String {
-        if TransientNetworkError.isTransient(error) {
-            return "You're offline — Google Calendar can't be reached."
-        }
+        if TransientNetworkError.isTransient(error) { return offlineMessage }
         switch error as? CalendarError {
         case .notGranted(.some(_))?: return missingScopeMessage
         case let calendarError?: return calendarError.errorDescription ?? "Google Calendar failed."

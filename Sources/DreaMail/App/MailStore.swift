@@ -5137,19 +5137,24 @@ struct ComposeRequest: Identifiable {
                 replyTo: message,
                 attachments: [attachment]
             )
-            // The reply went out; failing to remember it only leaves the
-            // buttons unselected.
-            let accountId = message.accountId, messageId = message.id
-            _ = try? await db.write { db in
-                try CalendarRSVPStore.record(
-                    db, status: status, invite: invite,
-                    accountId: accountId, messageId: messageId)
-            }
+            await recordRSVP(status, invite: invite, message: message)
             showNotice("\(status.subjectPrefix) — reply sent to \(organizer)")
             return true
         } catch {
             lastError = error.localizedDescription
             return false
+        }
+    }
+
+    /// Remembers the answer once it went out (by e-mail or on Google
+    /// Calendar); failing to remember it only leaves the buttons unselected.
+    func recordRSVP(_ status: CalendarInvite.RSVP, invite: CalendarInvite,
+                    message: Message) async {
+        let accountId = message.accountId, messageId = message.id
+        _ = try? await db.write { db in
+            try CalendarRSVPStore.record(
+                db, status: status, invite: invite,
+                accountId: accountId, messageId: messageId)
         }
     }
 
