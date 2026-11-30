@@ -160,15 +160,16 @@ jobs:
           path: build/dd.noindex
           key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
 
-  # The next toolchain, ahead of the runner move: the app built with Xcode 27
-  # (Swift 6.4) and warnings as errors, as the test job builds it. Advisory
-  # only: `continue-on-error` keeps a red build here from failing the run,
-  # so a new Xcode 27 warning shows up early without blocking a merge. No
-  # build cache: a cold build, with nothing saved for the other jobs.
+  # The next toolchain, ahead of the runner move: the app and both test
+  # targets built with Xcode 27 (Swift 6.4) and warnings as errors, and the
+  # unit tests run. Advisory: `continue-on-error` keeps a red result here
+  # from failing the run. Like `ui-test`, only for a release and a manual run
+  # (`make ui-test-ci`), so it never competes with the `test` job for the
+  # macOS runners on a push or a pull request. No build cache: a cold build,
+  # with nothing saved for the other jobs.
   build-xcode-27:
     name: Build with Xcode 27 (advisory)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 25
@@ -176,6 +177,14 @@ jobs:
       # The image's default is 27.1; 27.2 is what the owner builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -185,9 +194,17 @@ jobs:
         run: bash .github/scripts/install-xcodegen.sh
 
       - name: Build app
+        run: make build WARNINGS_AS_ERRORS=1
+
+      - name: Build and run the unit tests
+        run: make test WARNINGS_AS_ERRORS=1
+
+      # Compiled, not run: the UI suite stays with the `ui-test` job.
+      - name: Build the UI tests
         run: |
-          xcodebuild -version
-          make build WARNINGS_AS_ERRORS=1
+          xcodebuild build-for-testing -project DreaMail.xcodeproj -scheme DreaMailUITests \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/dd.noindex \
+            -quiet DREAMAIL_WARNINGS_AS_ERRORS=YES
 
   ui-test:
     # The suite in parallel shards, each on its own runner. The matrix is
