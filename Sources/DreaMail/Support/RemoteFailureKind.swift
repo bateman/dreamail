@@ -21,6 +21,15 @@ enum RemoteFailureKind: Equatable {
     static func classify(_ error: Error) -> RemoteFailureKind {
         if TransientNetworkError.isTransient(error) { return .offline }
         if AccountLifecycle.isReauthRequired(error) { return .reauth }
+        // OpenPGP over SMTP (DEC-104): a 4xx, a garbled exchange or a failed
+        // TLS setup may pass; any other refusal will not.
+        if let smtp = error as? SMTPError {
+            switch smtp {
+            case .temporary, .protocolError, .tls: return .retryable
+            default: return .permanent
+            }
+        }
+        if error is OpenPGPSendPermissionError { return .permanent }
         guard let gmail = error as? GmailError, case .http(let code, let body) = gmail else {
             return .retryable
         }

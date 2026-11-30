@@ -482,6 +482,11 @@ final class PGPCenter {
     func signedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
                        accountId: String, address: String, passphrase: Data?) async throws -> Data {
         guard enabled else { throw PGPOutboundError.unavailable }
+        // Sent over SMTP (DEC-104), the Bcc header would reach every
+        // recipient: refused, like for an encrypted message.
+        guard envelope.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PGPMIMEBuilder.BuildError.bccNotAllowed
+        }
         guard let key = await signingKey(accountId: accountId, address: address) else {
             throw PGPOutboundError.noSecretKey
         }

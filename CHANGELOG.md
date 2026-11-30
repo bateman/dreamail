@@ -7,6 +7,22 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Signed and encrypted mail arrives intact** (behind the build switch):
+  Gmail's API rewrote OpenPGP messages before delivering them (the recipient
+  got `multipart/mixed` with `signature.asc` as a plain attachment, and the
+  signature no longer verified), while the Sent copy stayed intact. Messages
+  with Sign or Encrypt on now go through Gmail's SMTP server (TLS on port
+  465, OAuth), which delivers the bytes as they are, on every path: immediate,
+  Undo send, scheduled and offline. Every other message still uses the API.
+  SMTP needs Google's full-mail permission (`https://mail.google.com/`),
+  asked for separately and only for an account that sends OpenPGP mail: at
+  its first signed or encrypted send, or from Settings → OpenPGP keys
+  (Allow… / Remove). Without it nothing is signed or sent, and the window
+  says why. A temporary refusal from Gmail keeps the message in Scheduled
+  and tries again. Sign with Bcc recipients is now refused like Encrypt:
+  over SMTP the Bcc line would reach everyone. Your own Google Cloud project
+  must list the new scope (README). DEC-104.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that
