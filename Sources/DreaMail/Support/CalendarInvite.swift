@@ -117,6 +117,14 @@ struct CalendarInvite: Equatable, Sendable {
 
     var isRecurring: Bool { recurrenceRule != nil || hasRecurrenceDates }
 
+    /// The ICS says Google Calendar wrote it (`PRODID`). Written by the
+    /// sender, so only a hint for the card's wording, never a decision.
+    var isFromGoogleCalendar: Bool {
+        sourceICS.split(whereSeparator: \.isNewline).contains { line in
+            line.uppercased().hasPrefix("PRODID") && line.contains("//Google Calendar")
+        }
+    }
+
     // MARK: - Limits
 
     /// An ICS is untrusted input: these bound the work and memory one

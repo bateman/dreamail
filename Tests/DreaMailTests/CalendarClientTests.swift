@@ -143,15 +143,18 @@ final class CalendarClientTests: XCTestCase {
         let net = CalendarStubTransport()
         net.respond = { request, _ in
             request.httpMethod == "GET"
-                ? (200, #"{"attendees":[{"email":"org@y.com","organizer":true,"responseStatus":"accepted"},{"email":"a@x.com","self":true,"responseStatus":"needsAction","comment":"keep","additionalGuests":1}]}"#, [:])
+                ? (200, #"{"etag":"\"e1\"","attendees":[{"email":"org@y.com","organizer":true,"responseStatus":"accepted"},{"email":"a@x.com","self":true,"responseStatus":"needsAction","comment":"keep","additionalGuests":1}]}"#, [:])
                 : (200, "{}", [:])
         }
-        try await client(net).respond(calendarId: "primary", eventId: "ev/1", response: .accepted)
+        try await client(net).respond(calendarId: "primary", eventId: "ev/1", response: .accepted,
+                                selfEmail: "a@x.com")
         XCTAssertEqual(net.requests.map(\.httpMethod), ["GET", "PATCH"])
-        XCTAssertEqual(query(net.requests[0])["fields"], "attendees")
+        XCTAssertEqual(query(net.requests[0])["fields"], "attendees,etag,organizer")
         let patch = net.requests[1]
+        XCTAssertEqual(patch.value(forHTTPHeaderField: "If-Match"), #""e1""#,
+                       "the write is refused if the event changed since the read")
         XCTAssertEqual(patch.url?.absoluteString,
-                       "https://www.googleapis.com/calendar/v3/calendars/primary/events/ev%2F1?sendUpdates=none")
+                       "https://www.googleapis.com/calendar/v3/calendars/primary/events/ev%2F1?sendUpdates=all")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: patch.httpBody ?? Data()) as? [String: Any])
         XCTAssertEqual(Array(body.keys), ["attendees"], "a patch touches nothing else")
         let attendees = try XCTUnwrap(body["attendees"] as? [[String: Any]])
@@ -167,12 +170,82 @@ final class CalendarClientTests: XCTestCase {
         let net = CalendarStubTransport()
         net.respond = { _, _ in (200, #"{"attendees":[{"email":"org@y.com"}]}"#, [:]) }
         do {
-            try await client(net).respond(calendarId: "primary", eventId: "e", response: .declined)
+            try await client(net).respond(calendarId: "primary", eventId: "e", response: .declined,
+                                selfEmail: "a@x.com")
             XCTFail("not a guest")
         } catch {
             XCTAssertEqual(error as? CalendarError, .notAnAttendee)
         }
         XCTAssertEqual(net.requests.map(\.httpMethod), ["GET"])
+    }
+
+    private static let mine = #"{"etag":"\"e1\"","attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#
+
+    func testAChangedEventFailsTheWriteWith412() async {
+        let net = CalendarStubTransport()
+        net.respond = { request, _ in
+            request.httpMethod == "GET" ? (200, Self.mine, [:]) : (412, "{}", [:])
+        }
+        do {
+            try await client(net).respond(calendarId: "primary", eventId: "e", response: .accepted,
+                                          selfEmail: "a@x.com")
+            XCTFail("412 must fail the write")
+        } catch {
+            XCTAssertEqual(error as? CalendarError, .http(412, reason: nil))
+        }
+    }
+
+    /// `self` on someone else's calendar is that calendar's owner.
+    func testASelfEntryWithAnotherAddressIsNotTheUser() async {
+        let net = CalendarStubTransport()
+        net.respond = { _, _ in
+            (200, #"{"attendees":[{"email":"boss@y.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
+        }
+        do {
+            try await client(net).respond(calendarId: "primary", eventId: "e", response: .accepted,
+                                          selfEmail: "a@x.com")
+            XCTFail("not the user's entry")
+        } catch {
+            XCTAssertEqual(error as? CalendarError, .notAnAttendee)
+        }
+        XCTAssertEqual(net.requests.map(\.httpMethod), ["GET"], "no PATCH")
+    }
+
+    /// With sendUpdates=all a patch by the organizer would mail every guest.
+    func testTheUsersOwnEventIsNotPatched() async {
+        let net = CalendarStubTransport()
+        net.respond = { _, _ in
+            (200, #"{"organizer":{"email":"a@x.com","self":true},"attendees":[{"email":"a@x.com","self":true,"responseStatus":"accepted"}]}"#, [:])
+        }
+        do {
+            try await client(net).respond(calendarId: "primary", eventId: "e", response: .declined,
+                                          selfEmail: "a@x.com")
+            XCTFail("own event")
+        } catch {
+            XCTAssertEqual(error as? CalendarError, .notAnAttendee)
+        }
+        XCTAssertEqual(net.requests.map(\.httpMethod), ["GET"])
+    }
+
+    /// A patch with no HTTP answer may have been applied: read once more.
+    func testALostPatchAnswerIsCheckedByReadingAgain() async throws {
+        for applied in [true, false] {
+            let net = LostPatchTransport(applied: applied)
+            let c = CalendarClient(grant: CalendarGrant(scopes: Set(CalendarScope.recommended)),
+                                   tokens: CalendarTokenSource(accountId: "a@x.com", enabled: true,
+                                                               readRefreshToken: CalendarStubKeychain().reader,
+                                                               refresh: { _ in ("t", 3600) }),
+                                   transport: net.transport)
+            do {
+                try await c.respond(calendarId: "primary", eventId: "e", response: .tentative,
+                                    selfEmail: "a@x.com")
+                XCTAssertTrue(applied, "written only when the second read shows the answer")
+            } catch {
+                XCTAssertFalse(applied)
+                XCTAssertEqual((error as? URLError)?.code, .timedOut, "the original error is kept")
+            }
+            XCTAssertEqual(net.methods, ["GET", "PATCH", "GET"])
+        }
     }
 
     // MARK: - Scopes: "not granted" before any request
@@ -184,7 +257,8 @@ final class CalendarClientTests: XCTestCase {
         await assertError(.notGranted(.calendarList)) { _ = try await c.calendars() }
         await assertError(.notGranted(.events)) { _ = try await c.events(calendarId: "p", in: self.window) }
         await assertError(.notGranted(.writeEvents)) {
-            try await c.respond(calendarId: "p", eventId: "e", response: .accepted)
+            try await c.respond(calendarId: "p", eventId: "e", response: .accepted,
+                                selfEmail: "a@x.com")
         }
         XCTAssertEqual(net.requests.count, 0)
         XCTAssertEqual(keychain.reads, [])
@@ -296,6 +370,15 @@ final class CalendarClientTests: XCTestCase {
         let text = server.errorDescription ?? ""
         XCTAssertFalse(text.contains("offsite"), text)
         XCTAssertFalse(text.contains("alice"), text)
+        let disabled = CalendarError.classify(status: 403, body: body("accessNotConfigured"),
+                                              retryAfterHeader: nil)
+        XCTAssertEqual(disabled, .http(403, reason: "accessNotConfigured"))
+        XCTAssertEqual(disabled.errorDescription,
+                       "Google Calendar API is not enabled for this app's Google Cloud project.")
+        let serviceDisabled = Data(#"{"error":{"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}"#.utf8)
+        XCTAssertEqual(CalendarError.classify(status: 403, body: serviceDisabled, retryAfterHeader: nil)
+                        .errorDescription,
+                       "Google Calendar API is not enabled for this app's Google Cloud project.")
         XCTAssertEqual(CalendarError.classify(status: 400, body: Data("not json".utf8), retryAfterHeader: nil),
                        .http(400, reason: nil))
     }
@@ -418,5 +501,37 @@ final class CalendarClock: @unchecked Sendable {
     var now: Date {
         get { lock.lock(); defer { lock.unlock() }; return current }
         set { lock.lock(); current = newValue; lock.unlock() }
+    }
+}
+
+/// The PATCH times out; the second read shows the answer when `applied`.
+private final class LostPatchTransport: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [String] = []
+    let applied: Bool
+
+    init(applied: Bool) { self.applied = applied }
+
+    var methods: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return seen
+    }
+
+    private func record(_ method: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        seen.append(method)
+        return seen.count
+    }
+
+    var transport: CalendarTransport {
+        CalendarTransport { [self] request in
+            let count = record(request.httpMethod ?? "")
+            if request.httpMethod == "PATCH" { throw URLError(.timedOut) }
+            let status = count > 1 && applied ? "tentative" : "needsAction"
+            let body = #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"\#(status)"}]}"#
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                           headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
     }
 }

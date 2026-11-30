@@ -57,6 +57,15 @@ final class CalendarInviteTests: XCTestCase {
         XCTAssertEqual(invite.end?.timeIntervalSince1970, 1_785_967_200)
     }
 
+    /// Only a hint for the card's wording (connect Calendar to answer once).
+    func testGoogleCalendarInvitationIsRecognisedFromItsProdid() throws {
+        XCTAssertTrue(try XCTUnwrap(CalendarInvite.parse(sampleRequest)).isFromGoogleCalendar)
+        let other = sampleRequest.replacingOccurrences(
+            of: "PRODID:-//Google Inc//Google Calendar 70.9054//EN",
+            with: "PRODID:-//Example Corp//Example Calendar//EN")
+        XCTAssertFalse(try XCTUnwrap(CalendarInvite.parse(other)).isFromGoogleCalendar)
+    }
+
     func testUnfoldedAttendeeLineDoesNotBreakParse() {
         // sampleRequest has a folded ATTENDEE line; UID must still parse.
         let invite = CalendarInvite.parse(sampleRequest)
