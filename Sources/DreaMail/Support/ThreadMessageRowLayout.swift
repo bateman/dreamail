@@ -31,7 +31,7 @@ struct ThreadMessageRowMetrics {
     var nameFontSize: CGFloat { 14 * s }
     var dateFontSize: CGFloat { 12 * s }
     var secondaryFontSize: CGFloat { 13 * s }
-    /// The square after the sender's name (the OpenPGP badge): no taller
+    /// The square after the sender's name (the sender badge): no taller
     /// than the name's line, so the row keeps its height.
     var senderBadgeSize: CGFloat { 16 * s }
     var senderBadgeSymbolSize: CGFloat { 12 * s }
