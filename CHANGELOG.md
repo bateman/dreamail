@@ -7,6 +7,15 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Sidebar view remembered per account.** Switching accounts no longer
+  carries one account's folder, label or view to the other: each account
+  comes back to the view it was last on (Inbox the first time, or when that
+  label or view is gone), and "All accounts" keeps its own. Kept in memory
+  only, like the view itself; a removed account, label or view leaves
+  it. A renamed label or view comes back under its new name. A search in
+  progress now stays across every account switch (it was cleared when the
+  switch left another account's label).
+
 - **OpenPGP key types** (behind the build switch): Settings → OpenPGP keys
   shows each key's algorithms and version (e.g. "Ed25519 / X25519 · v6")
   in its details, in the import confirmation and after generation, as the
