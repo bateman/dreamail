@@ -16,6 +16,10 @@ struct SplitDividerHolder: NSViewRepresentable {
         private var observers: [NSObjectProtocol] = []
         private var before: (sidebar: CGFloat, pane: CGFloat, divider: Int)?
         private var correcting = false
+        /// Timestamp of the mouse event whose drag step was last corrected: the
+        /// resize notifications our own correction causes arrive later, for the
+        /// same event, and must not be corrected again (they ping-ponged).
+        private var correctedEvent: TimeInterval = -1
         private var log = "installed"
         private let reporting = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
 
@@ -57,8 +61,16 @@ struct SplitDividerHolder: NSViewRepresentable {
             note.userInfo?["NSSplitViewDividerIndex"] as? Int
         }
 
+        /// The mouse event of a user drag step in progress; nil for anything else
+        /// (window resize, layout pass, programmatic change).
+        private func dragEvent() -> NSEvent? {
+            guard let event = NSApplication.shared.currentEvent,
+                  event.type == .leftMouseDragged || event.type == .leftMouseDown else { return nil }
+            return event
+        }
+
         private func willResize(_ split: NSSplitView, _ note: Notification) {
-            guard !correcting else { return }
+            guard !correcting, let event = dragEvent(), event.timestamp != correctedEvent else { return }
             guard let index = dividerIndex(note) else { self.note("will: no divider index"); return }
             let views = split.arrangedSubviews
             before = (views[0].frame.width, views[2].frame.width, index)
@@ -66,8 +78,10 @@ struct SplitDividerHolder: NSViewRepresentable {
         }
 
         private func didResize(_ split: NSSplitView, _ note: Notification) {
-            guard !correcting, let start = before else { return }
+            guard !correcting, let start = before, let event = dragEvent(),
+                  event.timestamp != correctedEvent else { return }
             before = nil
+            correctedEvent = event.timestamp
             guard let move = SplitDividerHold.move(
                 draggedDivider: start.divider, boundsWidth: split.bounds.width,
                 sidebarWidth: start.sidebar, paneWidth: start.pane,
