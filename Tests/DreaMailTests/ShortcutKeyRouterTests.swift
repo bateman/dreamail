@@ -55,12 +55,21 @@ final class ShortcutKeyRouterTests: XCTestCase {
         XCTAssertEqual(press("I", after: 2.1), .goTo(.inbox))
     }
 
+    func testGoToContactsAndTasksRouteToTheWebApps() {
+        XCTAssertEqual(press("g"), .armed(.goTo))
+        XCTAssertEqual(press("c", after: 0.1), .openExternal(.contacts))
+        XCTAssertEqual(press("g", after: 0.2), .armed(.goTo))
+        XCTAssertEqual(press("K", after: 0.3), .openExternal(.tasks))
+        // The prefix is spent: the next `c` is Compose.
+        XCTAssertEqual(press("c", after: 0.4), .command(.compose))
+    }
+
     /// Review finding: an unknown key after a prefix used to fall through
     /// and run as a shortcut (`* r` replied, `g l` opened the label picker,
-    /// `g c` composed). It is now swallowed, and the key after it is normal.
+    /// `g e` archived). It is now swallowed, and the key after it is normal.
     func testUnknownSecondKeyIsSwallowedNotRun() {
         for (prefix, key) in [("*", "e"), ("*", "x"), ("*", "#"),
-                              ("g", "c"), ("g", "k"), ("g", "e"), ("g", "#")] {
+                              ("g", "e"), ("g", "#")] {
             router = ShortcutKeyRouter()
             XCTAssertEqual(press(prefix), .armed(prefix == "g" ? .goTo : .select))
             XCTAssertEqual(press(key, after: 0.1), .swallowed, "\(prefix) \(key)")
