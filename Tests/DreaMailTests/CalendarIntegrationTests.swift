@@ -571,24 +571,24 @@ final class CalendarIntegrationTests: XCTestCase {
     func testAnswerFeedbackRecordsAndAnnouncesTheCalendarAnswer() {
         let written = CalendarAnswerResult(emailSent: false, calendarWritten: true,
                                            calendarFailure: nil, eventGone: false)
-        XCTAssertEqual(MailStore.answerFeedback(written, status: .tentative, organizer: "org@example.com"),
-                       MailStore.AnswerFeedback(
+        XCTAssertEqual(CalendarAnswerFeedback(written, status: .tentative, organizer: "org@example.com"),
+                       CalendarAnswerFeedback(
                         recordAnswer: true,
                         notice: "Tentative — saved in Google Calendar, which lets org@example.com know"))
         let fellBack = CalendarAnswerResult(emailSent: true, calendarWritten: false,
                                             calendarFailure: "Google Calendar error 500", eventGone: false)
-        XCTAssertEqual(MailStore.answerFeedback(fellBack, status: .accepted, organizer: "org@example.com"),
-                       MailStore.AnswerFeedback(error: MailStore.calendarNotUpdatedMessage(
+        XCTAssertEqual(CalendarAnswerFeedback(fellBack, status: .accepted, organizer: "org@example.com"),
+                       CalendarAnswerFeedback(error: CalendarAnswerFeedback.calendarNotUpdatedMessage(
                         "Google Calendar error 500")),
                        "the e-mail path records and announces itself")
         let byEmail = CalendarAnswerResult(emailSent: true, calendarWritten: false,
                                            calendarFailure: nil, eventGone: false)
-        XCTAssertEqual(MailStore.answerFeedback(byEmail, status: .declined, organizer: "org@example.com"),
-                       MailStore.AnswerFeedback())
+        XCTAssertEqual(CalendarAnswerFeedback(byEmail, status: .declined, organizer: "org@example.com"),
+                       CalendarAnswerFeedback())
         let neither = CalendarAnswerResult(emailSent: false, calendarWritten: false,
                                            calendarFailure: "x", eventGone: false)
-        XCTAssertEqual(MailStore.answerFeedback(neither, status: .declined, organizer: "org@example.com"),
-                       MailStore.AnswerFeedback(), "the e-mail's own error stands")
+        XCTAssertEqual(CalendarAnswerFeedback(neither, status: .declined, organizer: "org@example.com"),
+                       CalendarAnswerFeedback(), "the e-mail's own error stands")
     }
 
     func testWithoutACheckTheAnswerGoesByEmailOnly() async throws {

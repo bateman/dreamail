@@ -111,6 +111,37 @@ struct CalendarAnswerResult: Equatable, Sendable {
                                               calendarFailure: nil, eventGone: false)
 }
 
+/// What the app does once Calendar answered, or failed and the e-mail
+/// answered instead (`MailStore.answerInvite`). Pure, for the tests. The
+/// e-mail path (#51's `rsvpToInvite`) records and announces itself, so it
+/// adds nothing here but the reason the calendar was not used.
+struct CalendarAnswerFeedback: Equatable {
+    var recordAnswer = false
+    var notice: String?
+    var error: String?
+
+    init(recordAnswer: Bool = false, notice: String? = nil, error: String? = nil) {
+        self.recordAnswer = recordAnswer
+        self.notice = notice
+        self.error = error
+    }
+
+    init(_ result: CalendarAnswerResult, status: CalendarInvite.RSVP, organizer: String) {
+        if result.calendarWritten {
+            self.init(recordAnswer: true,
+                      notice: "\(status.subjectPrefix) — saved in Google Calendar, which lets \(organizer) know")
+        } else if let failure = result.calendarFailure, result.emailSent {
+            self.init(error: Self.calendarNotUpdatedMessage(failure))
+        } else {
+            self.init()
+        }
+    }
+
+    static func calendarNotUpdatedMessage(_ failure: String) -> String {
+        "Google Calendar was not updated, so the reply was e-mailed instead: " + failure
+    }
+}
+
 /// The Calendar integration as the app's UI sees it: connect and disconnect
 /// one account, choose its calendars, check an invitation, answer it, add it
 /// to the calendar. The only door from outside the Calendar folder.
