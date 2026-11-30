@@ -2,21 +2,20 @@ import XCTest
 
 final class SplitDividerHoldTests: XCTestCase {
     func testDraggingTheSidebarDividerHoldsTheReadingPane() {
-        let move = SplitDividerHold.move(draggedDivider: 0, boundsWidth: 964, sidebarWidth: 240,
-                                         paneWidth: 91, dividerThickness: 1)
-        XCTAssertEqual(move, SplitDividerHold.Move(divider: 1, position: 872))
+        XCTAssertEqual(SplitDividerHold.heldColumn(draggedDivider: 0), 2)
     }
 
     func testDraggingTheListPaneDividerHoldsTheSidebar() {
-        let move = SplitDividerHold.move(draggedDivider: 1, boundsWidth: 964, sidebarWidth: 240,
-                                         paneWidth: 91, dividerThickness: 1)
-        XCTAssertEqual(move, SplitDividerHold.Move(divider: 0, position: 240))
+        XCTAssertEqual(SplitDividerHold.heldColumn(draggedDivider: 1), 0)
     }
 
     func testOtherDividersAreLeftAlone() {
-        XCTAssertNil(SplitDividerHold.move(draggedDivider: 2, boundsWidth: 964, sidebarWidth: 240,
-                                           paneWidth: 91, dividerThickness: 1))
-        XCTAssertNil(SplitDividerHold.move(draggedDivider: -1, boundsWidth: 964, sidebarWidth: 240,
-                                           paneWidth: 91, dividerThickness: 1))
+        XCTAssertNil(SplitDividerHold.heldColumn(draggedDivider: 2))
+        XCTAssertNil(SplitDividerHold.heldColumn(draggedDivider: -1))
+    }
+
+    func testHeldPriorityBeatsTheDragConstraint() {
+        // AppKit's drag constraint is `NSLayoutConstraint.Priority.dragThatCannotResizeWindow` (490).
+        XCTAssertGreaterThan(SplitDividerHold.heldPriority, 490)
     }
 }
