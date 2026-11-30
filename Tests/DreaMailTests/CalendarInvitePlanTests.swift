@@ -290,6 +290,8 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertEqual((timed["end"] as? [String: String])?["dateTime"], "2026-01-05T11:00:00Z")
         XCTAssertEqual(timed["attendees"] as? [[String: String]],
                        [["email": "a@x.com", "responseStatus": "needsAction"]])
+        XCTAssertEqual((timed["extendedProperties"] as? [String: [String: String]])?["private"],
+                       [CalendarInvitePlan.importedMarker: "1"], "the copy is marked as DreaMail's")
 
         let allDay = try XCTUnwrap(CalendarInvitePlan.importBody(facts(allDay: true), attendeeEmail: "a@x.com",
                                                                  zone: rome))
@@ -320,13 +322,14 @@ final class CalendarInvitePlanTests: XCTestCase {
         XCTAssertFalse(CalendarInvitePlan.canAddToCalendar(longUID, event: nil, canWrite: true))
     }
 
-    /// R2: after "Add to calendar", Accept writes on the imported event.
-    func testAddThenRespondWritesTheAnswerOnTheImportedEvent() async throws {
+    /// After "Add to calendar" the event is DreaMail's private copy: Google
+    /// would notify nobody, so the answer goes by e-mail, never zero answers.
+    func testAfterAddToCalendarTheAnswerGoesByEmail() async throws {
         let net = CalendarStubTransport()
         net.respond = { request, _ in
             switch (request.httpMethod ?? "", request.url?.path ?? "") {
             case ("POST", "/calendar/v3/calendars/primary/events/import"):
-                return (200, #"{"id":"new1","iCalUID":"uid-1@google.com","organizer":{"email":"org@y.com"},"start":{"dateTime":"2026-01-05T10:00:00Z"},"end":{"dateTime":"2026-01-05T11:00:00Z"},"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
+                return (200, #"{"id":"new1","iCalUID":"uid-1@google.com","organizer":{"email":"org@y.com"},"start":{"dateTime":"2026-01-05T10:00:00Z"},"end":{"dateTime":"2026-01-05T11:00:00Z"},"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}],"extendedProperties":{"private":{"dreamailImported":"1"}}}"#, [:])
             case ("GET", _):
                 return (200, Self.selfAttendee, [:])
             default:
@@ -338,14 +341,31 @@ final class CalendarInvitePlanTests: XCTestCase {
                                                messageId: "a@x.com:m1", accountId: "a@x.com")
         XCTAssertEqual(record.eventId, "new1")
         XCTAssertEqual(record.calendarId, "primary")
+        XCTAssertTrue(record.isImportedCopy)
         let imported = try XCTUnwrap(JSONSerialization.jsonObject(with: net.requests[0].httpBody ?? Data())
                                      as? [String: Any])
         XCTAssertEqual((imported["attendees"] as? [[String: String]])?.first?["email"], "a@x.com")
 
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: record, canWrite: true), .emailOnly)
         let outcome = await s.respond(.accepted, facts: facts(), event: record)
-        XCTAssertTrue(outcome.calendarWritten)
-        XCTAssertEqual(net.requests.map(\.httpMethod), ["POST", "GET", "PATCH"])
-        XCTAssertEqual(path(net.requests[2]), "/calendar/v3/calendars/primary/events/new1")
+        XCTAssertFalse(outcome.calendarWritten)
+        XCTAssertTrue(outcome.needsEmail)
+        XCTAssertEqual(net.requests.map(\.httpMethod), ["POST"], "no PATCH on the copy")
+    }
+
+    /// The copy is recognised from Google's event as `locate` reads it later.
+    func testAnImportedCopyFoundLaterStillAnswersByEmail() throws {
+        let json = #"{"id":"c1","iCalUID":"uid-1@google.com","organizer":{"email":"org@y.com"},"start":{"dateTime":"2026-01-05T10:00:00Z"},"end":{"dateTime":"2026-01-05T11:00:00Z"},"extendedProperties":{"private":{"dreamailImported":"1"}}}"#
+        let event = try JSONDecoder().decode(GCalendarEvent.self, from: Data(json.utf8))
+        XCTAssertTrue(event.isImportedCopy)
+        let record = CalendarInviteEventRecord(messageId: "m", accountId: "a@x.com", calendarId: "primary",
+                                               event: event, iCalUID: "uid-1@google.com",
+                                               calendarTimeZone: "UTC", fallback: TimeZone(identifier: "UTC")!, checkedAt: Date())
+        XCTAssertTrue(CalendarRSVPRoute.matches(facts(), record), "same event in every other way")
+        XCTAssertEqual(CalendarRSVPRoute.route(for: facts(), event: record, canWrite: true), .emailOnly)
+
+        let other = #"{"id":"c2","extendedProperties":{"private":{"something":"else"}}}"#
+        XCTAssertFalse(try JSONDecoder().decode(GCalendarEvent.self, from: Data(other.utf8)).isImportedCopy)
     }
 
     func testAddToCalendarNeedsTheWriteScope() async {

@@ -59,10 +59,14 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
     var startAt: Date?
     var endAt: Date?
     var isAllDay: Bool
+    /// DreaMail imported it ("Add to Google Calendar"): a private copy, so
+    /// the answer goes by e-mail (`CalendarRSVPRoute`).
+    var isImportedCopy: Bool
     var checkedAt: Date
 
     init(messageId: String, accountId: String, calendarId: String, eventId: String,
-         iCalUID: String, organizerEmail: String?, span: CalendarSpan?, checkedAt: Date) {
+         iCalUID: String, organizerEmail: String?, span: CalendarSpan?,
+         isImportedCopy: Bool = false, checkedAt: Date) {
         self.messageId = messageId
         self.accountId = accountId
         self.calendarId = calendarId
@@ -72,6 +76,7 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
         self.startAt = span?.start
         self.endAt = span?.end
         self.isAllDay = span?.isAllDay ?? false
+        self.isImportedCopy = isImportedCopy
         self.checkedAt = checkedAt
     }
 
@@ -83,7 +88,7 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
                   eventId: event.id, iCalUID: iCalUID, organizerEmail: event.organizer?.email,
                   span: CalendarSpan.from(start: event.start, end: event.end,
                                           calendarTimeZone: calendarTimeZone, fallback: fallback),
-                  checkedAt: checkedAt)
+                  isImportedCopy: event.isImportedCopy, checkedAt: checkedAt)
     }
 
     var span: CalendarSpan? {

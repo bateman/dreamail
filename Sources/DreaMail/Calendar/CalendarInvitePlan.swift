@@ -62,8 +62,9 @@ enum CalendarRSVPRoute: Equatable, Sendable {
     /// Write the answer on this event; Google notifies the organizer.
     case calendar(calendarId: String, eventId: String)
     /// The e-mail only: Calendar not connected or read-only, the event is not
-    /// in Google Calendar or is not the one the invitation describes, or one
-    /// occurrence of a series.
+    /// in Google Calendar or is not the one the invitation describes, is
+    /// DreaMail's own imported copy ("Add to Google Calendar": Google would
+    /// notify nobody), or one occurrence of a series.
     case emailOnly
 
     /// Google's event is the invitation's when UID, organizer and time all
@@ -84,7 +85,8 @@ enum CalendarRSVPRoute: Equatable, Sendable {
                       event: CalendarInviteEventRecord?,
                       canWrite: Bool) -> CalendarRSVPRoute {
         guard facts.isAnswerable else { return .notAnswerable }
-        guard canWrite, !facts.isSingleOccurrence, let event, matches(facts, event) else {
+        guard canWrite, !facts.isSingleOccurrence, let event, !event.isImportedCopy,
+              matches(facts, event) else {
             return .emailOnly
         }
         return .calendar(calendarId: event.calendarId, eventId: event.eventId)
@@ -111,6 +113,10 @@ struct CalendarRSVPOutcome: Equatable, Sendable {
 }
 
 enum CalendarInvitePlan {
+    /// Private extended property set on events DreaMail imports, so a later
+    /// answer knows the event is a copy and goes by e-mail.
+    static let importedMarker = "dreamailImported"
+
     /// "Add to calendar" is offered for an answerable invitation that is not
     /// in the user's Google Calendar and has a real time. Not for a series
     /// (importing it without its rule would create a single event under the
@@ -134,6 +140,7 @@ enum CalendarInvitePlan {
         if !facts.location.isEmpty { body["location"] = facts.location }
         if !facts.organizerEmail.isEmpty { body["organizer"] = ["email": facts.organizerEmail] }
         body["attendees"] = [["email": attendeeEmail, "responseStatus": "needsAction"]]
+        body["extendedProperties"] = ["private": [importedMarker: "1"]]
         if span.isAllDay {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone

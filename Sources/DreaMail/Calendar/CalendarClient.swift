@@ -218,6 +218,15 @@ struct GEventOrganizer: Decodable, Equatable, Sendable {
     let email: String?
 }
 
+/// An event's `extendedProperties`; only the private ones are read.
+struct GExtendedProperties: Decodable, Equatable, Sendable {
+    let privateValues: [String: String]?
+
+    init(privateValues: [String: String]?) { self.privateValues = privateValues }
+
+    private enum CodingKeys: String, CodingKey { case privateValues = "private" }
+}
+
 struct GCalendarEvent: Decodable, Equatable, Sendable {
     let id: String
     /// "confirmed" | "tentative" | "cancelled".
@@ -232,11 +241,13 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let attendees: [GEventAttendee]?
     /// As Google has it, not as the invitation's ICS claims.
     let organizer: GEventOrganizer?
+    let extendedProperties: GExtendedProperties?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
          start: GEventDateTime?, end: GEventDateTime?, transparency: String? = nil,
-         attendees: [GEventAttendee]? = nil, organizer: GEventOrganizer? = nil) {
+         attendees: [GEventAttendee]? = nil, organizer: GEventOrganizer? = nil,
+         extendedProperties: GExtendedProperties? = nil) {
         self.id = id
         self.status = status
         self.summary = summary
@@ -247,6 +258,14 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.transparency = transparency
         self.attendees = attendees
         self.organizer = organizer
+        self.extendedProperties = extendedProperties
+    }
+
+    /// DreaMail's own copy from "Add to Google Calendar" (`events.import`,
+    /// marked by `CalendarInvitePlan.importBody`), not the invitation Google
+    /// delivered: Google does not answer the organizer for it.
+    var isImportedCopy: Bool {
+        extendedProperties?.privateValues?[CalendarInvitePlan.importedMarker] == "1"
     }
 
     /// The authenticated user's own answer, when they are a guest.
