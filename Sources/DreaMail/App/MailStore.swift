@@ -1192,19 +1192,22 @@ final class MailStore {
                                      offer: ListUnsubscribe.Offer,
                                      message: Message) async {
         var failure = error
-        if case .mailto(let mailto)? = ListUnsubscribe.fallback(
-            afterOneClickTo: url, offer: offer, error: error) {
-            do {
-                try await sendUnsubscribeMail(mailto, message: message)
-                showNotice(ListUnsubscribe.fallbackNotice(for: .mailto(mailto)))
-                return
-            } catch {
-                failure = error
+        var mailFailed = false
+        for route in ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer, error: error) {
+            switch route {
+            case .mailto(let mailto):
+                do {
+                    try await sendUnsubscribeMail(mailto, message: message)
+                } catch {
+                    failure = error
+                    mailFailed = true
+                    continue
+                }
+            case .browser(let page):
+                NSWorkspace.shared.open(page)
             }
-        }
-        if ListUnsubscribe.isFallbackError(error), ListUnsubscribe.isSafeBrowserURL(url) {
-            NSWorkspace.shared.open(url)
-            showNotice(ListUnsubscribe.fallbackNotice(for: .open(url)))
+            showNotice(ListUnsubscribe.fallbackNotice(
+                for: route, after: error, mailFailed: mailFailed))
             return
         }
         lastError = "Unsubscribe failed: \(failure.localizedDescription)"

@@ -80,17 +80,31 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         XCTAssertEqual(second.body, "List-Unsubscribe=One-Click")
     }
 
-    func testSeeOtherRedirectGetsTheResultPage() async throws {
-        let done = URL(string: "https://list.example.com/done")!
+    func testSeeOtherIsAcceptedWithoutFollowing() async throws {
+        // Even toward a target that would never be followed (plain HTTP).
+        let done = URL(string: "http://list.example.com/done")!
         UnsubscribeStubProtocol.state.reset([
             url.absoluteString: .init(status: 303, redirectTo: done),
-            done.absoluteString: .init(status: 200),
         ])
         try await perform(url)
-        let second = try XCTUnwrap(UnsubscribeStubProtocol.state.requests.last)
-        XCTAssertEqual(second.url, done)
-        XCTAssertEqual(second.method, "GET")
-        XCTAssertEqual(second.body, "")
+        XCTAssertEqual(UnsubscribeStubProtocol.state.requests.map(\.url), [url])
+    }
+
+    func testRefusedRedirectFallsBackToMailtoButNotTheBrowser() async throws {
+        UnsubscribeStubProtocol.state.reset([
+            url.absoluteString: .init(status: 302,
+                                      redirectTo: URL(string: "http://list.example.com/u")!),
+        ])
+        let outcome = await performError(url)
+        let error = try XCTUnwrap(outcome)
+        XCTAssertEqual(error as? ListUnsubscribe.PerformError, .httpStatus(302))
+        XCTAssertEqual(UnsubscribeStubProtocol.state.requests.count, 1)
+        XCTAssertEqual(
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
+            [.mailto(mailto)])
+        XCTAssertEqual(
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
+            [])
     }
 
     func testRedirectPolicy() throws {
@@ -98,13 +112,10 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         for status in [301, 302, 307, 308] {
             let req = try XCTUnwrap(ListUnsubscribe.redirectRequest(to: next, status: status, hop: 1))
             XCTAssertEqual(req.httpMethod, "POST", "status \(status)")
+            XCTAssertEqual(req.url, next)
             XCTAssertEqual(req.value(forHTTPHeaderField: "User-Agent"), ListUnsubscribe.userAgent)
         }
-        let see = try XCTUnwrap(ListUnsubscribe.redirectRequest(to: next, status: 303, hop: 1))
-        XCTAssertEqual(see.httpMethod, "GET")
-        XCTAssertNil(see.httpBody)
-        XCTAssertNil(see.value(forHTTPHeaderField: "Content-Type"))
-
+        XCTAssertNil(ListUnsubscribe.redirectRequest(to: next, status: 303, hop: 1))
         XCTAssertNotNil(ListUnsubscribe.redirectRequest(
             to: next, status: 302, hop: ListUnsubscribe.maxRedirects))
         XCTAssertNil(ListUnsubscribe.redirectRequest(
@@ -126,11 +137,11 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         let error = try XCTUnwrap(outcome)
         XCTAssertEqual(error as? ListUnsubscribe.PerformError, .httpStatus(405))
         XCTAssertEqual(
-            ListUnsubscribe.fallback(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
-            .mailto(mailto))
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
+            [.mailto(mailto), .browser(url)])
         XCTAssertEqual(
-            ListUnsubscribe.fallback(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
-            .open(url))
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
+            [.browser(url)])
     }
 
     func testNetworkErrorFallsBackTheSameWay() async throws {
@@ -139,15 +150,15 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         let error = try XCTUnwrap(outcome)
         XCTAssertNotNil(error as? URLError)
         XCTAssertEqual(
-            ListUnsubscribe.fallback(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
-            .mailto(mailto))
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
+            [.mailto(mailto), .browser(url)])
         XCTAssertEqual(
-            ListUnsubscribe.fallback(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
-            .open(url))
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
+            [.browser(url)])
         XCTAssertEqual(
-            ListUnsubscribe.fallback(afterOneClickTo: url, offer: offer(mailto: nil),
-                                     error: URLError(.secureConnectionFailed)),
-            .open(url))
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: nil),
+                                      error: URLError(.secureConnectionFailed)),
+            [.browser(url)])
     }
 
     func testSuccessNeedsNoFallback() async {
@@ -162,32 +173,42 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         let error = try XCTUnwrap(outcome)
         XCTAssertEqual(error as? ListUnsubscribe.PerformError, .unsafeURL)
         XCTAssertEqual(UnsubscribeStubProtocol.state.requests.count, 0)
-        XCTAssertNil(ListUnsubscribe.fallback(
-            afterOneClickTo: unsafe, offer: offer(mailto: mailto), error: error))
-        XCTAssertNil(ListUnsubscribe.fallback(
+        XCTAssertEqual(ListUnsubscribe.fallbacks(
+            afterOneClickTo: unsafe, offer: offer(mailto: mailto), error: error), [])
+        XCTAssertEqual(ListUnsubscribe.fallbacks(
             afterOneClickTo: unsafe, offer: offer(mailto: nil),
-            error: ListUnsubscribe.PerformError.httpStatus(405)))
-        XCTAssertNil(ListUnsubscribe.fallback(
-            afterOneClickTo: url, offer: offer(mailto: mailto), error: URLError(.cancelled)))
+            error: ListUnsubscribe.PerformError.httpStatus(405)), [])
+        XCTAssertEqual(ListUnsubscribe.fallbacks(
+            afterOneClickTo: url, offer: offer(mailto: mailto), error: URLError(.cancelled)), [])
     }
 
     func testFallbackCopy() {
+        let refused = ListUnsubscribe.PerformError.httpStatus(405)
+        let offline = URLError(.notConnectedToInternet)
         XCTAssertEqual(
-            ListUnsubscribe.fallbackNotice(for: .open(url)),
+            ListUnsubscribe.fallbackNotice(for: .browser(url), after: refused),
             "The list didn't accept the one-click request; opened its unsubscribe page in your browser.")
         XCTAssertEqual(
-            ListUnsubscribe.fallbackNotice(for: .mailto(mailto)),
+            ListUnsubscribe.fallbackNotice(for: .mailto(mailto), after: refused),
             "The list didn't accept the one-click request; sent an unsubscribe email to unsub@list.example.com instead.")
-        XCTAssertTrue(
-            ListUnsubscribe.confirmationDetail(for: .oneClick(url), fallbackMailto: mailto)
-                .contains("unsub@list.example.com"))
-        XCTAssertFalse(
-            ListUnsubscribe.confirmationDetail(for: .oneClick(url)).contains("@"))
+        XCTAssertEqual(
+            ListUnsubscribe.fallbackNotice(for: .browser(url), after: offline, mailFailed: true),
+            "Couldn't reach the list; the unsubscribe email couldn't be sent; opened its unsubscribe page in your browser.")
+        XCTAssertEqual(
+            ListUnsubscribe.fallbackNotice(for: .mailto(mailto), after: offline),
+            "Couldn't reach the list; sent an unsubscribe email to unsub@list.example.com instead.")
+
+        let withMail = ListUnsubscribe.confirmationDetail(for: .oneClick(url), fallbackMailto: mailto)
+        XCTAssertTrue(withMail.contains("unsub@list.example.com"))
+        XCTAssertTrue(withMail.hasSuffix("otherwise open its unsubscribe page in your browser."))
+        let plain = ListUnsubscribe.confirmationDetail(for: .oneClick(url))
+        XCTAssertFalse(plain.contains("@"))
+        XCTAssertTrue(plain.hasSuffix("DreaMail will open its unsubscribe page in your browser."))
     }
 }
 
 /// Stub for the one-click tests: replies by URL, can redirect (the session
-/// then decides whether to follow), and records method, headers and body.
+/// then decides whether to follow, as `PhotoStubProtocol`), and records method, headers and body.
 final class UnsubscribeStubProtocol: URLProtocol {
     struct Reply {
         var status: Int
@@ -240,9 +261,10 @@ final class UnsubscribeStubProtocol: URLProtocol {
         let response = HTTPURLResponse(url: url, statusCode: reply.status,
                                        httpVersion: "HTTP/1.1", headerFields: [:])!
         if let target = reply.redirectTo {
+            // Followed: the session starts a new load. Refused: the 3xx
+            // below is the answer.
             client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target),
                                 redirectResponse: response)
-            return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

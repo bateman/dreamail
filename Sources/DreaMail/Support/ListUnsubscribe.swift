@@ -105,13 +105,18 @@ enum ListUnsubscribe {
 
     /// `fallbackMailto`: the offer's mailto, used when the one-click request
     /// is refused, so the confirmation names the address that may be sent to.
+    /// The one-click URL is always safe to open, so the browser is the last
+    /// route.
     static func confirmationDetail(for action: Action,
                                    fallbackMailto: Mailto? = nil) -> String {
         switch action {
         case .oneClick:
             let base = "DreaMail will tell this mailing list to stop sending you email. The sender must honor the request."
-            guard let fallbackMailto else { return base }
-            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(fallbackMailto.address)."
+            let browser = "open its unsubscribe page in your browser."
+            guard let fallbackMailto else {
+                return base + " If the list doesn't accept the request, DreaMail will \(browser)"
+            }
+            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(fallbackMailto.address), otherwise \(browser)"
         case .mailto(let mailto):
             return "DreaMail will send an unsubscribe email to \(mailto.address)."
         case .open:
@@ -142,33 +147,19 @@ enum ListUnsubscribe {
     }
 
     /// The request for redirect hop `hop` (1-based), rebuilt from scratch so
-    /// no header of the previous one carries over. Nil (stop, the 3xx is the
-    /// answer) past `maxRedirects` or when the target is not a safe HTTPS URL.
-    /// 303 is the server's answer to a processed POST: GET the result page.
-    /// 301/302/307/308 mean the endpoint moved: POST the same body there
-    /// (URLSession would turn a 301/302 into a GET and drop the request).
+    /// no header of the previous one carries over. 301/302/307/308 mean the
+    /// endpoint moved: POST the same body there (URLSession would turn a
+    /// 301/302 into a GET and drop the request). Nil (stop, the 3xx is the
+    /// answer) for a 303, which accepts the POST (see `performOneClick`),
+    /// past `maxRedirects`, or when the target is not a safe HTTPS URL.
     static func redirectRequest(to url: URL?, status: Int, hop: Int) -> URLRequest? {
-        guard hop <= maxRedirects, let url, var req = oneClickRequest(url: url) else {
-            return nil
-        }
-        if status == 303 {
-            req.httpMethod = "GET"
-            req.httpBody = nil
-            req.setValue(nil, forHTTPHeaderField: "Content-Type")
-        }
-        return req
-    }
-
-    static func isSafeOneClickURL(_ url: URL) -> Bool {
-        isSafeHTTPURL(url, requireHTTPS: true)
-    }
-
-    static func isSafeBrowserURL(_ url: URL) -> Bool {
-        isSafeHTTPURL(url, requireHTTPS: false)
+        guard status != 303, hop <= maxRedirects, let url else { return nil }
+        return oneClickRequest(url: url)
     }
 
     /// POST with no cookies or credentials; bounded HTTPS-only redirects.
-    /// Throws on non-2xx.
+    /// A 303 (not followed) means the POST was processed. Throws otherwise
+    /// on non-2xx.
     static func performOneClick(_ url: URL, session: URLSession = ListUnsubscribe.session) async throws {
         guard let req = oneClickRequest(url: url) else {
             throw PerformError.unsafeURL
@@ -176,37 +167,53 @@ enum ListUnsubscribe {
         let (_, response) = try await session.data(
             for: req, delegate: OneClickRedirectGuard())
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200...299).contains(code) else {
+        guard (200...299).contains(code) || code == 303 else {
             throw PerformError.httpStatus(code)
         }
     }
 
-    /// Where to go when the one-click request failed, as Gmail does rather
-    /// than leave the user on an error: the header's mailto, else the same
-    /// URL in the browser. Nil when no route is left (show the error):
-    /// an unsafe URL, a cancelled request, or nothing else to try.
-    static func fallback(afterOneClickTo url: URL, offer: Offer,
-                         error: Error) -> Action? {
-        guard isFallbackError(error) else { return nil }
-        if let mailto = offer.mailto { return .mailto(mailto) }
-        if isSafeBrowserURL(url) { return .open(url) }
-        return nil
+    /// A route tried after the one-click request failed.
+    enum Fallback: Equatable {
+        case mailto(Mailto)
+        case browser(URL)
     }
 
-    /// A refusal by the list (any non-2xx) or a network/TLS failure.
-    static func isFallbackError(_ error: Error) -> Bool {
-        if let perform = error as? PerformError, case .httpStatus = perform { return true }
-        if let urlError = error as? URLError { return urlError.code != .cancelled }
-        return false
+    /// Routes to try, in order, when the one-click request failed, as Gmail
+    /// does rather than leave the user on an error: the header's mailto,
+    /// then the same URL in the browser. The browser is skipped after a
+    /// refused redirect (it would follow it with the user's cookies). Empty
+    /// when no route is left (show the error): an unsafe URL, a cancelled
+    /// request, or nothing else to try.
+    static func fallbacks(afterOneClickTo url: URL, offer: Offer,
+                          error: Error) -> [Fallback] {
+        guard isSafeOneClickURL(url) else { return [] }
+        let refusal = (error as? PerformError).flatMap { perform -> Int? in
+            if case .httpStatus(let code) = perform { return code }
+            return nil
+        }
+        let reachedNothing = (error as? URLError).map { $0.code != .cancelled } ?? false
+        guard refusal != nil || reachedNothing else { return [] }
+        var routes: [Fallback] = []
+        if let mailto = offer.mailto { routes.append(.mailto(mailto)) }
+        if !(300...399).contains(refusal ?? 0), isSafeBrowserURL(url) {
+            routes.append(.browser(url))
+        }
+        return routes
     }
 
-    static func fallbackNotice(for action: Action) -> String {
-        let lead = "The list didn't accept the one-click request;"
-        switch action {
+    /// One line for the route that worked. `mailFailed`: the mailto was
+    /// tried first and could not be sent.
+    static func fallbackNotice(for route: Fallback, after error: Error,
+                               mailFailed: Bool = false) -> String {
+        let lead = error is URLError
+            ? "Couldn't reach the list;"
+            : "The list didn't accept the one-click request;"
+        switch route {
         case .mailto(let mailto):
             return "\(lead) sent an unsubscribe email to \(mailto.address) instead."
-        case .open, .oneClick:
-            return "\(lead) opened its unsubscribe page in your browser."
+        case .browser:
+            let mail = mailFailed ? " the unsubscribe email couldn't be sent;" : ""
+            return "\(lead)\(mail) opened its unsubscribe page in your browser."
         }
     }
 
