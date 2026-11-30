@@ -63,22 +63,13 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// and the row timestamp keep using `lastDate` (newest any message).
     /// "Remind if no reply" cancels only when this advances past `reminderSetAt`.
     var lastInboundDate: Date? = nil
-    /// Snoozed in Gmail itself (web or phone), read from Gmail's `in:snoozed`
-    /// search. No wake-up time is readable and Gmail wakes it, never
-    /// DreaMail. Only set on rows without INBOX, trash or spam
-    /// (`GmailSnoozed`); a derive that sees INBOX again clears it.
-    var gmailSnoozed: Bool = false
+    /// When the user muted the conversation on this Mac (v77), nil when not
+    /// muted. Local only: the Gmail API has no usable mute (`MutedThreads`).
+    var mutedAt: Date? = nil
     /// Some message looks OpenPGP-encrypted, by MIME structure only
     /// (v72): the list shows a padlock and "Encrypted message" in place of
     /// the snippet. Never a signature verdict.
     var isEncrypted: Bool = false
-
-    /// A local edit that puts the thread in the Inbox (unsnooze, move to
-    /// Inbox, not spam, undo) ends Gmail's snooze here at once; the next
-    /// sync derive would, but until then the row stayed hidden.
-    mutating func endGmailSnoozeIfInboxed() {
-        if inInbox { gmailSnoozed = false }
-    }
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
@@ -3097,6 +3088,17 @@ final class AppDatabase: @unchecked Sendable {
         // Encrypt off on a reopened draft removes exactly it (plan item 9).
         m.registerMigration("v76") { db in
             try PGPLocalDrafts.addDecryptedQuote(db)
+        }
+        // v77: mute on this Mac only, and the end of "Snoozed in Gmail" (the
+        // API exposes no snooze, so `in:snoozed` never listed anything).
+        // `mutedAt` cascades with the thread and the account. Local snoozes
+        // (`snoozeUntil`) are untouched.
+        m.registerMigration("v77") { db in
+            try db.alter(table: "thread") { t in
+                t.add(column: "mutedAt", .datetime)
+            }
+            try db.execute(sql: "DROP INDEX IF EXISTS thread_gmail_snoozed")
+            try db.execute(sql: "ALTER TABLE thread DROP COLUMN gmailSnoozed")
         }
         return m
     }

@@ -226,7 +226,7 @@ extension MailStore {
         let labelViewId = currentLabelViewId(account: accountId)
         if labelId == ConversationAction.inboxLabel {
             // Inbox as a destination: each conversation's own edit (TRASH
-            // and MUTED go too, `InboxMove`); spam and lone drafts stay.
+            // goes too and the mute ends, `InboxMove`); spam and lone drafts stay.
             let plan = InboxMove.Plan(all, fromPicker: true, labelViewId: labelViewId,
                                       account: accountId, isPartlyTrashed: isPartlyTrashedRow)
             noticeSkippedAccounts(plan.skipped.count)

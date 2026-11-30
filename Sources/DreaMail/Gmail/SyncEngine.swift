@@ -225,38 +225,8 @@ actor SyncEngine {
             }
         }
 
-        await refreshGmailSnoozedIfDue()
-
         try await commitAccountState(lastSyncAt: Date())
         return drainContentChange()
-    }
-
-    // MARK: - Snoozed in Gmail
-
-    /// When the next `in:snoozed` listing may run. In memory: a relaunch
-    /// lists once, and nothing is left behind when the account goes.
-    private var nextGmailSnoozedCheck = Date.distantPast
-
-    /// Marks the conversations snoozed in Gmail (`GmailSnoozed`). Fails
-    /// safe: any error leaves the flags as they are, says nothing and backs
-    /// off, so the app behaves as if Gmail's snooze were unknown.
-    private func refreshGmailSnoozedIfDue() async {
-        let now = Date()
-        guard now >= nextGmailSnoozedCheck else { return }
-        do {
-            let listing = try await GmailSnoozed.listThreadIds { [client] pageToken in
-                try await client.listMessages(
-                    query: GmailSnoozed.query, pageToken: pageToken,
-                    maxResults: GmailClient.maxListPageSize)
-            }
-            try await db.write { [accountId] db in
-                try GmailSnoozed.apply(db, accountId: accountId,
-                                       threadIds: listing.threadIds, complete: listing.complete)
-            }
-            nextGmailSnoozedCheck = GmailSnoozed.nextCheck(after: now, failure: nil)
-        } catch {
-            nextGmailSnoozedCheck = GmailSnoozed.nextCheck(after: now, failure: error)
-        }
     }
 
     /// Records whether the window listing reached its last page. A listing
@@ -1977,6 +1947,9 @@ actor SyncEngine {
                     messages = applyingLocalEdits(threadEdits, to: messages)
                 }
                 let existing = existingById[threadKey]
+                try MutedThreads.queueArchive(
+                    db, accountId: accountId, gmailThreadId: gmailThreadId,
+                    mutedAt: existing?.mutedAt, messages: messages)
                 derivationCount?()
                 guard let thread = deriveThread(
                     threadKey: threadKey, gmailThreadId: gmailThreadId,
@@ -2001,8 +1974,11 @@ actor SyncEngine {
     /// Derives a thread row from its messages (sorted newest first).
     /// Pure — exercised directly by the test suite.
     static func deriveThread(threadKey: String, gmailThreadId: String, accountId: String,
-                             messages every: [Message], existing: MailThread?) -> MailThread? {
-        guard !every.isEmpty else { return nil }
+                             messages stored: [Message], existing: MailThread?) -> MailThread? {
+        guard !stored.isEmpty else { return nil }
+        // Muted on this Mac: later mail skips the Inbox, as in Gmail.
+        let every = MutedThreads.applying(
+            mutedAt: existing?.mutedAt, accountId: accountId, to: stored)
         // Discarded drafts are DRAFT+TRASH on individual messages. A naive
         // union would pin inTrash and hide the live conversation from Inbox
         // (Anna / Fund Expense case). Same for inDrafts — only live drafts.
@@ -2062,11 +2038,7 @@ actor SyncEngine {
             // Inbox-only sort / remind-if-no-reply. Nil when pure outbound so
             // own follow-ups never look like "they replied."
             lastInboundDate: lastInboundDate(messages: messages, accountId: accountId),
-            // Gmail's own snooze ends when INBOX is back (Gmail woke it, or
-            // the user moved it) or the thread left for trash or spam.
-            gmailSnoozed: existing?.gmailSnoozed == true
-                && !allLabels.contains("INBOX") && !trashDraft.inTrash
-                && !allLabels.contains("SPAM"),
+            mutedAt: existing?.mutedAt,
             isEncrypted: messages.contains { $0.isEncrypted == true }
         )
     }

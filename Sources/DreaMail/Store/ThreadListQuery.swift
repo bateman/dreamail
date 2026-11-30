@@ -15,23 +15,20 @@ enum ThreadListQuery {
     /// indexable; it is a residual filter applied to rows the index walks.
     static func notSnoozed(_ q: QueryInterfaceRequest<MailThread>,
                            now: Date) -> QueryInterfaceRequest<MailThread> {
-        q.filter((Column("snoozeUntil") == nil || Column("snoozeUntil") <= now)
-                 && Column("gmailSnoozed") == false)
+        q.filter(Column("snoozeUntil") == nil || Column("snoozeUntil") <= now)
     }
 
     /// Snoozes the wake sweep should fire. Trash and spam are skipped: waking
     /// adds INBOX on Gmail, which must never reach a discarded conversation.
-    /// Nor a conversation snoozed in Gmail itself: Gmail wakes those.
     static func dueSnoozes(now: Date) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("snoozeUntil") != nil && Column("snoozeUntil") <= now
-                          && Column("inTrash") == false && Column("inSpam") == false
-                          && Column("gmailSnoozed") == false)
+                          && Column("inTrash") == false && Column("inSpam") == false)
     }
 
-    /// Snoozed list: a future local snooze or a Gmail snooze, out of trash.
+    /// Snoozed list: a future snooze set on this Mac, out of trash. Gmail's
+    /// own snoozes are not in the API, so they never show here.
     static func snoozed(now: Date) -> QueryInterfaceRequest<MailThread> {
-        MailThread.filter(((Column("snoozeUntil") != nil && Column("snoozeUntil") > now)
-                           || Column("gmailSnoozed") == true)
+        MailThread.filter(Column("snoozeUntil") != nil && Column("snoozeUntil") > now
                           && Column("inTrash") == false)
     }
 
@@ -41,8 +38,7 @@ enum ThreadListQuery {
     static func snoozesToRelease(accountId: String) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("accountId") == accountId
                           && Column("snoozeUntil") != nil
-                          && Column("inTrash") == false && Column("inSpam") == false
-                          && Column("gmailSnoozed") == false)
+                          && Column("inTrash") == false && Column("inSpam") == false)
     }
 
     /// Unified inbox. Category filtering is layered on by the chips.

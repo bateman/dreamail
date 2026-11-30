@@ -1545,6 +1545,31 @@ struct ThreadDetailView: View {
                     .fixedSize()
                     .help("Attachments in this thread — click to Quick Look")
                 }
+                if thread.isMuted {
+                    // Gmail shows "Muted" among the labels; its x unmutes.
+                    // The mute is on this Mac only (`MutedThreads`).
+                    let chipMetrics = LabelChipMetrics(fontSize: 11.5 * fontScale)
+                    HStack(spacing: 4) {
+                        Text("Muted")
+                            .font(.system(size: 11.5 * fontScale, weight: .medium))
+                        Button {
+                            store.toggleMuteTargets(thread)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .pmHitTarget(extra: 8)
+                        }
+                        .buttonStyle(PressScaleButtonStyle())
+                        .help("Unmute")
+                    }
+                    .foregroundStyle(Color.secondary)
+                    .padding(.horizontal, chipMetrics.horizontalPadding)
+                    .frame(minHeight: chipMetrics.height)
+                    .background(Color.secondary.opacity(0.1),
+                                in: RoundedRectangle(cornerRadius: chipMetrics.cornerRadius,
+                                                     style: .continuous))
+                    .help("Muted on this Mac: new replies skip the Inbox")
+                }
                 ForEach(categoryChipItems, id: \.id) { chip in
                     if let colors = chip.colors {
                         // User label: solid pill in its Gmail color, the

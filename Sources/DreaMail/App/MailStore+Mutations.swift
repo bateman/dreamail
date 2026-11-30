@@ -50,7 +50,6 @@ extension MailStore {
         guard !isPartlyTrashedRow(thread) else { return thread }
         var copy = thread
         local(&copy)
-        copy.endGmailSnoozeIfInboxed()
         let updated = copy
 
         // Auto-advance before removing the selected row. `openDetail` changes
@@ -147,7 +146,7 @@ extension MailStore {
                 // of the next sync instead of reverting the thread.
                 await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             case .revert:
-                lastError = RemoteThreadSend.refusalMessage(for: change, error: error)
+                lastError = error.localizedDescription
                 await rederiveThreadFromMessages(
                     accountId: accountId, gmailThreadId: gmailThreadId, refused: change)
                 await sync(accountId: accountId)
@@ -277,9 +276,7 @@ extension MailStore {
                 case .dropRow(let revert, let report):
                     // Gone or rejected: the next sync shows Gmail's truth.
                     if report {
-                        lastError = change.addLabels.contains(ConversationAction.mutedLabel)
-                            ? RemoteThreadSend.refusalMessage(for: change, error: error)
-                            : "Couldn't sync an offline change: \(error.localizedDescription)"
+                        lastError = "Couldn't sync an offline change: \(error.localizedDescription)"
                     }
                     shouldDelete = true
                     shouldRederive = revert
@@ -448,7 +445,6 @@ extension MailStore {
         for thread in targets {
             var copy = thread
             local(&copy)
-            copy.endGmailSnoozeIfInboxed()
             let current = live[thread.id] ?? thread
             applyOptimisticSidebarCountDelta(from: current, to: copy)
             badgeDelta += dockBadgeDelta(from: current, to: copy)
@@ -1403,10 +1399,6 @@ extension MailStore {
         // Tear the picker down *before* the optimistic mutation so auto-advance
         // publishes into a visible window (same frame as archive/trash).
         dismissSnoozePicker()
-        // Snoozed in Gmail: Gmail wakes it, so a date set here would never
-        // be used (the wake sweep skips it). Menus hide the choice; this
-        // covers the keyboard and the palette.
-        guard !thread.gmailSnoozed else { return }
         let action = ThreadUndo.Action.snooze(until: date)
         let wasInInbox = thread.inInbox
         let acted = mutateThread(thread, autoAdvanceAction: "snooze",
@@ -1442,9 +1434,8 @@ extension MailStore {
         // guard: checked ids can outlive their rows (filtered out of the
         // current list), and a picker left open on a no-op pick looks stuck.
         dismissSnoozePicker()
-        // Gmail-snoozed rows are left to Gmail (see `snooze(_:until:)`).
         // Trash copies are left out here, so the toast counts what was done.
-        let targets = checkedThreadsInOrder.filter { !$0.gmailSnoozed && !isPartlyTrashedRow($0) }
+        let targets = checkedThreadsInOrder.filter { !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
         let focus = selectedThreadId
         let action = ThreadUndo.Action.snooze(until: date)

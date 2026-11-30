@@ -5,9 +5,10 @@ import Foundation
 /// so the round trip is tested against the database.
 ///
 /// All of them are label edits on the thread (`threads.modify`):
-/// - Mute adds `MUTED` and removes `INBOX` (Gmail archives a muted
-///   conversation; its later replies skip the inbox). Unmute only removes
-///   `MUTED`: as in Gmail, the conversation does not come back to the inbox.
+/// - Mute is on this Mac only (`MutedThreads`): the Gmail API has no usable
+///   mute, so Gmail only gets the archive (`INBOX` removed) and the thread
+///   row records `mutedAt`. Unmute clears `mutedAt` and sends nothing: as in
+///   Gmail, the conversation does not come back to the inbox.
 /// - Important / not important add or remove `IMPORTANT`.
 /// - Move to adds the label and removes `INBOX`, plus the place the move
 ///   leaves: the label of the label view it runs in, or `TRASH` from Trash
@@ -25,13 +26,12 @@ enum ConversationAction: Equatable {
     case moveTo(labelId: String, alsoRemove: [String] = [])
 
     static let inboxLabel = "INBOX"
-    static let mutedLabel = "MUTED"
     static let importantLabel = "IMPORTANT"
 
     private var labelEdit: (add: [String], remove: [String]) {
         switch self {
-        case .mute: return ([Self.mutedLabel], ["INBOX"])
-        case .unmute: return ([], [Self.mutedLabel])
+        case .mute: return ([], ["INBOX"])
+        case .unmute: return ([], [])
         case .markImportant: return ([Self.importantLabel], [])
         case .markNotImportant: return ([], [Self.importantLabel])
         case .moveTo(let labelId, let alsoRemove):
@@ -49,12 +49,19 @@ enum ConversationAction: Equatable {
     }
 
     /// The local side: labels and the denormalized flags together.
-    func apply(_ t: inout MailThread) {
+    func apply(_ t: inout MailThread, now: Date = Date()) {
         Self.applyLabels(remote, &t)
-        // Back in the Inbox means awake: a conversation snoozed here takes
-        // the unsnooze path (date cleared, Gmail's snooze ended).
-        if labelEdit.add.contains(Self.inboxLabel), t.snoozeUntil != nil {
-            ThreadUndo.unsnooze(&t)
+        switch self {
+        case .mute: t.mutedAt = t.mutedAt ?? now
+        case .unmute: t.mutedAt = nil
+        default: break
+        }
+        if labelEdit.add.contains(Self.inboxLabel) {
+            // Back in the Inbox means awake: a conversation snoozed here
+            // takes the unsnooze path (date cleared).
+            if t.snoozeUntil != nil { ThreadUndo.unsnooze(&t) }
+            // Gmail's "Move to inbox" on a muted conversation unmutes it.
+            t.mutedAt = nil
         }
     }
 
@@ -71,13 +78,16 @@ enum ConversationAction: Equatable {
     }
 
     /// Local undo; `t` is the post-action copy (the diff base of the write).
-    /// A move to the Inbox also gives back the snooze it ended: the date
-    /// (local only, Gmail has none) and Gmail's own snooze mark.
+    /// Mute and unmute give back the mute; a move to the Inbox also gives
+    /// back the snooze it ended (the date is local only, Gmail has none) and
+    /// the mute.
     func restore(original: MailThread, _ t: inout MailThread) {
         Self.applyLabels(undoRemote(original: original), &t)
+        if self == .mute || self == .unmute || labelEdit.add.contains(Self.inboxLabel) {
+            t.mutedAt = original.mutedAt
+        }
         if labelEdit.add.contains(Self.inboxLabel), !original.inInbox {
             t.snoozeUntil = original.snoozeUntil
-            t.gmailSnoozed = original.gmailSnoozed
         }
     }
 
@@ -152,6 +162,7 @@ struct ConversationActionRun {
 }
 
 extension MailThread {
-    var isMuted: Bool { labels.contains(ConversationAction.mutedLabel) }
+    /// Muted on this Mac (`MutedThreads`); Gmail's own mute is not readable.
+    var isMuted: Bool { mutedAt != nil }
     var isImportant: Bool { labels.contains(ConversationAction.importantLabel) }
 }
