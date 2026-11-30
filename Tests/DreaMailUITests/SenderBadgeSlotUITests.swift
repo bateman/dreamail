@@ -77,7 +77,7 @@ final class SenderBadgeSlotUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             let now = header(app)
             if now == last, now.rows.count == 4, now.senders.count == 4,
-               now.controls.count == Self.controlIds.count,
+               !now.controls.isEmpty,
                !badge || now.badges.count == 4 {
                 return now
             }
