@@ -406,9 +406,10 @@ final class MailStore {
     /// The view each account (and the all-accounts view) was last on, so a
     /// switch comes back to it. In memory only, like `selectedView`.
     @ObservationIgnored var sidebarSelections = SidebarSelectionMemory()
-    /// Set by an account switch that changes the view: the view change
-    /// keeps the search, as a switch always did (ContentView reads it once).
-    @ObservationIgnored var keepSearchOnViewChange = false
+    /// The view an account switch moved to: that view change keeps the
+    /// search (ContentView's `selectedView` onChange). Any other view
+    /// change clears it, so a value no window consumed never sticks.
+    @ObservationIgnored var keepSearchFor: MailboxView?
     var mailProgress = MailProgress()
     var syncStatus: String { mailProgress.message }
     var presentedError: PresentedError?
@@ -1775,21 +1776,22 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// Whether a remembered sidebar view is still there: its label, saved
-    /// view or account may have gone since.
-    private func sidebarViewExists(_ view: MailboxView) -> Bool {
+    /// A remembered sidebar view as it is now: a label or saved view under
+    /// its current name, or nil when it, or its account, is gone.
+    private func resolveSidebarView(_ view: MailboxView) -> MailboxView? {
         switch view {
         case .label(let owner, let labelId, _):
             // A removed account's labels stay indexed until its purge ends.
-            return isKnownAccount(owner) && labelsById[owner]?[labelId] != nil
+            guard isKnownAccount(owner), let row = labelsById[owner]?[labelId] else { return nil }
+            return .label(account: owner, labelId: labelId, name: row.name)
         case .saved(let viewId, _):
-            return visibleSavedViews.contains {
-                $0.id == viewId && ($0.accountId.map(isKnownAccount) ?? true)
-            }
+            guard let saved = visibleSavedViews.first(where: { $0.id == viewId }),
+                  saved.accountId.map(isKnownAccount) ?? true else { return nil }
+            return .saved(viewId, saved.name)
         case .account(let owner):
-            return isKnownAccount(owner)
+            return isKnownAccount(owner) ? view : nil
         default:
-            return true
+            return view
         }
     }
 
@@ -1815,13 +1817,13 @@ struct ComposeRequest: Identifiable {
         }
         activeAccountId = id
         let restored = keepView
-            ? selectedView : sidebarSelections.view(for: id, exists: sidebarViewExists)
+            ? selectedView : sidebarSelections.view(for: id, resolve: resolveSidebarView)
         // A label belongs to one account: never another account's.
         let next = CategoryRows.view(
             viewAfterUnifiedSetting(SidebarScope.view(restored, afterSwitchingTo: id)),
             shown: categoryRowsShown)
         if next != selectedView {
-            keepSearchOnViewChange = true
+            keepSearchFor = next
             selectedView = next
         }
         refreshCategoryChips()

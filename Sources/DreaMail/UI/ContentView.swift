@@ -345,8 +345,8 @@ struct ContentView: View {
             // real mailbox, not keep a committed `/` search overlay. goTo
             // clears search first; this covers the List selection binding.
             // An account switch keeps it, whatever view it restores.
-            let keepSearch = store.keepSearchOnViewChange
-            store.keepSearchOnViewChange = false
+            let keepSearch = store.keepSearchFor == store.selectedView
+            store.keepSearchFor = nil
             if !keepSearch, !store.searchText.isEmpty || !store.committedSearch.isEmpty {
                 store.searchText = ""
                 store.committedSearch = ""

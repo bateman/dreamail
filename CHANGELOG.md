@@ -11,8 +11,10 @@ minor versions may still change behavior.
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that
   label or view is gone), and "All accounts" keeps its own. Kept in memory
-  only, like the view itself; a removed account's entry is dropped. A
-  search in progress stays across the switch, as before.
+  only, like the view itself; a removed account, label or view leaves
+  it. A renamed label or view comes back under its new name. A search in
+  progress now stays across every account switch (it was cleared when the
+  switch left another account's label).
 
 - The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.

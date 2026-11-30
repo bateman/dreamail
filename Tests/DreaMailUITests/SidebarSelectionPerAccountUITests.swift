@@ -1,9 +1,11 @@
 import XCTest
 
 /// The sidebar view is remembered per account: A on Sent, then B starts on
-/// its Inbox; back to A shows Sent again, back to B its Inbox. Demo inbox
-/// with a second, empty account (`DREAMAIL_DEMO_SECOND_ACCOUNT`); the
-/// sidebar starts collapsed, so the views are read on the icon strip.
+/// its Inbox; back to A shows Sent again, back to B its Inbox; then the
+/// same with A on a label (a missing label would fall back to the Inbox).
+/// Demo inbox with a second, empty account (`DREAMAIL_DEMO_SECOND_ACCOUNT`).
+/// The sidebar starts collapsed: system views are read on the icon strip,
+/// the label on the list it shows.
 final class SidebarSelectionPerAccountUITests: XCTestCase {
     private func element(_ root: XCUIElement, _ id: String) -> XCUIElement {
         root.descendants(matching: .any).matching(identifier: id).firstMatch
@@ -51,5 +53,24 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { b.isSelected })
         XCTAssertTrue(UITestWait.until(5) { inbox.isSelected && !sent.isSelected },
                       "B comes back to its Inbox")
+
+        // A label (the real lookup of the remembered label): A on "Work",
+        // B, back to A lists "Work" again (t1 only, not the Inbox's t3).
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected && sent.isSelected })
+        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        let work = element(app, "sidebar.label.you@example.com.Label_work")
+        XCTAssertTrue(work.appears(timeout: 5), "the sidebar lists A's labels")
+        work.click()
+        let labeled = element(app, "threadRow.you@example.com:t1")
+        let unlabeled = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(labeled.appears(timeout: 5) && UITestWait.until(5) { !unlabeled.exists },
+                      "A is on Work")
+        b.click()
+        XCTAssertTrue(UITestWait.until(5) { b.isSelected && !labeled.exists }, "B is on screen")
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected })
+        XCTAssertTrue(labeled.appears(timeout: 5) && UITestWait.until(5) { !unlabeled.exists },
+                      "A comes back to Work")
     }
 }

@@ -23,11 +23,11 @@ struct SidebarSelectionMemory {
 
     /// The view to show on switching to `account`: the one it was left on,
     /// the Inbox the first time, or the Inbox when that view is gone (label
-    /// deleted, saved view removed or hidden, account removed): `exists`
-    /// says which views still are.
-    func view(for account: String?, exists: (MailboxView) -> Bool) -> MailboxView {
-        guard let view = views[Self.scope(account)], exists(view) else { return .inbox }
-        return view
+    /// deleted, saved view removed or hidden, account removed). `resolve`
+    /// gives a remembered view as it is now (a renamed label or saved view
+    /// under its current name), or nil when it is gone.
+    func view(for account: String?, resolve: (MailboxView) -> MailboxView?) -> MailboxView {
+        views[Self.scope(account)].flatMap(resolve) ?? .inbox
     }
 
     /// A removed account leaves memory (DEC-019): its own entry, and every
@@ -38,6 +38,18 @@ struct SidebarSelectionMemory {
         views = views.filter { _, view in
             switch view {
             case .account(let owner), .label(let owner, _, _): return owner != account
+            case .saved(let id, _): return !savedViewIds.contains(id)
+            default: return true
+            }
+        }
+    }
+
+    /// Labels and saved views removed from the app leave memory too.
+    mutating func forget(labels: [LabelRow], savedViewIds: Set<Int64>) {
+        views = views.filter { _, view in
+            switch view {
+            case .label(let owner, let labelId, _):
+                return !labels.contains { $0.accountId == owner && $0.gmailLabelId == labelId }
             case .saved(let id, _): return !savedViewIds.contains(id)
             default: return true
             }
