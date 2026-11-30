@@ -6,9 +6,6 @@ import AppKit
 /// far column's holding priority is raised above the drag's own, then put back.
 /// Reacts only to a resize whose userInfo carries a divider index (a user
 /// drag), never to a window resize or a layout pass.
-///
-/// Under `DREAMAIL_UI_TEST=1` the view is an accessibility element
-/// (`splitDividerProbe`) whose value says what it saw, for the UI test.
 struct SplitDividerHolder: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }
     func updateNSView(_ view: NSView, context: Context) {}
@@ -18,8 +15,6 @@ struct SplitDividerHolder: NSViewRepresentable {
         /// The holding priorities before the drag; non-nil while one is held.
         private var saved: [NSLayoutConstraint.Priority]?
         private var restoreWork: DispatchWorkItem?
-        private var log = "installed"
-        private let reporting = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -29,16 +24,19 @@ struct SplitDividerHolder: NSViewRepresentable {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             guard window != nil, let split = splitView() else { return }
-            if reporting {
-                setAccessibilityElement(true)
-                setAccessibilityIdentifier("splitDividerProbe")
-                setAccessibilityLabel("splitDividerProbe")
-                note("attached, \(split.arrangedSubviews.count) columns")
-            }
             observer = NotificationCenter.default.addObserver(
                 forName: NSSplitView.willResizeSubviewsNotification, object: split, queue: .main
             ) { [weak self] notification in
                 MainActor.assumeIsolated { self?.hold(split, notification) }
+            }
+            // The first hold after launch squeezed the reading pane (macOS 27):
+            // set divider 1 where it already is, so the first drag finds a
+            // settled layout.
+            DispatchQueue.main.async { [weak split] in
+                MainActor.assumeIsolated {
+                    guard let split, split.arrangedSubviews.count == 3 else { return }
+                    split.setPosition(split.arrangedSubviews[1].frame.maxX, ofDividerAt: 1)
+                }
             }
         }
 
@@ -59,7 +57,6 @@ struct SplitDividerHolder: NSViewRepresentable {
             let items = controller.splitViewItems
             if saved == nil {
                 saved = items.map { $0.holdingPriority }
-                note("hold: divider \(index) dragged, column \(column) held (was \(items[column].holdingPriority.rawValue))")
             }
             items[column].holdingPriority = NSLayoutConstraint.Priority(SplitDividerHold.heldPriority)
             // The drag ends without a notification of its own: put the
@@ -82,13 +79,6 @@ struct SplitDividerHolder: NSViewRepresentable {
                 for (item, value) in zip(items, saved) { item.holdingPriority = value }
             }
             self.saved = nil
-            note("restored")
-        }
-
-        private func note(_ text: String) {
-            guard reporting else { return }
-            log = ([text] + log.split(separator: "|").map(String.init)).prefix(6).joined(separator: "|")
-            setAccessibilityValue(log)
         }
     }
 }

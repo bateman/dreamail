@@ -45,7 +45,6 @@ final class SplitDividerUITests: XCTestCase {
         let window = app.windows.firstMatch
         let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
-        let probe = app.descendants(matching: .any).matching(identifier: "splitDividerProbe").firstMatch
         var found = dividers(app)
         guard found.count == 2 else {
             XCTFail("expected the sidebar | list and list | pane dividers, found \(found.count) (window \(window.frame)): "
@@ -54,7 +53,7 @@ final class SplitDividerUITests: XCTestCase {
         }
         func report(_ when: String) {
             let d = dividers(app).map { $0.frame }
-            print("SplitDivider [\(when)]: window \(window.frame), dividers \(d), sidebar \(anchor.frame), probe \(String(describing: probe.exists ? probe.value : nil))")
+            print("SplitDivider [\(when)]: window \(window.frame), dividers \(d), sidebar \(anchor.frame)")
         }
         report("before")
         // 1|2: the reading pane keeps its width.
