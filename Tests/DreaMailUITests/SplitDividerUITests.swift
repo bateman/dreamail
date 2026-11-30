@@ -36,39 +36,37 @@ final class SplitDividerUITests: XCTestCase {
                     thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
-    /// 2|3 must leave the sidebar alone; 1|2 must leave the reading pane alone.
-    /// The sidebar | list divider is a splitter only if XCUI exposes it: when it
-    /// does not, that half is left to the manual check.
+    /// 1|2 must leave the reading pane alone; 2|3 must leave the sidebar alone.
+    /// 1|2 goes first and to the left: the list grows, so no column sits at its
+    /// minimum and the pane is not the only one that could give way.
     func testDividersChangeOnlyTheirNeighbours() {
         let app = launch()
         let window = app.windows.firstMatch
         let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
         var found = dividers(app)
-        guard !found.isEmpty else {
-            XCTFail("no divider found (window \(window.frame))")
-            return
-        }
-        let list = found.count - 1  // the list | reading pane divider is the last one
-        let sidebarBefore = anchor.frame
-        let dividerBefore = found[list].frame.minX
-        drag(found[list], by: -60)
-        found = dividers(app)
-        XCTAssertEqual(found.count, list + 1)
-        XCTAssertNotEqual(found[list].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
-        XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
-        XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
         guard found.count == 2 else {
-            print("SplitDivider: sidebar | list divider not exposed (\(found.count) splitters): 1|2 not checked")
+            XCTFail("expected the sidebar | list and list | pane dividers, found \(found.count) (window \(window.frame)): "
+                    + window.splitters.allElementsBoundByIndex.map { "\($0.frame)" }.joined(separator: ", "))
             return
         }
+        // 1|2: the reading pane keeps its width.
         let paneBefore = window.frame.maxX - found[1].frame.maxX
         let firstBefore = found[0].frame.minX
-        drag(found[0], by: 40)
+        drag(found[0], by: -30)
         found = dividers(app)
         XCTAssertEqual(found.count, 2)
         XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
-                       "dragging 1|2 moved the reading pane")
+                       "dragging 1|2 moved the reading pane (\(paneBefore) -> \(window.frame.maxX - found[1].frame.maxX))")
+        // 2|3: the sidebar keeps its width.
+        let sidebarBefore = anchor.frame
+        let dividerBefore = found[1].frame.minX
+        drag(found[1], by: -30)
+        found = dividers(app)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
+        XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
+        XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
     }
 }
