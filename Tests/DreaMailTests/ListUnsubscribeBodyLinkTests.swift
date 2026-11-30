@@ -83,6 +83,7 @@ final class ListUnsubscribeBodyLinkTests: XCTestCase {
             "https://user:pass@news.example.net/unsubscribe",
             "https://user@news.example.net/unsubscribe",
             "https://localhost/unsubscribe",
+            "https://%D0%B0pple.example/unsubscribe",
             "https://news.example.net/" + String(repeating: "a", count: 2100),
             "/unsubscribe",
         ]
@@ -161,9 +162,14 @@ final class ListUnsubscribeBodyLinkTests: XCTestCase {
         msg.listUnsubscribe = nil
         XCTAssertTrue(ListUnsubscribe.needsHeaderRefresh(msg))
 
+        // Old personal mail without a body link: no fetch.
         msg.listUnsubscribe = ""
         msg.precedence = nil
         msg.labelIds = "INBOX"
+        XCTAssertFalse(ListUnsubscribe.needsHeaderRefresh(msg))
+
+        msg.id = "a:refresh"
+        msg.bodyHTML = footer
         XCTAssertTrue(ListUnsubscribe.needsHeaderRefresh(msg))
 
         msg.labelIds = "INBOX CATEGORY_PROMOTIONS"

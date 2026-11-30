@@ -106,12 +106,15 @@ enum ListUnsubscribe {
 
     /// Ask the reading pane to fetch the headers: List-Unsubscribe never
     /// recorded (pre-v37), or no header and `Precedence` never recorded
-    /// (pre-v78) on a message no Gmail category already marks as bulk.
+    /// (pre-v78) on a message no Gmail category already marks as bulk and
+    /// whose loaded body has an unsubscribe link (so old personal mail
+    /// costs no fetch).
     static func needsHeaderRefresh(_ message: Message) -> Bool {
         guard let header = message.listUnsubscribe else { return true }
         return header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && message.precedence == nil
             && !hasBulkCategory(labelIds: message.labelIds)
+            && cachedBodyLink(for: message) != nil
     }
 
     /// Newest message in `messages` that has a usable unsubscribe action.
@@ -329,6 +332,10 @@ enum ListUnsubscribe {
               comps.scheme?.lowercased() == "https",
               comps.user == nil, comps.password == nil,
               let host = comps.host?.lowercased(), !host.isEmpty,
+              // ASCII only (punycode for IDN): the confirmation names this
+              // host, so it must read as the browser will show it.
+              comps.percentEncodedHost?.lowercased() == host,
+              host.unicodeScalars.allSatisfy(\.isASCII),
               !isIPLiteral(host), !isDisallowedHost(host)
         else { return nil }
         comps.scheme = "https"
