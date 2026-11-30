@@ -10,6 +10,7 @@ struct SplitColumnPrioritiesApplier: NSViewRepresentable {
 
     private final class Probe: NSView {
         private var monitor: Any?
+        private var resignObserver: NSObjectProtocol?
         /// The priorities AppKit had before a drag; non-nil while one is on.
         private var saved: [Float]?
 
@@ -19,7 +20,17 @@ struct SplitColumnPrioritiesApplier: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
-            guard window != nil else { return }
+            if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+            resignObserver = nil
+            restore()
+            guard let window else { return }
+            // NSSplitView tracks a drag in its own loop, so the mouse-up may
+            // not reach the monitor; losing focus restores too.
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.restore() }
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
                 MainActor.assumeIsolated { self?.handle(event) }
                 return event
@@ -40,13 +51,10 @@ struct SplitColumnPrioritiesApplier: NSViewRepresentable {
         private func handle(_ event: NSEvent) {
             guard let (split, controller) = splitView() else { return }
             let items = controller.splitViewItems
-            if event.type == .leftMouseUp {
-                if let saved, saved.count == items.count {
-                    for (item, value) in zip(items, saved) { item.holdingPriority = NSLayoutConstraint.Priority(value) }
-                }
-                saved = nil
-                return
-            }
+            // Any click first puts back what the last drag changed (its own
+            // mouse-up can be swallowed by the split view's tracking loop).
+            restore()
+            if event.type == .leftMouseUp { return }
             guard event.window === window, saved == nil, items.count == 3,
                   onDivider(split, at: split.convert(event.locationInWindow, from: nil)) else { return }
             saved = items.map { $0.holdingPriority.rawValue }
@@ -55,6 +63,16 @@ struct SplitColumnPrioritiesApplier: NSViewRepresentable {
                     item.holdingPriority = NSLayoutConstraint.Priority(value)
                 }
             }
+        }
+
+        /// Puts back the priorities read before the drag.
+        private func restore() {
+            guard let saved, let (_, controller) = splitView() else { self.saved = nil; return }
+            let items = controller.splitViewItems
+            if saved.count == items.count {
+                for (item, value) in zip(items, saved) { item.holdingPriority = NSLayoutConstraint.Priority(value) }
+            }
+            self.saved = nil
         }
 
         /// The point lies on a divider, a few points of slack on each side.
