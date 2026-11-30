@@ -437,7 +437,7 @@ final class CalendarIntegrationTests: XCTestCase {
 
     private func answeringNet(_ h: Harness, patchStatus: Int = 200, readStatus: Int = 200) {
         h.net.respond = { request, _ in
-            if request.httpMethod == "GET", Fixture.query(request, "fields") == "attendees" {
+            if request.httpMethod == "GET", Fixture.query(request, "fields") != nil {
                 return readStatus == 200
                     ? (200, #"{"attendees":[{"email":"a@x.com","self":true,"responseStatus":"needsAction"}]}"#, [:])
                     : (readStatus, "{}", [:])
@@ -508,7 +508,7 @@ final class CalendarIntegrationTests: XCTestCase {
         let h = try harness()
         try connect(h)
         h.net.respond = { request, _ in
-            if Fixture.query(request, "fields") == "attendees" { return (404, "{}", [:]) }
+            if Fixture.query(request, "fields") != nil { return (404, "{}", [:]) }
             return (200, Fixture.inviteEventJSON, [:])
         }
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings

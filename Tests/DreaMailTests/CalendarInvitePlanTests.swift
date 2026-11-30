@@ -405,7 +405,7 @@ final class CalendarInvitePlanTests: XCTestCase {
 
     /// The copy is recognised from Google's event as `locate` reads it later.
     func testAnImportedCopyFoundLaterStillAnswersByEmail() throws {
-        let json = #"{"id":"c1","iCalUID":"uid-1@google.com","organizer":{"email":"org@y.com"},"start":{"dateTime":"2026-01-05T10:00:00Z"},"end":{"dateTime":"2026-01-05T11:00:00Z"},"extendedProperties":{"private":{"dreamailImported":"1"}}}"#
+        let json = #"{"id":"c1","iCalUID":"uid-1@google.com","summary":"Review","location":"Room 2","organizer":{"email":"org@y.com"},"start":{"dateTime":"2026-01-05T10:00:00Z"},"end":{"dateTime":"2026-01-05T11:00:00Z"},"extendedProperties":{"private":{"dreamailImported":"1"}}}"#
         let event = try JSONDecoder().decode(GCalendarEvent.self, from: Data(json.utf8))
         XCTAssertTrue(event.isImportedCopy)
         let record = CalendarInviteEventRecord(messageId: "m", accountId: "a@x.com", calendarId: "primary",
