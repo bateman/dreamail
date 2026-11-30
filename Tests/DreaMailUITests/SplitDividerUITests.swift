@@ -12,7 +12,10 @@ final class SplitDividerUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
-                                "-readingPaneHidden", "NO"]
+                                "-readingPaneHidden", "NO",
+                                // The sidebar is collapsed by default; the drags
+                                // need it open (a launch argument freezes it).
+                                "-sidebarHidden", "NO"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -33,25 +36,39 @@ final class SplitDividerUITests: XCTestCase {
                     thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
-    /// XCUI exposes only the list | reading pane divider (2|3) as a splitter on
-    /// CI; the sidebar | list one (1|2) is not reachable, so it is checked by hand.
-    func testListPaneDividerKeepsSidebarWidth() {
+    /// 2|3 must leave the sidebar alone; 1|2 must leave the reading pane alone.
+    /// The sidebar | list divider is a splitter only if XCUI exposes it: when it
+    /// does not, that half is left to the manual check.
+    func testDividersChangeOnlyTheirNeighbours() {
         let app = launch()
-        let sidebarAnchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
-        XCTAssertTrue(sidebarAnchor.waitForExistence(timeout: 5))
-        let found = dividers(app)
-        guard found.count == 1 else {
-            XCTFail("Expected the list | pane divider, found \(found.count): "
-                    + app.windows.firstMatch.splitters.allElementsBoundByIndex.map { "\($0.frame)" }.joined(separator: ", "))
+        let window = app.windows.firstMatch
+        let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
+        XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
+        var found = dividers(app)
+        guard !found.isEmpty else {
+            XCTFail("no divider found (window \(window.frame))")
             return
         }
-        let dividerBefore = found[0].frame.minX
-        let sidebarBefore = sidebarAnchor.frame
-        drag(found[0], by: -60)
-        let moved = dividers(app)
-        XCTAssertEqual(moved.count, 1)
-        XCTAssertNotEqual(moved[0].frame.minX, dividerBefore, accuracy: 5, "the divider did not move")
-        XCTAssertEqual(sidebarAnchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
-        XCTAssertEqual(sidebarAnchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
+        let list = found.count - 1  // the list | reading pane divider is the last one
+        let sidebarBefore = anchor.frame
+        let dividerBefore = found[list].frame.minX
+        drag(found[list], by: -60)
+        found = dividers(app)
+        XCTAssertEqual(found.count, list + 1)
+        XCTAssertNotEqual(found[list].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
+        XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
+        XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
+        guard found.count == 2 else {
+            print("SplitDivider: sidebar | list divider not exposed (\(found.count) splitters): 1|2 not checked")
+            return
+        }
+        let paneBefore = window.frame.maxX - found[1].frame.maxX
+        let firstBefore = found[0].frame.minX
+        drag(found[0], by: 40)
+        found = dividers(app)
+        XCTAssertEqual(found.count, 2)
+        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
+        XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
+                       "dragging 1|2 moved the reading pane")
     }
 }
