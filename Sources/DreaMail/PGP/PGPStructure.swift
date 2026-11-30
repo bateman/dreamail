@@ -157,8 +157,13 @@ enum PGPStructure {
             // An OpenPGP signature part under a `multipart/signed` that does
             // not name the OpenPGP protocol (missing, another value, or not
             // readable): not verified, but reported, so the message says
-            // "can't verify" instead of showing a bare `signature.asc`.
+            // "can't verify" instead of showing a bare `signature.asc`. The
+            // part it claims to sign is still walked, so an encrypted part
+            // inside keeps its own rules (partly encrypted, remote content).
             out.append(PGPLocatedFinding(.malformedMIME, path: path))
+            if let signed = node.children.first {
+                walk(signed, path: path + [0], into: &out)
+            }
             return
         case "multipart/encrypted" where protocolIs(type, encryptedProtocol):
             let wellFormed = trustworthy && isMIMEEncrypted(type: type, children: node.children.map(\.contentType))
