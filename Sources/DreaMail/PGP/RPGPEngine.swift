@@ -355,7 +355,12 @@ struct RPGPReply: Decodable, Equatable {
                           validity: PGPKeyValidity(rawValue: validity) ?? .unsupported,
                           canSignOutbound: subkeys?.contains { $0.canSign == true } ?? false,
                           canEncryptOutbound: subkeys?.contains { $0.canEncrypt == true } ?? false,
-                          algorithms: ([algorithm] + (subkeys ?? []).map(\.algorithm)).compactMap { $0 },
+                          // Only subkeys the outbound policy would use: an
+                          // unbound, revoked or expired subkey appended to a
+                          // legacy key must not make it look modern.
+                          algorithms: ([algorithm] + (subkeys ?? [])
+                              .filter { $0.canSign == true || $0.canEncrypt == true }
+                              .map(\.algorithm)).compactMap { $0 },
                           version: version)
         }
     }

@@ -135,8 +135,9 @@ struct PGPKeySummary: Sendable, Equatable {
     /// (`can_encrypt_outbound`).
     var canEncryptOutbound = false
     /// Algorithm names as the library states them (`Ed25519`, `X25519`,
-    /// `ECDSA`, ...): the primary key's first, then each subkey's. Empty
-    /// where it says nothing.
+    /// `ECDSA`, ...): the primary key's first, then those of the subkeys
+    /// that sign or encrypt under the outbound policy. Empty where it says
+    /// nothing.
     var algorithms: [String] = []
     /// The primary key's OpenPGP version (4, 6), as the library states it.
     var version: Int?

@@ -201,7 +201,8 @@ enum PGPOutboundNotice {
 
 /// The algorithm line of a key's details in Settings, e.g.
 /// "Ed25519 / X25519 · v6": the library's names, the primary key's first,
-/// then the subkeys', each once, and the primary key's version. Nil when
+/// then those of the subkeys the outbound policy would use, each once, and
+/// the primary key's version. Nil when
 /// the library says nothing. Only words what the library stated.
 enum PGPKeyAlgorithms {
     static func text(for key: PGPKeySummary) -> String? {
