@@ -575,8 +575,10 @@ struct ThreadDetailView: View {
                 }
             } message: {
                 if let msg = unsubscribeTarget,
-                   let action = ListUnsubscribe.offer(from: msg)?.preferredAction {
-                    Text(ListUnsubscribe.confirmationDetail(for: action))
+                   let offer = ListUnsubscribe.offer(from: msg),
+                   let action = offer.preferredAction {
+                    Text(ListUnsubscribe.confirmationDetail(
+                        for: action, fallbackMailto: offer.mailto))
                 }
             }
             .confirmationDialog(
