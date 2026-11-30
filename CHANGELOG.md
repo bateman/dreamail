@@ -31,6 +31,11 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **Mute and snooze work on this Mac.** Gmail's API supports neither, so
+  `m` archives the conversation and DreaMail keeps later replies out of the
+  Inbox, as Gmail does; snooze no longer pretends to sync with Gmail and says
+  it works on this Mac only. (#156)
+
 - **Unsubscribe that doesn't give up.** When a mailing list refuses the
   one-click request, DreaMail sends the unsubscribe email or opens the
   list's unsubscribe page in the browser, and says which. (#154)
