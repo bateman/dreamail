@@ -73,6 +73,22 @@ enum MailLayout {
         return .threePane
     }
 
+    /// A conversation opens as the full-window focus view when there is no
+    /// side pane to show it in: full-window style, or a reading pane the user
+    /// hid (Gmail's "No split"). Opening then never touches the pane flag.
+    static func opensFullWindow(fullWindowThreads: Bool, readingPaneHidden: Bool) -> Bool {
+        fullWindowThreads || readingPaneHidden
+    }
+
+    /// Whether compose treats the pane as hidden: where a conversation opens
+    /// full window the pane is the focus view itself, visible only while one
+    /// is open; otherwise it is the stored flag (false there).
+    static func paneHiddenForCompose(fullWindowThreads: Bool, readingPaneHidden: Bool,
+                                     threadFocus: Bool) -> Bool {
+        opensFullWindow(fullWindowThreads: fullWindowThreads,
+                        readingPaneHidden: readingPaneHidden) ? !threadFocus : false
+    }
+
     /// Width the layout mode is computed from: the mailbox host, less the
     /// Ask AI panel, plus the collapsed sidebar's icon strip when it is on
     /// screen. The strip sits outside the host (right of the account rail)

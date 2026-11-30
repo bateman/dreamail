@@ -123,7 +123,18 @@ struct ContentView: View {
     /// inline-compose promotion. In full-window style the pane is the focus
     /// view itself: visible while a conversation is open, hidden on the list.
     private var effectivePaneHidden: Bool {
-        fullWindowThreads ? !store.threadFocusMode : readingPaneHidden
+        MailLayout.paneHiddenForCompose(
+            fullWindowThreads: fullWindowThreads,
+            readingPaneHidden: readingPaneHidden,
+            threadFocus: store.threadFocusMode)
+    }
+
+    /// Conversations open full window (thread focus) when there is no pane
+    /// to show them in: full-window style, or a pane the user hid. Opening
+    /// never changes `readingPaneHidden`; only its button / ⌥⌘0 does.
+    private var opensFullWindow: Bool {
+        MailLayout.opensFullWindow(fullWindowThreads: fullWindowThreads,
+                                   readingPaneHidden: readingPaneHidden)
     }
 
     /// Sidebar collapse driven by ←/→ (and the native toolbar toggle).
@@ -303,13 +314,18 @@ struct ContentView: View {
                 selectedThreadId: store.selectedThreadId,
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
-            else if let selected = store.selectedThreadId {
-                detailSelectionTask?.cancel()
-                store.openDetail(selected)
+            else {
+                // Showing the pane from the full-window view puts the open
+                // conversation into it.
+                store.threadFocusMode = false
+                if let selected = store.selectedThreadId {
+                    detailSelectionTask?.cancel()
+                    store.openDetail(selected)
+                }
             }
         }
         .onChange(of: store.threadFocusMode) {
-            guard fullWindowThreads else { return }
+            guard opensFullWindow else { return }
             store.readingPaneHiddenForCompose = !store.threadFocusMode
             // Going back to the list with an inline reply open keeps the
             // draft as a floating card instead of tearing it down.
@@ -406,10 +422,6 @@ struct ContentView: View {
         Button {
             guard store.selectedThreadId != nil else { return }
             store.threadFocusMode.toggle()
-            if store.threadFocusMode, !fullWindowThreads {
-                readingPaneHidden = false
-                store.readingPaneHiddenForCompose = false
-            }
         } label: {
             Label(store.threadFocusMode ? "Exit Focus" : "Focus Conversation",
                   systemImage: store.threadFocusMode
@@ -1344,10 +1356,6 @@ private extension ContentView {
                     finishing: store.composeFinishing)
                 if !composeClaimsReturn, store.selectedThreadId != nil {
                     store.threadFocusMode.toggle()
-                    if store.threadFocusMode, !fullWindowThreads {
-                        readingPaneHidden = false
-                        store.readingPaneHiddenForCompose = false
-                    }
                     return nil
                 }
             }
@@ -1704,11 +1712,7 @@ private extension ContentView {
                    !store.isDraftOnly(thread) {
                     detailSelectionTask?.cancel()
                     store.openDetail(thread.id)
-                    if fullWindowThreads {
-                        store.threadFocusMode = true
-                    } else {
-                        readingPaneHidden = false
-                    }
+                    if opensFullWindow { store.threadFocusMode = true }
                 }
                 return nil
             default:
@@ -1781,11 +1785,7 @@ private extension ContentView {
         }
         detailSelectionTask?.cancel()
         store.openDetail(thread.id)
-        if fullWindowThreads {
-            store.threadFocusMode = true
-        } else {
-            readingPaneHidden = false
-        }
+        if opensFullWindow { store.threadFocusMode = true }
     }
 
     /// Gmail `u`: back to the conversation list. The selection stays on the
@@ -1890,12 +1890,8 @@ private extension ContentView {
             store.clearSelection()
             return
         }
-        guard intent.revealsReadingPane else { return }
-        if fullWindowThreads {
-            store.threadFocusMode = true
-        } else {
-            readingPaneHidden = false
-        }
+        guard intent.opensConversation else { return }
+        if opensFullWindow { store.threadFocusMode = true }
     }
 
     /// Open the detail pane for a browse selection. Single keypresses open with

@@ -98,4 +98,24 @@ final class MailLayoutTests: XCTestCase {
         XCTAssertEqual(MailLayout.resolvedThreePaneMinimumWidth(
             environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_THREE_PANE_MIN_WIDTH": "-5"]), 1_080)
     }
+
+    func testHiddenPaneOpensConversationsFullWindow() {
+        XCTAssertTrue(MailLayout.opensFullWindow(fullWindowThreads: false, readingPaneHidden: true))
+        XCTAssertTrue(MailLayout.opensFullWindow(fullWindowThreads: true, readingPaneHidden: false))
+        XCTAssertFalse(MailLayout.opensFullWindow(fullWindowThreads: false, readingPaneHidden: false))
+    }
+
+    func testComposePaneHiddenFollowsFocusWhereConversationsOpenFullWindow() {
+        // Pane hidden: visible only while the conversation is open.
+        XCTAssertTrue(MailLayout.paneHiddenForCompose(
+            fullWindowThreads: false, readingPaneHidden: true, threadFocus: false))
+        XCTAssertFalse(MailLayout.paneHiddenForCompose(
+            fullWindowThreads: false, readingPaneHidden: true, threadFocus: true))
+        // Pane shown: never hidden, focus or not.
+        XCTAssertFalse(MailLayout.paneHiddenForCompose(
+            fullWindowThreads: false, readingPaneHidden: false, threadFocus: false))
+        // Full-window style unchanged.
+        XCTAssertTrue(MailLayout.paneHiddenForCompose(
+            fullWindowThreads: true, readingPaneHidden: false, threadFocus: false))
+    }
 }
