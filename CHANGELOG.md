@@ -11,9 +11,13 @@ minor versions may still change behavior.
   signed, "can't verify", warning and error badges sit right after the
   sender's name, as Gmail's verified-sender check, in a fixed square, so the
   date and the header buttons keep their place; shown on collapsed and open
-  messages. A `multipart/signed` message with an OpenPGP signature part but
-  no usable `protocol` parameter now says "Can't verify the signature"
-  instead of showing only `signature.asc`.
+  messages. With a badge the sender's address is always shown next to the
+  name (the signature vouches for the address, not the name), and check,
+  seal or padlock symbols at the end of a sender's name are dropped from
+  the message header. A
+  two-part `multipart/signed` message with an OpenPGP signature part but no
+  usable `protocol` parameter now says "Can't verify the signature" instead
+  of showing only `signature.asc`.
 
 - The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.

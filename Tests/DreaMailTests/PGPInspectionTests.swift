@@ -95,6 +95,25 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertEqual(try reason(encrypted), .decryptionUnavailable)
     }
 
+    /// What the user sees of a two-part `multipart/signed` without the
+    /// OpenPGP protocol: "can't verify" (neutral), the body as it is, no
+    /// signature lines (so no Import key), and the engine is not asked.
+    func testASignedMessageWithoutTheProtocolSaysCantVerify() async throws {
+        let engine = aliceSigned()
+        let raw = PGPCorpus.signedSimple().replacingOccurrences(of: "protocol=\"application/pgp-signature\"",
+                                                                 with: "")
+        let checked = try XCTUnwrap(await security(raw, engine))
+        XCTAssertEqual(checked.signature, .notChecked(.malformed))
+        let indicator = PGPSecurityRules.indicator(for: checked)
+        XCTAssertEqual(indicator.tone, .neutral)
+        XCTAssertEqual(indicator.reason, .notChecked)
+        XCTAssertFalse(indicator.showsSignedMark)
+        XCTAssertEqual(PGPDisplay.summary(indicator)?.title, "Can’t verify the signature")
+        XCTAssertEqual(PGPDisplay.body(for: checked, indicator: indicator), .original)
+        XCTAssertEqual(PGPDisplay.signatureLines(checked), [])
+        XCTAssertEqual(engine.calls.count, 0)
+    }
+
     func testMalformedAndPlainMessages() async {
         let engine = FakeOpenPGPEngine()
         let malformed = await security(PGPCorpus.malformedSigned, engine)

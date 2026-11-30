@@ -153,13 +153,15 @@ enum PGPStructure {
                 walk(signed, path: path + [0], into: &out)
             }
             return
-        case "multipart/signed" where node.children.contains(where: { $0.contentType.mimeType == signatureProtocol }):
-            // An OpenPGP signature part under a `multipart/signed` that does
-            // not name the OpenPGP protocol (missing, another value, or not
-            // readable): not verified, but reported, so the message says
-            // "can't verify" instead of showing a bare `signature.asc`. The
-            // part it claims to sign is still walked, so an encrypted part
-            // inside keeps its own rules (partly encrypted, remote content).
+        case "multipart/signed" where node.children.count == 2
+                && node.children[1].contentType.mimeType == signatureProtocol:
+            // Leniency, not a verdict: RFC 3156's shape (a part, then an
+            // OpenPGP signature) under a `multipart/signed` that does not
+            // name the OpenPGP protocol (missing, another value, unreadable)
+            // is reported as malformed, so the message says "can't verify"
+            // instead of showing a bare `signature.asc`. The part it claims
+            // to sign is still walked, so an encrypted part inside keeps its
+            // own rules. Any other shape is walked as any multipart.
             out.append(PGPLocatedFinding(.malformedMIME, path: path))
             if let signed = node.children.first {
                 walk(signed, path: path + [0], into: &out)

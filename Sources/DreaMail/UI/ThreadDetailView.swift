@@ -2469,13 +2469,29 @@ struct MessageCard: View {
                         Group {
                             if expanded {
                                 participantMenu(message.fromHeader, nameSize: 14,
-                                                nameWeight: .semibold, fillsWidth: false)
+                                                nameWeight: .semibold, fillsWidth: false,
+                                                keepsEmail: showsSenderBadge,
+                                                stripsBadgeLookalikes: PGPFeatures.isEnabled)
                             } else {
-                                Text(senderName)
-                                    .font(.system(size: metrics.nameFontSize,
-                                                  weight: .semibold))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
+                                HStack(spacing: 6) {
+                                    // With OpenPGP on nothing at the end of
+                                    // a name may pass for the badge.
+                                    Text(PGPFeatures.isEnabled
+                                         ? PGPDisplay.withoutBadgeLookalikes(senderName) : senderName)
+                                        .font(.system(size: metrics.nameFontSize,
+                                                      weight: .semibold))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    // The badge vouches for the address only.
+                                    if showsSenderBadge {
+                                        Text(MessageParser.emailAddress(message.fromHeader))
+                                            .font(.system(size: metrics.nameFontSize - 1.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .accessibilityIdentifier("messageSenderAddress")
+                                    }
+                                }
                             }
                         }
                         .accessibilityElement(children: .contain)
@@ -2579,6 +2595,12 @@ struct MessageCard: View {
         }
     }
 
+    /// A badge follows the name: the From address is then always shown.
+    private var showsSenderBadge: Bool {
+        pgpReading != nil || (pgpCandidate && store.openPGP.uncheckable.contains(message.id))
+            || Self.showsSenderBadgeProbe
+    }
+
     /// Right after the sender's name, in both states: the OpenPGP verdict
     /// once the message is checked (`PGPCenter`), or "can't check now".
     /// One fixed square, so the name row does not reflow around it. Nothing,
@@ -2586,12 +2608,14 @@ struct MessageCard: View {
     @ViewBuilder
     private var senderBadge: some View {
         let side = metrics.senderBadgeSize
-        // On a collapsed row the row's own button lies over it, as Gmail:
-        // a click opens the message; the details open from the open header.
+        // On a collapsed row it is a plain symbol (the row's own button lies
+        // over it, as Gmail: a click opens the message); the details open
+        // from the open header.
         if let reading = pgpReading {
             PGPIndicatorButton(reading: reading, accountId: message.accountId,
                                onDecryptPart: { checkPGP(decryptPart: true) },
-                               symbolSize: metrics.senderBadgeSymbolSize)
+                               symbolSize: metrics.senderBadgeSymbolSize,
+                               opensDetails: expanded)
                 .frame(width: side, height: side)
         } else if pgpCandidate, store.openPGP.uncheckable.contains(message.id) {
             PGPUncheckableIndicator(symbolSize: metrics.senderBadgeSymbolSize)
@@ -3447,12 +3471,18 @@ struct MessageCard: View {
     /// (draft to them, search their mail, copy, VIP, split, block).
     /// `fillsWidth` false: the menu hugs its label, so whatever follows it
     /// in the row (the sender badge) sits right after the name.
+    /// `keepsEmail`: the address is never dropped for the name (a sender
+    /// badge follows). `stripsBadgeLookalikes`: symbols that imitate the
+    /// badge leave the end of the name (OpenPGP on).
     @ViewBuilder
     private func participantMenu(_ raw: String, nameSize: CGFloat = 12.5,
                                  nameWeight: Font.Weight = .regular,
-                                 fillsWidth: Bool = true) -> some View {
+                                 fillsWidth: Bool = true,
+                                 keepsEmail: Bool = false,
+                                 stripsBadgeLookalikes: Bool = false) -> some View {
         let email = MessageParser.emailAddress(raw)
-        let name = store.participantDisplayName(fromHeader: raw)
+        let shownName = store.participantDisplayName(fromHeader: raw)
+        let name = stripsBadgeLookalikes ? PGPDisplay.withoutBadgeLookalikes(shownName) : shownName
         let showEmail = name.lowercased() != email.lowercased()
         // Canonical "is this me" set (accounts ∪ send-as aliases) — same as
         // reply-all / participant labeling elsewhere in this file.
@@ -3527,7 +3557,7 @@ struct MessageCard: View {
             // through to the header's collapse onTapGesture. The Menu's
             // outer maxWidth frame (below) expands layout proposal only.
             participantLabel(name: name, email: email, showEmail: showEmail,
-                             nameSize: nameSize, nameWeight: nameWeight)
+                             nameSize: nameSize, nameWeight: nameWeight, keepsEmail: keepsEmail)
                 .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -3543,10 +3573,28 @@ struct MessageCard: View {
     /// like "Ale…sque abda…y.edu".
     @ViewBuilder
     private func participantLabel(name: String, email: String, showEmail: Bool,
-                                  nameSize: CGFloat, nameWeight: Font.Weight) -> some View {
+                                  nameSize: CGFloat, nameWeight: Font.Weight,
+                                  keepsEmail: Bool = false) -> some View {
         let nameFont = Font.system(size: nameSize * fontScale, weight: nameWeight)
         let emailFont = Font.system(size: (nameSize - 1.5) * fontScale)
-        if showEmail {
+        if showEmail, keepsEmail {
+            // Next to an OpenPGP badge: the badge vouches for the address,
+            // never for the name the sender chose, so the address always
+            // shows and the name gives way.
+            HStack(spacing: 6) {
+                Text(name)
+                    .font(nameFont)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Text(email)
+                    .font(emailFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityIdentifier("messageSenderAddress")
+            }
+        } else if showEmail {
             // Two alternatives only: a non-fixedSize name with .tail already
             // "fits" any proposal by truncating, so a middle name-only tier
             // would never be selected.

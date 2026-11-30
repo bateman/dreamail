@@ -5,7 +5,8 @@ import XCTest
 /// controls and the row's height are the same with and without it, collapsed
 /// and open. OpenPGP is off in the UI-test build, so the slot is measured
 /// with its UI-test stand-in (`DREAMAIL_UI_TEST_SENDER_BADGE=1`), which takes
-/// the same place as every badge (signed, can't verify, warning, error).
+/// the same place as every badge (signed, can't verify, warning, error). It
+/// measures the slot, not the real badge; C-107 checks that by hand.
 /// Demo t2 has four messages: three collapsed rows, then the newest open.
 final class SenderBadgeSlotUITests: XCTestCase {
     private struct Header: Equatable {
@@ -14,6 +15,7 @@ final class SenderBadgeSlotUITests: XCTestCase {
         var dates: [CGRect] = []
         var controls: [CGRect] = []
         var rows: [CGRect] = []
+        var addresses: [CGRect] = []
     }
 
     private static let controlIds = ["messageHeaderStar", "messageHeaderReply",
@@ -55,7 +57,8 @@ final class SenderBadgeSlotUITests: XCTestCase {
                       badges: frames("messageSenderBadge", in: root),
                       dates: frames("messageHeaderDate", in: root),
                       controls: Self.controlIds.flatMap { frames($0, in: root) },
-                      rows: frames("messageRowFrame", in: root))
+                      rows: frames("messageRowFrame", in: root),
+                      addresses: frames("messageSenderAddress", in: root))
     }
 
     /// The header of demo t2 once two reads 0.3 s apart agree.
@@ -102,6 +105,11 @@ final class SenderBadgeSlotUITests: XCTestCase {
             XCTAssertEqual(badge.width, 16, accuracy: 0.5, "a fixed square")
             XCTAssertEqual(badge.height, 16, accuracy: 0.5, "a fixed square")
         }
+        // The badge vouches for the address, not the name: with a badge the
+        // From address shows on every collapsed row (the open row's menu
+        // label carries it too; C-107 checks it by eye).
+        XCTAssertEqual(plain.addresses, [], "no badge, no forced address")
+        XCTAssertGreaterThanOrEqual(badged.addresses.count, 3, "\(badged.addresses)")
         for (date, badge) in zip(badged.dates, badged.badges) {
             XCTAssertLessThanOrEqual(badge.maxX, date.minX, "before the date: \(badge) \(date)")
         }

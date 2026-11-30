@@ -625,7 +625,9 @@ final class RPGPLinkedTests: XCTestCase {
     /// it: A's Sent copy is signed; B's Inbox copy, as Gmail delivers it,
     /// says "can't verify: unknown key" while B lacks A's key (with Import
     /// key), and is signed once B imports it. B has a key of its own, as in
-    /// the owner's test.
+    /// the owner's test. It takes the well-formed `protocol` path, which the
+    /// code before this branch handles the same way: a regression guard, not
+    /// a reproduction of the missing indicator seen on a real Inbox copy.
     @MainActor
     func testASignedMessageAsTheSenderAndTheRecipientSeeIt() async throws {
         let aliceAccount = "alice@example.org", bobAccount = "bob@example.org"

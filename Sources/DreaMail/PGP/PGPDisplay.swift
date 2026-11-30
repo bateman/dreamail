@@ -316,6 +316,25 @@ enum PGPDisplay {
         }
     }
 
+    /// A sender's display name shown next to an OpenPGP badge, without the
+    /// trailing symbols that imitate one (check marks, seals, padlocks), so
+    /// an unsigned "Acme ✅" cannot pass for a signed "Acme". A name made only
+    /// of them is kept as it is.
+    static func withoutBadgeLookalikes(_ name: String) -> String {
+        let lookalikes: Set<UInt32> = [
+            0x2713, 0x2714, 0x2611, 0x2705, 0x2716, 0x2717, 0x2718, 0x274C, 0x274E,
+            0x1F50F, 0x1F510, 0x1F512, 0x1F513, 0x1F6E1, 0x1F3C5, 0x1F396, 0x1F4DB,
+            0x2B50, 0x1F31F, 0xFE0E, 0xFE0F, 0x200D, 0x20E3,
+        ]
+        var scalars = Array(name.unicodeScalars)
+        while let last = scalars.last,
+              lookalikes.contains(last.value) || last.properties.isWhitespace {
+            scalars.removeLast()
+        }
+        let trimmed = String(String.UnicodeScalarView(scalars))
+        return trimmed.isEmpty ? name : trimmed
+    }
+
     /// A user ID as text that cannot mislead: control characters (a
     /// newline that fakes a second user ID) and bidirectional formatting
     /// characters (which reorder what is shown) are written as visible
