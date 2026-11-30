@@ -285,11 +285,11 @@ final class PGPLocalDraftsTests: XCTestCase {
         // copy the columns out inside the closure.
         let stored = try await q.read { db -> (to: String?, cc: String?, bcc: String?, body: String?,
                                                attachments: Data?)? in
-            guard let stored = try Row.fetchOne(
+            guard let fetched = try Row.fetchOne(
                 db, sql: "SELECT toHeader, ccHeader, bccHeader, body, attachmentsJSON FROM scheduledSend")
             else { return nil }
-            return (stored["toHeader"], stored["ccHeader"], stored["bccHeader"], stored["body"],
-                    stored["attachmentsJSON"])
+            return (fetched["toHeader"], fetched["ccHeader"], fetched["bccHeader"], fetched["body"],
+                    fetched["attachmentsJSON"])
         }
         XCTAssertEqual(stored?.to, "")
         XCTAssertEqual(stored?.cc, "")
