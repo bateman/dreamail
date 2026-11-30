@@ -87,7 +87,10 @@ extension MailStore {
     /// live draft left) trashes the conversation, with that action's own
     /// undo.
     func trashMessage(_ message: Message) {
-        runMessageAction(message) { state in
+        // `[self]`: the strong capture this one-shot body always had, now
+        // explicit, because the undo below captures `self` weakly
+        // (#ImplicitStrongCapture, Swift 6.4).
+        runMessageAction(message) { [self] state in
             switch MessageActionPlan.delete(state) {
             case .none:
                 return nil

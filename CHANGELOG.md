@@ -24,6 +24,20 @@ minor versions may still change behavior.
   over SMTP the Bcc line would reach everyone. Your own Google Cloud project
   must list the new scope (README). DEC-104.
 
+- **Unsubscribe from the link in the message, as Gmail does.** Bulk mail
+  (`Precedence: bulk`/`list`, or in Promotions, Updates, Social or Forums)
+  that arrives without a usable `List-Unsubscribe` header, for example
+  through iCloud Hide My Email, which removes it, now shows Unsubscribe
+  when its HTML has exactly one unsubscribe link. `Precedence` counts only
+  when the sender passes Gmail's DMARC check. The link opens in the browser
+  after a confirmation that names its domain, says it comes from the
+  message and was not checked, and warns when it is not on the sender's
+  domain; never a one-click request or an email. Only HTTPS links without
+  credentials or IP addresses count. As in Gmail, Unsubscribe no longer
+  shows in Spam. The `Precedence`
+  header is now stored (migration v78) and filled in when an older message
+  is opened.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that

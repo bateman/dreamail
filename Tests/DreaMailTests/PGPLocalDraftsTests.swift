@@ -281,15 +281,21 @@ final class PGPLocalDraftsTests: XCTestCase {
         // As stored.
         let q = try makeDB()
         try await q.write { db in try row.insert(db) }
-        // `Row` is not Sendable: read synchronously.
-        let stored = try q.read { db in
-            try Row.fetchOne(db, sql: "SELECT toHeader, ccHeader, bccHeader, body, attachmentsJSON FROM scheduledSend")
+        // `Row` is not Sendable, and Swift 6.4 picks the async `read` here:
+        // copy the columns out inside the closure.
+        let stored = try await q.read { db -> (to: String?, cc: String?, bcc: String?, body: String?,
+                                               attachments: Data?)? in
+            guard let fetched = try Row.fetchOne(
+                db, sql: "SELECT toHeader, ccHeader, bccHeader, body, attachmentsJSON FROM scheduledSend")
+            else { return nil }
+            return (fetched["toHeader"], fetched["ccHeader"], fetched["bccHeader"], fetched["body"],
+                    fetched["attachmentsJSON"])
         }
-        XCTAssertEqual(stored?["toHeader"], "")
-        XCTAssertEqual(stored?["ccHeader"], "")
-        XCTAssertEqual(stored?["bccHeader"], "")
-        XCTAssertEqual(stored?["body"], "")
-        XCTAssertEqual(stored?["attachmentsJSON"], ScheduledSend.encodeAttachments([]))
+        XCTAssertEqual(stored?.to, "")
+        XCTAssertEqual(stored?.cc, "")
+        XCTAssertEqual(stored?.bcc, "")
+        XCTAssertEqual(stored?.body, "")
+        XCTAssertEqual(stored?.attachments, ScheduledSend.encodeAttachments([]))
     }
 
     func testSignedAndPlainScheduledRowsAreUnchanged() {

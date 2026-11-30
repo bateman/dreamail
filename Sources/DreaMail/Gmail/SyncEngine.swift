@@ -1778,6 +1778,10 @@ actor SyncEngine {
                        let kept = existing.deliveredTo, !kept.isEmpty {
                         msg.deliveredTo = kept
                     }
+                    if (msg.precedence ?? "").isEmpty,
+                       let kept = existing.precedence, !kept.isEmpty {
+                        msg.precedence = kept
+                    }
                     // A metadata read cannot see the structure: what a full
                     // read found stands, ciphertext snippet not restored.
                     if existing.isEncrypted == true {

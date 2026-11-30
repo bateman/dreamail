@@ -22,7 +22,10 @@ extension MailStore {
         // lands in the Keychain and the account insert then fails, leaving
         // an orphan token for an account the app never shows.
         guard cacheAcceptsWrites() else { return }
-        accountSignInTask = Task {
+        // `[self]`: the task holds the store until sign-in ends, as it did
+        // when `self` was captured implicitly; Swift 6.4 wants it spelled out
+        // because `store:` below captures it weakly (#ImplicitStrongCapture).
+        accountSignInTask = Task { [self] in
             defer { accountSignInTask = nil }
             do {
                 let pool = db
