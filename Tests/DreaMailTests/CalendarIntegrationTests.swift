@@ -157,7 +157,8 @@ final class CalendarIntegrationTests: XCTestCase {
         }
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
-                                                accountId: account) { sent += 1; return true }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1, "the e-mail reply still goes, as before")
         XCTAssertFalse(result.calendarWritten)
         XCTAssertEqual(h.steps.calls, [], "no browser, no consent")
@@ -458,7 +459,8 @@ final class CalendarIntegrationTests: XCTestCase {
             let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
             var sent = 0
             let result = await h.integration.answer(response, facts: facts(), findings: findings,
-                                                    accountId: account) { sent += 1; return true }
+                                                    accountId: account, organizerIsSender: false,
+                                                    senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
             XCTAssertEqual(sent, 0, "\(response): no e-mail when the calendar answered")
             XCTAssertTrue(result.calendarWritten, "\(response)")
             XCTAssertFalse(result.emailSent, "\(response)")
@@ -476,7 +478,8 @@ final class CalendarIntegrationTests: XCTestCase {
             let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
             let probe = EmailProbe()
             let result = await h.integration.answer(.declined, facts: facts(), findings: findings,
-                                                    accountId: account) {
+                                                    accountId: account, organizerIsSender: false,
+                                                    senderAuthenticated: false, messageId: "m1") {
                 probe.sent += 1
                 probe.requestsBefore.append(h.net.requests.count)
                 return true
@@ -498,7 +501,8 @@ final class CalendarIntegrationTests: XCTestCase {
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) { sent += 1; return false }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return false }
         XCTAssertEqual(sent, 1)
         XCTAssertFalse(result.emailSent)
         XCTAssertFalse(result.calendarWritten)
@@ -514,7 +518,8 @@ final class CalendarIntegrationTests: XCTestCase {
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) { sent += 1; return true }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertTrue(result.eventGone)
         XCTAssertEqual(sent, 1, "the e-mail answers instead")
         XCTAssertNil(result.calendarFailure, "nothing to report: the card looks again")
@@ -536,7 +541,8 @@ final class CalendarIntegrationTests: XCTestCase {
         let before = h.net.requests.count
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) { sent += 1; return true }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertEqual(result.calendarFailure, CalendarIntegration.slowDownMessage,
                        "no \"try again\": the e-mail already answered")
@@ -563,7 +569,8 @@ final class CalendarIntegrationTests: XCTestCase {
         XCTAssertEqual(findings?.route(for: facts()), .calendar(calendarId: "primary", eventId: "ev1"))
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
-                                                accountId: account) { sent += 1; return true }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1, "unconfirmed: the e-mail answers")
         XCTAssertEqual(result.calendarFailure, CalendarIntegration.offlineMessage)
     }
@@ -573,11 +580,21 @@ final class CalendarIntegrationTests: XCTestCase {
     /// Google's answer to the import: DreaMail's marked copy.
     private static let importedJSON = #"{"id":"new1","iCalUID":"abc123@google.com","summary":"Review","location":"Room 2","organizer":{"email":"org@x.com"},"start":{"dateTime":"2026-12-01T10:00:00Z"},"end":{"dateTime":"2026-12-01T11:00:00Z"},"attendees":[{"email":"a@x.com","self":true,"responseStatus":"accepted"}],"extendedProperties":{"private":{"dreamailImported":"1"}}}"#
 
-    /// Not on the calendar; the import answers with `importStatus`.
-    private func importingNet(_ h: Harness, importStatus: Int = 200, importBody: String? = nil) {
+    /// Not on the calendar; the import answers with `importStatus`. The
+    /// lookup with deleted events answers `deletedLookup` (empty by
+    /// default). The attendee read of a copy finds the account as `self`.
+    private func importingNet(_ h: Harness, importStatus: Int = 200, importBody: String? = nil,
+                              deletedLookup: (Int, String) = (200, #"{"items":[]}"#)) {
         let body = importBody ?? Self.importedJSON
         h.net.respond = { request, _ in
             if request.httpMethod == "POST" { return (importStatus, body, [:]) }
+            if request.httpMethod == "PATCH" { return (200, "{}", [:]) }
+            if Fixture.query(request, "fields") != nil {
+                return (200, #"{"etag":"\"e1\"","organizer":{"email":"org@x.com"},"attendees":[{"email":"a@x.com","self":true,"responseStatus":"accepted"}]}"#, [:])
+            }
+            if Fixture.query(request, "showDeleted") == "true" {
+                return (deletedLookup.0, deletedLookup.1, [:])
+            }
             return (200, Fixture.empty, [:])
         }
     }
@@ -598,7 +615,7 @@ final class CalendarIntegrationTests: XCTestCase {
             let probe = EmailProbe()
             let result = await h.integration.answer(
                 response, facts: facts(), findings: findings, accountId: account,
-                organizerIsSender: true, messageId: "m1") {
+                organizerIsSender: true, senderAuthenticated: true, messageId: "m1") {
                     probe.sent += 1
                     probe.requestsBefore.append(h.net.requests.count)
                     return true
@@ -623,8 +640,10 @@ final class CalendarIntegrationTests: XCTestCase {
         }
     }
 
-    /// A later answer on the imported copy goes by e-mail only: no second
-    /// import, no patch, so the organizer gets one notice per answer.
+    /// A later answer on the imported copy goes by e-mail, and the copy
+    /// takes the new answer with `sendUpdates=none`, as Gmail keeps its copy
+    /// in step: no second import, no notice from Google, one e-mail per
+    /// answer.
     func testALaterAnswerOnTheImportedCopyNotifiesOnce() async throws {
         let h = try harness()
         try connect(h)
@@ -633,31 +652,69 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let first = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                accountId: account, organizerIsSender: true,
-                                               messageId: "m1") { sent += 1; return true }
+                                               senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
         let copy = try XCTUnwrap(first.findings)
         XCTAssertEqual(copy.route(for: facts()), .emailOnly, "a copy: Google would notify nobody")
         XCTAssertFalse(copy.canAddToCalendar(facts(), organizerIsSender: true))
         let second = await h.integration.answer(.tentative, facts: facts(), findings: copy,
                                                 accountId: account, organizerIsSender: true,
-                                                messageId: "m1") { sent += 1; return true }
+                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 2, "one e-mail per answer")
         XCTAssertFalse(second.calendarAdded)
         XCTAssertFalse(second.calendarWritten)
+        XCTAssertTrue(second.copyUpdated)
+        XCTAssertNil(second.copyFailure)
         XCTAssertEqual(posts(h).count, 1, "imported once")
-        XCTAssertNil(h.net.requests.first { $0.httpMethod == "PATCH" })
+        let patches = h.net.requests.filter { $0.httpMethod == "PATCH" }
+        XCTAssertEqual(patches.count, 1)
+        let patch = try XCTUnwrap(patches.first)
+        XCTAssertTrue(patch.url!.path.hasSuffix("/calendars/primary/events/new1"), patch.url!.path)
+        XCTAssertEqual(Fixture.query(patch, "sendUpdates"), "none", "Google notifies nobody")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: patch.httpBody ?? Data()) as? [String: Any])
+        let attendees = try XCTUnwrap(json["attendees"] as? [[String: Any]])
+        XCTAssertEqual(attendees.count, 1)
+        XCTAssertEqual(attendees.first?["email"] as? String, "a@x.com")
+        XCTAssertEqual(attendees.first?["responseStatus"] as? String, "tentative")
+    }
+
+    /// A failed update of the copy leaves the answer sent: a passing note.
+    func testAFailedCopyUpdateDoesNotFailTheAnswer() async throws {
+        let h = try harness()
+        try connect(h)
+        importingNet(h)
+        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+        let first = await h.integration.answer(.accepted, facts: facts(), findings: findings,
+                                               accountId: account, organizerIsSender: true,
+                                               senderAuthenticated: true, messageId: "m1") { true }
+        let copy = try XCTUnwrap(first.findings)
+        h.net.respond = { _, _ in (500, "{}", [:]) }
+        var sent = 0
+        let second = await h.integration.answer(.declined, facts: facts(), findings: copy,
+                                                accountId: account, organizerIsSender: true,
+                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+        XCTAssertEqual(sent, 1)
+        XCTAssertTrue(second.emailSent)
+        XCTAssertFalse(second.copyUpdated)
+        let failure = try XCTUnwrap(second.copyFailure)
+        let feedback = CalendarAnswerFeedback(second, status: .declined, organizer: "org@example.com")
+        XCTAssertNil(feedback.error)
+        XCTAssertEqual(feedback.notice, "Declined — reply sent to org@example.com. "
+                       + CalendarAnswerFeedback.copyNotUpdatedMessage(failure))
     }
 
     func testNoImportWhenNoOrTheGuardsSayNo() async throws {
         var recurring = facts()
         recurring.isRecurring = true
-        let cases: [(String, CalendarResponse, CalendarInviteFacts, Bool, [String], Bool)] = [
-            ("decline", .declined, facts(), true, CalendarScope.recommended, true),
-            ("forwarded", .accepted, facts(), false, CalendarScope.recommended, true),
-            ("series", .accepted, recurring, true, CalendarScope.recommended, true),
-            ("read-only", .accepted, facts(), true, [CalendarScope.eventsReadOnly], true),
-            ("e-mail failed", .accepted, facts(), true, CalendarScope.recommended, false),
+        let all = CalendarScope.recommended
+        let cases: [(String, CalendarResponse, CalendarInviteFacts, Bool, Bool, [String], Bool)] = [
+            ("decline", .declined, facts(), true, true, all, true),
+            ("forwarded", .accepted, facts(), false, true, all, true),
+            ("spoofed From (no DMARC pass)", .accepted, facts(), true, false, all, true),
+            ("series", .accepted, recurring, true, true, all, true),
+            ("read-only", .accepted, facts(), true, true, [CalendarScope.eventsReadOnly], true),
+            ("e-mail failed", .accepted, facts(), true, true, all, false),
         ]
-        for (name, response, invitation, organizerIsSender, scopes, emailWorks) in cases {
+        for (name, response, invitation, organizerIsSender, authenticated, scopes, emailWorks) in cases {
             let h = try harness()
             try connect(h, scopes: scopes)
             importingNet(h)
@@ -666,7 +723,8 @@ final class CalendarIntegrationTests: XCTestCase {
             var sent = 0
             let result = await h.integration.answer(
                 response, facts: invitation, findings: findings, accountId: account,
-                organizerIsSender: organizerIsSender, messageId: "m1") { sent += 1; return emailWorks }
+                organizerIsSender: organizerIsSender, senderAuthenticated: authenticated,
+                messageId: "m1") { sent += 1; return emailWorks }
             XCTAssertEqual(sent, 1, name)
             XCTAssertFalse(result.calendarAdded, name)
             XCTAssertNil(result.addFailure, name)
@@ -686,7 +744,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: true,
-                                                messageId: "m1") { sent += 1; return true }
+                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertTrue(result.emailSent)
         XCTAssertFalse(result.calendarAdded)
@@ -713,11 +771,70 @@ final class CalendarIntegrationTests: XCTestCase {
         onCalendar.set()
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: true,
-                                                messageId: "m1") { true }
+                                                senderAuthenticated: true, messageId: "m1") { true }
         XCTAssertFalse(result.calendarAdded)
         XCTAssertEqual(result.findings?.event?.eventId, "ev1")
         XCTAssertEqual(posts(h).count, 0)
         XCTAssertNil(h.net.requests.first { $0.httpMethod == "PATCH" }, "the e-mail answered")
+    }
+
+    /// A deleted event with the invitation's UID is never imported over
+    /// (`events.import` could bring it back with the sender's text), and a
+    /// lookup that fails, even one only the primary calendar refuses,
+    /// stops the import.
+    func testNoImportOverADeletedEventOrAfterAFailedLookup() async throws {
+        let deleted = #"{"items":[{"id":"old1","status":"cancelled","iCalUID":"abc123@google.com"}]}"#
+        for (name, lookup) in [("deleted", (200, deleted)), ("refused", (403, "{}")), ("error", (500, "{}"))] {
+            let h = try harness()
+            try connect(h)
+            importingNet(h, deletedLookup: lookup)
+            let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+            var sent = 0
+            let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
+                                                    accountId: account, organizerIsSender: true,
+                                                    senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+            XCTAssertEqual(sent, 1, name)
+            XCTAssertTrue(result.emailSent, name)
+            XCTAssertFalse(result.calendarAdded, name)
+            XCTAssertEqual(posts(h).count, 0, name)
+            XCTAssertEqual(result.addFailure == nil, name == "deleted", "\(name): a failure is noted")
+            let strict = try XCTUnwrap(h.net.requests.first { Fixture.query($0, "showDeleted") == "true" }, name)
+            XCTAssertTrue(strict.url!.path.hasSuffix("/calendars/primary/events"), name)
+        }
+    }
+
+    /// Answering before the card's check finished still adds the event.
+    func testWithoutFindingsTheImportStillRuns() async throws {
+        let h = try harness()
+        try connect(h)
+        importingNet(h)
+        await h.integration.load(accountId: account)
+        let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
+                                                accountId: account, organizerIsSender: true,
+                                                senderAuthenticated: true, messageId: "m1") { true }
+        XCTAssertTrue(result.calendarAdded)
+        XCTAssertEqual(result.findings?.event?.eventId, "new1")
+        XCTAssertEqual(posts(h).count, 1)
+    }
+
+    func testAPausedAccountAnswersByEmailAndImportsNothing() async throws {
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = try harness(now: { clock })
+        try connect(h)
+        importingNet(h)
+        let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
+        h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
+        clock = clock.addingTimeInterval(1)
+        _ = await h.integration.check(facts(uid: "other"), messageId: "m2", accountId: account)
+        let before = h.net.requests.count
+        var sent = 0
+        let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
+                                                accountId: account, organizerIsSender: true,
+                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+        XCTAssertEqual(sent, 1)
+        XCTAssertFalse(result.calendarAdded)
+        XCTAssertEqual(result.addFailure, CalendarIntegration.slowDownMessage)
+        XCTAssertEqual(h.net.requests.count, before, "nothing is sent to Calendar while paused")
     }
 
     func testAnswerFeedbackAnnouncesTheImport() {
@@ -757,13 +874,15 @@ final class CalendarIntegrationTests: XCTestCase {
         try connect(h)
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
-                                                accountId: account) { sent += 1; return true }
+                                                accountId: account, organizerIsSender: false,
+                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertFalse(result.calendarWritten)
         var unanswerable = facts()
         unanswerable.isAnswerable = false
         let none = await h.integration.answer(.accepted, facts: unanswerable, findings: nil,
-                                              accountId: account) { sent += 1; return true }
+                                              accountId: account, organizerIsSender: false,
+                                              senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(none, .notSent)
         XCTAssertEqual(sent, 1, "what #51 refuses to answer is not e-mailed")
         XCTAssertEqual(h.net.requests.count, 0)
@@ -786,7 +905,7 @@ final class CalendarIntegrationTests: XCTestCase {
         sender.summary = "Review\u{202E}" + String(repeating: "x", count: 500)
         let lookupsBefore = lookups(h)
         let updated = try await h.integration.addToCalendar(
-            sender, findings: findings, organizerIsSender: true,
+            sender, findings: findings, organizerIsSender: true, response: nil,
             messageId: "m1", accountId: account)
         XCTAssertEqual(updated.event?.eventId, "new1")
         XCTAssertEqual(lookups(h), lookupsBefore + 1, "looked up again, without the cache")
@@ -815,7 +934,7 @@ final class CalendarIntegrationTests: XCTestCase {
         let findings = try XCTUnwrap(findingsCheck.findings)
         onCalendar.set()
         let updated = try await h.integration.addToCalendar(
-            facts(), findings: findings, organizerIsSender: true,
+            facts(), findings: findings, organizerIsSender: true, response: nil,
             messageId: "m1", accountId: account)
         XCTAssertEqual(updated.event?.eventId, "ev1")
         XCTAssertNil(h.net.requests.first { $0.httpMethod == "POST" }, "no second copy")
@@ -829,7 +948,7 @@ final class CalendarIntegrationTests: XCTestCase {
         let findings = try XCTUnwrap(findingsCheck.findings)
         do {
             _ = try await h.integration.addToCalendar(
-                facts(), findings: findings, organizerIsSender: false,
+                facts(), findings: findings, organizerIsSender: false, response: nil,
                 messageId: "m1", accountId: account)
             XCTFail("the organizer is not the sender")
         } catch {}
@@ -870,7 +989,7 @@ final class CalendarIntegrationTests: XCTestCase {
         let findingsCheck = await h.integration.check(facts(), messageId: "m1", accountId: account)
         let findings = try XCTUnwrap(findingsCheck.findings)
         _ = try await h.integration.addToCalendar(
-            facts(), findings: findings, organizerIsSender: true,
+            facts(), findings: findings, organizerIsSender: true, response: nil,
             messageId: "m1", accountId: account)
         let otherCheck = await h.integration.check(facts(), messageId: "m2", accountId: account)
         let other = try XCTUnwrap(otherCheck.findings)

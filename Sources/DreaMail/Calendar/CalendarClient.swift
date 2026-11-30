@@ -442,6 +442,19 @@ actor CalendarClient {
         return result.events.filter { $0.status != "cancelled" }
     }
 
+    /// Whether the calendar holds any event with this UID, deleted ones
+    /// included (`showDeleted`). Asked before an import, which must never
+    /// land on a deleted event: `events.import` with its UID could bring it
+    /// back with the sender's text. An empty or over-long UID counts as
+    /// present, so nothing is imported under it.
+    func hasEvent(calendarId: String, iCalUID: String) async throws -> Bool {
+        try require(.events)
+        guard !iCalUID.isEmpty, iCalUID.utf8.count <= Self.maxUIDBytes else { return true }
+        let result = try await pagedEvents(calendarId: calendarId,
+                                           query: ["iCalUID": iCalUID, "showDeleted": "true"])
+        return !result.events.isEmpty
+    }
+
     /// "Add to calendar" for an invitation Google did not put on the
     /// calendar: `events.import` keeps the invitation's UID, so the organizer's
     /// later updates match it, and lists the calendar's owner as a guest.
@@ -528,6 +541,24 @@ actor CalendarClient {
                 throw error
             }
         }
+    }
+
+    /// The user's own answer on an event that is the user's copy
+    /// (`GCalendarEvent.isImportedCopy`), after the e-mail answered: only
+    /// the user's `responseStatus` changes, with `sendUpdates=none`, so
+    /// nobody is notified; the e-mail was the organizer's notice. Same read,
+    /// ETag and own-event refusal as `respond`.
+    func setOwnResponseQuietly(calendarId: String, eventId: String, response: CalendarResponse,
+                               selfEmail: String) async throws {
+        try require(.writeEvents)
+        let path = "/calendars/\(Self.pathSegment(calendarId))/events/\(Self.pathSegment(eventId))"
+        let current = try await send("GET", path, query: ["fields": Self.answerFields])
+        let etag = try Self.etagRefusingOwnEvent(current)
+        let attendees = try Self.attendees(settingSelfResponse: response, in: current,
+                                           selfEmail: selfEmail)
+        _ = try await send("PATCH", path, query: ["sendUpdates": "none"],
+                           headers: etag.map { ["If-Match": $0] } ?? [:],
+                           jsonBody: ["attendees": attendees])
     }
 
     static let answerFields = "attendees,etag,organizer"

@@ -287,6 +287,19 @@ struct CalendarInviteService: Sendable {
         }
     }
 
+    /// Before an import: whether the primary calendar has the UID in any
+    /// state, deleted included. Throws on any failure, so a failed lookup
+    /// never leads to an import.
+    func primaryHasEvent(_ facts: CalendarInviteFacts) async throws -> Bool {
+        try await client.hasEvent(calendarId: "primary", iCalUID: facts.uid)
+    }
+
+    /// The user's answer on their copy of the event, notifying nobody.
+    func updateCopy(_ event: CalendarInviteEventRecord, response: CalendarResponse) async throws {
+        try await client.setOwnResponseQuietly(calendarId: event.calendarId, eventId: event.eventId,
+                                               response: response, selfEmail: event.accountId)
+    }
+
     /// "Add to calendar" on the primary calendar, with the account (its
     /// Google address, `accountId`) as the guest, answering `response`.
     func addToCalendar(_ facts: CalendarInviteFacts, response: CalendarResponse? = nil,

@@ -83,13 +83,26 @@ struct CalendarInviteFindings: Equatable, Sendable {
     /// After the e-mail reply, the invitation is also imported into the
     /// primary calendar with the answer, as Gmail does: only when the
     /// e-mail is the route (the event is not on the calendar), "Add to
-    /// Calendar" would be offered, and the answer is one that adds it
+    /// Calendar" would be offered, the sender passed Gmail's DMARC check
+    /// (a forged From must not put an accepted event on the calendar
+    /// without a click), and the answer is one that adds it
     /// (`CalendarInvitePlan.importsWithAnswer`). The import notifies
     /// nobody, so the e-mail stays the organizer's one notice.
     func importsAfterEmailReply(_ response: CalendarResponse, facts: CalendarInviteFacts,
-                                organizerIsSender: Bool) -> Bool {
-        route(for: facts) == .emailOnly && CalendarInvitePlan.importsWithAnswer(response)
+                                organizerIsSender: Bool, senderAuthenticated: Bool) -> Bool {
+        senderAuthenticated && route(for: facts) == .emailOnly
+            && CalendarInvitePlan.importsWithAnswer(response)
             && canAddToCalendar(facts, organizerIsSender: organizerIsSender)
+    }
+
+    /// After the e-mail reply, the user's copy of this event (imported, or
+    /// their own) gets the new answer too, as Gmail keeps its copy in step,
+    /// without notifying anybody (`CalendarClient.setOwnResponseQuietly`).
+    func updatesCopyAfterEmailReply(_ facts: CalendarInviteFacts) -> Bool {
+        guard let event, grant.canWriteEvents, route(for: facts) == .emailOnly,
+              event.isImportedCopy, !event.organizerIsSelf, event.calendarId == "primary",
+              !facts.isSingleOccurrence else { return false }
+        return CalendarRSVPRoute.matches(facts, event)
     }
 }
 
@@ -127,6 +140,10 @@ struct CalendarAnswerResult: Equatable, Sendable {
     /// The findings after the import (or after finding the event already
     /// there), for the card; nil when nothing was imported or looked up.
     var findings: CalendarInviteFindings?
+    /// The user's copy in the calendar now has the new answer.
+    var copyUpdated = false
+    /// Updating the copy failed: why, for a passing note.
+    var copyFailure: String?
 
     static let notSent = CalendarAnswerResult(emailSent: false, calendarWritten: false,
                                               calendarFailure: nil, eventGone: false)
@@ -157,9 +174,15 @@ struct CalendarAnswerFeedback: Equatable {
             self.init(notice: "\(status.subjectPrefix) — reply sent to \(organizer) and added to Google Calendar")
         } else if result.emailSent, let failure = result.addFailure {
             self.init(notice: "\(status.subjectPrefix) — reply sent to \(organizer). " + Self.notAddedMessage(failure))
+        } else if result.emailSent, let failure = result.copyFailure {
+            self.init(notice: "\(status.subjectPrefix) — reply sent to \(organizer). " + Self.copyNotUpdatedMessage(failure))
         } else {
             self.init()
         }
+    }
+
+    static func copyNotUpdatedMessage(_ failure: String) -> String {
+        "The event in Google Calendar still shows the earlier answer: " + failure
     }
 
     static func notAddedMessage(_ failure: String) -> String {
@@ -438,11 +461,15 @@ final class CalendarIntegration {
     ///
     /// Once the e-mail went, an invitation that is not on the calendar is
     /// imported there with the answer, as Gmail does
-    /// (`CalendarInviteFindings.importsAfterEmailReply`); the import
-    /// notifies nobody, and its failure leaves the answer sent.
+    /// (`CalendarInviteFindings.importsAfterEmailReply`), and the user's
+    /// copy already there gets the new answer
+    /// (`CalendarInviteFindings.updatesCopyAfterEmailReply`). Neither
+    /// notifies anybody, and neither failing undoes the answer. Without
+    /// findings (the card's check not done) the import still looks first.
     func answer(_ response: CalendarResponse, facts: CalendarInviteFacts,
                 occurrence: String? = nil, findings: CalendarInviteFindings?,
-                accountId: String, organizerIsSender: Bool = false, messageId: String = "",
+                accountId: String, organizerIsSender: Bool, senderAuthenticated: Bool,
+                messageId: String,
                 sendEmail: () async -> Bool) async -> CalendarAnswerResult {
         guard facts.isAnswerable else { return .notSent }
         var result = CalendarAnswerResult.notSent
@@ -469,24 +496,43 @@ final class CalendarIntegration {
             }
         }
         result.emailSent = await sendEmail()
-        if result.emailSent, let findings,
-           findings.importsAfterEmailReply(response, facts: facts, organizerIsSender: organizerIsSender) {
+        guard result.emailSent, deps.enabled,
+              case .connected(let grant) = status(for: accountId) else { return result }
+        var base = findings ?? CalendarInviteFindings(grant: grant)
+        base.grant = grant
+        if base.importsAfterEmailReply(response, facts: facts, organizerIsSender: organizerIsSender,
+                                       senderAuthenticated: senderAuthenticated) {
             await importAfterEmailReply(response, facts: facts, occurrence: occurrence,
-                                        findings: findings, messageId: messageId,
+                                        findings: base, messageId: messageId,
                                         accountId: accountId, into: &result)
+        } else if base.updatesCopyAfterEmailReply(facts), let event = base.event {
+            if isPaused(accountId) {
+                result.copyFailure = Self.slowDownMessage
+                return result
+            }
+            let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
+            do {
+                try await service.updateCopy(event, response: response)
+                result.copyUpdated = true
+            } catch {
+                noteFailure(error, accountId: accountId)
+                result.copyFailure = Self.message(for: error)
+            }
         }
         return result
     }
 
     /// The import after the e-mail reply. Looks the UID up again first, as
     /// "Add to Calendar" does; an event already there is not imported again
-    /// (nor written: the e-mail answered).
+    /// (nor written: the e-mail answered). Then asks the primary calendar
+    /// for the UID with deleted events included: any match, or any failure
+    /// of that lookup, means no import, so a deleted event is never brought
+    /// back.
     private func importAfterEmailReply(_ response: CalendarResponse, facts: CalendarInviteFacts,
                                        occurrence: String?, findings: CalendarInviteFindings,
                                        messageId: String, accountId: String,
                                        into result: inout CalendarAnswerResult) async {
-        guard deps.enabled, case .connected(let grant) = status(for: accountId),
-              grant.canWriteEvents else { return }
+        guard case .connected(let grant) = status(for: accountId), grant.canWriteEvents else { return }
         guard !isPaused(accountId) else {
             result.addFailure = Self.slowDownMessage
             return
@@ -496,18 +542,22 @@ final class CalendarIntegration {
         let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
         do {
             var updated = findings
+            var imported = false
             if let existing = try await service.locate(facts, chosen: chosen[accountId] ?? [],
                                                        messageId: messageId, accountId: accountId) {
                 updated.event = existing
+            } else if try await service.primaryHasEvent(facts) {
+                return
             } else {
                 updated.event = try await service.addToCalendar(
                     Self.importable(facts), response: response, messageId: messageId,
                     accountId: accountId)
-                result.calendarAdded = true
+                imported = true
             }
             guard generation[accountId, default: 0] == started else { return }
             remember(updated.event, for: key)
             result.findings = updated
+            result.calendarAdded = imported
         } catch {
             noteFailure(error, accountId: accountId)
             result.addFailure = Self.message(for: error)
@@ -515,13 +565,14 @@ final class CalendarIntegration {
     }
 
     /// "Add to calendar" on the primary calendar, with the account's Google
-    /// address as the guest (`CalendarInvitePlan.importBody`). Looks the UID up again
+    /// address as the guest (`CalendarInvitePlan.importBody`), answering
+    /// `response` (the answer already given, if any). Looks the UID up again
     /// first, without the cache: an event already on a calendar is not
     /// imported twice. The sender's title and place are cut short. Returns
     /// the findings with the event, so the card's route follows it.
     func addToCalendar(_ facts: CalendarInviteFacts, occurrence: String? = nil,
                        findings: CalendarInviteFindings, organizerIsSender: Bool,
-                       messageId: String,
+                       response: CalendarResponse?, messageId: String,
                        accountId: String) async throws -> CalendarInviteFindings {
         guard deps.enabled else { throw CalendarError.switchedOff }
         let grant = try usableGrant(accountId)
@@ -539,7 +590,8 @@ final class CalendarIntegration {
                 updated.event = existing
             } else {
                 updated.event = try await service.addToCalendar(
-                    Self.importable(facts), messageId: messageId, accountId: accountId)
+                    Self.importable(facts), response: response, messageId: messageId,
+                    accountId: accountId)
             }
             if generation[accountId, default: 0] == started { remember(updated.event, for: key) }
             return updated

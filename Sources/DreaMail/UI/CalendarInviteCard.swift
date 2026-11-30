@@ -438,8 +438,14 @@ struct CalendarInviteCard: View {
                          invite: CalendarInvite) async {
         let key = rsvpKey(invite)
         defer { sending = nil }
+        defer { if addingToCalendar == key { addingToCalendar = nil } }
+        // Once the e-mail went the answer is done; a following import shows
+        // as "adding to the calendar", not as a stuck answer.
         let outcome = await store.answerInvite(invite, status: status, message: message,
-                                               check: calendarChecks[key])
+                                               check: calendarChecks[key]) {
+            sending = nil
+            addingToCalendar = key
+        }
         // Google no longer has the event: look again, so the line and the
         // next answer follow what is really there.
         if outcome?.eventGone == true { await checkCalendar(invite) }

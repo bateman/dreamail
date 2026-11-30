@@ -38,8 +38,10 @@ minor versions may still change behavior.
 
 - **Accepting adds the event, as Gmail.** Yes or Maybe on an invitation
   that is not in Google Calendar sends the e-mail reply and then adds the
-  event to the primary calendar with that answer; the organizer still gets
-  only the e-mail. If adding fails, the reply stands and a note says why.
+  event to the primary calendar with that answer, when Gmail authenticated
+  the sender; the organizer still gets only the e-mail. A later answer
+  updates that event quietly. If adding fails, the reply stands and a note
+  says why.
   "Add to Calendar" no longer fails with error 400 when the invitation
   reached an alias or a forwarded address: the guest is now the account's
   Google address.
