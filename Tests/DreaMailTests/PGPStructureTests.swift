@@ -48,6 +48,60 @@ final class PGPStructureTests: XCTestCase {
         XCTAssertEqual(findings(PGPCorpus.plainLookingSigned), [], "words and headers are not a signature")
     }
 
+    /// A `multipart/signed` carrying an OpenPGP signature part without a
+    /// usable `protocol` is malformed (shown as "can't verify"), not plain
+    /// with a bare `signature.asc` attachment. S/MIME stays foreign.
+    func testASignedMessageWithoutTheOpenPGPProtocolIsMalformed() {
+        let good = PGPCorpus.signedSimple()
+        let marker = "protocol=\"application/pgp-signature\""
+        XCTAssertTrue(good.contains(marker))
+        for replacement in ["", "protocol=\"application/pgp-signature-x\"", "protocol="] {
+            let variant = good.replacingOccurrences(of: marker, with: replacement)
+            XCTAssertEqual(findings(variant), [PGPLocatedFinding(.malformedMIME, path: [])], replacement)
+        }
+        XCTAssertEqual(findings(PGPCorpus.smimeSigned), [])
+    }
+
+    /// Only RFC 3156's two-part shape gets the no-protocol leniency: with a
+    /// third part the multipart is walked as any other, so an encrypted part
+    /// in it keeps its own finding (partly encrypted, remote content blocked).
+    func testANoProtocolSignedMessageWithAThirdPartIsWalkedAsAnyMultipart() {
+        let message = """
+            From: Alice Example <alice@example.org>
+            MIME-Version: 1.0
+            Content-Type: multipart/signed; micalg=pgp-sha256; boundary="outer"
+
+            --outer
+            Content-Type: text/plain
+
+            Hello
+            --outer
+            Content-Type: application/pgp-signature; name="signature.asc"
+
+            -----BEGIN PGP SIGNATURE-----
+            x
+            -----END PGP SIGNATURE-----
+            --outer
+            Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="enc"
+
+            --enc
+            Content-Type: application/pgp-encrypted
+
+            Version: 1
+            --enc
+            Content-Type: application/octet-stream
+
+            -----BEGIN PGP MESSAGE-----
+            x
+            -----END PGP MESSAGE-----
+            --enc--
+            --outer--
+            """
+        let found = findings(message)
+        XCTAssertFalse(found.contains { $0.finding == .malformedMIME }, "\(found)")
+        XCTAssertTrue(found.contains(PGPLocatedFinding(.mimeEncrypted, path: [2])), "\(found)")
+    }
+
     /// Structures other parsers may read differently are malformed: a second
     /// Content-Type, a repeated boundary, an RFC 2231 boundary.
     func testAmbiguousSignedStructuresAreMalformed() {
