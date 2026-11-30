@@ -32,6 +32,8 @@ enum CalendarError: LocalizedError, Equatable {
             return "DreaMail couldn't read the saved Calendar sign-in (Keychain error \(status))."
         case .http(403, let reason?) where Self.apiNotEnabledReasons.contains(reason):
             return "Google Calendar API is not enabled for this app's Google Cloud project."
+        case .http(400, "participantIsNeitherOrganizerNorAttendee"?):
+            return "Google Calendar did not accept this account as a guest of the event."
         case .http(let code, let reason):
             return "Google Calendar error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Calendar sent a response DreaMail could not read."
@@ -442,12 +444,13 @@ actor CalendarClient {
 
     /// "Add to calendar" for an invitation Google did not put on the
     /// calendar: `events.import` keeps the invitation's UID, so the organizer's
-    /// later updates match it, and lists the user as a guest so the answer
-    /// can be written on it. The body is `CalendarInvitePlan.importBody`.
-    func importEvent(calendarId: String, facts: CalendarInviteFacts, attendeeEmail: String,
-                     zone: TimeZone) async throws -> GCalendarEvent {
+    /// later updates match it, and lists the calendar's owner as a guest.
+    /// Sends no notification. The body is `CalendarInvitePlan.importBody`.
+    func importEvent(calendarId: String, facts: CalendarInviteFacts, ownerEmail: String,
+                     response: CalendarResponse? = nil, zone: TimeZone) async throws -> GCalendarEvent {
         try require(.writeEvents)
-        guard let body = CalendarInvitePlan.importBody(facts, attendeeEmail: attendeeEmail, zone: zone) else {
+        guard let body = CalendarInvitePlan.importBody(facts, ownerEmail: ownerEmail, response: response,
+                                                       zone: zone) else {
             throw CalendarError.badResponse
         }
         let data = try await send("POST", "/calendars/\(Self.pathSegment(calendarId))/events/import",

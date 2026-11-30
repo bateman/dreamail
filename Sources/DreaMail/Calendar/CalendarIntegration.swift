@@ -79,6 +79,18 @@ struct CalendarInviteFindings: Equatable, Sendable {
         organizerIsSender
             && CalendarInvitePlan.canAddToCalendar(facts, event: event, canWrite: grant.canWriteEvents)
     }
+
+    /// After the e-mail reply, the invitation is also imported into the
+    /// primary calendar with the answer, as Gmail does: only when the
+    /// e-mail is the route (the event is not on the calendar), "Add to
+    /// Calendar" would be offered, and the answer is one that adds it
+    /// (`CalendarInvitePlan.importsWithAnswer`). The import notifies
+    /// nobody, so the e-mail stays the organizer's one notice.
+    func importsAfterEmailReply(_ response: CalendarResponse, facts: CalendarInviteFacts,
+                                organizerIsSender: Bool) -> Bool {
+        route(for: facts) == .emailOnly && CalendarInvitePlan.importsWithAnswer(response)
+            && canAddToCalendar(facts, organizerIsSender: organizerIsSender)
+    }
 }
 
 /// The text under the RSVP buttons: where the answer goes, from whom.
@@ -106,6 +118,15 @@ struct CalendarAnswerResult: Equatable, Sendable {
     var calendarFailure: String?
     /// Google no longer has the event: the card looks it up again.
     var eventGone: Bool
+    /// After the e-mail reply the event was imported into the calendar
+    /// (`CalendarInviteFindings.importsAfterEmailReply`).
+    var calendarAdded = false
+    /// The import after the e-mail reply failed: why, for a passing note.
+    /// The answer itself went.
+    var addFailure: String?
+    /// The findings after the import (or after finding the event already
+    /// there), for the card; nil when nothing was imported or looked up.
+    var findings: CalendarInviteFindings?
 
     static let notSent = CalendarAnswerResult(emailSent: false, calendarWritten: false,
                                               calendarFailure: nil, eventGone: false)
@@ -132,9 +153,17 @@ struct CalendarAnswerFeedback: Equatable {
                       notice: "\(status.subjectPrefix) — saved in Google Calendar, which lets \(organizer) know")
         } else if let failure = result.calendarFailure, result.emailSent {
             self.init(error: Self.calendarNotUpdatedMessage(failure))
+        } else if result.emailSent, result.calendarAdded {
+            self.init(notice: "\(status.subjectPrefix) — reply sent to \(organizer) and added to Google Calendar")
+        } else if result.emailSent, let failure = result.addFailure {
+            self.init(notice: "\(status.subjectPrefix) — reply sent to \(organizer). " + Self.notAddedMessage(failure))
         } else {
             self.init()
         }
+    }
+
+    static func notAddedMessage(_ failure: String) -> String {
+        "The event was not added to Google Calendar: " + failure
     }
 
     static func calendarNotUpdatedMessage(_ failure: String) -> String {
@@ -406,9 +435,14 @@ final class CalendarIntegration {
     /// (`sendEmail`, #51's path). A calendar write that fails, or an account
     /// paused by a rate limit, falls back to the e-mail, so the organizer
     /// always gets one answer and never two.
+    ///
+    /// Once the e-mail went, an invitation that is not on the calendar is
+    /// imported there with the answer, as Gmail does
+    /// (`CalendarInviteFindings.importsAfterEmailReply`); the import
+    /// notifies nobody, and its failure leaves the answer sent.
     func answer(_ response: CalendarResponse, facts: CalendarInviteFacts,
                 occurrence: String? = nil, findings: CalendarInviteFindings?,
-                accountId: String,
+                accountId: String, organizerIsSender: Bool = false, messageId: String = "",
                 sendEmail: () async -> Bool) async -> CalendarAnswerResult {
         guard facts.isAnswerable else { return .notSent }
         var result = CalendarAnswerResult.notSent
@@ -435,17 +469,59 @@ final class CalendarIntegration {
             }
         }
         result.emailSent = await sendEmail()
+        if result.emailSent, let findings,
+           findings.importsAfterEmailReply(response, facts: facts, organizerIsSender: organizerIsSender) {
+            await importAfterEmailReply(response, facts: facts, occurrence: occurrence,
+                                        findings: findings, messageId: messageId,
+                                        accountId: accountId, into: &result)
+        }
         return result
     }
 
-    /// "Add to calendar" on the primary calendar, with `attendeeEmail` (the
-    /// address the answer goes from) as the guest. Looks the UID up again
+    /// The import after the e-mail reply. Looks the UID up again first, as
+    /// "Add to Calendar" does; an event already there is not imported again
+    /// (nor written: the e-mail answered).
+    private func importAfterEmailReply(_ response: CalendarResponse, facts: CalendarInviteFacts,
+                                       occurrence: String?, findings: CalendarInviteFindings,
+                                       messageId: String, accountId: String,
+                                       into result: inout CalendarAnswerResult) async {
+        guard deps.enabled, case .connected(let grant) = status(for: accountId),
+              grant.canWriteEvents else { return }
+        guard !isPaused(accountId) else {
+            result.addFailure = Self.slowDownMessage
+            return
+        }
+        let started = generation[accountId, default: 0]
+        let key = LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)
+        let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
+        do {
+            var updated = findings
+            if let existing = try await service.locate(facts, chosen: chosen[accountId] ?? [],
+                                                       messageId: messageId, accountId: accountId) {
+                updated.event = existing
+            } else {
+                updated.event = try await service.addToCalendar(
+                    Self.importable(facts), response: response, messageId: messageId,
+                    accountId: accountId)
+                result.calendarAdded = true
+            }
+            guard generation[accountId, default: 0] == started else { return }
+            remember(updated.event, for: key)
+            result.findings = updated
+        } catch {
+            noteFailure(error, accountId: accountId)
+            result.addFailure = Self.message(for: error)
+        }
+    }
+
+    /// "Add to calendar" on the primary calendar, with the account's Google
+    /// address as the guest (`CalendarInvitePlan.importBody`). Looks the UID up again
     /// first, without the cache: an event already on a calendar is not
     /// imported twice. The sender's title and place are cut short. Returns
     /// the findings with the event, so the card's route follows it.
     func addToCalendar(_ facts: CalendarInviteFacts, occurrence: String? = nil,
                        findings: CalendarInviteFindings, organizerIsSender: Bool,
-                       attendeeEmail: String, messageId: String,
+                       messageId: String,
                        accountId: String) async throws -> CalendarInviteFindings {
         guard deps.enabled else { throw CalendarError.switchedOff }
         let grant = try usableGrant(accountId)
@@ -463,8 +539,7 @@ final class CalendarIntegration {
                 updated.event = existing
             } else {
                 updated.event = try await service.addToCalendar(
-                    Self.importable(facts), attendeeEmail: attendeeEmail,
-                    messageId: messageId, accountId: accountId)
+                    Self.importable(facts), messageId: messageId, accountId: accountId)
             }
             if generation[accountId, default: 0] == started { remember(updated.event, for: key) }
             return updated

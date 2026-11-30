@@ -443,6 +443,9 @@ struct CalendarInviteCard: View {
         // Google no longer has the event: look again, so the line and the
         // next answer follow what is really there.
         if outcome?.eventGone == true { await checkCalendar(invite) }
+        // Imported after the e-mail reply: the card shows it is on the
+        // calendar, and "Add to Calendar" goes.
+        if let updated = outcome?.findings { calendarChecks[key] = .ready(updated) }
         // Re-read stored state — only updates on success.
         if let stored = await store.storedRSVPs(
             for: [invite], accountId: message.accountId)[key] {

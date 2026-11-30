@@ -45,7 +45,9 @@ extension MailStore {
     /// only (`CalendarRSVPRoute`), as Gmail on the web: on the Google
     /// calendar that holds this very event, where Google notifies the
     /// organizer, or else by the e-mail reply (#51's path). A failed
-    /// calendar write falls back to the e-mail and is reported. Returns
+    /// calendar write falls back to the e-mail and is reported. An
+    /// invitation not on the calendar is then imported there with the
+    /// answer, as Gmail does on Yes and Maybe. Returns
     /// what happened, nil when Calendar took no part.
     @discardableResult
     func answerInvite(_ invite: CalendarInvite, status: CalendarInvite.RSVP,
@@ -55,9 +57,12 @@ extension MailStore {
             await rsvpToInvite(invite, status: status, message: message)
             return nil
         }
+        let sender = MessageParser.emailAddress(message.fromHeader)
         let result = await CalendarIntegration.shared.answer(
             response, facts: CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
-            findings: check?.findings, accountId: message.accountId) {
+            findings: check?.findings, accountId: message.accountId,
+            organizerIsSender: invite.organizerIsSender(senderEmail: sender),
+            messageId: message.id) {
                 await rsvpToInvite(invite, status: status, message: message)
             }
         let feedback = CalendarAnswerFeedback(result, status: status, organizer: invite.organizerEmail)
@@ -74,11 +79,11 @@ extension MailStore {
         guard calendarUIEnabled else { return nil }
         let sender = MessageParser.emailAddress(message.fromHeader)
         do {
-            // The guest is the address the answer will go from.
+            // The guest is the account's Google address, whatever address
+            // received the invitation (`CalendarInvitePlan.importBody`).
             let updated = try await CalendarIntegration.shared.addToCalendar(
                 CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
                 findings: findings, organizerIsSender: invite.organizerIsSender(senderEmail: sender),
-                attendeeEmail: rsvpIdentity(for: message, invite: invite).email,
                 messageId: message.id, accountId: message.accountId)
             // Added, or found already there by the fresh lookup.
             showNotice("The event is in Google Calendar")
