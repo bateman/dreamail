@@ -24,6 +24,22 @@ minor versions may still change behavior.
   over SMTP the Bcc line would reach everyone. Your own Google Cloud project
   must list the new scope (README). DEC-104.
 
+- **Meeting link kept on imported invitations.** "Add to Calendar", and
+  the import after an e-mail answer, now carry the invitation's
+  description (meeting ID, passcode, dial-in) and its online-meeting link
+  into Google Calendar, as Gmail does. The link comes from the Teams or
+  Outlook properties, Google Meet's, or a Teams/Zoom/Meet/Webex/… link in
+  the `URL` property, the location or the description; only plain https
+  links are kept. When the location has
+  no link, the link is added after its text (a Teams invitation reads
+  "Microsoft Teams Meeting https://…"), and to the description when that
+  lacks it. A Google Meet link becomes the event's Meet conference (Join
+  button) instead; if Google refuses it, the event is imported without it
+  and the link goes in the location. The description is sent as text:
+  control and invisible characters dropped, markup escaped (Outlook's
+  `text<https://…>` links become `text https://…`), at most 8,000
+  characters.
+
 - **Unsubscribe from the link in the message, as Gmail does.** Bulk mail
   (`Precedence: bulk`/`list`, or in Promotions, Updates, Social or Forums)
   that arrives without a usable `List-Unsubscribe` header, for example

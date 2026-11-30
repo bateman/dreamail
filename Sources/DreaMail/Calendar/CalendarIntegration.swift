@@ -608,11 +608,14 @@ final class CalendarIntegration {
     }
 
     /// The invitation as it may be imported: the sender's title and place,
-    /// display-safe and short.
+    /// display-safe and short. A place holding the meeting link is not cut
+    /// short, or the cut link would be lost (and added again after it).
     static func importable(_ facts: CalendarInviteFacts) -> CalendarInviteFacts {
         var safe = facts
         safe.summary = CalendarInvite.displaySafe(facts.summary, limit: importTextLimit)
-        safe.location = CalendarInvite.displaySafe(facts.location, limit: importTextLimit)
+        let holdsLink = facts.meetingLink.map { facts.location.contains($0) } ?? false
+        safe.location = CalendarInvite.displaySafe(
+            facts.location, limit: holdsLink ? CalendarInvite.Limits.maxDisplayLength : importTextLimit)
         return safe
     }
 
