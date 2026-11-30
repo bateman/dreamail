@@ -202,7 +202,7 @@ struct PGPKeySettings: View {
                 VStack(alignment: .leading, spacing: 3) {
                     // The user IDs are all in the row title already, so
                     // they are not listed again here.
-                    if PGPDisplay.showsUnverifiedNote(key) {
+                    if PGPDisplay.showsUnverifiedNote(key, identities: identities) {
                         Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }

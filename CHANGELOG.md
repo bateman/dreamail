@@ -20,8 +20,10 @@ minor versions may still change behavior.
   Settings → OpenPGP keys a key's name and address appear once, in the row
   title. "For …" names only sending addresses the title does not show (an
   alias, for example); the details no longer list the user IDs again; the
-  "nobody has verified them" note shows only for keys without their secret
-  half (others' keys). The import confirmation is unchanged.
+  "nobody has verified them" note is dropped only for keys generated here
+  (a secret key with a sending address). User IDs also show zero-width and
+  other invisible format characters as visible escapes. The import
+  confirmation is unchanged.
 
 - **OpenPGP key types** (behind the build switch): Settings → OpenPGP keys
   shows each key's algorithms and version (e.g. "Ed25519 / X25519 · v6")
