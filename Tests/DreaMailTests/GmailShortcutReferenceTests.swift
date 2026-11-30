@@ -109,6 +109,10 @@ final class GmailShortcutReferenceTests: XCTestCase {
                        "https://tasks.google.com/tasks/")
         XCTAssertEqual(ShortcutSequences.External.contacts.url(accountEmail: "").absoluteString,
                        "https://contacts.google.com")
+        // `+` is a valid address character and must not read as a space.
+        XCTAssertEqual(ShortcutSequences.External.contacts
+            .url(accountEmail: "ron+work@example.com").absoluteString,
+                       "https://contacts.google.com?authuser=ron%2Bwork@example.com")
         let account = ShortcutSequences.External.contacts.url(accountEmail: "ron@example.com")
         XCTAssertEqual(account.host, "contacts.google.com")
         XCTAssertEqual(URLComponents(url: account, resolvingAgainstBaseURL: false)?

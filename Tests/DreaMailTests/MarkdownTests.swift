@@ -435,4 +435,55 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(plain.text, "a b")
         XCTAssertEqual(plain.selection, range(0, 3))
     }
+
+    func testRemoveFormattingOnlyTouchesTheSelectedSpans() {
+        let text = "**Nota:** leggi *qui* e **subito**"
+        let r = Markdown.removeInlineFormatting(text, selection: range(26, 6))
+        XCTAssertEqual((text as NSString).substring(with: range(26, 6)), "subito")
+        XCTAssertEqual(r.text, "**Nota:** leggi *qui* e subito")
+        XCTAssertEqual((r.text as NSString).substring(with: r.selection), "subito")
+        // A selection across two spans clears both, not the one outside.
+        let two = Markdown.removeInlineFormatting(text, selection: range(10, 14))
+        XCTAssertEqual(two.text, "**Nota:** leggi qui e **subito**")
+    }
+
+    func testRemoveFormattingLeavesUrlsLinksMathQuotesAndSignature() {
+        for literal in ["https://example.com/_drafts_/x", "[t](https://example.com/__init__)",
+                        "$a_1 + b_2$", "see `__x__`"] {
+            let r = Markdown.removeInlineFormatting(literal, selection: range(0, literal.utf16.count))
+            XCTAssertEqual(r.text, literal.replacingOccurrences(of: "`", with: ""), literal)
+        }
+        let body = "**a**\n> **q**\n-- \n**sig**"
+        let r = Markdown.removeInlineFormatting(body, selection: range(0, body.utf16.count))
+        XCTAssertEqual(r.text, "a\n> **q**\n-- \n**sig**")
+    }
+
+    func testUnderlineOverSeveralLinesWrapsEachLine() {
+        let r = Markdown.toggleUnderline("a\n\nb < c", selection: range(0, 8))
+        XCTAssertEqual(r.text, "<u>a</u>\n\n<u>b < c</u>")
+        let back = Markdown.toggleUnderline(r.text, selection: r.selection)
+        XCTAssertEqual(back.text, "a\n\nb < c")
+        XCTAssertEqual(Markdown.toggleUnderline("a<b", selection: range(0, 3)).text, "<u>a<b</u>")
+        XCTAssertEqual(Markdown.inlineHTML("<u>a<b</u>"), "<u>a&lt;b</u>")
+    }
+
+    func testSentPlainTextHasNoUnderlineTags() {
+        XCTAssertEqual(Markdown.withoutUnderlineTags("call <u>domani</u>, **ok** <u>x</u>"),
+                       "call domani, **ok** x")
+        XCTAssertEqual(Markdown.withoutUnderlineTags("a < b"), "a < b")
+    }
+
+    func testIndentLeavesQuotesAndTheSignatureAlone() {
+        let body = "hi\n> quoted\n\n-- \nRon"
+        let r = Markdown.indentLines(body, selection: range(0, body.utf16.count), outdent: false)
+        XCTAssertEqual(r.text, "  hi\n> quoted\n\n-- \nRon")
+        let back = Markdown.indentLines(r.text, selection: range(0, r.text.utf16.count),
+                                        outdent: true)
+        XCTAssertEqual(back.text, body)
+    }
+
+    func testAnIndentedLineIsMarkdownSoTheHTMLKeepsIt() {
+        XCTAssertTrue(Markdown.looksLikeMarkdown("one\n  two"))
+        XCTAssertFalse(Markdown.looksLikeMarkdown("one\n two"))
+    }
 }

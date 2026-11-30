@@ -26,6 +26,11 @@ final class ComposeFormatKeysTests: XCTestCase {
         XCTAssertEqual(format("["), .indentLess)
         XCTAssertEqual(format("]"), .indentMore)
         XCTAssertEqual(format("\\"), .removeFormatting)
+        // Italian keyboard: ⌘[ is ⌘⌥è, ⌘] is ⌘⌥+; the key position decides.
+        XCTAssertEqual(format("è", keyCode: ComposeFormatKeys.keyCodeLeftBracket, option: true),
+                       .indentLess)
+        XCTAssertEqual(format("+", keyCode: ComposeFormatKeys.keyCodeRightBracket, option: true),
+                       .indentMore)
     }
 
     func testDreaMailChordsAreKept() {

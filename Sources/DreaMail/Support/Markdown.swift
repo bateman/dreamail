@@ -36,7 +36,7 @@ enum Markdown {
         #"(?<![\w_])(_)(?!\s)([^_\n]+)(?<!\s)(_)(?![\w_])"#
     /// Underline (⌘U): Markdown has none, so the source keeps `<u>…</u>`.
     /// Same groups as the emphasis patterns (1 open, 2 content, 3 close).
-    static let underlinePattern = #"(<u>)([^<\n]+)(</u>)"#
+    static let underlinePattern = #"(<u>)([^\n]+?)(</u>)"#
 
     // MARK: - Detection
 
@@ -47,6 +47,8 @@ enum Markdown {
         if text.contains("```") { return true }
         if text.contains("**") || text.contains("__") { return true }
         if text.contains("~~") { return true }
+        // An indented line (⌘]): only the HTML part can keep the indent.
+        if text.range(of: #"(?m)^ {2,}\S"#, options: .regularExpression) != nil { return true }
         if text.range(of: underlinePattern, options: .regularExpression) != nil { return true }
         if text.range(of: #"\[.+?\]\(.+?\)"#, options: .regularExpression) != nil { return true }
         if text.range(of: #"(?m)^#{1,6}\s+\S"#, options: .regularExpression) != nil { return true }
@@ -486,7 +488,12 @@ enum Markdown {
         guard let block = lineBlock(ns, selection) else { return (text, selection) }
         let lines = ns.substring(with: block).components(separatedBy: "\n")
         let onlyEmpty = lines.allSatisfy { $0.isEmpty }
+        // The signature (from its `-- ` line) and quote lines keep their text.
+        let fence = signatureStart(ns)
+        var offset = block.location
         let newLines: [String] = lines.map { line in
+            defer { offset += (line as NSString).length + 1 }
+            if offset >= fence || line.hasPrefix(">") { return line }
             if outdent {
                 if line.hasPrefix("  ") { return String(line.dropFirst(2)) }
                 if line.hasPrefix(" ") || line.hasPrefix("\t") { return String(line.dropFirst()) }
@@ -506,40 +513,113 @@ enum Markdown {
         return (result, NSRange(location: block.location, length: (replacement as NSString).length))
     }
 
-    /// Gmail ⌘\: drops the inline markers (bold, italic, underline,
-    /// strikethrough, code) from the lines of a selection, so a marker just
-    /// outside the selected words goes too. Links, math, headings, quotes and
-    /// lists stay. A caret alone changes nothing.
+    /// The text with the `<u>` / `</u>` tags dropped, for the text/plain
+    /// part of a sent message (a drafts keeps them: it reopens from them).
+    static func withoutUnderlineTags(_ text: String) -> String {
+        guard text.contains("<u>") else { return text }
+        return replaceAll(text, regex: CompiledPattern.underline) { $0[2] }
+    }
+
+    /// ⌘U over several lines: each non-empty line gets its own `<u>…</u>`
+    /// (the tags never span a line break); undone when every one has them.
+    /// One line goes through `toggleWrap`.
+    static func toggleUnderline(_ text: String,
+                                selection: NSRange) -> (text: String, selection: NSRange) {
+        let ns = text as NSString
+        guard selection.length > 0, selection.location != NSNotFound,
+              NSMaxRange(selection) <= ns.length,
+              ns.substring(with: selection).contains("\n")
+        else { return toggleWrap(text, selection: selection, open: "<u>", close: "</u>") }
+        let lines = ns.substring(with: selection).components(separatedBy: "\n")
+        let filled = lines.filter { !$0.isEmpty }
+        let wrapped = { (line: String) in line.hasPrefix("<u>") && line.hasSuffix("</u>")
+            && line.count >= 7 }
+        let undo = !filled.isEmpty && filled.allSatisfy(wrapped)
+        let replacement = lines.map { line -> String in
+            if line.isEmpty { return line }
+            if undo { return String(line.dropFirst(3).dropLast(4)) }
+            return wrapped(line) ? line : "<u>" + line + "</u>"
+        }.joined(separator: "\n")
+        return (ns.replacingCharacters(in: selection, with: replacement),
+                NSRange(location: selection.location, length: (replacement as NSString).length))
+    }
+
+    /// First UTF-16 offset of a signature delimiter line (`-- `), or
+    /// `Int.max` when there is none: what follows is the signature (and any quote after it),
+    /// which formatting chords leave alone.
+    private static func signatureStart(_ ns: NSString) -> Int {
+        var offset = 0
+        for line in ns.components(separatedBy: "\n") {
+            if ComposeSignature.isDelimiter(line) { return offset }
+            offset += (line as NSString).length + 1
+        }
+        return Int.max
+    }
+
+    /// Gmail ⌘\: drops the markers (bold, italic, underline, strikethrough,
+    /// code) of the formatting spans the selection touches; a marker just
+    /// outside the selected words goes too, spans elsewhere stay. Links, URLs,
+    /// math, headings, lists, quote lines and the signature stay. A caret
+    /// alone changes nothing.
     static func removeInlineFormatting(_ text: String,
                                        selection: NSRange) -> (text: String, selection: NSRange) {
         let ns = text as NSString
-        guard selection.length > 0, let block = lineBlock(ns, selection) else {
-            return (text, selection)
+        guard selection.length > 0, selection.location != NSNotFound,
+              NSMaxRange(selection) <= ns.length else { return (text, selection) }
+        let full = NSRange(location: 0, length: ns.length)
+        // Matching runs on a copy where what must stay literal (code, math,
+        // links, URLs, quotes, the signature) is blanked to the same length,
+        // so positions are the same in both.
+        let masked = NSMutableString(string: text)
+        func blank(_ range: NSRange) {
+            masked.replaceCharacters(in: range,
+                                     with: String(repeating: "\u{FFFC}", count: range.length))
         }
-        let original = ns.substring(with: block)
-        guard !original.contains("\u{FFFC}") else { return (text, selection) }
-        // Code first and set aside: what sits inside backticks is literal.
-        var code: [String] = []
-        var work = replaceAll(original, regex: CompiledPattern.inlineCode) { m in
-            code.append(m[1])
-            return "\u{FFFC}\(code.count - 1)\u{FFFC}"
+        var drop = IndexSet()
+        func dropRange(_ range: NSRange) {
+            guard range.length > 0 else { return }
+            drop.insert(integersIn: range.location..<NSMaxRange(range))
         }
-        for _ in 0..<3 {
-            let before = work
-            for re in [CompiledPattern.boldStar, CompiledPattern.boldUnderscore,
-                       CompiledPattern.underline, CompiledPattern.italicStar,
-                       CompiledPattern.italicUnderscore] {
-                work = replaceAll(work, regex: re) { $0[2] }
+        func touches(_ range: NSRange) -> Bool {
+            NSIntersectionRange(range, selection).length > 0
+        }
+        for m in CompiledPattern.inlineCode.matches(in: text, range: full) {
+            if touches(m.range) {
+                dropRange(NSRange(location: m.range.location, length: 1))
+                dropRange(NSRange(location: NSMaxRange(m.range) - 1, length: 1))
             }
-            work = replaceAll(work, regex: CompiledPattern.strikethrough) { $0[1] }
-            if work == before { break }
+            blank(m.range)
         }
-        for (idx, literal) in code.enumerated() {
-            work = work.replacingOccurrences(of: "\u{FFFC}\(idx)\u{FFFC}", with: literal)
+        for re in [CompiledPattern.displayMath, CompiledPattern.inlineMath,
+                   CompiledPattern.link, TextDirection.bareURLRegex] {
+            for m in re.matches(in: text, range: full) { blank(m.range) }
         }
-        guard work != original else { return (text, selection) }
-        return (ns.replacingCharacters(in: block, with: work),
-                NSRange(location: block.location, length: (work as NSString).length))
+        let fence = signatureStart(ns)
+        if fence < ns.length { blank(NSRange(location: fence, length: ns.length - fence)) }
+        if let quotes = try? NSRegularExpression(pattern: #"(?m)^>.*$"#) {
+            for m in quotes.matches(in: text, range: full) { blank(m.range) }
+        }
+        let scan = masked as String
+        for re in [CompiledPattern.boldStar, CompiledPattern.boldUnderscore,
+                   CompiledPattern.underline, CompiledPattern.italicStar,
+                   CompiledPattern.italicUnderscore] {
+            for m in re.matches(in: scan, range: full) where touches(m.range) {
+                dropRange(m.range(at: 1))
+                dropRange(m.range(at: 3))
+            }
+        }
+        for m in CompiledPattern.strikethrough.matches(in: scan, range: full) where touches(m.range) {
+            dropRange(NSRange(location: m.range.location, length: 2))
+            dropRange(NSRange(location: NSMaxRange(m.range) - 2, length: 2))
+        }
+        guard !drop.isEmpty else { return (text, selection) }
+        let result = NSMutableString(string: text)
+        for r in drop.rangeView.reversed() {
+            result.deleteCharacters(in: NSRange(location: r.lowerBound, length: r.count))
+        }
+        let start = selection.location - drop.count(in: 0..<selection.location)
+        let end = NSMaxRange(selection) - drop.count(in: 0..<NSMaxRange(selection))
+        return (result as String, NSRange(location: start, length: end - start))
     }
 
     // MARK: - Math helpers

@@ -18,6 +18,10 @@ enum ComposeFormatKeys {
     static let keyCodePeriod: UInt16 = 47
     /// kVK_ANSI_7: ⌘⇧7, by position like ⌘⇧8 (Italian Shift+7 is `/`).
     static let keyCode7: UInt16 = 26
+    /// kVK_ANSI_LeftBracket / RightBracket: by position too, because on an
+    /// Italian keyboard `[` / `]` are ⌥è / ⌥+ and Option is held.
+    static let keyCodeLeftBracket: UInt16 = 33
+    static let keyCodeRightBracket: UInt16 = 30
 
     /// The format a chord runs, or nil to leave it to the text system.
     /// - Parameters:
@@ -31,6 +35,13 @@ enum ComposeFormatKeys {
             case keyCode7: return .numbered                // Gmail ⌘⇧7
             case keyCode8: return .bullet                  // Gmail ⌘⇧8
             case keyCode9, keyCodePeriod: return .quote    // Gmail ⌘⇧9; ⌘⇧. is DreaMail's
+            default: break
+            }
+        }
+        if !shift {
+            switch keyCode {
+            case keyCodeLeftBracket: return .indentLess    // Gmail ⌘[
+            case keyCodeRightBracket: return .indentMore   // Gmail ⌘]
             default: break
             }
         }

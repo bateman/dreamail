@@ -377,8 +377,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             case .heading3: result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "### ")
             case .quote:    result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "> ")
             case .bullet:   result = Markdown.toggleLinePrefix(source, selection: sel, prefix: "- ")
-            case .underline:
-                result = Markdown.toggleWrap(source, selection: sel, open: "<u>", close: "</u>")
+            case .underline: result = Markdown.toggleUnderline(source, selection: sel)
             case .numbered: result = Markdown.toggleNumberedList(source, selection: sel)
             case .indentMore:
                 result = Markdown.indentLines(source, selection: sel, outdent: false)

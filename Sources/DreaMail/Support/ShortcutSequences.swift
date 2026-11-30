@@ -65,10 +65,15 @@ enum ShortcutSequences {
             }
             // `authuser` takes the e-mail address: the account the user is
             // reading, whatever its order in the browser's sign-in list.
+            // Encoded by hand: URLQueryItem leaves `+` (a valid address
+            // character) as is, and a query reads it as a space.
             if let email = accountEmail, !email.isEmpty {
-                parts.queryItems = [URLQueryItem(name: "authuser", value: email)]
+                let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~@"))
+                parts.percentEncodedQuery = "authuser="
+                    + (email.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
             }
-            return parts.url ?? URL(string: "https://\(parts.host ?? "google.com")")!
+            // Fixed scheme and host, an encoded query: always a valid URL.
+            return parts.url!
         }
     }
 
