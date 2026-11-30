@@ -11,6 +11,8 @@ import Foundation
 /// the saved frame. A launch argument still sets a value for its launch.
 /// A relaunch that checks a stored setting survived (UnifiedInboxUITests)
 /// sets `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch: nothing is cleared.
+/// Only in the UI-test build (`UITestIdentity`): the same variable on the
+/// Debug or Release app clears nothing.
 enum UITestLaunchDefaults {
     /// The keys a UI test launch clears: the app's own, not AppKit's.
     static func keysToReset(_ keys: some Sequence<String>) -> [String] {
@@ -20,8 +22,10 @@ enum UITestLaunchDefaults {
     /// Before anything reads a setting (the store's initializer).
     static func resetIfUITest(environment: [String: String] = ProcessInfo.processInfo.environment,
                               defaults: UserDefaults = .standard,
-                              domain: String? = Bundle.main.bundleIdentifier) {
-        guard environment["DREAMAIL_UI_TEST"] == "1",
+                              domain: String? = Bundle.main.bundleIdentifier,
+                              bundleIdentifier: String? = Bundle.main.bundleIdentifier) {
+        guard UITestIdentity.allowsStateReset(environment: environment,
+                                              bundleIdentifier: bundleIdentifier),
               environment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] != "1", let domain,
               var values = defaults.persistentDomain(forName: domain) else { return }
         let keys = keysToReset(values.keys)

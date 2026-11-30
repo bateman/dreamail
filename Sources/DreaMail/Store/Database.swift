@@ -809,7 +809,11 @@ final class AppDatabase: @unchecked Sendable {
         )
         // UI automation gets a dedicated, disposable database. A developer's
         // signed-in Debug mailbox is never inspected, seeded, or removed.
-        if isUITest, FileManager.default.fileExists(atPath: dir.path) {
+        // Wiped only in the UI-test build (its own container); the variable
+        // on any other build removes nothing.
+        if UITestIdentity.allowsStateReset(environment: environment,
+                                           bundleIdentifier: Bundle.main.bundleIdentifier),
+           FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

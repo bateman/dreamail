@@ -45,11 +45,11 @@ enum DefaultMailClient {
 
     private static let promptDismissedKey = "defaultMailClient.promptDismissed"
 
-    /// One-time launch prompt: skip Debug builds (stale LaunchServices paths)
+    /// One-time launch prompt: skip Debug and UI-test builds (stale LaunchServices paths)
     /// and when the user already dismissed the offer or we're already default.
     static var shouldOfferDefault: Bool {
         guard !isDefault else { return false }
-        guard Bundle.main.bundleIdentifier?.hasSuffix(".debug") != true else {
+        guard !UITestIdentity.isDevelopmentBundle(Bundle.main.bundleIdentifier) else {
             return false
         }
         return !UserDefaults.standard.bool(forKey: promptDismissedKey)

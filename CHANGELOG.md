@@ -7,6 +7,14 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **UI tests can no longer wipe the Debug app's settings.** `make ui-test`
+  (local and CI) builds the app under test as
+  `io.github.bateman.DreaMail.uitest`, with its own sandbox container, and
+  clears only that app's settings. Before, a local run shared the Debug
+  app's identity and reset its settings, OAuth client ID included, so the
+  Debug app could no longer refresh its tokens. The app also refuses the
+  UI-test reset of settings and database unless it is the UI-test build.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that

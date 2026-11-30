@@ -36,7 +36,11 @@ a docs-only commit after a red one has a green run.
 Settings. It runs as two parallel jobs of about eleven minutes each, so it
 runs only for a release:
 `make release` starts it and waits, and `make ui-test-ci` starts it by hand
-for a pushed branch. Run it for a change to the UI structure. Tests live in
+for a pushed branch. Run it for a change to the UI structure. The app it
+tests is built as `io.github.bateman.DreaMail.uitest`, with its own sandbox
+container (locally under `build/dduitest.noindex`), and clears only its own
+settings and database: a local run never touches the Debug app you use with
+`make run`, nor the installed one. Tests live in
 `Tests/DreaMailTests` and cover the non-UI core: message/MIME parsing, the
 DB schema and migrations, thread derivation, search-query parsing, and
 send-scheduling. The test target is **hostless** — it compiles `Gmail/`,

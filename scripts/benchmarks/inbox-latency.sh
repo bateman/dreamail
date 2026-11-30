@@ -70,13 +70,16 @@ else
     product=$(sed -n 's/^name: //p' project.yml)
     action=test-without-building
 fi
-# Debug bundle identity keeps fixtures separate; compile app code with release
-# optimization for both revisions. The test runner uses the same settings.
+# The UI-test bundle identity (as `make ui-test`) keeps fixtures separate and
+# lets the app clear them per launch; a revision from before that setting
+# ignores it. Compile app code with release optimization for both revisions.
+# The test runner uses the same settings.
 xcodebuild "$action" -project "$product.xcodeproj" -scheme "${product}UITests" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$work/build" \
     -clonedSourcePackagesDirPath "$RUNNER_TEMP/mail-benchmark-packages" \
     -parallel-testing-enabled NO -only-testing:"${product}UITests/InboxLatencyTests" \
     SWIFT_OPTIMIZATION_LEVEL=-O CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
+    DREAMAIL_DEBUG_BUNDLE_ID=io.github.bateman.DreaMail.uitest \
     > "$RUNNER_TEMP/mail-benchmark-$name-$block.log" 2>&1 || {
         tail -100 "$RUNNER_TEMP/mail-benchmark-$name-$block.log"; exit 1
     }
