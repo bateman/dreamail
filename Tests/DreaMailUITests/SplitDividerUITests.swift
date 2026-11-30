@@ -33,12 +33,14 @@ final class SplitDividerUITests: XCTestCase {
                     thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
-    func testEachDividerChangesOnlyItsNeighbours() throws {
+    func testEachDividerChangesOnlyItsNeighbours() {
         let app = launch()
         let window = app.windows.firstMatch
         var found = dividers(app)
         guard found.count == 2 else {
-            throw XCTSkip("Expected 2 dividers in three-pane mode, found \(found.count)")
+            XCTFail("Expected 2 dividers in three-pane mode, found \(found.count): "
+                    + app.windows.firstMatch.splitters.allElementsBoundByIndex.map { "\($0.frame)" }.joined(separator: ", "))
+            return
         }
         // 2|3: the sidebar keeps its width.
         let sidebarBefore = found[0].frame.minX - window.frame.minX
