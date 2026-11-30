@@ -149,7 +149,10 @@ struct DreaMailApp: App {
                 .onChange(of: appThemeRaw) {
                     AppTheme.apply(.from(raw: appThemeRaw))
                 }
-                .onAppear {
+                // `[store]`: the store this window already keeps alive, named
+                // so the weak captures below do not imply a strong one
+                // (#ImplicitStrongCapture, Swift 6.4).
+                .onAppear { [store] in
                     AppDelegate.store = store
                     AppTheme.apply(.from(raw: appThemeRaw))
                     UpdateChecker.shared.prepareForQuit = { [weak store] in
