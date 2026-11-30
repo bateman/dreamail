@@ -467,25 +467,27 @@ actor CalendarClient {
     func importEvent(calendarId: String, facts: CalendarInviteFacts, ownerEmail: String,
                      response: CalendarResponse? = nil, zone: TimeZone) async throws -> GCalendarEvent {
         try require(.writeEvents)
-        guard var body = CalendarInvitePlan.importBody(facts, ownerEmail: ownerEmail, response: response,
+        guard let body = CalendarInvitePlan.importBody(facts, ownerEmail: ownerEmail, response: response,
                                                        zone: zone) else {
             throw CalendarError.badResponse
         }
         let path = "/calendars/\(Self.pathSegment(calendarId))/events/import"
-        // A Google Meet link is copied as the event's conference, which
-        // needs `conferenceDataVersion=1`. If Google refuses it (400), the
-        // event is imported without it: the link stays in place and
-        // description.
-        if body["conferenceData"] != nil {
-            do {
-                let data = try await send("POST", path, query: ["conferenceDataVersion": "1"], jsonBody: body)
-                return try Self.decode(GCalendarEvent.self, data)
-            } catch CalendarError.http(400, _) {
-                body["conferenceData"] = nil
-            }
+        guard body["conferenceData"] != nil else {
+            return try Self.decode(GCalendarEvent.self, try await send("POST", path, jsonBody: body))
         }
-        let data = try await send("POST", path, jsonBody: body)
-        return try Self.decode(GCalendarEvent.self, data)
+        // A Google Meet link is copied as the event's conference, which
+        // needs `conferenceDataVersion=1`. If Google refuses it (400 or
+        // 403), the event is imported without it, the link in its place.
+        do {
+            let data = try await send("POST", path, query: ["conferenceDataVersion": "1"], jsonBody: body)
+            return try Self.decode(GCalendarEvent.self, data)
+        } catch CalendarError.http(let code, _) where code == 400 || code == 403 {
+            guard let plain = CalendarInvitePlan.importBody(facts, ownerEmail: ownerEmail, response: response,
+                                                            zone: zone, conference: false) else {
+                throw CalendarError.badResponse
+            }
+            return try Self.decode(GCalendarEvent.self, try await send("POST", path, jsonBody: plain))
+        }
     }
 
     // MARK: Free/busy
