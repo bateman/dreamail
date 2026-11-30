@@ -215,6 +215,34 @@ final class PGPKeyGenerationTests: XCTestCase {
         XCTAssertEqual(refused.calls.count, 1)
     }
 
+    /// The key type chosen in "Generate key…" is the one asked of the
+    /// library; the choices are only those the library lists.
+    func testTheChosenProfileReachesTheEngine() async throws {
+        let q = try makeDB()
+        let engine = FakeOpenPGPEngine()
+        let key = generated()
+        engine.generated = .success(key)
+        engine.importable = [key.summary]
+        let center = self.center(q, MemorySecretKeys(), engine: engine)
+        _ = try await center.generateKey(accountId: a, name: "A", address: a, profile: .nistCurves,
+                                         passphrase: Data("long enough".utf8))
+        XCTAssertEqual(engine.calls.first,
+                       FakeOpenPGPEngine.Call.generateKey(
+                           PGPKeyGenerationRequest(userID: "A <a@example.com>", profile: .nistCurves)))
+
+        let none = await center.keyProfiles(accountId: a)
+        XCTAssertEqual(none, [], "no answer from the library, nothing offered")
+        engine.capabilitiesResult = .success(PGPCapabilities(
+            policyVersion: 1, profiles: [.nistCurves], operations: ["generate_key"], maxRecipients: 32,
+            maxPayloadBytes: 1, maxSignedPayloadBytes: 1, defaultExpirySeconds: 1,
+            defaults: .init(sign: false, encrypt: false, signWhenEncrypting: true, encryptToSelf: true,
+                            passphraseCacheSeconds: 300)))
+        let offered = await center.keyProfiles(accountId: a)
+        XCTAssertEqual(offered, [.nistCurves])
+        let off = await self.center(q, MemorySecretKeys(), engine: engine, enabled: false).keyProfiles(accountId: a)
+        XCTAssertEqual(off, [])
+    }
+
     /// rPGP's 0x00 seed defect: a key that does not read back is never
     /// handed to the backup; after three tries the generation fails.
     func testAKeyThatDoesNotReadBackIsNeverReturned() async throws {
