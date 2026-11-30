@@ -102,7 +102,8 @@ final class PGPInspectionTests: XCTestCase {
         let engine = aliceSigned()
         let raw = PGPCorpus.signedSimple().replacingOccurrences(of: "protocol=\"application/pgp-signature\"",
                                                                  with: "")
-        let checked = try XCTUnwrap(await security(raw, engine))
+        let result = await security(raw, engine)
+        let checked = try XCTUnwrap(result)
         XCTAssertEqual(checked.signature, .notChecked(.malformed))
         let indicator = PGPSecurityRules.indicator(for: checked)
         XCTAssertEqual(indicator.tone, .neutral)
