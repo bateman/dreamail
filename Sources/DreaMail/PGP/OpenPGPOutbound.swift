@@ -37,6 +37,20 @@ enum PGPKeyProfile: String, Sendable, Equatable, Codable {
     case modern
     /// ECDSA and ECDH on P-256.
     case nistCurves = "nist_curves"
+
+    /// The choice in "Generate key…".
+    var title: String {
+        switch self {
+        case .modern: return "Ed25519 / X25519 (recommended)"
+        case .nistCurves: return "NIST P-256"
+        }
+    }
+
+    /// What "Generate key…" starts on: the library's default where it
+    /// offers it, otherwise the first it offers; nil when it offers none.
+    static func initialChoice(in offered: [PGPKeyProfile]) -> PGPKeyProfile? {
+        offered.contains(.modern) ? .modern : offered.first
+    }
 }
 
 struct PGPKeyGenerationRequest: Sendable, Equatable {
@@ -182,5 +196,21 @@ enum PGPOutboundNotice {
         case (false, false):
             return nil
         }
+    }
+}
+
+/// The algorithm line of a key's details in Settings, e.g.
+/// "Ed25519 / X25519 · v6": the library's names, the primary key's first,
+/// then those of the subkeys the outbound policy would use, each once, and
+/// the primary key's version. Nil when
+/// the library says nothing. Only words what the library stated.
+enum PGPKeyAlgorithms {
+    static func text(for key: PGPKeySummary) -> String? {
+        var seen: Set<String> = []
+        let names = key.algorithms
+            .map { $0.hasPrefix("unknown_") ? "Unknown algorithm" : $0 }
+            .filter { seen.insert($0).inserted }
+        guard !names.isEmpty else { return nil }
+        return names.joined(separator: " / ") + (key.version.map { " · v\($0)" } ?? "")
     }
 }

@@ -122,7 +122,7 @@ struct PGPKeySummary: Sendable, Equatable {
     /// without revoked ones. None of them is verified: anyone can put any
     /// address in a key they make.
     let userIDs: [String]
-    let hasSecretKey: Bool
+    var hasSecretKey: Bool
     let created: Date?
     let expires: Date?
     let validity: PGPKeyValidity
@@ -134,6 +134,13 @@ struct PGPKeySummary: Sendable, Equatable {
     /// Some subkey takes encrypted mail under the outbound policy
     /// (`can_encrypt_outbound`).
     var canEncryptOutbound = false
+    /// Algorithm names as the library states them (`Ed25519`, `X25519`,
+    /// `ECDSA`, ...): the primary key's first, then those of the subkeys
+    /// that sign or encrypt under the outbound policy. Empty where it says
+    /// nothing.
+    var algorithms: [String] = []
+    /// The primary key's OpenPGP version (4, 6), as the library states it.
+    var version: Int?
 }
 
 /// A key's standing when the engine looked at it.
