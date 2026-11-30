@@ -37,8 +37,8 @@ final class SplitDividerUITests: XCTestCase {
     /// CI; the sidebar | list one (1|2) is not reachable, so it is checked by hand.
     func testListPaneDividerKeepsSidebarWidth() {
         let app = launch()
-        let sidebarRow = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
-        XCTAssertTrue(sidebarRow.waitForExistence(timeout: 5))
+        let sidebarAnchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
+        XCTAssertTrue(sidebarAnchor.waitForExistence(timeout: 5))
         let found = dividers(app)
         guard found.count == 1 else {
             XCTFail("Expected the list | pane divider, found \(found.count): "
@@ -46,12 +46,12 @@ final class SplitDividerUITests: XCTestCase {
             return
         }
         let dividerBefore = found[0].frame.minX
-        let sidebarBefore = sidebarRow.frame
+        let sidebarBefore = sidebarAnchor.frame
         drag(found[0], by: -60)
         let moved = dividers(app)
         XCTAssertEqual(moved.count, 1)
         XCTAssertNotEqual(moved[0].frame.minX, dividerBefore, accuracy: 5, "the divider did not move")
-        XCTAssertEqual(sidebarRow.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
-        XCTAssertEqual(sidebarRow.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
+        XCTAssertEqual(sidebarAnchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
+        XCTAssertEqual(sidebarAnchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
     }
 }
