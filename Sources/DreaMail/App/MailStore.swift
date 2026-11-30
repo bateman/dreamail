@@ -4339,6 +4339,11 @@ struct ComposeRequest: Identifiable {
         case .goTo(let view):
             goTo(view)
             return true
+        case .openExternal(let target):
+            // All accounts: the open conversation's account, if there is one.
+            let openedAccount = threads.first { $0.id == openedThreadId }?.accountId
+            NSWorkspace.shared.open(target.url(accountEmail: activeAccountId ?? openedAccount))
+            return true
         case .select(let selection):
             checkVisibleThreads(selection)
             return true

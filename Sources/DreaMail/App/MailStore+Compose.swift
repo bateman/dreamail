@@ -718,7 +718,9 @@ extension MailStore {
             inReplyTo: threadParent?.messageIdHeader,
             references: threadParent?.referencesHeader ?? draft?.referencesHeader,
             messageId: messageId)
-        let content = MIMEBuilder.Content(bodyText: body, bodyHTML: bodyHTML, attachments: attachments)
+        // text/plain has no underline: the tags go; the HTML part keeps them.
+        let content = MIMEBuilder.Content(bodyText: Markdown.withoutUnderlineTags(body),
+                                          bodyHTML: bodyHTML, attachments: attachments)
         return (envelope, content, apiAccountId, identityEmail)
     }
 
