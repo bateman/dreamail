@@ -132,9 +132,26 @@ final class ListUnsubscribeBodyLinkTests: XCTestCase {
             URL(string: "https://news.example.net/unsubscribe/abc?u=1&l=2"))
     }
 
-    func testUnclosedAnchorsStayCheap() {
-        let html = String(repeating: "<a href=\"https://x.example\">", count: 20_000)
-        XCTAssertNil(ListUnsubscribe.bodyLink(inHTML: html))
+    func testCraftedBodiesStayCheap() {
+        let start = Date()
+        for html in [
+            String(repeating: "<a href=\"https://x.example\">", count: 20_000),
+            String(repeating: "<a ", count: 87_000),
+            String(repeating: "<a>", count: 87_000),
+        ] {
+            XCTAssertNil(ListUnsubscribe.bodyLink(inHTML: html))
+        }
+        // Linear scan: a backtracking regex took seconds on these.
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+    }
+
+    func testAnchorScanSkipsOtherTagsAndOddClosers() {
+        let html = #"<abbr>Unsubscribe</abbr><area href="https://a.example/u">"#
+            + #"<A HREF="https://news.example.net/u">Unsubscribe</A >"#
+        XCTAssertEqual(
+            ListUnsubscribe.anchors(in: html).map(\.inner), ["Unsubscribe"])
+        XCTAssertEqual(
+            ListUnsubscribe.bodyLink(inHTML: html), URL(string: "https://news.example.net/u"))
     }
 
     // MARK: - Header refresh

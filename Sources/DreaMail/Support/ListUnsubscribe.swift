@@ -284,7 +284,7 @@ enum ListUnsubscribe {
 
     /// Only the tail of a body is scanned: newsletters put the link in the
     /// footer, and the work stays bounded on huge bodies.
-    static let bodyScanLimit = 256 * 1024
+    static let bodyScanLimit = 128 * 1024
     static let maxBodyLinkLength = 2048
     private static let maxAnchors = 2000
 
@@ -295,21 +295,13 @@ enum ListUnsubscribe {
         let tail = html.utf8.count > bodyScanLimit
             ? String(decoding: html.utf8.suffix(bodyScanLimit), as: UTF8.self)
             : html
-        let ns = tail as NSString
         var found: Set<URL> = []
-        var seen = 0
-        anchorRegex.enumerateMatches(
-            in: tail, range: NSRange(location: 0, length: ns.length)
-        ) { match, _, stop in
-            guard let match else { return }
-            seen += 1
-            if seen > maxAnchors || found.count > 1 { stop.pointee = true; return }
-            let attrs = ns.substring(with: match.range(at: 1))
-            let inner = ns.substring(with: match.range(at: 2))
-            guard bodyLinkPhrases.contains(normalizedLinkText(inner)),
-                  let href = hrefValue(attrs),
-                  let url = safeBodyLinkURL(href) else { return }
+        for anchor in anchors(in: tail) {
+            guard bodyLinkPhrases.contains(normalizedLinkText(anchor.inner)),
+                  let href = hrefValue(anchor.attrs),
+                  let url = safeBodyLinkURL(href) else { continue }
             found.insert(url)
+            if found.count > 1 { return nil }
         }
         return found.count == 1 ? found.first : nil
     }
@@ -353,6 +345,58 @@ enum ListUnsubscribe {
         return parseIPv4(h) != nil || parseIPv6(h) != nil
     }
 
+    /// `<a …>inner</a>` pairs, at most `maxAnchors`. Linear in the input:
+    /// the next `>` and `</a` are each found once and reused while the scan
+    /// moves forward, so crafted bodies (`<a <a <a …`, no closing tag)
+    /// cannot make it quadratic. Attributes over 4096 and inner markup over
+    /// 2000 UTF-16 units are skipped; a footer link is far shorter.
+    static func anchors(in html: String) -> [(attrs: String, inner: String)] {
+        let ns = html as NSString
+        let length = ns.length
+        var out: [(attrs: String, inner: String)] = []
+        var cursor = 0
+        var nextGT = -1, nextLT = -1, nextClose = -1
+        func next(_ needle: String, from: Int, cached: inout Int) -> Int {
+            if cached == Int.max || cached >= from { return cached }
+            let r = ns.range(of: needle, options: [.literal, .caseInsensitive],
+                             range: NSRange(location: from, length: length - from))
+            cached = r.location == NSNotFound ? Int.max : r.location
+            return cached
+        }
+        while cursor < length, out.count < maxAnchors {
+            let r = ns.range(of: "<a", options: [.literal, .caseInsensitive],
+                             range: NSRange(location: cursor, length: length - cursor))
+            guard r.location != NSNotFound else { break }
+            let attrsStart = r.location + 2
+            cursor = attrsStart
+            // `<a` must end the tag name: `<abbr>` and `<area>` are not links.
+            guard attrsStart < length else { break }
+            let c = ns.character(at: attrsStart)
+            guard c == 0x3E || isHTMLSpace(c) else { continue }
+            let gt = next(">", from: attrsStart, cached: &nextGT)
+            guard gt != Int.max else { break }
+            let lt = next("<", from: attrsStart, cached: &nextLT)
+            guard gt - attrsStart <= 4096, lt > gt else { continue }
+            let innerStart = gt + 1
+            let close = next("</a", from: innerStart, cached: &nextClose)
+            guard close != Int.max else { break }
+            guard close - innerStart <= 2000 else { continue }
+            // `</a` must be followed by optional whitespace and `>`.
+            var end = close + 3
+            while end < length, isHTMLSpace(ns.character(at: end)) { end += 1 }
+            guard end < length, ns.character(at: end) == 0x3E else { continue }
+            out.append((
+                attrs: ns.substring(with: NSRange(location: attrsStart, length: gt - attrsStart)),
+                inner: ns.substring(with: NSRange(location: innerStart, length: close - innerStart))))
+            cursor = end + 1
+        }
+        return out
+    }
+
+    private static func isHTMLSpace(_ c: unichar) -> Bool {
+        c == 0x20 || (0x09...0x0D).contains(c)
+    }
+
     private static func hrefValue(_ attrs: String) -> String? {
         let ns = attrs as NSString
         guard let m = hrefRegex.firstMatch(
@@ -370,11 +414,6 @@ enum ListUnsubscribe {
             withTemplate: template)
     }
 
-    // The inner text is capped so an unclosed `<a>` cannot make the scan
-    // quadratic; a footer link's markup is far shorter.
-    private static let anchorRegex = try! NSRegularExpression(
-        pattern: #"<a\b([^>]{0,4096})>([\s\S]{0,2000}?)</a\s*>"#,
-        options: [.caseInsensitive])
     private static let hrefRegex = try! NSRegularExpression(
         pattern: #"(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
         options: [.caseInsensitive])
