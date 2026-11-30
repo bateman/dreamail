@@ -57,13 +57,17 @@ private final class FakeSMTPServer: SMTPTransport {
     func close() { closed = true }
 }
 
+private let ehloReply = [
+    "250-smtp.gmail.com at your service", "250-SIZE 35882577", "250-8BITMIME",
+    "250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH",
+    "250-ENHANCEDSTATUSCODES", "250 SMTPUTF8",
+].map { $0 + "\r\n" }.joined()
+
 /// Gmail's usual answers.
 private func gmail(_ line: String) -> String? {
     switch line {
     case let l where l.hasPrefix("EHLO"):
-        return "250-smtp.gmail.com at your service\r\n250-SIZE 35882577\r\n250-8BITMIME\r\n"
-            + "250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH\r\n"
-            + "250-ENHANCEDSTATUSCODES\r\n250 SMTPUTF8\r\n"
+        return ehloReply
     case let l where l.hasPrefix("AUTH XOAUTH2"): return "235 2.7.0 Accepted\r\n"
     case let l where l.hasPrefix("MAIL FROM"): return "250 2.1.0 OK\r\n"
     case let l where l.hasPrefix("RCPT TO"): return "250 2.1.5 OK\r\n"
@@ -74,16 +78,23 @@ private func gmail(_ line: String) -> String? {
     }
 }
 
-private let signedRaw = Data((
-    "From: Alice <alice@example.com>\r\n"
-    + "To: Bob <bob@example.org>, \"Carol, C.\" <carol@example.net>\r\n"
-    + "Cc: dave@example.com, BOB@example.org\r\n"
-    + "Subject: Hello\r\n"
-    + "Message-ID: <id-1@example.com>\r\n"
-    + "MIME-Version: 1.0\r\n"
-    + "Content-Type: multipart/signed; boundary=\"b\"; micalg=pgp-sha256; protocol=\"application/pgp-signature\"\r\n"
-    + "\r\n--b\r\nContent-Type: text/plain\r\n\r\n.leading dot\r\n..two\r\n--b--"
-).utf8)
+private let signedRawLines: [String] = [
+    "From: Alice <alice@example.com>",
+    "To: Bob <bob@example.org>, \"Carol, C.\" <carol@example.net>",
+    "Cc: dave@example.com, BOB@example.org",
+    "Subject: Hello",
+    "Message-ID: <id-1@example.com>",
+    "MIME-Version: 1.0",
+    "Content-Type: multipart/signed; boundary=\"b\"; micalg=pgp-sha256; protocol=\"application/pgp-signature\"",
+    "",
+    "--b",
+    "Content-Type: text/plain",
+    "",
+    ".leading dot",
+    "..two",
+    "--b--",
+]
+private let signedRaw = Data(signedRawLines.joined(separator: "\r\n").utf8)
 
 final class GmailSMTPTests: XCTestCase {
     // MARK: Conversation
