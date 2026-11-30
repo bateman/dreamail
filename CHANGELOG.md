@@ -53,6 +53,16 @@ minor versions may still change behavior.
   Google tells the organizer; otherwise only the e-mail reply goes. A clear
   message when the Calendar API is not enabled. (#157)
 
+- **Accepting adds the event, as Gmail.** Yes or Maybe on an invitation
+  that is not in Google Calendar sends the e-mail reply and then adds the
+  event to the primary calendar with that answer, when Gmail authenticated
+  the sender; the organizer still gets only the e-mail. A later answer
+  updates that event quietly. If adding fails, the reply stands and a note
+  says why.
+  "Add to Calendar" no longer fails with error 400 when the invitation
+  reached an alias or a forwarded address: the guest is now the account's
+  Google address.
+
 - **Mute and snooze work on this Mac.** Gmail's API supports neither, so
   `m` archives the conversation and DreaMail keeps later replies out of the
   Inbox, as Gmail does; snooze no longer pretends to sync with Gmail and says

@@ -140,18 +140,30 @@ enum CalendarInvitePlan {
             && facts.uid.utf8.count <= CalendarClient.maxUIDBytes
     }
 
+    /// Whether answering by e-mail also adds the invitation to the
+    /// calendar, as Gmail does on Yes and Maybe. Not on No: a declined
+    /// invitation is not added (an assumption, see DEC-102).
+    static func importsWithAnswer(_ response: CalendarResponse) -> Bool {
+        response != .declined
+    }
+
     /// The `events.import` body: the invitation's UID, title, place, time,
-    /// organizer, and the user as a guest who has not answered yet, so the
-    /// answer can be written on the imported event. All-day dates are local
-    /// days in `zone`, end exclusive.
-    static func importBody(_ facts: CalendarInviteFacts, attendeeEmail: String,
-                           zone: TimeZone) -> [String: Any]? {
-        guard let span = facts.span, !facts.uid.isEmpty, !attendeeEmail.isEmpty else { return nil }
+    /// organizer, and the calendar's owner (`ownerEmail`, the account's
+    /// Google address) as the one guest, with `response` as their answer
+    /// (none yet when nil). Google refuses an import whose organizer and
+    /// guests leave out the calendar's owner
+    /// (`participantIsNeitherOrganizerNorAttendee`), so the address that
+    /// received the invitation (an alias, a forward, a list) is not the
+    /// guest; Google marks the owner as `self`. All-day dates are local days
+    /// in `zone`, end exclusive.
+    static func importBody(_ facts: CalendarInviteFacts, ownerEmail: String,
+                           response: CalendarResponse? = nil, zone: TimeZone) -> [String: Any]? {
+        guard let span = facts.span, !facts.uid.isEmpty, !ownerEmail.isEmpty else { return nil }
         var body: [String: Any] = ["iCalUID": facts.uid]
         if !facts.summary.isEmpty { body["summary"] = facts.summary }
         if !facts.location.isEmpty { body["location"] = facts.location }
         if !facts.organizerEmail.isEmpty { body["organizer"] = ["email": facts.organizerEmail] }
-        body["attendees"] = [["email": attendeeEmail, "responseStatus": "needsAction"]]
+        body["attendees"] = [["email": ownerEmail, "responseStatus": response?.rawValue ?? "needsAction"]]
         body["extendedProperties"] = ["private": [importedMarker: "1"]]
         if span.isAllDay {
             var calendar = Calendar(identifier: .gregorian)
@@ -275,13 +287,26 @@ struct CalendarInviteService: Sendable {
         }
     }
 
-    /// "Add to calendar" on the primary calendar, with the user (the
-    /// address the answer goes from) as a guest.
-    func addToCalendar(_ facts: CalendarInviteFacts, attendeeEmail: String, messageId: String,
-                       accountId: String, zone: TimeZone = .current,
+    /// Before an import: whether the primary calendar has the UID in any
+    /// state, deleted included. Throws on any failure, so a failed lookup
+    /// never leads to an import.
+    func primaryHasEvent(_ facts: CalendarInviteFacts) async throws -> Bool {
+        try await client.hasEvent(calendarId: "primary", iCalUID: facts.uid)
+    }
+
+    /// The user's answer on their copy of the event, notifying nobody.
+    func updateCopy(_ event: CalendarInviteEventRecord, response: CalendarResponse) async throws {
+        try await client.setOwnResponseQuietly(calendarId: event.calendarId, eventId: event.eventId,
+                                               response: response, selfEmail: event.accountId)
+    }
+
+    /// "Add to calendar" on the primary calendar, with the account (its
+    /// Google address, `accountId`) as the guest, answering `response`.
+    func addToCalendar(_ facts: CalendarInviteFacts, response: CalendarResponse? = nil,
+                       messageId: String, accountId: String, zone: TimeZone = .current,
                        now: Date = Date()) async throws -> CalendarInviteEventRecord {
         let event = try await client.importEvent(calendarId: "primary", facts: facts,
-                                                 attendeeEmail: attendeeEmail, zone: zone)
+                                                 ownerEmail: accountId, response: response, zone: zone)
         return CalendarInviteEventRecord(messageId: messageId, accountId: accountId,
                                          calendarId: "primary", event: event, iCalUID: facts.uid,
                                          calendarTimeZone: event.start?.timeZone, fallback: zone,
