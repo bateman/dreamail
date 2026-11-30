@@ -215,8 +215,6 @@ final class PGPKeyGenerationTests: XCTestCase {
         XCTAssertEqual(refused.calls.count, 1)
     }
 
-    /// rPGP's 0x00 seed defect: a key that does not read back is never
-    /// handed to the backup; after three tries the generation fails.
     /// The key type chosen in "Generate key…" is the one asked of the
     /// library; the choices are only those the library lists.
     func testTheChosenProfileReachesTheEngine() async throws {
@@ -245,6 +243,8 @@ final class PGPKeyGenerationTests: XCTestCase {
         XCTAssertEqual(off, [])
     }
 
+    /// rPGP's 0x00 seed defect: a key that does not read back is never
+    /// handed to the backup; after three tries the generation fails.
     func testAKeyThatDoesNotReadBackIsNeverReturned() async throws {
         let q = try makeDB()
         let engine = FakeOpenPGPEngine()

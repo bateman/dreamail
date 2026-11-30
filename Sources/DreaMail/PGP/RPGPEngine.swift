@@ -217,10 +217,8 @@ struct RPGPEngine: OpenPGPEngine {
 
 private extension PGPKeySummary {
     var withSecret: PGPKeySummary {
-        var copy = PGPKeySummary(key: key, userIDs: userIDs, hasSecretKey: true, created: created,
-                                 expires: expires, validity: validity)
-        copy.algorithms = algorithms
-        copy.version = version
+        var copy = self
+        copy.hasSecretKey = true
         return copy
     }
 }

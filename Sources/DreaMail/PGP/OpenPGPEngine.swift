@@ -122,7 +122,7 @@ struct PGPKeySummary: Sendable, Equatable {
     /// without revoked ones. None of them is verified: anyone can put any
     /// address in a key they make.
     let userIDs: [String]
-    let hasSecretKey: Bool
+    var hasSecretKey: Bool
     let created: Date?
     let expires: Date?
     let validity: PGPKeyValidity
