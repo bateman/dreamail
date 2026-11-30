@@ -31,6 +31,10 @@ minor versions may still change behavior.
   "Add custom color" preview shows exactly the chosen background and text
   colours. (#134)
 
+- **Unsubscribe that doesn't give up.** When a mailing list refuses the
+  one-click request, DreaMail sends the unsubscribe email or opens the
+  list's unsubscribe page in the browser, and says which. (#154)
+
 - **More Gmail shortcuts.** In compose: ⌘U underline, ⌘⇧7 numbered list,
   ⌘] / ⌘[ indent and outdent, ⌘\ remove formatting. `g c` and `g k` open
   Google Contacts and Google Tasks in the browser. (#153)
