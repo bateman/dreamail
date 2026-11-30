@@ -22,6 +22,9 @@ construction rather than chased one by one.
     formula and cannot pin a version (see install-xcodegen.sh).
   * No `pull_request_target` or `workflow_run` triggers, which run with
     the base repository's secrets and write token on untrusted input.
+  * Every `runs-on:` is one plain GitHub-hosted label from RUNNER_LABELS,
+    so a self-hosted runner or a misspelled label cannot slip in. A new
+    image goes into the list on purpose.
 
 Standard library only, line-based. Exit status 1 lists every violation.
 """
@@ -38,6 +41,8 @@ PERMISSIONS_BLOCK = re.compile(r"^(?P<indent> *)permissions:$")
 READ_ENTRY = re.compile(r"^ +[a-z-]+: (?:read|none)$")
 BREW = re.compile(r"\bbrew\b.*\b(?:install|reinstall|upgrade|bundle)\b")
 TRIGGERS = re.compile(r"\b(?:pull_request_target|workflow_run)\b")
+RUNNER_LABELS = ("ubuntu-24.04", "macos-26", "xcode-27")
+RUNS_ON = re.compile(r"^ +runs-on: (?P<label>[A-Za-z0-9_.-]+)$")
 
 
 def code_part(line: str) -> str:
@@ -87,6 +92,12 @@ def check(path: Path) -> list[str]:
         if BREW.search(logical):
             errors.append(f"{where}: Homebrew cannot pin a version; install a "
                           "checksummed release instead (see install-xcodegen.sh)")
+
+        if re.search(r"\bruns-on\b", code):
+            match = RUNS_ON.match(code)
+            if not match or match["label"] not in RUNNER_LABELS:
+                errors.append(f"{where}: `runs-on:` must be one of {', '.join(RUNNER_LABELS)} "
+                              "as a plain block key")
 
         if TRIGGERS.search(code):
             errors.append(f"{where}: `pull_request_target` and `workflow_run` are not allowed")

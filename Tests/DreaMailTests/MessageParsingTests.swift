@@ -390,6 +390,15 @@ final class MessageParsingTests: XCTestCase {
         let noHeader = MessageParser.parse(absent, accountId: "a@x.com").0
         XCTAssertEqual(noHeader.listUnsubscribe, "")
         XCTAssertEqual(noHeader.listUnsubscribePost, "")
+        XCTAssertEqual(noHeader.precedence, "")
+    }
+
+    func testParseStoresPrecedenceHeader() throws {
+        let bulk = try authMessage([
+            ("From", "News <news@example.com>"),
+            ("Precedence", "Bulk"),
+        ])
+        XCTAssertEqual(MessageParser.parse(bulk, accountId: "a@x.com").0.precedence, "Bulk")
     }
 
     func testParseStoresReplyToHeader() throws {

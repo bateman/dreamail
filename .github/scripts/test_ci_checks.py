@@ -144,6 +144,19 @@ class CheckWorkflowsTests(TempFiles):
                 text = self.HARDENED.replace("on: [push]", f"on: [push, {trigger}]")
                 self.assertRejected(text, "not allowed")
 
+    def test_runner_labels(self):
+        for label in check_workflows.RUNNER_LABELS:
+            with self.subTest(label=label):
+                text = self.HARDENED.replace("runs-on: macos-26", f"runs-on: {label}")
+                self.assertEqual(self.errors(text), [])
+        for runs_on in ("runs-on: self-hosted", "runs-on: macos-62", "runs-on: macos-latest",
+                        "runs-on: [self-hosted, macOS]", "runs-on: ${{ matrix.os }}",
+                        'runs-on: "macos-26"', "runs-on:\n      group: mine",
+                        "runs-on : macos-26"):
+            with self.subTest(runs_on=runs_on):
+                text = self.HARDENED.replace("runs-on: macos-26", runs_on)
+                self.assertRejected(text, "`runs-on:`")
+
     def test_commented_lines_are_ignored(self):
         text = self.HARDENED + ("      # - uses: actions/checkout@v4\n"
                                 "      # brew install x; permissions: write-all\n")
