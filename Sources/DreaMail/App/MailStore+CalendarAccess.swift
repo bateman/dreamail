@@ -45,20 +45,30 @@ extension MailStore {
     /// only (`CalendarRSVPRoute`), as Gmail on the web: on the Google
     /// calendar that holds this very event, where Google notifies the
     /// organizer, or else by the e-mail reply (#51's path). A failed
-    /// calendar write falls back to the e-mail and is reported. Returns
+    /// calendar write falls back to the e-mail and is reported. An
+    /// invitation not on the calendar is then imported there with the
+    /// answer, as Gmail does on Yes and Maybe. Returns
     /// what happened, nil when Calendar took no part.
     @discardableResult
+    /// `onReplied` runs once the e-mail reply went, before any import.
     func answerInvite(_ invite: CalendarInvite, status: CalendarInvite.RSVP,
-                      message: Message, check: CalendarInviteCheck?) async -> CalendarAnswerResult? {
+                      message: Message, check: CalendarInviteCheck?,
+                      onReplied: () -> Void = {}) async -> CalendarAnswerResult? {
         guard calendarUIEnabled, invite.isActionable,
               let response = CalendarResponse(rawValue: status.rawValue.lowercased()) else {
             await rsvpToInvite(invite, status: status, message: message)
             return nil
         }
+        let sender = MessageParser.emailAddress(message.fromHeader)
         let result = await CalendarIntegration.shared.answer(
             response, facts: CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
-            findings: check?.findings, accountId: message.accountId) {
-                await rsvpToInvite(invite, status: status, message: message)
+            findings: check?.findings, accountId: message.accountId,
+            organizerIsSender: invite.organizerIsSender(senderEmail: sender),
+            senderAuthenticated: message.senderAuth == true,
+            messageId: message.id) {
+                let sent = await rsvpToInvite(invite, status: status, message: message)
+                if sent { onReplied() }
+                return sent
             }
         let feedback = CalendarAnswerFeedback(result, status: status, organizer: invite.organizerEmail)
         if feedback.recordAnswer { await recordRSVP(status, invite: invite, message: message) }
@@ -73,12 +83,17 @@ extension MailStore {
                              findings: CalendarInviteFindings) async -> CalendarInviteFindings? {
         guard calendarUIEnabled else { return nil }
         let sender = MessageParser.emailAddress(message.fromHeader)
+        // An answer already given goes on the event, not "no answer yet".
+        let key = CalendarInvite.rsvpDefaultsKey(accountId: message.accountId, uid: invite.uid,
+                                                 recurrenceIdLine: invite.recurrenceIdLine)
+        let given = await storedRSVPs(for: [invite], accountId: message.accountId)[key]
         do {
-            // The guest is the address the answer will go from.
+            // The guest is the account's Google address, whatever address
+            // received the invitation (`CalendarInvitePlan.importBody`).
             let updated = try await CalendarIntegration.shared.addToCalendar(
                 CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
                 findings: findings, organizerIsSender: invite.organizerIsSender(senderEmail: sender),
-                attendeeEmail: rsvpIdentity(for: message, invite: invite).email,
+                response: given.flatMap { CalendarResponse(rawValue: $0.rawValue.lowercased()) },
                 messageId: message.id, accountId: message.accountId)
             // Added, or found already there by the fresh lookup.
             showNotice("The event is in Google Calendar")

@@ -356,6 +356,12 @@ extension MailStore {
         if AccountLifecycle.viewIsScopedToRemovedAccount(viewAccount: viewAccount, removed: id) {
             selectedView = .inbox
         }
+        // DEC-019: every remembered view of it leaves memory, before the
+        // switch below could restore one (its saved views and labels are
+        // still loaded until the purge ends).
+        sidebarSelections.forget(
+            account: id,
+            savedViewIds: Set(savedViews.filter { $0.accountId == id }.compactMap(\.id)))
         if AccountLifecycle.activeAccountAfterRemoval(active: activeAccountId, removed: id)
             != activeAccountId {
             setActiveAccount(nil)

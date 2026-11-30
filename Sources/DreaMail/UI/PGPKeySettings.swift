@@ -174,7 +174,7 @@ struct PGPKeySettings: View {
                 if key.hasSecretKey {
                     Text("Your key").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                let addresses = identities.filter { $0.value == key.key }.keys.sorted()
+                let addresses = PGPDisplay.forAddresses(key, identities: identities)
                 if !addresses.isEmpty {
                     Text("For \(addresses.joined(separator: ", "))")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -200,9 +200,17 @@ struct PGPKeySettings: View {
             }
             if expanded.contains(key.key) {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(key.userIDs, id: \.self) { Text(PGPDisplay.safeUserID($0)).font(.system(size: 12)) }
-                    Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    // The user IDs are all in the row title already, so
+                    // they are not listed again here.
+                    if PGPDisplay.showsUnverifiedNote(key, identities: identities) {
+                        Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    if let algorithm = PGPKeyAlgorithms.text(for: key) {
+                        Text(algorithm)
+                            .font(.system(size: 11))
+                            .accessibilityIdentifier("settings.openPGP.key.algorithm")
+                    }
                     if let created = key.created {
                         Text("Created \(created.formatted(date: .abbreviated, time: .omitted))")
                             .font(.system(size: 11))
@@ -342,6 +350,12 @@ private struct PGPImportReviewSheet: View {
                             Text(PGPKeySettings.validityText(key))
                                 .font(.system(size: 11))
                                 .foregroundStyle(key.validity == .valid ? Color.secondary : Color.orange)
+                            if let algorithm = PGPKeyAlgorithms.text(for: key) {
+                                Text(algorithm)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("settings.openPGP.review.algorithm")
+                            }
                             if let notice = pending.outboundNotices[key.key] {
                                 Label(notice, systemImage: "info.circle")
                                     .font(.system(size: 11))
@@ -392,6 +406,10 @@ private struct PGPKeyGenerationSheet: View {
     @State private var name = ""
     @State private var passphrase = ""
     @State private var confirmation = ""
+    /// The key types the library offers, as it lists them; nil until it
+    /// has answered.
+    @State private var profiles: [PGPKeyProfile]?
+    @State private var profile: PGPKeyProfile = .modern
     @State private var working = false
     @State private var error: String?
     /// The key made, held only until it is kept or discarded.
@@ -428,6 +446,11 @@ private struct PGPKeyGenerationSheet: View {
             name = displayName(for: address)
         }
         .onChange(of: address) { name = displayName(for: address) }
+        .task {
+            let offered = await store.openPGP.keyProfiles(accountId: accountId)
+            profile = PGPKeyProfile.initialChoice(in: offered) ?? .modern
+            profiles = offered
+        }
         .onDisappear(perform: discard)
     }
 
@@ -444,6 +467,18 @@ private struct PGPKeyGenerationSheet: View {
             }
             TextField("Name", text: $name)
                 .accessibilityIdentifier("settings.openPGP.generate.name")
+            // Only what the library says it can make.
+            if let profiles, profiles.count > 1 {
+                Picker("Key type", selection: $profile) {
+                    ForEach(profiles, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("settings.openPGP.generate.profile")
+            } else if let only = profiles?.first {
+                LabeledContent("Key type", value: only.title)
+            } else if profiles != nil {
+                Text("DreaMail can’t make keys right now. Try again later.")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+            }
             SecureField("Passphrase", text: $passphrase)
                 .accessibilityIdentifier("settings.openPGP.generate.passphrase")
             SecureField("Confirm passphrase", text: $confirmation)
@@ -467,10 +502,14 @@ private struct PGPKeyGenerationSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Generate", action: generate)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(working || problem != nil || address.isEmpty)
+                    .disabled(working || problem != nil || address.isEmpty || !offers(profile))
                     .accessibilityIdentifier("settings.openPGP.generate.start")
             }
         }
+    }
+
+    private func offers(_ profile: PGPKeyProfile) -> Bool {
+        profiles?.contains(profile) ?? false
     }
 
     private var passphraseHint: String? {
@@ -490,6 +529,9 @@ private struct PGPKeyGenerationSheet: View {
             Text(PGPDisplay.grouped(key.summary.key.fingerprint))
                 .font(.system(size: 12).monospaced())
                 .textSelection(.enabled)
+            if let algorithm = PGPKeyAlgorithms.text(for: key.summary) {
+                Text(algorithm).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
             Text("DreaMail keeps the key only once both files are saved: it can’t export the secret key later. Keep them somewhere safe, away from this Mac. The secret key stays under your passphrase. The revocation certificate lets you revoke the key if it is lost or someone else gets it; DreaMail doesn’t keep it. Cancel keeps nothing; delete any file you saved.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -529,11 +571,11 @@ private struct PGPKeyGenerationSheet: View {
     }
 
     private func generate() {
-        guard problem == nil, !working else { return }
+        guard problem == nil, !working, offers(profile) else { return }
         let typed = passphrase
         passphrase = ""
         confirmation = ""
-        let account = accountId, chosen = address, typedName = name
+        let account = accountId, chosen = address, typedName = name, chosenProfile = profile
         working = true
         error = nil
         task = Task { @MainActor in
@@ -545,7 +587,7 @@ private struct PGPKeyGenerationSheet: View {
             defer { secret.resetBytes(in: 0..<secret.count) }
             do {
                 let key = try await store.openPGP.generateKey(accountId: account, name: typedName, address: chosen,
-                                                              passphrase: secret)
+                                                              profile: chosenProfile, passphrase: secret)
                 guard !Task.isCancelled else { return }
                 backup = PGPKeyBackup()
                 generated = key

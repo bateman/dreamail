@@ -440,6 +440,26 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(afterRestored, .revoked)
     }
 
+    /// Each key type the library offers makes a v6 key whose algorithms
+    /// the summary states, at generation and when the certificate is read.
+    /// Keys are made at run time; nothing is stored.
+    func testEachProfileMakesTheKeyTypeItNames() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let expected: [PGPKeyProfile: String] = [.modern: "Ed25519 / X25519 · v6",
+                                                  .nistCurves: "ECDSA / ECDH · v6"]
+        let offered = try await engine.capabilities().profiles
+        XCTAssertEqual(Set(offered), Set(expected.keys))
+        for profile in offered {
+            let key = try await engine.generateKey(
+                PGPKeyGenerationRequest(userID: "Alice Example <alice@example.org>", profile: profile),
+                passphrase: alicePassphrase)
+            XCTAssertEqual(key.profile, profile)
+            XCTAssertEqual(PGPKeyAlgorithms.text(for: key.summary), expected[profile])
+            let read = try await engine.inspectKeys(key.publicKey)
+            XCTAssertEqual(read.map { PGPKeyAlgorithms.text(for: $0) }, [expected[profile]])
+        }
+    }
+
     func testAGeneratedKeySignsAndItsSignatureVerifies() async throws {
         let (engine, secrets, passphrases, q) = try makeEngine()
         let capabilities = try await engine.capabilities()

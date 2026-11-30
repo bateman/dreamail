@@ -19,6 +19,30 @@ minor versions may still change behavior.
   usable `protocol` parameter now says "Can't verify the signature" instead
   of showing only `signature.asc`.
 
+- **Sidebar view remembered per account.** Switching accounts no longer
+  carries one account's folder, label or view to the other: each account
+  comes back to the view it was last on (Inbox the first time, or when that
+  label or view is gone), and "All accounts" keeps its own. Kept in memory
+  only, like the view itself; a removed account, label or view leaves
+  it. A renamed label or view comes back under its new name. A search in
+  progress now stays across every account switch (it was cleared when the
+  switch left another account's label).
+
+- **OpenPGP key list without repeats** (behind the build switch): in
+  Settings → OpenPGP keys a key's name and address appear once, in the row
+  title. "For …" names only sending addresses the title does not show (an
+  alias, for example); the details no longer list the user IDs again; the
+  "nobody has verified them" note is dropped only for keys generated here
+  (a secret key with a sending address). User IDs also show zero-width and
+  other invisible format characters as visible escapes. The import
+  confirmation is unchanged.
+
+- **OpenPGP key types** (behind the build switch): Settings → OpenPGP keys
+  shows each key's algorithms and version (e.g. "Ed25519 / X25519 · v6")
+  in its details, in the import confirmation and after generation, as the
+  OpenPGP library states them. "Generate key…" offers the key types the
+  library lists: "Ed25519 / X25519 (recommended)", the default, and
+  "NIST P-256". Both make v6 keys; the outbound policy is unchanged.
 - The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.
 - **OpenPGP sending groundwork** (not visible yet, behind the build
@@ -49,6 +73,16 @@ minor versions may still change behavior.
   answer to an event already in your calendar goes only to the calendar and
   Google tells the organizer; otherwise only the e-mail reply goes. A clear
   message when the Calendar API is not enabled. (#157)
+
+- **Accepting adds the event, as Gmail.** Yes or Maybe on an invitation
+  that is not in Google Calendar sends the e-mail reply and then adds the
+  event to the primary calendar with that answer, when Gmail authenticated
+  the sender; the organizer still gets only the e-mail. A later answer
+  updates that event quietly. If adding fails, the reply stands and a note
+  says why.
+  "Add to Calendar" no longer fails with error 400 when the invitation
+  reached an alias or a forwarded address: the guest is now the account's
+  Google address.
 
 - **Mute and snooze work on this Mac.** Gmail's API supports neither, so
   `m` archives the conversation and DreaMail keeps later replies out of the

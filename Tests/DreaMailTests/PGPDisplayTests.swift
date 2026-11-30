@@ -316,5 +316,8 @@ final class PGPDisplayTests: XCTestCase {
         XCTAssertEqual(PGPDisplay.safeUserID("Mallory\n<boss@corp.com>"), "Mallory\u{27E8}U+000A\u{27E9}<boss@corp.com>")
         XCTAssertEqual(PGPDisplay.safeUserID("x\u{202E}moc.proc@ssob"), "x\u{27E8}U+202E\u{27E9}moc.proc@ssob")
         XCTAssertEqual(PGPDisplay.safeUserID("Zoë <zoe@example.org>"), "Zoë <zoe@example.org>", "letters stay")
+        // Invisible format characters are shown too.
+        XCTAssertEqual(PGPDisplay.safeUserID("bo\u{200B}ss\u{2060}\u{FEFF}x\u{00AD}y"),
+                       "bo\u{27E8}U+200B\u{27E9}ss\u{27E8}U+2060\u{27E9}\u{27E8}U+FEFF\u{27E9}x\u{27E8}U+00AD\u{27E9}y")
     }
 }

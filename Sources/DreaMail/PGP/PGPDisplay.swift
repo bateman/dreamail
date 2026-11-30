@@ -336,21 +336,47 @@ enum PGPDisplay {
     }
 
     /// A user ID as text that cannot mislead: control characters (a
-    /// newline that fakes a second user ID) and bidirectional formatting
-    /// characters (which reorder what is shown) are written as visible
-    /// `U+XXXX` escapes.
+    /// newline that fakes a second user ID), bidirectional formatting
+    /// characters (which reorder what is shown) and other invisible format
+    /// characters (zero-width space, word joiner, BOM, soft hyphen) are
+    /// written as visible `U+XXXX` escapes.
     static func safeUserID(_ userID: String) -> String {
         var out = ""
         for scalar in userID.unicodeScalars {
             let bidi = (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value)
                 || [0x200E, 0x200F, 0x061C].contains(scalar.value)
-            if scalar.properties.generalCategory == .control || bidi {
+            let category = scalar.properties.generalCategory
+            if category == .control || category == .format || bidi {
                 out += String(format: "\u{27E8}U+%04X\u{27E9}", scalar.value)
             } else {
                 out.unicodeScalars.append(scalar)
             }
         }
         return out
+    }
+
+    /// The sending addresses that use `key` ("For …" in Settings → OpenPGP
+    /// keys), without those its user IDs already show in the row title:
+    /// only an alias, or another address, is worth saying. Only keys
+    /// generated here have such bindings. The match folds ASCII case only:
+    /// Unicode folding would let a lookalike (the Kelvin sign for "k")
+    /// hide the line.
+    static func forAddresses(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> [String] {
+        let shown = Set(key.userIDs.map { asciiLowercased(MessageParser.emailAddress($0)) })
+        return identities.filter { $0.value == key.key && !shown.contains($0.key) }.keys.sorted()
+    }
+
+    /// The "nobody has verified them" note: for others' keys, and for a
+    /// secret key imported without a sending address (it may carry someone
+    /// else's user IDs). Keys generated here always have one.
+    static func showsUnverifiedNote(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> Bool {
+        !key.hasSecretKey || !identities.values.contains(key.key)
+    }
+
+    private static func asciiLowercased(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.trimmingCharacters(in: .whitespaces).unicodeScalars.map {
+            (0x41...0x5A).contains($0.value) ? Unicode.Scalar($0.value + 0x20)! : $0
+        }))
     }
 
     /// For each key about to be imported, the addresses of its user IDs

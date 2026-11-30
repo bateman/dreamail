@@ -6,7 +6,7 @@ import XCTest
 /// and open. OpenPGP is off in the UI-test build, so the slot is measured
 /// with its UI-test stand-in (`DREAMAIL_UI_TEST_SENDER_BADGE=1`), which takes
 /// the same place as every badge (signed, can't verify, warning, error). It
-/// measures the slot, not the real badge; C-107 checks that by hand.
+/// measures the slot, not the real badge; C-108 checks that by hand.
 /// Demo t2 has four messages: three collapsed rows, then the newest open.
 final class SenderBadgeSlotUITests: XCTestCase {
     private struct Header: Equatable {
@@ -107,7 +107,7 @@ final class SenderBadgeSlotUITests: XCTestCase {
         }
         // The badge vouches for the address, not the name: with a badge the
         // From address shows on every collapsed row (the open row's menu
-        // label carries it too; C-107 checks it by eye).
+        // label carries it too; C-108 checks it by eye).
         XCTAssertEqual(plain.addresses, [], "no badge, no forced address")
         XCTAssertGreaterThanOrEqual(badged.addresses.count, 3, "\(badged.addresses)")
         for (date, badge) in zip(badged.dates, badged.badges) {

@@ -206,6 +206,40 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(keys.map(\.canEncryptOutbound), [true, false, false, false])
     }
 
+    /// Algorithms and version as the library states them: the primary
+    /// key's first, then those of the subkeys the outbound policy would
+    /// use; nothing where it says nothing. A
+    /// key read from the secret store keeps them, and the outbound
+    /// verdicts, when it is marked secret.
+    func testAlgorithmsAndVersionAreRead() async throws {
+        let (engine, _) = self.engine(#"""
+            {"ok":true,"keys":[
+              {"fingerprint":"AAAA","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid",
+               "algorithm":"Ed25519","version":6,
+               "subkeys":[{"fingerprint":"A1","algorithm":"X25519","version":6,
+                           "can_sign_outbound":true,"can_encrypt_outbound":true}]},
+              {"fingerprint":"BBBB","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid"},
+              {"fingerprint":"CCCC","user_ids":[],"has_secret":false,"created":0,"expires":null,"validity":"valid",
+               "algorithm":"RSA","version":4,
+               "subkeys":[{"fingerprint":"C1","algorithm":"RSA","version":4,
+                           "can_sign_outbound":false,"can_encrypt_outbound":false},
+                          {"fingerprint":"C2","algorithm":"X25519","version":4,
+                           "can_sign_outbound":false,"can_encrypt_outbound":false}]}]}
+            """#, data: Data())
+        let keys = try await engine.inspectKeys(Data("k".utf8))
+        XCTAssertEqual(keys.map(\.algorithms), [["Ed25519", "X25519"], [], ["RSA"]],
+                       "a subkey the policy would not use (unbound, revoked, expired, legacy) is not named")
+        XCTAssertEqual(keys.map(\.version), [6, nil, 4])
+        XCTAssertEqual(keys.last.flatMap { PGPKeyAlgorithms.text(for: $0) }, "RSA · v4")
+
+        let listed = try await engine.keys()
+        XCTAssertEqual(listed.first?.hasSecretKey, true, "listed from the secret store")
+        XCTAssertEqual(listed.first?.algorithms, ["Ed25519", "X25519"])
+        XCTAssertEqual(listed.first?.version, 6)
+        XCTAssertEqual(listed.first?.canSignOutbound, true, "the library's verdicts are kept too")
+        XCTAssertEqual(listed.first?.canEncryptOutbound, true)
+    }
+
     func testCleartextAndKeys() async throws {
         let (engine, _) = engine(#"{"ok":true,"signatures":[{"status":"bad"}]}"#,
                                  data: Data("signed\r\n".utf8))
