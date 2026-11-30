@@ -334,6 +334,22 @@ enum PGPDisplay {
         return out
     }
 
+    /// The sending addresses that use `key` ("For …" in Settings → OpenPGP
+    /// keys), without those its user IDs already show in the row title:
+    /// only an alias, or another address, is worth saying.
+    static func forAddresses(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> [String] {
+        let shown = Set(key.userIDs.map { PGPIdentityTable.normalized(MessageParser.emailAddress($0)) })
+        return identities.filter { $0.value == key.key && !shown.contains(PGPIdentityTable.normalized($0.key)) }
+            .keys.sorted()
+    }
+
+    /// The "nobody has verified them" note, for keys from someone else.
+    /// Whether a key was generated here is not recorded, so a key with its
+    /// secret half (made here or imported as yours) counts as the user's own.
+    static func showsUnverifiedNote(_ key: PGPKeySummary) -> Bool {
+        !key.hasSecretKey
+    }
+
     /// For each key about to be imported, the addresses of its user IDs
     /// that another stored key of the account already claims: the import
     /// screen flags them, since a signature by either key would show that
