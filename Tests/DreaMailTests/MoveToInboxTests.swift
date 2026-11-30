@@ -186,8 +186,6 @@ final class MoveToInboxTests: XCTestCase {
         try rederive(q)
         XCTAssertFalse(try thread(q).inInbox)
         XCTAssertEqual(try inboxIds(q), [])
-        XCTAssertFalse(RemoteThreadSend.refusalMessage(for: remote, error: refusal).isEmpty,
-                       "the refusal is shown as an error")
     }
 
     /// Offline the edit is queued for replay; an undo before the replay
@@ -386,17 +384,22 @@ final class MoveToInboxTests: XCTestCase {
         XCTAssertTrue(try plan(q, fromPicker: true).targets.isEmpty)
     }
 
-    /// Muted: MUTED goes too, so the next reply lands in the Inbox; the
-    /// undo mutes again.
+    /// Muted (on this Mac): the move unmutes it, so the next reply lands
+    /// in the Inbox; nothing about the mute reaches Gmail; the undo mutes
+    /// again.
     func testMutedConversationIsUnmuted() throws {
-        let q = try makeDB([("t1", ["MUTED"])])
+        let q = try makeDB([("t1", ["UNREAD"])])
+        let unmuted = try thread(q)
+        var muted = unmuted
+        ConversationAction.mute.apply(&muted)
+        try write(q, from: unmuted, to: muted)
         let before = try thread(q)
         XCTAssertTrue(before.isMuted)
         let p = try plan(q)
-        XCTAssertEqual(p.remotes[before.id], .modify(add: ["INBOX"], remove: ["MUTED"]))
+        XCTAssertEqual(p.remotes[before.id], .modify(add: ["INBOX"], remove: []))
         let moved = try XCTUnwrap(p.acted.first)
         XCTAssertFalse(moved.isMuted)
-        XCTAssertEqual(p.undoRemotes[before.id], .modify(add: ["MUTED"], remove: ["INBOX"]))
+        XCTAssertEqual(p.undoRemotes[before.id], .modify(add: [], remove: ["INBOX"]))
         var restored = moved
         p.restore(&restored)
         XCTAssertTrue(restored.isMuted)
@@ -432,12 +435,12 @@ final class MoveToInboxTests: XCTestCase {
     /// One bulk move: each conversation its own Gmail change; others'
     /// accounts and conversations already in the Inbox are left alone.
     func testBulkPlanHasOneChangePerConversation() throws {
-        let q = try makeDB([("a", ["Label_7"]), ("b", ["MUTED"]), ("c", ["INBOX"]),
+        let q = try makeDB([("a", ["Label_7"]), ("b", ["UNREAD"]), ("c", ["INBOX"]),
                             ("d", ["TRASH"])])
         let p = try plan(q, ["a", "b", "c", "d"], fromPicker: true, account: account)
         XCTAssertEqual(p.targets.map(\.gmailThreadId), ["a", "b", "d"])
         XCTAssertEqual(p.remotes[key("a")], .modify(add: ["INBOX"], remove: []))
-        XCTAssertEqual(p.remotes[key("b")], .modify(add: ["INBOX"], remove: ["MUTED"]))
+        XCTAssertEqual(p.remotes[key("b")], .modify(add: ["INBOX"], remove: []))
         XCTAssertEqual(p.remotes[key("d")], .modify(add: ["INBOX"], remove: ["TRASH"]))
         let other = try plan(q, ["a"], account: "someone@example.com")
         XCTAssertTrue(other.targets.isEmpty)

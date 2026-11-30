@@ -90,7 +90,7 @@ enum AccountLifecycle {
     ///   conversation from before provenance was recorded (`ChatProvenance`).
     static func purgeAccount(_ db: Database, id: String) throws {
         for table in ["pendingThreadOp", "localDraft", "encryptedDraft", "pendingDraftDeletion",
-                      "scheduledSend", "savedView"] {
+                      "scheduledSend", "savedView", "mutedThread"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId = ?",
                            arguments: [id])
         }
@@ -267,7 +267,7 @@ enum AccountLifecycle {
     /// it is not an account that was removed.
     static func purgeOrphanRows(_ db: Database) throws {
         for table in ["pendingThreadOp", "localDraft", "encryptedDraft", "pendingDraftDeletion",
-                      "scheduledSend", "savedView", "deletedMessage"] {
+                      "scheduledSend", "savedView", "deletedMessage", "mutedThread"] {
             try db.execute(sql: """
                 DELETE FROM \(table)
                 WHERE accountId IS NOT NULL AND accountId != ''

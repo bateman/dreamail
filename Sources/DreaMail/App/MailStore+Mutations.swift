@@ -50,7 +50,6 @@ extension MailStore {
         guard !isPartlyTrashedRow(thread) else { return thread }
         var copy = thread
         local(&copy)
-        copy.endGmailSnoozeIfInboxed()
         let updated = copy
 
         // Auto-advance before removing the selected row. `openDetail` changes
@@ -136,6 +135,7 @@ extension MailStore {
             try await Self.perform(change, on: client, gmailThreadId: gmailThreadId)
             isOffline = false
             endedSnoozes.succeeded(threadId: "\(accountId):\(gmailThreadId)", change: change)
+            pendingMutes.remove("\(accountId):\(gmailThreadId)")
         } catch {
             switch RemoteThreadSend.disposition(for: error) {
             case .queueOffline:
@@ -147,12 +147,34 @@ extension MailStore {
                 // of the next sync instead of reverting the thread.
                 await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             case .revert:
-                lastError = RemoteThreadSend.refusalMessage(for: change, error: error)
+                lastError = error.localizedDescription
+                await forgetMuteIfThreadGone(error, accountId: accountId, gmailThreadId: gmailThreadId)
                 await rederiveThreadFromMessages(
                     accountId: accountId, gmailThreadId: gmailThreadId, refused: change)
                 await sync(accountId: accountId)
             }
         }
+    }
+
+    /// Gmail answered 404 for the conversation: it is gone, and so is its
+    /// mute record ("deleted means gone"). Its message rows go with the
+    /// next history read.
+    private func forgetMuteIfThreadGone(_ error: Error?, accountId: String,
+                                        gmailThreadId: String) async {
+        guard let error, RemoteThreadSend.isNotFound(error) else { return }
+        _ = try? await db.write { db in
+            try MutedThreads.forget(db, accountId: accountId, gmailThreadId: gmailThreadId)
+        }
+    }
+
+    /// After a sync pass: send now what the pass queued itself (a muted
+    /// conversation's new mail, `MutedThreads`), not one poll later. Only
+    /// when the queue grew, so rows kept for a server error are not retried
+    /// twice per poll.
+    func flushEditsQueuedBySync(before: Int) async {
+        await reloadPendingThreadOpCount()
+        guard pendingThreadOpCount > before, !isOffline else { return }
+        await flushPendingThreadOps()
     }
 
     private static func perform(_ change: RemoteThreadChange, on client: GmailClient,
@@ -194,10 +216,22 @@ extension MailStore {
         LocalThreadEdits.shared.forget(threadId: threadId)
         // A refused "Move to inbox" that ended a snooze gives the date back.
         let snooze = endedSnoozes.refused(threadId: threadId, change: refused)
+        // A refused mute ends the mute (`pendingMutes`): only a refusal of a
+        // change that takes INBOX away, the mute's own Gmail edit.
+        let refusedMute = refused.map(MutedThreads.removesInbox) == true
+            && pendingMutes.remove(threadId) != nil
         let reverted = (try? await db.write { db -> Bool in
             let reverted = try refused.map {
                 try TrashedMessages.revertStoredRestores(db, accountId: accountId, change: $0)
             } ?? false
+            if refusedMute {
+                try MutedThreads.forget(db, accountId: accountId, gmailThreadId: gmailThreadId)
+            } else if let refused {
+                // A refused archive of a muted conversation's new mail: that
+                // mail stays in the Inbox and is not queued again.
+                try MutedThreads.keep(db, accountId: accountId, gmailThreadId: gmailThreadId,
+                                      refused: refused)
+            }
             try OptimisticThreadWrite.rederiveOrDelete(db, threadId: threadId, accountId: accountId)
             if let snooze {
                 try InboxMove.restoreSnoozeAfterRefusal(db, threadId: threadId, until: snooze)
@@ -252,12 +286,14 @@ extension MailStore {
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false
+            var dropped: Error?
             do {
                 try await Self.perform(change, on: gmail, gmailThreadId: row.gmailThreadId)
                 isOffline = false
                 shouldDelete = true
                 endedSnoozes.succeeded(threadId: "\(row.accountId):\(row.gmailThreadId)",
                                        change: change)
+                pendingMutes.remove("\(row.accountId):\(row.gmailThreadId)")
             } catch {
                 switch ThreadOpReplay.replayDisposition(
                     error: error, accountIsKnown: isKnownAccount(row.accountId),
@@ -277,12 +313,11 @@ extension MailStore {
                 case .dropRow(let revert, let report):
                     // Gone or rejected: the next sync shows Gmail's truth.
                     if report {
-                        lastError = change.addLabels.contains(ConversationAction.mutedLabel)
-                            ? RemoteThreadSend.refusalMessage(for: change, error: error)
-                            : "Couldn't sync an offline change: \(error.localizedDescription)"
+                        lastError = "Couldn't sync an offline change: \(error.localizedDescription)"
                     }
                     shouldDelete = true
                     shouldRederive = revert
+                    dropped = error
                 }
             }
             // Delete only if the row is still the one we replayed: a user edit
@@ -299,6 +334,10 @@ extension MailStore {
                 }) ?? false
                 // A row that picked up a new edit mid-flush stays queued; do
                 // not revert the thread under that edit.
+                if deleted {
+                    await forgetMuteIfThreadGone(dropped, accountId: row.accountId,
+                                                 gmailThreadId: row.gmailThreadId)
+                }
                 if deleted, shouldRederive {
                     await rederiveThreadFromMessages(
                         accountId: row.accountId, gmailThreadId: row.gmailThreadId,
@@ -448,7 +487,6 @@ extension MailStore {
         for thread in targets {
             var copy = thread
             local(&copy)
-            copy.endGmailSnoozeIfInboxed()
             let current = live[thread.id] ?? thread
             applyOptimisticSidebarCountDelta(from: current, to: copy)
             badgeDelta += dockBadgeDelta(from: current, to: copy)
@@ -1403,10 +1441,6 @@ extension MailStore {
         // Tear the picker down *before* the optimistic mutation so auto-advance
         // publishes into a visible window (same frame as archive/trash).
         dismissSnoozePicker()
-        // Snoozed in Gmail: Gmail wakes it, so a date set here would never
-        // be used (the wake sweep skips it). Menus hide the choice; this
-        // covers the keyboard and the palette.
-        guard !thread.gmailSnoozed else { return }
         let action = ThreadUndo.Action.snooze(until: date)
         let wasInInbox = thread.inInbox
         let acted = mutateThread(thread, autoAdvanceAction: "snooze",
@@ -1442,9 +1476,8 @@ extension MailStore {
         // guard: checked ids can outlive their rows (filtered out of the
         // current list), and a picker left open on a no-op pick looks stuck.
         dismissSnoozePicker()
-        // Gmail-snoozed rows are left to Gmail (see `snooze(_:until:)`).
         // Trash copies are left out here, so the toast counts what was done.
-        let targets = checkedThreadsInOrder.filter { !$0.gmailSnoozed && !isPartlyTrashedRow($0) }
+        let targets = checkedThreadsInOrder.filter { !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
         let focus = selectedThreadId
         let action = ThreadUndo.Action.snooze(until: date)

@@ -15,9 +15,9 @@ import GRDB
 ///   (the Trash view or an `in:trash` search): otherwise it would still be
 ///   purged after 30 days. Only through "Move to…": the button is not
 ///   offered there;
-/// - MUTED. Assumption (Gmail's own behaviour not verified): whoever moves
-///   a muted conversation back wants its replies in the Inbox again.
-/// A conversation snoozed here is unsnoozed (`ConversationAction.apply`).
+/// A conversation snoozed here is unsnoozed, and a muted one unmuted (the
+/// mute is local, `ConversationAction.apply`): whoever moves a muted
+/// conversation back wants its replies in the Inbox again.
 /// The undo gives back exactly what was taken, the snooze date included.
 enum InboxMove {
     /// Gmail shows "Move to inbox" in place of "Archive" for a conversation
@@ -60,7 +60,6 @@ enum InboxMove {
         var remove: [String] = []
         if let labelViewId { remove.append(labelViewId) }
         if t.inTrash { remove.append("TRASH") }
-        if t.isMuted { remove.append(ConversationAction.mutedLabel) }
         return .moveTo(labelId: ConversationAction.inboxLabel, alsoRemove: remove)
     }
 

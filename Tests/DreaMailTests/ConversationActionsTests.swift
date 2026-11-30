@@ -81,9 +81,20 @@ final class ConversationActionsTests: XCTestCase {
         }
     }
 
-    // MARK: - Mute
+    // MARK: - Mute (on this Mac only, `MutedThreads`)
 
-    func testMuteArchivesLocallyAndSendsMutedMinusInbox() throws {
+    /// Mutes a fixture thread as the store does: the action's local edit,
+    /// written through the optimistic diff.
+    private func mute(_ q: DatabaseQueue, _ id: String = "t1",
+                      at date: Date = Date(timeIntervalSince1970: 1_700_000_500)) throws {
+        let before = try thread(q, id)
+        var muted = before
+        ConversationAction.mute.apply(&muted, now: date)
+        try write(q, from: before, to: muted)
+    }
+
+    /// Gmail only gets the archive: the API has no usable mute.
+    func testMuteArchivesOnGmailAndRecordsTheMuteHere() throws {
         let q = try makeDB([("t1", ["INBOX UNREAD"])])
         let before = try thread(q)
         var muted = before
@@ -91,7 +102,9 @@ final class ConversationActionsTests: XCTestCase {
         XCTAssertTrue(muted.isMuted)
         XCTAssertFalse(muted.inInbox)
         XCTAssertTrue(muted.isUnread, "Gmail's mute does not mark the conversation read")
-        XCTAssertEqual(ConversationAction.mute.remote, .modify(add: ["MUTED"], remove: ["INBOX"]))
+        XCTAssertEqual(ConversationAction.mute.remote, .modify(add: [], remove: ["INBOX"]))
+        XCTAssertFalse(ConversationAction.mute.remote.addLabels.contains("MUTED"),
+                       "no API call that Gmail rejects")
 
         let badgeBefore = try badge(q)
         XCTAssertEqual(DockBadge.delta(from: before, to: muted, badgeAccount: nil), -1)
@@ -100,42 +113,18 @@ final class ConversationActionsTests: XCTestCase {
         let stored = try thread(q)
         XCTAssertFalse(stored.inInbox)
         XCTAssertTrue(stored.isMuted)
+        XCTAssertNotNil(stored.mutedAt)
     }
 
-    /// The point of mute: once Gmail has it, a reply arrives without INBOX
-    /// (Gmail files it), and the next sync keeps the conversation out of the
-    /// inbox, the badge and the new-mail notifications.
-    func testMutedConversationStaysOutOfTheInboxWhenAReplyArrives() throws {
+    /// Once Gmail has the archive, the next sync keeps the mute (it is a
+    /// thread column the derive carries over).
+    func testTheMuteSurvivesTheSyncThatConfirmsTheArchive() throws {
         let q = try makeDB([("t1", ["INBOX"])])
-        let before = try thread(q)
-        var muted = before
-        ConversationAction.mute.apply(&muted)
-        try write(q, from: before, to: muted)
+        try mute(q)
         try historyApplies(q, ConversationAction.mute.remote)
-        let badgeBefore = try badge(q)
-
-        // The reply as Gmail delivers it on a muted conversation.
-        try q.write { db in
-            try self.insertMessage(db, thread: "t1", n: 1, labels: "MUTED UNREAD",
-                                   date: Date(timeIntervalSince1970: 1_800_000_000))
-            try SyncEngine.deriveThreads(db, for: [self.key("t1")], accountId: self.account)
-        }
         let synced = try thread(q)
-        XCTAssertTrue(synced.isUnread)
         XCTAssertTrue(synced.isMuted)
-        XCTAssertFalse(synced.inInbox, "a muted conversation must not come back to the inbox")
-        XCTAssertEqual(try badge(q), badgeBefore, "nor raise the badge")
-        let candidate = try q.read { db in
-            try XCTUnwrap(NewMailNotifications.Candidate.fetchOne(
-                db, sql: """
-                    SELECT id, fromEmail, allFromEmails, lastInboundDate, isUnread, inInbox,
-                           inTrash, inSpam, inPromotions, inSocial, snoozeUntil, gmailSnoozed,
-                           isStarred, labelIds
-                    FROM thread WHERE id = ?
-                    """, arguments: [self.key("t1")]))
-        }
-        XCTAssertFalse(NewMailNotifications.isEligible(candidate, now: Date()),
-                       "nor notify")
+        XCTAssertFalse(synced.inInbox)
     }
 
     func testMuteUndoRestoresTheInboxOnlyWhenItWasThere() throws {
@@ -146,7 +135,7 @@ final class ConversationActionsTests: XCTestCase {
             ConversationAction.mute.apply(&acted)
             try write(q, from: original, to: acted)
             let undo = ConversationAction.mute.undoRemote(original: original)
-            XCTAssertEqual(undo, .modify(add: hadInbox ? ["INBOX"] : [], remove: ["MUTED"]))
+            XCTAssertEqual(undo, .modify(add: hadInbox ? ["INBOX"] : [], remove: []))
             var restored = acted
             ConversationAction.mute.restore(original: original, &restored)
             try write(q, from: acted, to: restored)
@@ -156,21 +145,28 @@ final class ConversationActionsTests: XCTestCase {
         }
     }
 
-    func testUnmuteDoesNotBringTheConversationBack() throws {
-        let q = try makeDB([("t1", ["MUTED"])])
+    /// Unmute sends nothing and, as in Gmail, does not bring it back.
+    func testUnmuteIsLocalAndDoesNotBringTheConversationBack() throws {
+        let q = try makeDB([("t1", ["UNREAD"])])
+        try mute(q)
         let original = try thread(q)
         XCTAssertTrue(original.isMuted)
         var acted = original
         ConversationAction.unmute.apply(&acted)
         XCTAssertFalse(acted.isMuted)
         XCTAssertFalse(acted.inInbox)
-        XCTAssertEqual(ConversationAction.unmute.remote, .modify(add: [], remove: ["MUTED"]))
-        XCTAssertEqual(ConversationAction.unmute.undoRemote(original: original),
-                       .modify(add: ["MUTED"], remove: []))
+        XCTAssertTrue(ConversationAction.unmute.remote.isEmpty, "nothing reaches Gmail")
+        try write(q, from: original, to: acted)
+        XCTAssertFalse(try thread(q).isMuted)
+        var undone = acted
+        ConversationAction.unmute.restore(original: original, &undone)
+        XCTAssertEqual(undone.mutedAt, original.mutedAt, "the undo mutes again")
     }
 
     func testMuteKeyTogglesLikeGmail() throws {
-        let q = try makeDB([("a", ["INBOX"]), ("b", ["MUTED"]), ("c", ["MUTED"])])
+        let q = try makeDB([("a", ["INBOX"]), ("b", ["UNREAD"]), ("c", ["UNREAD"])])
+        try mute(q, "b")
+        try mute(q, "c")
         let a = try thread(q, "a"), b = try thread(q, "b"), c = try thread(q, "c")
         XCTAssertEqual(ConversationAction.muteToggle(for: [a]), .mute)
         XCTAssertEqual(ConversationAction.muteToggle(for: [b]), .unmute)
@@ -266,8 +262,7 @@ final class ConversationActionsTests: XCTestCase {
     func testEachActionReachesGmailAsOneThreadModify() async throws {
         let stub = StubThreadEditing()
         let cases: [(ConversationAction, [String], [String])] = [
-            (.mute, ["MUTED"], ["INBOX"]),
-            (.unmute, [], ["MUTED"]),
+            (.mute, [], ["INBOX"]),
             (.markImportant, ["IMPORTANT"], []),
             (.markNotImportant, [], ["IMPORTANT"]),
             (.moveTo(labelId: "Label_7"), ["Label_7"], ["INBOX"]),
@@ -282,16 +277,14 @@ final class ConversationActionsTests: XCTestCase {
         XCTAssertEqual(calls, expected)
     }
 
-    /// Gmail refuses (a 400, say an unknown label): the store re-derives the
-    /// thread from its message rows, which still hold Gmail's state.
-    func testRefusedMuteRevertsFromTheMessageRows() async throws {
+    /// Gmail refuses the archive: the store re-derives the thread from its
+    /// message rows, which still hold Gmail's state, so it is back in the
+    /// Inbox. The mute is this Mac's own record and stays.
+    func testRefusedMuteArchiveRevertsFromTheMessageRows() async throws {
         let q = try makeDB([("t1", ["INBOX UNREAD"])])
-        let before = try thread(q)
-        var muted = before
-        ConversationAction.mute.apply(&muted)
-        try write(q, from: before, to: muted)
+        try mute(q)
 
-        let stub = StubThreadEditing(error: GmailError.http(400, "Invalid label"))
+        let stub = StubThreadEditing(error: GmailError.http(400, "Invalid request"))
         do {
             try await RemoteThreadSend.send(ConversationAction.mute.remote, via: stub,
                                             gmailThreadId: "t1")
@@ -302,7 +295,6 @@ final class ConversationActionsTests: XCTestCase {
         try rederive(q)
         let reverted = try thread(q)
         XCTAssertTrue(reverted.inInbox)
-        XCTAssertFalse(reverted.isMuted)
         XCTAssertTrue(reverted.isUnread)
     }
 
@@ -314,8 +306,8 @@ final class ConversationActionsTests: XCTestCase {
         XCTAssertEqual(RemoteThreadSend.disposition(for: GmailError.http(404, "")), .revert)
     }
 
-    /// Queued offline, mute then unmute fold into one modify: the archive
-    /// part stays (unmute does not bring the conversation back).
+    /// Queued offline, mute then unmute fold into the archive (unmute does
+    /// not bring the conversation back, and sends nothing).
     func testMuteThenUnmuteOfflineFoldsToTheArchive() {
         let folded = ConversationAction.mute.remote.merged(with: ConversationAction.unmute.remote)
         XCTAssertEqual(folded, .modify(add: [], remove: ["INBOX"]))
@@ -437,19 +429,13 @@ final class ConversationActionsTests: XCTestCase {
                        .modify(add: ["Label_3"], remove: ["INBOX"]))
     }
 
-    /// R1: a refused mute says so in its own words, reverts, and a queued
-    /// one is dropped (not kept for another replay).
-    func testRefusedMuteHasItsOwnMessageAndIsNotRetried() {
-        let refusal = GmailError.http(400, "Invalid label: MUTED")
-        let message = RemoteThreadSend.refusalMessage(for: ConversationAction.mute.remote, error: refusal)
-        XCTAssertTrue(message.contains("did not accept muting"), message)
-        XCTAssertEqual(RemoteThreadSend.refusalMessage(for: ConversationAction.markImportant.remote,
-                                                       error: refusal),
-                       refusal.localizedDescription)
+    /// A refused queued edit is dropped, not kept for another replay.
+    func testRefusedQueuedEditIsNotRetried() {
+        let refusal = GmailError.http(400, "Invalid request")
         XCTAssertEqual(RemoteThreadSend.disposition(for: refusal), .revert)
         guard case .dropRow(let revert, _) = ThreadOpReplay.replayDisposition(
             error: refusal, accountIsKnown: true, createdAt: Date()) else {
-            return XCTFail("a refused queued mute must be dropped, not kept for the next replay")
+            return XCTFail("a refused queued edit must be dropped, not kept for the next replay")
         }
         XCTAssertTrue(revert)
     }

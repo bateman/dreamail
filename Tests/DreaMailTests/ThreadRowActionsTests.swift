@@ -140,7 +140,7 @@ final class SelectionBarTooltipTests: XCTestCase {
 final class SelectionBarStateTests: XCTestCase {
     private func thread(_ id: String, unread: Bool = false, starred: Bool = false,
                         trash: Bool = false, inbox: Bool? = nil, spam: Bool = false,
-                        draftOnly: Bool = false, gmailSnoozed: Bool = false) -> MailThread {
+                        draftOnly: Bool = false) -> MailThread {
         var t = MailThread(
             id: "a@x.com:\(id)", accountId: "a@x.com", gmailThreadId: id,
             subject: "S", snippet: "sn", fromDisplay: "F",
@@ -150,7 +150,6 @@ final class SelectionBarStateTests: XCTestCase {
             messageCount: 1, hasAttachment: false, reminderAt: nil)
         t.inSpam = spam
         t.inDrafts = draftOnly
-        t.gmailSnoozed = gmailSnoozed
         return t
     }
 
@@ -215,13 +214,6 @@ final class SelectionBarStateTests: XCTestCase {
         }
         let mixed = SelectionBarState(actionable: [thread("a", draftOnly: true), thread("b")])
         XCTAssertTrue(mixed.isEnabled(.reportSpam) && mixed.isEnabled(.snooze))
-    }
-
-    func testSnoozeIsOffWhenGmailOwnsEverySnooze() {
-        let s = SelectionBarState(actionable: [thread("a", inbox: false, gmailSnoozed: true)])
-        XCTAssertFalse(s.isEnabled(.snooze), "snoozeChecked leaves Gmail's snoozes to Gmail")
-        let mixed = SelectionBarState(actionable: [thread("a", inbox: false, gmailSnoozed: true), thread("b")])
-        XCTAssertTrue(mixed.isEnabled(.snooze))
     }
 
     func testMixedSelectionActsOnTheUnstarredAndTheUnread() {

@@ -26,7 +26,10 @@ final class ThreadRowMenuTests: XCTestCase {
                             referencesHeader: "", labelIds: labels,
                             isUnread: labels.contains("UNREAD"), hasAttachment: false).insert(db)
                 try SyncEngine.deriveThreads(db, for: [threadId], accountId: self.account)
-                out.append(try XCTUnwrap(try MailThread.fetchOne(db, key: threadId)))
+                var row = try XCTUnwrap(try MailThread.fetchOne(db, key: threadId))
+                // "MUTED" in a spec stands for a mute on this Mac (`mutedAt`).
+                if labels.split(separator: " ").contains("MUTED") { row.mutedAt = Date() }
+                out.append(row)
             }
             return out
         }

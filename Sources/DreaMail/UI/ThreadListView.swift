@@ -137,8 +137,7 @@ struct ThreadListView: View {
         case .starred:
             return ("No starred conversations", "star", "Star a conversation to keep it here.")
         case .snoozed:
-            return ("Nothing snoozed", "clock",
-                    "Conversations snoozed here or in Gmail wait here until they come back.")
+            return ("Nothing snoozed", "clock", SnoozeScope.note)
         default:
             return ("Nothing in \(store.selectedView.title)", "tray", "You're all caught up.")
         }
@@ -360,6 +359,17 @@ struct ThreadListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.selectedView == .snoozed && store.committedSearch.isEmpty
+                && groupedThreadCount > 0 {
+                // Gmail's own snoozes are not in the API: say so where the
+                // user looks for them (the empty state says the same).
+                Label(SnoozeScope.note, systemImage: "laptopcomputer")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                Divider()
+            }
             // While a search is committed, a banner above
             // the filter bar makes it unmistakable that the list is filtered.
             if !store.committedSearch.isEmpty {
@@ -995,22 +1005,18 @@ private struct ThreadListSections: View, Equatable {
             } label: { label }
         case .snooze:
             Menu {
-                if !bulk && thread.gmailSnoozed {
-                    // No wake-up time is readable from Gmail, and Gmail wakes it:
-                    // a date picked here would never be used.
-                    Text("Snoozed in Gmail: Gmail brings it back")
-                } else {
-                    // Its own view so the presets (daypart math + one date format
-                    // per preset) are computed when the submenu is materialized,
-                    // not for every row whenever the section body runs.
-                    SnoozePresetMenuItems(thread: bulk ? nil : thread)
-                    Button("Pick date & time…") {
-                        store.mailboxOverlay = bulk ? .snoozeChecked : .snoozeThread(thread)
-                    }
-                    if !bulk, thread.snoozeUntil != nil {
-                        Button("Unsnooze") { store.snooze(thread, until: nil) }
-                    }
+                // Its own view so the presets (daypart math + one date format
+                // per preset) are computed when the submenu is materialized,
+                // not for every row whenever the section body runs.
+                SnoozePresetMenuItems(thread: bulk ? nil : thread)
+                Button("Pick date & time…") {
+                    store.mailboxOverlay = bulk ? .snoozeChecked : .snoozeThread(thread)
                 }
+                if !bulk, thread.snoozeUntil != nil {
+                    Button("Unsnooze") { store.snooze(thread, until: nil) }
+                }
+                Divider()
+                Text(SnoozeScope.short)
             } label: { label }
         case .moveTo:
             Button {

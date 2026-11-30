@@ -116,8 +116,6 @@ struct SelectionBarState: Equatable {
     /// Some row is more than a lone draft: archive, spam and snooze have
     /// mail to act on.
     let hasMail: Bool
-    /// Some row is not snoozed in Gmail (`snoozeChecked` leaves those to Gmail).
-    let canSnooze: Bool
     /// Some checked row is still in the list: Move to also restores Trash
     /// copies (`moveThreads`).
     let canMove: Bool
@@ -130,7 +128,6 @@ struct SelectionBarState: Equatable {
         movesToInbox = InboxMove.offered(for: actionable)
         allSpam = !actionable.isEmpty && actionable.allSatisfy(\.inSpam)
         hasMail = actionable.contains { !InboxMove.isDraftOnly($0) }
-        canSnooze = actionable.contains { !$0.gmailSnoozed && !InboxMove.isDraftOnly($0) }
         canMove = !(checked ?? actionable).isEmpty
     }
 
@@ -155,8 +152,7 @@ struct SelectionBarState: Equatable {
     func isEnabled(_ action: SelectionBarAction) -> Bool {
         switch action {
         case .trash: return canTrash
-        case .archive, .moveToInbox, .reportSpam, .notSpam: return canAct && hasMail
-        case .snooze: return canSnooze
+        case .archive, .moveToInbox, .reportSpam, .notSpam, .snooze: return canAct && hasMail
         case .moveTo: return canMove
         case .toggleRead, .labelAs, .star: return canAct
         }

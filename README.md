@@ -470,7 +470,9 @@ OAuth client and you want to keep the grant.
   Optional AI is local Ollama by default; a hosted model you assign in
   Settings → AI sends that task's mail text to that provider, only after
   host-consent checks. Silent auto-sort never uses a hosted provider.
-- Snooze and reminders are local-only (Gmail's API has no snooze); everything
+- Snooze, mute and reminders are local-only (Gmail's API has no snooze and no
+  usable mute): a snooze or mute set in DreaMail archives the conversation on
+  Gmail, and one set on gmail.com or the phone does not show here. Everything
   else — archive, trash, star, read state, send/reply — syncs to Gmail
   immediately.
 

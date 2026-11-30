@@ -26,7 +26,6 @@ struct NewMailNotifications {
         var inPromotions: Bool
         var inSocial: Bool
         var snoozeUntil: Date?
-        var gmailSnoozed: Bool = false
         /// A star pins a thread through an Inbox category hide (`CategoryHide`).
         var isStarred: Bool = false
         /// Space-separated Gmail label ids, for an Updates / Forums hide.
@@ -74,7 +73,7 @@ struct NewMailNotifications {
     static func isEligible(_ c: Candidate, now: Date) -> Bool {
         guard c.isUnread, c.inInbox, !c.inTrash, !c.inSpam else { return false }
         if let until = c.snoozeUntil, until > now { return false }
-        return !c.gmailSnoozed
+        return true
     }
 
     /// Whether the user's Inbox category hide (`hide`, empty by default)
@@ -161,11 +160,10 @@ struct NewMailNotifications {
             .filter(Column("inTrash") == false)
             .filter(Column("inSpam") == false)
             .filter(Column("snoozeUntil") == nil || Column("snoozeUntil") <= now)
-            .filter(Column("gmailSnoozed") == false)
             .select(Column("id"), Column("fromEmail"), Column("allFromEmails"),
                     Column("lastInboundDate"), Column("isUnread"), Column("inInbox"),
                     Column("inTrash"), Column("inSpam"), Column("inPromotions"),
-                    Column("inSocial"), Column("snoozeUntil"), Column("gmailSnoozed"),
+                    Column("inSocial"), Column("snoozeUntil"),
                     Column("isStarred"), Column("labelIds"))
             .asRequest(of: Candidate.self)
             .fetchAll(db)
