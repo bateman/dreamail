@@ -1154,7 +1154,8 @@ final class MailStore {
     }
 
     private func performUnsubscribe(_ message: Message) async {
-        guard let action = ListUnsubscribe.offer(from: message)?.preferredAction else {
+        guard let offer = ListUnsubscribe.offer(from: message),
+              let action = offer.preferredAction else {
             showNotice("This message has no unsubscribe link")
             return
         }
@@ -1168,7 +1169,8 @@ final class MailStore {
                 try await ListUnsubscribe.performOneClick(url)
                 showNotice("Unsubscribed from this mailing list")
             } catch {
-                lastError = "Unsubscribe failed: \(error.localizedDescription)"
+                await unsubscribeFallback(after: error, oneClickURL: url,
+                                          offer: offer, message: message)
             }
         case .mailto(let mailto):
             do {
@@ -1181,6 +1183,31 @@ final class MailStore {
             NSWorkspace.shared.open(url)
             showNotice("Opened the sender's unsubscribe page")
         }
+    }
+
+    /// One-click refused or unreachable: the mailto (the user already
+    /// confirmed Unsubscribe, and the dialog named the address), else the
+    /// same URL in the browser. The error stays only when no route is left.
+    private func unsubscribeFallback(after error: Error, oneClickURL url: URL,
+                                     offer: ListUnsubscribe.Offer,
+                                     message: Message) async {
+        var failure = error
+        if case .mailto(let mailto)? = ListUnsubscribe.fallback(
+            afterOneClickTo: url, offer: offer, error: error) {
+            do {
+                try await sendUnsubscribeMail(mailto, message: message)
+                showNotice(ListUnsubscribe.fallbackNotice(for: .mailto(mailto)))
+                return
+            } catch {
+                failure = error
+            }
+        }
+        if ListUnsubscribe.isFallbackError(error), ListUnsubscribe.isSafeBrowserURL(url) {
+            NSWorkspace.shared.open(url)
+            showNotice(ListUnsubscribe.fallbackNotice(for: .open(url)))
+            return
+        }
+        lastError = "Unsubscribe failed: \(failure.localizedDescription)"
     }
 
     /// One-off RFC 2369 mailto: — not threaded onto the original conversation.
