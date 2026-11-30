@@ -10,9 +10,10 @@ struct MutedThread: Codable, Hashable, FetchableRecord, PersistableRecord {
     var accountId: String
     var gmailThreadId: String
     var mutedAt: Date
-    /// Newest later message seen archived on Gmail. One that holds INBOX
-    /// again was moved back to the Inbox (gmail.com, the phone): as in
-    /// Gmail, that unmutes.
+    /// Newest message of the conversation's oldest run seen archived on
+    /// Gmail (`MutedThreads.verdict`). One of them holding INBOX again was
+    /// moved back to the Inbox (gmail.com, the phone): as in Gmail, that
+    /// unmutes.
     var confirmedThrough: Date? = nil
     /// Newest message Gmail refused to archive: those stay in the Inbox and
     /// are not queued again.
@@ -71,37 +72,57 @@ enum MutedThreads {
 
     /// What the mute does to these messages (any order).
     ///
-    /// `confirmedThrough` only moves over messages that are all out of the
-    /// Inbox: an archive still on its way (an older reply with INBOX, a
-    /// newer own reply without) must not read as "moved back" next time.
+    /// The watermark `confirmedThrough` moves over the oldest run of
+    /// messages that are all archived (no INBOX, TRASH or SPAM), the ones
+    /// from before the mute included, once Gmail has their archive: a
+    /// conversation moved back to the Inbox elsewhere, with or without later
+    /// mail, then reads as such and unmutes. Anything else stops the run: a
+    /// message still on its way to the archive (it would read as "moved
+    /// back" next time) or one in the Trash or Spam (its restore is not a
+    /// move to the Inbox). Only mail after the mute is ever filed away.
     static func verdict(_ mute: MutedThread, accountId: String, messages: [Message]) -> Verdict {
         let me = accountId.lowercased()
         let floor = mute.mutedAt.addingTimeInterval(-clockMargin)
         let chronological = messages.sorted { $0.date < $1.date }
         var verdict = Verdict(confirmedThrough: mute.confirmedThrough)
-        var archived: [Date] = []
-        for (index, m) in chronological.enumerated() where m.date > floor {
-            if isOnlyToMe(m, me: me) || addsMe(m, earlier: chronological[..<index], me: me) { continue }
-            if let kept = mute.keptThrough, m.date <= kept { continue }
-            guard SyncEngine.labelIdsContain(m.labelIds, "INBOX") else {
-                archived.append(m.date)
+        var settled: Date?
+        var runOpen = true
+        for (index, m) in chronological.enumerated() {
+            let later = m.date > floor
+            if later, isOnlyToMe(m, me: me) || addsMe(m, earlier: chronological[..<index], me: me) {
+                continue
+            }
+            if let kept = mute.keptThrough, m.date <= kept, later { continue }
+            let labels = m.labelIds
+            if SyncEngine.labelIdsContain(labels, "TRASH") || SyncEngine.labelIdsContain(labels, "SPAM") {
+                runOpen = false
+                continue
+            }
+            guard SyncEngine.labelIdsContain(labels, "INBOX") else {
+                if runOpen { settled = m.date }
                 continue
             }
             if let confirmed = mute.confirmedThrough, m.date <= confirmed {
                 return Verdict(confirmedThrough: mute.confirmedThrough, unmute: true)
             }
-            verdict.filed.insert(m.gmailId)
-            if verdict.filed.count == 1 {
-                // Nothing at or after the oldest filed message is settled.
-                if let newest = archived.last {
-                    verdict.confirmedThrough = max(mute.confirmedThrough ?? newest, newest)
-                }
-            }
+            runOpen = false
+            if later { verdict.filed.insert(m.gmailId) }
         }
-        if verdict.filed.isEmpty, let newest = archived.last {
-            verdict.confirmedThrough = max(mute.confirmedThrough ?? newest, newest)
+        if let settled {
+            verdict.confirmedThrough = max(mute.confirmedThrough ?? settled, settled)
         }
         return verdict
+    }
+
+    /// A change that takes INBOX away: the mute's own Gmail edit (a thread
+    /// modify) or its archive of later mail (a message modify).
+    static func removesInbox(_ change: RemoteThreadChange) -> Bool {
+        change.steps.contains { step in
+            switch step {
+            case .modify(_, let remove), .modifyMessages(_, _, let remove): return remove.contains("INBOX")
+            default: return false
+            }
+        }
     }
 
     /// The messages with INBOX left out of the filed ones.
@@ -184,6 +205,10 @@ enum MutedThreads {
     static func keep(_ db: Database, accountId: String, gmailThreadId: String,
                      refused: RemoteThreadChange) throws {
         guard var mute = try record(db, accountId: accountId, gmailThreadId: gmailThreadId) else { return }
+        // Only a row that is nothing but the mute's archive: a refusal of a
+        // row folded with the user's own edit may be that edit's fault, and
+        // the archive is queued again alone by the derive that follows.
+        guard refused.steps.allSatisfy(isMuteArchive) else { return }
         let ids = refused.steps.flatMap { step -> [String] in
             guard case .modifyMessages(let ids, let add, let remove) = step,
                   add.isEmpty, remove == ["INBOX"] else { return [] }
@@ -228,6 +253,11 @@ enum MutedThreads {
         }
         try PendingThreadOp.enqueue(db, accountId: mute.accountId,
                                     gmailThreadId: mute.gmailThreadId, change: change)
+    }
+
+    private static func isMuteArchive(_ step: RemoteThreadChange) -> Bool {
+        guard case .modifyMessages(_, let add, let remove) = step else { return false }
+        return add.isEmpty && remove == ["INBOX"]
     }
 
     private static func isArchive(_ step: RemoteThreadChange, within filed: Set<String>) -> Bool {

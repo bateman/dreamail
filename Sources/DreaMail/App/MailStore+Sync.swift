@@ -190,6 +190,7 @@ extension MailStore {
         // rather than reverting it, and queued mail leaves before new mail
         // is fetched. Each stops at the first connectivity failure.
         await flushPendingThreadOps()
+        let queuedBeforePass = pendingThreadOpCount
         await flushLocalDrafts()
         await retryServerDraftDeletions()
         await fireDueScheduledSends()
@@ -279,11 +280,7 @@ extension MailStore {
         }
         batches.close()
         endSyncStatus(progress)
-        // The pass can queue edits of its own (a muted conversation's new
-        // mail is archived on Gmail, `MutedThreads`): send them now, not one
-        // poll later.
-        await reloadPendingThreadOpCount()
-        if pendingThreadOpCount > 0, !isOffline { await flushPendingThreadOps() }
+        await flushEditsQueuedBySync(before: queuedBeforePass)
         // Always: `syncLabels` can rename/add a Gmail label without touching a
         // single thread row, and the sidebar renders from this.
         await reloadAccountsOffMain()
@@ -320,6 +317,7 @@ extension MailStore {
         let progress = makeSyncStatusSink("Syncing \(accountId)…")
         let batches = makeSyncBatchSink()
         quietBacklogOfFirstSyncs([accountId])
+        let queuedBeforePass = pendingThreadOpCount
         do {
             let change = try await engine.syncNow(
                 progress: { progress.submit($0) },
@@ -337,6 +335,7 @@ extension MailStore {
             reloadAccounts()
             reloadThreads()
             await settleNewMailBacklog([accountId], alreadyNotified: false)
+            await flushEditsQueuedBySync(before: queuedBeforePass)
         } catch {
             batches.close()
             endSyncStatus(progress)

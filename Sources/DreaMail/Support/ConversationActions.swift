@@ -159,6 +159,13 @@ struct ConversationActionRun {
     var undoGroups: [(change: RemoteThreadChange, threads: [MailThread])] {
         action.undoGroups(acted: acted, originals: targets)
     }
+
+    /// The local undo of one acted thread (its diff base is the post-action
+    /// copy): labels and the mute back as they were before the action.
+    func restore(_ t: inout MailThread) {
+        guard let original = targets.first(where: { $0.id == t.id }) else { return }
+        action.restore(original: original, &t)
+    }
 }
 
 extension MailThread {

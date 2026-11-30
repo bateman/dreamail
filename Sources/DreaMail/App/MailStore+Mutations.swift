@@ -167,6 +167,16 @@ extension MailStore {
         }
     }
 
+    /// After a sync pass: send now what the pass queued itself (a muted
+    /// conversation's new mail, `MutedThreads`), not one poll later. Only
+    /// when the queue grew, so rows kept for a server error are not retried
+    /// twice per poll.
+    func flushEditsQueuedBySync(before: Int) async {
+        await reloadPendingThreadOpCount()
+        guard pendingThreadOpCount > before, !isOffline else { return }
+        await flushPendingThreadOps()
+    }
+
     private static func perform(_ change: RemoteThreadChange, on client: GmailClient,
                                 gmailThreadId: String) async throws {
         try await RemoteThreadSend.send(change, via: client, gmailThreadId: gmailThreadId)
@@ -206,8 +216,10 @@ extension MailStore {
         LocalThreadEdits.shared.forget(threadId: threadId)
         // A refused "Move to inbox" that ended a snooze gives the date back.
         let snooze = endedSnoozes.refused(threadId: threadId, change: refused)
-        // A refused mute ends the mute (`pendingMutes`).
-        let refusedMute = pendingMutes.remove(threadId) != nil
+        // A refused mute ends the mute (`pendingMutes`): only a refusal of a
+        // change that takes INBOX away, the mute's own Gmail edit.
+        let refusedMute = refused.map(MutedThreads.removesInbox) == true
+            && pendingMutes.remove(threadId) != nil
         let reverted = (try? await db.write { db -> Bool in
             let reverted = try refused.map {
                 try TrashedMessages.revertStoredRestores(db, accountId: accountId, change: $0)

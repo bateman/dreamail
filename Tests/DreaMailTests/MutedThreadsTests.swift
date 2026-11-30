@@ -257,7 +257,118 @@ final class MutedThreadsTests: XCTestCase {
         let row = try thread(q)
         XCTAssertTrue(row.isMuted)
         XCTAssertFalse(row.inInbox)
+        XCTAssertEqual(try record(q)?.confirmedThrough, mutedAt.addingTimeInterval(-600),
+                       "the watermark stops before the reply still on its way")
+    }
+
+    /// Muted, no later mail, then moved to the Inbox on gmail.com: once
+    /// Gmail had the mute's archive, INBOX on those messages is a move back.
+    func testMoveToInboxElsewhereWithoutLaterMailUnmutes() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        try q.write { db in
+            try SyncEngine.deriveThreads(db, for: [self.key("t1")], accountId: self.account)
+        }
+        XCTAssertEqual(try record(q)?.confirmedThrough, mutedAt.addingTimeInterval(-600))
+        try gmailSets(q, "m-t1-0", labels: "INBOX UNREAD")
+        let row = try thread(q)
+        XCTAssertTrue(row.inInbox)
+        XCTAssertFalse(row.isMuted)
+        XCTAssertNil(try record(q))
+    }
+
+    /// Before Gmail has the mute's archive, INBOX on the old messages is
+    /// that archive on its way, not a move back.
+    func testUnconfirmedMuteIsNotTakenForAMoveBack() throws {
+        let q = try makeDB()
+        try insert(q, message("t1", 0, date: mutedAt.addingTimeInterval(-600)))
+        try q.write { db in
+            let before = try XCTUnwrap(MailThread.fetchOne(db, key: self.key("t1")))
+            var muted = before
+            ConversationAction.mute.apply(&muted, now: self.mutedAt)
+            try OptimisticThreadWrite.updateChangedColumns(db, from: before, to: muted)
+            try SyncEngine.deriveThreads(db, for: [self.key("t1")], accountId: self.account)
+        }
+        XCTAssertTrue(try thread(q).isMuted)
         XCTAssertNil(try record(q)?.confirmedThrough)
+        XCTAssertEqual(try queued(q), [:], "the old message is the mute's own edit, not filed")
+    }
+
+    /// A message in the Spam is not "archived": its "Not spam" (INBOX back)
+    /// must not read as a move to the Inbox.
+    func testNotSpamIsNotAMoveBack() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        try insert(q, message("t1", 1, labels: "SPAM UNREAD", date: mutedAt.addingTimeInterval(60)))
+        try insert(q, message("t1", 2, labels: "UNREAD", date: mutedAt.addingTimeInterval(120)))
+        try gmailSets(q, "m-t1-1", labels: "INBOX UNREAD")
+        let row = try thread(q)
+        XCTAssertTrue(row.isMuted)
+        XCTAssertFalse(row.inInbox, "the message out of spam is filed away like new mail")
+        XCTAssertEqual(try queued(q)["t1"],
+                       .modifyMessages(ids: ["m-t1-1"], add: [], remove: ["INBOX"]))
+    }
+
+    /// A refused row that also holds the user's own edit is not taken for
+    /// a refusal of the archive: nothing is kept in the Inbox for good.
+    func testRefusalOfAFoldedRowKeepsNothing() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        try insert(q, message("t1", 1, date: mutedAt.addingTimeInterval(60)))
+        let folded = RemoteThreadChange.ordered([
+            .modifyMessages(ids: ["m-t1-1"], remove: ["INBOX"]), .modify(add: ["Label_9"]),
+        ])
+        try q.write { db in
+            try MutedThreads.keep(db, accountId: self.account, gmailThreadId: "t1", refused: folded)
+        }
+        XCTAssertNil(try record(q)?.keptThrough)
+    }
+
+    // MARK: - Undo (the store runs `ConversationActionRun.restore`)
+
+    private func act(_ q: DatabaseQueue, _ action: ConversationAction) throws -> ConversationActionRun {
+        let run = ConversationActionRun(action, targets: [try thread(q)])
+        try q.write { db in
+            for (before, after) in zip(run.targets, run.acted) {
+                try OptimisticThreadWrite.updateChangedColumns(db, from: before, to: after)
+            }
+        }
+        return run
+    }
+
+    private func undo(_ q: DatabaseQueue, _ run: ConversationActionRun) throws {
+        try q.write { db in
+            for group in run.undoGroups {
+                for base in group.threads {
+                    var restored = base
+                    run.restore(&restored)
+                    try OptimisticThreadWrite.updateChangedColumns(db, from: base, to: restored)
+                }
+            }
+        }
+    }
+
+    func testUndoOfMuteEndsTheMute() throws {
+        let q = try makeDB()
+        try insert(q, message("t1", 0, date: mutedAt.addingTimeInterval(-600)))
+        let run = try act(q, .mute)
+        XCTAssertNotNil(try record(q))
+        XCTAssertEqual(run.undoGroups.map { $0.change }, [.modify(add: ["INBOX"], remove: [])])
+        try undo(q, run)
+        let row = try thread(q)
+        XCTAssertTrue(row.inInbox)
+        XCTAssertFalse(row.isMuted)
+        XCTAssertNil(try record(q), "no chip and no archiving of later replies")
+    }
+
+    func testUndoOfUnmuteMutesAgain() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        let run = try act(q, .unmute)
+        XCTAssertNil(try record(q))
+        try undo(q, run)
+        XCTAssertTrue(try thread(q).isMuted)
+        XCTAssertEqual(try record(q)?.mutedAt, mutedAt)
     }
 
     /// Gmail refused the queued archive: the reply goes back to the Inbox

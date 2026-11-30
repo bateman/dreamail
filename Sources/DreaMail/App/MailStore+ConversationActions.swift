@@ -33,6 +33,7 @@ extension MailStore {
         guard !targets.isEmpty else { return }
         let action = ConversationAction.muteToggle(for: targets)
         if action == .mute { pendingMutes.formUnion(targets.filter { !$0.isMuted }.map(\.id)) }
+        if action == .unmute { pendingMutes.subtract(targets.map(\.id)) }
         let n = targets.count
         let noun = n == 1 ? "Conversation" : "\(n) conversations"
         run(ConversationActionRun(action, targets: targets),
@@ -347,15 +348,15 @@ extension MailStore {
         guard let undoLabel else { return }
         let ids = targets.map(\.id)
         let groups = action.undoGroups(acted: acted, originals: targets)
+        // The undo is the action's own `restore` (labels and the mute), as
+        // `runInboxMove` does; `plan.restore` finds each pre-action snapshot.
+        let undoPlan = ConversationActionRun(action, targets: targets)
         offerUndo(undoLabel) { [weak self] in
             guard let self else { return }
             self.pinReadStateKeep(ids)
             for group in groups {
-                let change = group.change
-                self.mutateThreads(group.threads, remote: change, local: {
-                    $0.applyLabelMutation(add: Set(change.addLabels),
-                                          remove: Set(change.removeLabels))
-                })
+                self.mutateThreads(group.threads, remote: group.change,
+                                   local: { undoPlan.restore(&$0) })
             }
             self.restoreSelectionFocus(focus)
         }
