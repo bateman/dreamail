@@ -21,14 +21,23 @@ enum ListUnsubscribe {
         case mailto(Mailto)
         /// HTTPS (or HTTP) landing page — open in the default browser.
         case open(URL)
+        /// No usable header: the one unsubscribe link of a bulk message's
+        /// HTML body (`bodyLink`). Opened in the browser, never posted.
+        case bodyLink(URL)
     }
 
     struct Offer: Equatable {
         var httpURLs: [URL]
         var mailto: Mailto?
         var allowsOneClick: Bool
+        /// Set only when the header gives no action (`offer(from:)`).
+        var bodyLink: URL? = nil
 
         var preferredAction: Action? {
+            headerAction ?? bodyLink.map { Action.bodyLink($0) }
+        }
+
+        private var headerAction: Action? {
             if allowsOneClick,
                let url = httpURLs.first(where: { isSafeOneClickURL($0) }) {
                 return .oneClick(url)
@@ -82,13 +91,27 @@ enum ListUnsubscribe {
     }
 
     /// Nil when the message has not recorded headers yet (`listUnsubscribe`
-    /// is nil) or when the header yields no safe action.
+    /// is nil) or when neither the header nor, for bulk mail, the body
+    /// yields a safe action. The header always wins over the body.
     static func offer(from message: Message) -> Offer? {
         guard let header = message.listUnsubscribe else { return nil }
-        let offer = parse(
+        var offer = parse(
             listUnsubscribe: header,
             listUnsubscribePost: message.listUnsubscribePost ?? "")
+        if offer.preferredAction == nil, looksBulk(message) {
+            offer.bodyLink = cachedBodyLink(for: message)
+        }
         return offer.preferredAction == nil ? nil : offer
+    }
+
+    /// Ask the reading pane to fetch the headers: List-Unsubscribe never
+    /// recorded (pre-v37), or no header and `Precedence` never recorded
+    /// (pre-v78) on a message no Gmail category already marks as bulk.
+    static func needsHeaderRefresh(_ message: Message) -> Bool {
+        guard let header = message.listUnsubscribe else { return true }
+        return header.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && message.precedence == nil
+            && !hasBulkCategory(labelIds: message.labelIds)
     }
 
     /// Newest message in `messages` that has a usable unsubscribe action.
@@ -121,6 +144,8 @@ enum ListUnsubscribe {
             return "DreaMail will send an unsubscribe email to \(mailto.address)."
         case .open:
             return "DreaMail will open the sender's unsubscribe page in your browser."
+        case .bodyLink(let url):
+            return "This message has no unsubscribe header. DreaMail will open the unsubscribe link from its text, on \(url.host ?? "an unknown site"), in your browser."
         }
     }
 
@@ -223,6 +248,151 @@ enum ListUnsubscribe {
             let mail = mailFailed ? " the unsubscribe email couldn't be sent;" : ""
             return "\(lead)\(mail) opened its unsubscribe page in your browser."
         }
+    }
+
+    // MARK: - Body link (Gmail's fallback for bulk mail without the header)
+
+    /// Bulk as Gmail judges it, from what we store: `Precedence: bulk` or
+    /// `list`, or one of Gmail's category labels other than Primary.
+    static func looksBulk(_ message: Message) -> Bool {
+        let precedence = (message.precedence ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return precedence == "bulk" || precedence == "list"
+            || hasBulkCategory(labelIds: message.labelIds)
+    }
+
+    static func hasBulkCategory(labelIds: String) -> Bool {
+        labelIds.split(separator: " ").contains {
+            bulkCategories.contains(String($0))
+        }
+    }
+
+    private static let bulkCategories: Set<String> = [
+        "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL", "CATEGORY_FORUMS",
+    ]
+
+    /// Visible link texts taken as "unsubscribe", compared trimmed, with
+    /// whitespace collapsed, case-insensitive, without trailing punctuation.
+    /// "Manage preferences" / "manage subscription" are left out: they lead
+    /// to a preference page, not an unsubscribe.
+    static let bodyLinkPhrases: Set<String> = [
+        "unsubscribe", "unsubscribe here", "click here to unsubscribe",
+        "unsubscribe from this list", "opt out", "opt-out",
+        "annulla iscrizione", "annulla l'iscrizione", "disiscriviti",
+        "cancella iscrizione", "cancella l'iscrizione",
+    ]
+
+    /// Only the tail of a body is scanned: newsletters put the link in the
+    /// footer, and the work stays bounded on huge bodies.
+    static let bodyScanLimit = 256 * 1024
+    static let maxBodyLinkLength = 2048
+    private static let maxAnchors = 2000
+
+    /// The one unsubscribe link of `html`, or nil when there is none or
+    /// several different ones. Only HTTPS, no credentials, no IP-literal or
+    /// local host, at most `maxBodyLinkLength` characters. Pure: no network.
+    static func bodyLink(inHTML html: String) -> URL? {
+        let tail = html.utf8.count > bodyScanLimit
+            ? String(decoding: html.utf8.suffix(bodyScanLimit), as: UTF8.self)
+            : html
+        let ns = tail as NSString
+        var found: Set<URL> = []
+        var seen = 0
+        anchorRegex.enumerateMatches(
+            in: tail, range: NSRange(location: 0, length: ns.length)
+        ) { match, _, stop in
+            guard let match else { return }
+            seen += 1
+            if seen > maxAnchors || found.count > 1 { stop.pointee = true; return }
+            let attrs = ns.substring(with: match.range(at: 1))
+            let inner = ns.substring(with: match.range(at: 2))
+            guard bodyLinkPhrases.contains(normalizedLinkText(inner)),
+                  let href = hrefValue(attrs),
+                  let url = safeBodyLinkURL(href) else { return }
+            found.insert(url)
+        }
+        return found.count == 1 ? found.first : nil
+    }
+
+    static func normalizedLinkText(_ inner: String) -> String {
+        let text = MessageParser.decodeEntities(
+            replacing(tagRegex, in: inner, with: " "))
+        return text.replacingOccurrences(of: "\u{2019}", with: "'")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!:»›>").union(.whitespaces))
+    }
+
+    /// Normalised (lowercase scheme and host, no fragment) safe HTTPS URL.
+    static func safeBodyLinkURL(_ rawHref: String) -> URL? {
+        let href = MessageParser.decodeEntities(rawHref)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !href.isEmpty, href.count <= maxBodyLinkLength,
+              !href.unicodeScalars.contains(where: {
+                  CharacterSet.whitespacesAndNewlines.contains($0)
+                      || CharacterSet.controlCharacters.contains($0)
+              }),
+              var comps = URLComponents(string: href),
+              comps.scheme?.lowercased() == "https",
+              comps.user == nil, comps.password == nil,
+              let host = comps.host?.lowercased(), !host.isEmpty,
+              !isIPLiteral(host), !isDisallowedHost(host)
+        else { return nil }
+        comps.scheme = "https"
+        comps.host = host
+        comps.fragment = nil
+        guard let url = comps.url, isSafeOneClickURL(url) else { return nil }
+        return url
+    }
+
+    static func isIPLiteral(_ host: String) -> Bool {
+        var h = host
+        if h.hasPrefix("[") && h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
+        while h.hasSuffix(".") { h.removeLast() }
+        return parseIPv4(h) != nil || parseIPv6(h) != nil
+    }
+
+    private static func hrefValue(_ attrs: String) -> String? {
+        let ns = attrs as NSString
+        guard let m = hrefRegex.firstMatch(
+            in: attrs, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        for group in 1...3 where m.range(at: group).location != NSNotFound {
+            return ns.substring(with: m.range(at: group))
+        }
+        return nil
+    }
+
+    private static func replacing(_ regex: NSRegularExpression, in s: String,
+                                  with template: String) -> String {
+        regex.stringByReplacingMatches(
+            in: s, range: NSRange(location: 0, length: (s as NSString).length),
+            withTemplate: template)
+    }
+
+    // The inner text is capped so an unclosed `<a>` cannot make the scan
+    // quadratic; a footer link's markup is far shorter.
+    private static let anchorRegex = try! NSRegularExpression(
+        pattern: #"<a\b([^>]{0,4096})>([\s\S]{0,2000}?)</a\s*>"#,
+        options: [.caseInsensitive])
+    private static let hrefRegex = try! NSRegularExpression(
+        pattern: #"(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#,
+        options: [.caseInsensitive])
+    private static let tagRegex = try! NSRegularExpression(pattern: "<[^>]*>")
+
+    /// `offer(from:)` runs on every render of the reading pane; the scan
+    /// runs once per message body.
+    private static let bodyLinkCache = BodyLinkCache()
+
+    private static func cachedBodyLink(for message: Message) -> URL? {
+        guard let html = message.bodyHTML, !html.isEmpty else { return nil }
+        // Length plus a hash of the footer: cheap, and a rewritten body
+        // (inlined images) gets its own entry.
+        let key = "\(message.id)#\(html.utf8.count)#\(String(decoding: html.utf8.suffix(4096), as: UTF8.self).hashValue)"
+        if let hit = bodyLinkCache.get(key) { return hit }
+        let link = bodyLink(inHTML: html)
+        bodyLinkCache.set(key, link)
+        return link
     }
 
     // MARK: - Header parsing
@@ -458,6 +628,23 @@ enum ListUnsubscribe {
         return address == [255, 255, 255, 255]
     }
 
+}
+
+/// Small thread-safe memo for `ListUnsubscribe.bodyLink` results.
+private final class BodyLinkCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: URL?] = [:]
+
+    func get(_ key: String) -> URL?? {
+        lock.lock(); defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func set(_ key: String, _ value: URL?) {
+        lock.lock(); defer { lock.unlock() }
+        if entries.count >= 256 { entries.removeAll() }
+        entries[key] = value
+    }
 }
 
 /// Session delegate: refuses every redirect (the per-request guard decides)

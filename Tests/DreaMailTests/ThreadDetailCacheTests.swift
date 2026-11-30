@@ -481,6 +481,7 @@ final class ThreadDetailCacheTests: XCTestCase {
             var without = self.fixtureMessage(id: "m2", labels: "INBOX")
             without.listUnsubscribe = ""
             without.listUnsubscribePost = ""
+            without.precedence = ""
             _ = try SyncEngine.upsertPending(
                 db, items: [.init(message: withHeader, attachments: []),
                             .init(message: without, attachments: [])])
@@ -492,8 +493,9 @@ final class ThreadDetailCacheTests: XCTestCase {
                        ["<https://list.example/u>", ""])
         XCTAssertEqual(payload.messages.map(\.listUnsubscribePost),
                        ["List-Unsubscribe=One-Click", ""])
+        XCTAssertEqual(payload.messages.map(\.precedence), [nil, ""])
         // What `backfillUnsubscribeHeaders` selects.
-        XCTAssertTrue(payload.messages.filter { $0.listUnsubscribe == nil }.isEmpty)
+        XCTAssertTrue(payload.messages.filter(ListUnsubscribe.needsHeaderRefresh).isEmpty)
     }
 
     // MARK: - Resolved cid: images
