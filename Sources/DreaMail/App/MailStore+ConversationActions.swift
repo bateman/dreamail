@@ -32,6 +32,8 @@ extension MailStore {
         let targets = all.filter { !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
         let action = ConversationAction.muteToggle(for: targets)
+        if action == .mute { pendingMutes.formUnion(targets.filter { !$0.isMuted }.map(\.id)) }
+        if action == .unmute { pendingMutes.subtract(targets.map(\.id)) }
         let n = targets.count
         let noun = n == 1 ? "Conversation" : "\(n) conversations"
         run(ConversationActionRun(action, targets: targets),
@@ -226,7 +228,7 @@ extension MailStore {
         let labelViewId = currentLabelViewId(account: accountId)
         if labelId == ConversationAction.inboxLabel {
             // Inbox as a destination: each conversation's own edit (TRASH
-            // and MUTED go too, `InboxMove`); spam and lone drafts stay.
+            // goes too and the mute ends, `InboxMove`); spam and lone drafts stay.
             let plan = InboxMove.Plan(all, fromPicker: true, labelViewId: labelViewId,
                                       account: accountId, isPartlyTrashed: isPartlyTrashedRow)
             noticeSkippedAccounts(plan.skipped.count)
@@ -346,15 +348,15 @@ extension MailStore {
         guard let undoLabel else { return }
         let ids = targets.map(\.id)
         let groups = action.undoGroups(acted: acted, originals: targets)
+        // The undo is the action's own `restore` (labels and the mute), as
+        // `runInboxMove` does; `plan.restore` finds each pre-action snapshot.
+        let undoPlan = ConversationActionRun(action, targets: targets)
         offerUndo(undoLabel) { [weak self] in
             guard let self else { return }
             self.pinReadStateKeep(ids)
             for group in groups {
-                let change = group.change
-                self.mutateThreads(group.threads, remote: change, local: {
-                    $0.applyLabelMutation(add: Set(change.addLabels),
-                                          remove: Set(change.removeLabels))
-                })
+                self.mutateThreads(group.threads, remote: group.change,
+                                   local: { undoPlan.restore(&$0) })
             }
             self.restoreSelectionFocus(focus)
         }

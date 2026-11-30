@@ -225,38 +225,8 @@ actor SyncEngine {
             }
         }
 
-        await refreshGmailSnoozedIfDue()
-
         try await commitAccountState(lastSyncAt: Date())
         return drainContentChange()
-    }
-
-    // MARK: - Snoozed in Gmail
-
-    /// When the next `in:snoozed` listing may run. In memory: a relaunch
-    /// lists once, and nothing is left behind when the account goes.
-    private var nextGmailSnoozedCheck = Date.distantPast
-
-    /// Marks the conversations snoozed in Gmail (`GmailSnoozed`). Fails
-    /// safe: any error leaves the flags as they are, says nothing and backs
-    /// off, so the app behaves as if Gmail's snooze were unknown.
-    private func refreshGmailSnoozedIfDue() async {
-        let now = Date()
-        guard now >= nextGmailSnoozedCheck else { return }
-        do {
-            let listing = try await GmailSnoozed.listThreadIds { [client] pageToken in
-                try await client.listMessages(
-                    query: GmailSnoozed.query, pageToken: pageToken,
-                    maxResults: GmailClient.maxListPageSize)
-            }
-            try await db.write { [accountId] db in
-                try GmailSnoozed.apply(db, accountId: accountId,
-                                       threadIds: listing.threadIds, complete: listing.complete)
-            }
-            nextGmailSnoozedCheck = GmailSnoozed.nextCheck(after: now, failure: nil)
-        } catch {
-            nextGmailSnoozedCheck = GmailSnoozed.nextCheck(after: now, failure: error)
-        }
     }
 
     /// Records whether the window listing reached its last page. A listing
@@ -896,11 +866,14 @@ actor SyncEngine {
     }
 
     /// Deletes message rows by local id in bounded statements (SQLite caps
-    /// the number of bound variables per statement).
+    /// the number of bound variables per statement). Only for mail gone from
+    /// Gmail (not listed any more, 404): a muted conversation left with no
+    /// message loses its mute record too ("deleted means gone").
     private func deleteMessages(localIds: [String]) async throws {
         guard !localIds.isEmpty else { return }
-        try await db.write { db in
-            _ = try Self.deleteMessages(db, localIds: localIds)
+        try await db.write { [accountId] db in
+            let keys = try Self.deleteMessages(db, localIds: localIds)
+            try MutedThreads.forgetEmptied(db, accountId: accountId, threadKeys: keys)
         }
     }
 
@@ -1500,8 +1473,11 @@ actor SyncEngine {
 
         if !deleted.isEmpty {
             let ids = deleted.map { "\(accountId):\($0)" }
-            let keys = try await db.write { db in
-                try Self.deleteMessages(db, localIds: ids)
+            let keys = try await db.write { [accountId] db in
+                let keys = try Self.deleteMessages(db, localIds: ids)
+                // Deleted on Gmail: an emptied muted conversation's record goes.
+                try MutedThreads.forgetEmptied(db, accountId: accountId, threadKeys: keys)
+                return keys
             }
             touchedKeys.formUnion(keys)
             forgetMissedMessages(deleted)
@@ -1964,6 +1940,12 @@ actor SyncEngine {
             let labels = try ThreadLabel.filter(ids.contains(Column("threadId")))
                 .order(Column("labelId")).fetchAll(db)
             let labelsByThread = Dictionary(grouping: labels, by: \.threadId)
+            let mutes = try MutedThread
+                .filter(Column("accountId") == accountId)
+                .filter(ids.map { String($0.split(separator: ":").last ?? "") }
+                    .contains(Column("gmailThreadId")))
+                .fetchAll(db)
+            let muteByThread = Dictionary(uniqueKeysWithValues: mutes.map { ($0.gmailThreadId, $0) })
 
             for threadKey in chunk {
                 let gmailThreadId = String(threadKey.split(separator: ":").last ?? "")
@@ -1977,10 +1959,20 @@ actor SyncEngine {
                     messages = applyingLocalEdits(threadEdits, to: messages)
                 }
                 let existing = existingById[threadKey]
+                // Muted on this Mac (`MutedThreads`): later mail skips the
+                // Inbox, as in Gmail. The record, not the row, says muted: a
+                // row deleted by a prune comes back muted.
+                let mute = muteByThread[gmailThreadId]
+                let verdict = mute.map {
+                    MutedThreads.verdict($0, accountId: accountId, messages: messages)
+                }
+                if let mute, let verdict { try MutedThreads.settle(db, mute, verdict: verdict) }
+                messages = MutedThreads.applying(verdict?.filed ?? [], to: messages)
                 derivationCount?()
-                guard let thread = deriveThread(
+                guard var thread = deriveThread(
                     threadKey: threadKey, gmailThreadId: gmailThreadId,
                     accountId: accountId, messages: messages, existing: existing) else { continue }
+                thread.mutedAt = verdict?.unmute == false ? mute?.mutedAt : nil
                 // Most touched threads come out identical (a label-only change on
                 // an old message, a replayed history record). Skipping the no-op
                 // UPDATE saves a page rewrite (and its SQLCipher encrypt + HMAC)
@@ -2062,11 +2054,7 @@ actor SyncEngine {
             // Inbox-only sort / remind-if-no-reply. Nil when pure outbound so
             // own follow-ups never look like "they replied."
             lastInboundDate: lastInboundDate(messages: messages, accountId: accountId),
-            // Gmail's own snooze ends when INBOX is back (Gmail woke it, or
-            // the user moved it) or the thread left for trash or spam.
-            gmailSnoozed: existing?.gmailSnoozed == true
-                && !allLabels.contains("INBOX") && !trashDraft.inTrash
-                && !allLabels.contains("SPAM"),
+            mutedAt: existing?.mutedAt,
             isEncrypted: messages.contains { $0.isEncrypted == true }
         )
     }

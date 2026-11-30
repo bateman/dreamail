@@ -152,14 +152,14 @@ final class SnoozeReleaseTests: XCTestCase {
     }
 
     private func thread(_ id: String, account: String, snoozeUntil: Date?,
-                        inTrash: Bool = false, gmailSnoozed: Bool = false) -> MailThread {
+                        inTrash: Bool = false, mutedAt: Date? = nil) -> MailThread {
         var t = MailThread(
             id: "\(account):\(id)", accountId: account, gmailThreadId: id,
             subject: id, snippet: "", fromDisplay: "F", lastDate: Date(),
             isUnread: false, isStarred: false, inInbox: false, inTrash: inTrash,
             labelIds: "", snoozeUntil: snoozeUntil, participants: "F",
             messageCount: 1, hasAttachment: false, reminderAt: nil)
-        t.gmailSnoozed = gmailSnoozed
+        t.mutedAt = mutedAt
         return t
     }
 
@@ -178,7 +178,9 @@ final class SnoozeReleaseTests: XCTestCase {
             }
             try self.thread("mine", account: "a@x.com", snoozeUntil: later).insert(db)
             try self.thread("trashed", account: "a@x.com", snoozeUntil: later, inTrash: true).insert(db)
-            try self.thread("gmail", account: "a@x.com", snoozeUntil: nil, gmailSnoozed: true).insert(db)
+            // Muted on this Mac: goes with the account, nothing to release.
+            try self.thread("muted", account: "a@x.com", snoozeUntil: nil, mutedAt: Date()).insert(db)
+            try self.thread("mutedOther", account: "b@x.com", snoozeUntil: nil, mutedAt: Date()).insert(db)
             try self.thread("other", account: "b@x.com", snoozeUntil: later).insert(db)
         }
         AccountLifecycle.markRemovalPending("a@x.com", defaults: defaults)
@@ -193,7 +195,9 @@ final class SnoozeReleaseTests: XCTestCase {
         XCTAssertEqual(removals.stale, [])
         try q.read { db in
             XCTAssertFalse(try Account.exists(db, key: "a@x.com"))
-            XCTAssertEqual(try MailThread.fetchCount(db), 1, "only the other account's row")
+            XCTAssertEqual(try MailThread.fetchCount(db), 2, "only the other account's rows")
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT id FROM thread WHERE mutedAt IS NOT NULL"),
+                           ["b@x.com:mutedOther"], "the removed account's mutes are gone")
         }
     }
 }

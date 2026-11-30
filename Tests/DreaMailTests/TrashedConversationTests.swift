@@ -120,7 +120,7 @@ final class TrashedConversationTests: XCTestCase {
             id: t.id, fromEmail: t.fromEmail, allFromEmails: t.allFromEmails,
             lastInboundDate: t.lastInboundDate, isUnread: t.isUnread, inInbox: t.inInbox,
             inTrash: t.inTrash, inSpam: t.inSpam, inPromotions: t.inPromotions,
-            inSocial: t.inSocial, snoozeUntil: t.snoozeUntil, gmailSnoozed: t.gmailSnoozed)
+            inSocial: t.inSocial, snoozeUntil: t.snoozeUntil)
     }
 
     // MARK: - One-time repair (F2)

@@ -56,7 +56,6 @@ enum ThreadUndo {
     static func unsnooze(_ t: inout MailThread) {
         t.snoozeUntil = nil
         t.applyLabelMutation(add: ["INBOX"])
-        t.endGmailSnoozeIfInboxed()
     }
 
     static func remote(_ action: Action) -> RemoteThreadChange {

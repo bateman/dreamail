@@ -1547,6 +1547,14 @@ struct ThreadDetailView: View {
                     .fixedSize()
                     .help("Attachments in this thread — click to Quick Look")
                 }
+                if thread.isMuted {
+                    // Gmail shows "Muted" among the labels; its x unmutes.
+                    // The mute is on this Mac only (`MutedThreads`).
+                    plainChip("Muted", remove: chipRemoveButton(help: "Unmute") {
+                        store.toggleMuteTargets(thread)
+                    })
+                    .help("Muted on this Mac: new replies skip the Inbox")
+                }
                 ForEach(categoryChipItems, id: \.id) { chip in
                     if let colors = chip.colors {
                         // User label: solid pill in its Gmail color, the
@@ -1556,20 +1564,7 @@ struct ThreadDetailView: View {
                             removeChipButton(chip.id, name: chip.name)
                         }
                     } else {
-                        // Same geometry as the label chips beside it.
-                        let chipMetrics = LabelChipMetrics(fontSize: 11.5 * fontScale)
-                        HStack(spacing: 4) {
-                            Text(chip.name)
-                                .font(.system(size: 11.5 * fontScale, weight: .medium))
-                            removeChipButton(chip.id, name: chip.name)
-                                .foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(Color.secondary)
-                        .padding(.horizontal, chipMetrics.horizontalPadding)
-                        .frame(minHeight: chipMetrics.height)
-                        .background(Color.secondary.opacity(0.1),
-                                    in: RoundedRectangle(cornerRadius: chipMetrics.cornerRadius,
-                                                         style: .continuous))
+                        plainChip(chip.name, remove: removeChipButton(chip.id, name: chip.name))
                     }
                 }
                 Button {
@@ -1588,15 +1583,37 @@ struct ThreadDetailView: View {
     }
 
     private func removeChipButton(_ labelId: String, name: String) -> some View {
-        Button {
+        chipRemoveButton(help: "Remove \(name)") {
             store.toggleLabel(thread, labelId: labelId)
-        } label: {
+        }
+    }
+
+    private func chipRemoveButton(help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 8, weight: .bold))
                 .pmHitTarget(extra: 8)
         }
         .buttonStyle(PressScaleButtonStyle())
-        .help("Remove \(name)")
+        .help(help)
+    }
+
+    /// A chip without a label color (Gmail's own categories, Muted): same
+    /// geometry as the label chips beside it.
+    private func plainChip(_ name: String, remove: some View) -> some View {
+        let chipMetrics = LabelChipMetrics(fontSize: 11.5 * fontScale)
+        return HStack(spacing: 4) {
+            Text(name)
+                .font(.system(size: 11.5 * fontScale, weight: .medium))
+            remove
+                .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(Color.secondary)
+        .padding(.horizontal, chipMetrics.horizontalPadding)
+        .frame(minHeight: chipMetrics.height)
+        .background(Color.secondary.opacity(0.1),
+                    in: RoundedRectangle(cornerRadius: chipMetrics.cornerRadius,
+                                         style: .continuous))
     }
 
     /// Everything categorizing this thread: Gmail's own

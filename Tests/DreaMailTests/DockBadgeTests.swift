@@ -365,14 +365,15 @@ final class DockBadgeTests: XCTestCase {
         XCTAssertEqual(try perAccount(q, hide: ["CATEGORY_PROMOTIONS"]), [a: 2])
     }
 
-    /// Gmail-snoozed unread mail is out of the avatar badge exactly as it is
-    /// out of the Dock badge (one shared predicate).
-    func testGmailSnoozedMailIsExcludedLikeTheDockBadge() throws {
+    /// Snoozed unread mail is out of the avatar badge exactly as it is out
+    /// of the Dock badge (one shared predicate).
+    func testSnoozedMailIsExcludedLikeTheDockBadge() throws {
         let q = try makeDB()
+        let later = Date().addingTimeInterval(3600)
         try q.write { db in
             try self.insert(db, "a1", account: self.a)
-            try self.insert(db, "a2", account: self.a) { $0.gmailSnoozed = true }
-            try self.insert(db, "b1", account: self.b) { $0.gmailSnoozed = true }
+            try self.insert(db, "a2", account: self.a) { $0.snoozeUntil = later }
+            try self.insert(db, "b1", account: self.b) { $0.snoozeUntil = later }
         }
         XCTAssertEqual(try perAccount(q), [a: 1])
         XCTAssertEqual(try perAccount(q).values.reduce(0, +), try badge(q))

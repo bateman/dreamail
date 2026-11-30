@@ -60,7 +60,6 @@ final class TrashUndoRoundTripTests: XCTestCase {
             for original in originals {
                 var copy = original
                 ThreadUndo.apply(.trash, &copy)
-                copy.endGmailSnoozeIfInboxed()
                 try OptimisticThreadWrite.updateChangedColumns(db, from: original, to: copy)
                 acted.append(copy)
             }
@@ -72,7 +71,6 @@ final class TrashUndoRoundTripTests: XCTestCase {
                 for base in group.threads {
                     var restored = base
                     ThreadUndo.restore(.trash, wasInInbox: group.wasInInbox, &restored)
-                    restored.endGmailSnoozeIfInboxed()
                     try OptimisticThreadWrite.updateChangedColumns(db, from: base, to: restored)
                     undo[base.id] = ThreadUndo.undoTrashRemote(
                         wasInInbox: group.wasInInbox, before: states[base.id])
