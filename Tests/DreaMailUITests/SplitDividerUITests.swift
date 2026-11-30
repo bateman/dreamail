@@ -50,11 +50,17 @@ final class SplitDividerUITests: XCTestCase {
                     + window.splitters.allElementsBoundByIndex.map { "\($0.frame)" }.joined(separator: ", "))
             return
         }
+        func widths(_ when: String) {
+            let d = dividers(app).map { $0.frame }
+            print("SplitDivider [\(when)]: window \(window.frame), dividers \(d), sidebar \(anchor.frame)")
+        }
+        widths("before")
         // 1|2: the reading pane keeps its width.
         let paneBefore = window.frame.maxX - found[1].frame.maxX
         let firstBefore = found[0].frame.minX
         drag(found[0], by: -30)
         found = dividers(app)
+        widths("after 1|2 drag")
         XCTAssertEqual(found.count, 2)
         XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
@@ -64,6 +70,7 @@ final class SplitDividerUITests: XCTestCase {
         let dividerBefore = found[1].frame.minX
         drag(found[1], by: -30)
         found = dividers(app)
+        widths("after 2|3 drag")
         XCTAssertEqual(found.count, 2)
         XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
         XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
