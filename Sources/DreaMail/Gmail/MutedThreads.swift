@@ -164,6 +164,20 @@ enum MutedThreads {
         _ = try record(db, accountId: accountId, gmailThreadId: gmailThreadId)?.delete(db)
     }
 
+    /// Mail deleted on Gmail (history `messagesDeleted`, gone from the
+    /// listing, a 404): the records of the conversations it left with no
+    /// message go ("deleted means gone"). Not for a prune by date: that
+    /// mail is still on Gmail, and the mute is kept for its next reply.
+    static func forgetEmptied(_ db: Database, accountId: String, threadKeys: Set<String>) throws {
+        let prefix = "\(accountId):"
+        for key in threadKeys where key.hasPrefix(prefix) {
+            let gone = try Message.filter(Column("threadId") == key).fetchCount(db) == 0
+            if gone {
+                try forget(db, accountId: accountId, gmailThreadId: String(key.dropFirst(prefix.count)))
+            }
+        }
+    }
+
     /// Gmail refused `refused`: the messages of its mute archive stay in the
     /// Inbox (`keptThrough`), so the derive that follows does not queue them
     /// again and the refusal is reported once.

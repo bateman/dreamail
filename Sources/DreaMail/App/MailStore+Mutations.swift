@@ -148,10 +148,22 @@ extension MailStore {
                 await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             case .revert:
                 lastError = error.localizedDescription
+                await forgetMuteIfThreadGone(error, accountId: accountId, gmailThreadId: gmailThreadId)
                 await rederiveThreadFromMessages(
                     accountId: accountId, gmailThreadId: gmailThreadId, refused: change)
                 await sync(accountId: accountId)
             }
+        }
+    }
+
+    /// Gmail answered 404 for the conversation: it is gone, and so is its
+    /// mute record ("deleted means gone"). Its message rows go with the
+    /// next history read.
+    private func forgetMuteIfThreadGone(_ error: Error?, accountId: String,
+                                        gmailThreadId: String) async {
+        guard let error, RemoteThreadSend.isNotFound(error) else { return }
+        _ = try? await db.write { db in
+            try MutedThreads.forget(db, accountId: accountId, gmailThreadId: gmailThreadId)
         }
     }
 
@@ -262,6 +274,7 @@ extension MailStore {
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false
+            var dropped: Error?
             do {
                 try await Self.perform(change, on: gmail, gmailThreadId: row.gmailThreadId)
                 isOffline = false
@@ -292,6 +305,7 @@ extension MailStore {
                     }
                     shouldDelete = true
                     shouldRederive = revert
+                    dropped = error
                 }
             }
             // Delete only if the row is still the one we replayed: a user edit
@@ -308,6 +322,10 @@ extension MailStore {
                 }) ?? false
                 // A row that picked up a new edit mid-flush stays queued; do
                 // not revert the thread under that edit.
+                if deleted {
+                    await forgetMuteIfThreadGone(dropped, accountId: row.accountId,
+                                                 gmailThreadId: row.gmailThreadId)
+                }
                 if deleted, shouldRederive {
                     await rederiveThreadFromMessages(
                         accountId: row.accountId, gmailThreadId: row.gmailThreadId,

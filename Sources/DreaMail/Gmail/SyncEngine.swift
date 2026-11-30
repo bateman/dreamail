@@ -866,11 +866,14 @@ actor SyncEngine {
     }
 
     /// Deletes message rows by local id in bounded statements (SQLite caps
-    /// the number of bound variables per statement).
+    /// the number of bound variables per statement). Only for mail gone from
+    /// Gmail (not listed any more, 404): a muted conversation left with no
+    /// message loses its mute record too ("deleted means gone").
     private func deleteMessages(localIds: [String]) async throws {
         guard !localIds.isEmpty else { return }
-        try await db.write { db in
-            _ = try Self.deleteMessages(db, localIds: localIds)
+        try await db.write { [accountId] db in
+            let keys = try Self.deleteMessages(db, localIds: localIds)
+            try MutedThreads.forgetEmptied(db, accountId: accountId, threadKeys: keys)
         }
     }
 
@@ -1470,8 +1473,11 @@ actor SyncEngine {
 
         if !deleted.isEmpty {
             let ids = deleted.map { "\(accountId):\($0)" }
-            let keys = try await db.write { db in
-                try Self.deleteMessages(db, localIds: ids)
+            let keys = try await db.write { [accountId] db in
+                let keys = try Self.deleteMessages(db, localIds: ids)
+                // Deleted on Gmail: an emptied muted conversation's record goes.
+                try MutedThreads.forgetEmptied(db, accountId: accountId, threadKeys: keys)
+                return keys
             }
             touchedKeys.formUnion(keys)
             forgetMissedMessages(deleted)

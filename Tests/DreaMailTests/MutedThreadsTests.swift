@@ -300,6 +300,38 @@ final class MutedThreadsTests: XCTestCase {
         XCTAssertFalse(row.inInbox)
     }
 
+    /// Deleted on Gmail (history `messagesDeleted`, gone from the listing):
+    /// once the conversation has no message left, its mute record goes
+    /// ("deleted means gone"). A partial delete keeps it.
+    func testMailDeletedOnGmailTakesTheMuteWithIt() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        try insert(q, message("t1", 1, labels: "UNREAD", date: mutedAt.addingTimeInterval(60)))
+        // What `SyncEngine` does for Gmail-side deletes.
+        func gmailDeletes(_ ids: [String]) throws {
+            try q.write { db in
+                let keys = try SyncEngine.deleteMessages(db, localIds: ids.map { "\(self.account):\($0)" })
+                try MutedThreads.forgetEmptied(db, accountId: self.account, threadKeys: keys)
+            }
+        }
+        try gmailDeletes(["m-t1-1"])
+        XCTAssertNotNil(try record(q), "one message is still there")
+        try gmailDeletes(["m-t1-0"])
+        XCTAssertNil(try record(q))
+    }
+
+    /// A prune by date ("Keep mail from") deletes only this Mac's copy: the
+    /// mail is still on Gmail and the mute stays for its next reply.
+    func testPruneKeepsTheMute() throws {
+        let q = try makeDB()
+        try mutedConversation(q)
+        try q.write { db in
+            try SyncEngine.pruneMessages(db, accountId: self.account, olderThan: nil)
+            try SyncEngine.removeOrphanedThreads(db, accountId: self.account, keys: [self.key("t1")])
+        }
+        XCTAssertNotNil(try record(q))
+    }
+
     /// Account removal: the mutes go with the account (DEC-019); the other
     /// account keeps its own.
     func testAccountRemovalPurgesTheMutes() throws {
