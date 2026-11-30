@@ -29,13 +29,31 @@ struct SplitDividerHolder: NSViewRepresentable {
             ) { [weak self] notification in
                 MainActor.assumeIsolated { self?.hold(split, notification) }
             }
-            // The first hold after launch squeezed the reading pane (macOS 27):
-            // set divider 1 where it already is, so the first drag finds a
-            // settled layout.
-            DispatchQueue.main.async { [weak split] in
+            settleOnce(split)
+        }
+
+        /// Windows whose divider 1 was already settled.
+        private static let settled = NSHashTable<NSWindow>.weakObjects()
+
+        /// The first hold after launch squeezed the reading pane (macOS 27):
+        /// once per window, after the first layout, set divider 1 where it
+        /// already is, so the first drag finds a settled layout. Never again:
+        /// the split is rebuilt on every layout change (pane shown, full-window
+        /// conversation closed), and a settle then fixed a stale position.
+        private func settleOnce(_ split: NSSplitView, attempt: Int = 0) {
+            guard let window = split.window, !Self.settled.contains(window), attempt < 20 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak split] in
                 MainActor.assumeIsolated {
-                    guard let split, split.arrangedSubviews.count == 3 else { return }
-                    split.setPosition(split.arrangedSubviews[1].frame.maxX, ofDividerAt: 1)
+                    guard let self, let split, let window = split.window,
+                          !Self.settled.contains(window) else { return }
+                    let views = split.arrangedSubviews
+                    guard window.isVisible, views.count == 3,
+                          views[1].frame.width > 0, views[2].frame.width > 0,
+                          !split.isSubviewCollapsed(views[2]) else {
+                        return self.settleOnce(split, attempt: attempt + 1)
+                    }
+                    Self.settled.add(window)
+                    split.setPosition(views[1].frame.maxX, ofDividerAt: 1)
                 }
             }
         }
@@ -50,7 +68,11 @@ struct SplitDividerHolder: NSViewRepresentable {
         }
 
         private func hold(_ split: NSSplitView, _ notification: Notification) {
-            guard let index = notification.userInfo?["NSSplitViewDividerIndex"] as? Int,
+            // Only a drag of the divider by the mouse: a collapse, a pane
+            // shown or hidden, or a window move also carry a divider index.
+            guard let event = NSApp.currentEvent, event.window === split.window,
+                  event.type == .leftMouseDown || event.type == .leftMouseDragged,
+                  let index = notification.userInfo?["NSSplitViewDividerIndex"] as? Int,
                   let column = SplitDividerHold.heldColumn(draggedDivider: index),
                   let controller = split.delegate as? NSSplitViewController,
                   controller.splitViewItems.count == 3 else { return }
