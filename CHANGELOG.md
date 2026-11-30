@@ -7,6 +7,12 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **OpenPGP key types** (behind the build switch): Settings → OpenPGP keys
+  shows each key's algorithms and version (e.g. "Ed25519 / X25519 · v6")
+  in its details, in the import confirmation and after generation, as the
+  OpenPGP library states them. "Generate key…" offers the key types the
+  library lists: "Ed25519 / X25519 (recommended)", the default, and
+  "NIST P-256". Both make v6 keys; the outbound policy is unchanged.
 - The OpenPGP library moves to v0.3.2 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.
 - **OpenPGP sending groundwork** (not visible yet, behind the build

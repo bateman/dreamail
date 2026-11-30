@@ -134,6 +134,12 @@ struct PGPKeySummary: Sendable, Equatable {
     /// Some subkey takes encrypted mail under the outbound policy
     /// (`can_encrypt_outbound`).
     var canEncryptOutbound = false
+    /// Algorithm names as the library states them (`Ed25519`, `X25519`,
+    /// `ECDSA`, ...): the primary key's first, then each subkey's. Empty
+    /// where it says nothing.
+    var algorithms: [String] = []
+    /// The primary key's OpenPGP version (4, 6), as the library states it.
+    var version: Int?
 }
 
 /// A key's standing when the engine looked at it.

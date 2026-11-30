@@ -217,8 +217,11 @@ struct RPGPEngine: OpenPGPEngine {
 
 private extension PGPKeySummary {
     var withSecret: PGPKeySummary {
-        PGPKeySummary(key: key, userIDs: userIDs, hasSecretKey: true, created: created,
-                      expires: expires, validity: validity)
+        var copy = PGPKeySummary(key: key, userIDs: userIDs, hasSecretKey: true, created: created,
+                                 expires: expires, validity: validity)
+        copy.algorithms = algorithms
+        copy.version = version
+        return copy
     }
 }
 
@@ -322,21 +325,25 @@ struct RPGPReply: Decodable, Equatable {
         let created: Int64
         let expires: Int64?
         let validity: String
+        let algorithm: String?
+        let version: Int?
         let subkeys: [Subkey]?
 
-        /// What the library says a subkey can do outbound.
+        /// What the library says a subkey is and can do outbound.
         struct Subkey: Decodable, Equatable {
+            let algorithm: String?
             let canSign: Bool?
             let canEncrypt: Bool?
 
             enum CodingKeys: String, CodingKey {
+                case algorithm
                 case canSign = "can_sign_outbound"
                 case canEncrypt = "can_encrypt_outbound"
             }
         }
 
         enum CodingKeys: String, CodingKey {
-            case fingerprint, created, expires, validity, subkeys
+            case fingerprint, created, expires, validity, subkeys, algorithm, version
             case userIDs = "user_ids"
             case hasSecret = "has_secret"
         }
@@ -349,7 +356,9 @@ struct RPGPReply: Decodable, Equatable {
                           // An unknown state is not trusted.
                           validity: PGPKeyValidity(rawValue: validity) ?? .unsupported,
                           canSignOutbound: subkeys?.contains { $0.canSign == true } ?? false,
-                          canEncryptOutbound: subkeys?.contains { $0.canEncrypt == true } ?? false)
+                          canEncryptOutbound: subkeys?.contains { $0.canEncrypt == true } ?? false,
+                          algorithms: ([algorithm] + (subkeys ?? []).map(\.algorithm)).compactMap { $0 },
+                          version: version)
         }
     }
 
