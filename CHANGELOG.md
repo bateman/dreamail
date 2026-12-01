@@ -12,7 +12,8 @@ minor versions may still change behavior.
   Sign and encrypt. A new message, reply, reply all or forward opens with
   Sign and Encrypt set from the From account's default, once its address's
   key is known; changing From applies the new account's default, unless
-  Sign or Encrypt was already turned on or off by hand in that window. An
+  Sign or Encrypt was already turned on or off by hand in that window. A
+  default never turns Encrypt off: once on, only the user turns it off. An
   address without a key gets nothing from the default, so no "Can't sign"
   appears because of it. Reopened drafts, undone sends and scheduled or
   Outbox messages keep the state they were saved with, and a reply to

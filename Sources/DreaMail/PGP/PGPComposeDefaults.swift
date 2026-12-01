@@ -63,9 +63,15 @@ enum PGPComposeStart {
     ///   window; a manual choice is never overridden, From change included.
     /// - hasSigningKey: without a usable key for the From address the
     ///   default does nothing, so no "can't sign" state comes from it.
+    /// - current: the window's state now. Encrypt already on is never
+    ///   turned off by a default (a From change to an account set to None,
+    ///   or to an address without a key): that would save and send in
+    ///   clear text the user saw as encrypted (DEC-097). Only a manual
+    ///   toggle turns it off.
     static func state(reopened: Bool, inheritsEncryption: Bool, toggledByHand: Bool,
-                      default value: PGPComposeDefault, hasSigningKey: Bool) -> State? {
-        guard !reopened, !inheritsEncryption, !toggledByHand else { return nil }
+                      default value: PGPComposeDefault, hasSigningKey: Bool,
+                      current: State) -> State? {
+        guard !reopened, !inheritsEncryption, !toggledByHand, !current.encrypt else { return nil }
         guard hasSigningKey else { return State(sign: false, encrypt: false) }
         switch value {
         case .none: return State(sign: false, encrypt: false)

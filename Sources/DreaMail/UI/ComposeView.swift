@@ -3767,8 +3767,8 @@ struct ComposeView: View {
     /// for Sign and Encrypt (DEC-106), once the From address's key is known
     /// (it runs at the end of the key lookup, which restarts at every From
     /// change). A reopened draft or undone send, a reply to encrypted mail,
-    /// a manual toggle and a From address without a key keep it out
-    /// (`PGPComposeStart`).
+    /// a manual toggle and a From address without a key keep it out, and
+    /// it never turns Encrypt off (`PGPComposeStart`).
     private func applyPGPComposeDefault() {
         guard PGPFeatures.isEnabled, !didFinish, !isSigning,
               let start = PGPComposeStart.state(
@@ -3777,11 +3777,12 @@ struct ComposeView: View {
                 inheritsEncryption: encryptedOriginal || holdsDecryptedContent,
                 toggledByHand: pgpToggledByHand,
                 default: PGPComposeDefault.stored(accountId: signingAccountId),
-                hasSigningKey: signKey != nil)
+                hasSigningKey: signKey != nil,
+                current: .init(sign: signOn, encrypt: encryptOn))
         else { return }
         // Through the same path as the button: a draft already saved to
-        // Gmail moves to this Mac, and AI help stops.
-        if start.encrypt != encryptOn { toggleEncrypt() }
+        // Gmail moves to this Mac, and AI help stops. Never off here.
+        if start.encrypt && !encryptOn { toggleEncrypt() }
         if start.sign != signOn {
             signOn = start.sign
             scheduleAutosave()

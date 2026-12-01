@@ -12,9 +12,10 @@ final class PGPComposeDefaultsTests: XCTestCase {
     private let both = Start(sign: true, encrypt: true)
 
     private func start(reopened: Bool = false, inherits: Bool = false, byHand: Bool = false,
-                       _ value: PGPComposeDefault, key: Bool = true) -> Start? {
+                       _ value: PGPComposeDefault, key: Bool = true,
+                       now: Start = Start(sign: false, encrypt: false)) -> Start? {
         PGPComposeStart.state(reopened: reopened, inheritsEncryption: inherits, toggledByHand: byHand,
-                              default: value, hasSigningKey: key)
+                              default: value, hasSigningKey: key, current: now)
     }
 
     /// New message, reply, reply all and forward are the same case for the
@@ -64,18 +65,30 @@ final class PGPComposeDefaultsTests: XCTestCase {
     }
 
     /// From change: the new account's default replaces the old one (the
-    /// window asks again with the new account's default and key), unless
-    /// the user toggled by hand in between.
+    /// window asks again with the new account's default, key and the state
+    /// it has), unless the user toggled by hand in between.
     func testAFromChangeAppliesTheNewAccountsDefault() {
-        // A: Sign and encrypt; B: None.
-        XCTAssertEqual(start(.signAndEncrypt), both)
-        XCTAssertEqual(start(.none), off)
+        // A: Sign; B: Sign and encrypt, None, or no key.
+        XCTAssertEqual(start(.signAndEncrypt, now: signed), both)
+        XCTAssertEqual(start(.none, now: signed), off)
+        XCTAssertEqual(start(.signAndEncrypt, key: false, now: signed), off, "never a red state")
         // A: None; B: Sign.
-        XCTAssertEqual(start(.sign), signed)
-        // B's address has no key: back to off, never a red state.
-        XCTAssertEqual(start(.signAndEncrypt, key: false), off)
+        XCTAssertEqual(start(.sign, now: off), signed)
         // Toggled by hand on A: B's default does not apply.
-        XCTAssertNil(start(byHand: true, .none))
+        XCTAssertNil(start(byHand: true, .none, now: signed))
+    }
+
+    /// Encrypt already on is never turned off by a default: changing From
+    /// to an account set to None or Sign, or to an address without a key,
+    /// would otherwise save and send in clear text shown as encrypted
+    /// (DEC-097). The window stays as it is; only a manual toggle turns it
+    /// off.
+    func testADefaultNeverTurnsEncryptOff() {
+        for value in PGPComposeDefault.allCases {
+            for key in [true, false] {
+                XCTAssertNil(start(value, key: key, now: both), "\(value.rawValue) key: \(key)")
+            }
+        }
     }
 
     // MARK: Storage
@@ -130,6 +143,9 @@ final class PGPComposeDefaultsTests: XCTestCase {
         let apply = try XCTUnwrap(taskBody.range(of: "applyPGPComposeDefault()"))
         XCTAssertLessThan(keySet.lowerBound, apply.lowerBound, "applied once the key is known")
         XCTAssertTrue(compose.contains("guard PGPFeatures.isEnabled, !didFinish, !isSigning,"))
+        XCTAssertTrue(compose.contains("current: .init(sign: signOn, encrypt: encryptOn))"))
+        XCTAssertTrue(compose.contains("if start.encrypt && !encryptOn { toggleEncrypt() }"),
+                      "the default turns Encrypt on, never off")
         // The sign button, the encrypt button and shortcut (both through
         // `requestEncryptToggle`), and the padlock popover's button.
         XCTAssertEqual(compose.components(separatedBy: "pgpToggledByHand = true").count - 1, 3)
