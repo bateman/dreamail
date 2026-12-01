@@ -209,7 +209,8 @@ enum PGPStructure {
         guard enabled else { return [] }
         var out = Set<[Int]>()
         var pending: [(MIMEOutline, [Int])] = [(root, [])]
-        while let (node, path) = pending.popLast() {
+        while let entry = pending.popLast() {
+            let (node, path) = entry
             let type = node.contentType
             let children = node.children.map(\.contentType)
             if type.mimeType == "multipart/signed", protocolIs(type, signatureProtocol),
