@@ -17,6 +17,18 @@ minor versions may still change behavior.
   header now has Full screen between Minimize and Close: the card takes
   the window's height, and the same button brings it back.
 
+- **UI tests and the demo can no longer wipe the Debug app's data.**
+  `make ui-test` (local and CI) builds the app under test as
+  `io.github.bateman.DreaMail.uitest`, with its own sandbox container, and
+  clears only that app's settings. Before, a local run shared the Debug
+  app's identity and reset its settings, OAuth client ID included, so the
+  Debug app could no longer refresh its tokens. A UI test run any other way
+  (Xcode's Cmd+U, a plain `xcodebuild test`) now quits the app at launch
+  instead. The demo inbox (`make demo`) and UI tests no longer run the
+  launch cleanup of removed accounts: over the fictional mailbox it could
+  delete the Debug app's OpenPGP secret keys, sign-ins and attachment
+  copies, and it rewrote the saved account order.
+
 - **Signed and encrypted mail arrives intact** (behind the build switch):
   Gmail's API rewrote OpenPGP messages before delivering them (the recipient
   got `multipart/mixed` with `signature.asc` as a plain attachment, and the

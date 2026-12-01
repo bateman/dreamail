@@ -213,6 +213,13 @@ enum AccountLifecycle {
         }
     }
 
+    /// Whether the launch sweep of removed accounts' residue (sign-ins,
+    /// OpenPGP secret keys, attachment copies, pending removals) runs: never
+    /// over a fictional mailbox, whose rows name none of the real accounts.
+    static func sweepsLaunchResidue(environment: [String: String]) -> Bool {
+        !AppDatabase.isFixtureMailbox(environment: environment)
+    }
+
     static func pendingRemovals(defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: pendingRemovalsKey) ?? []
     }

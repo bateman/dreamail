@@ -721,9 +721,13 @@ final class PGPCenter {
 
     /// At launch, whatever the switch says: secret keys in the Keychain that
     /// the database no longer lists (a removal or delete cut short) are
-    /// deleted. A database that cannot be read sweeps nothing.
-    nonisolated static func sweepSecretKeys(database: any DatabaseWriter,
-                                            secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys()) async {
+    /// deleted. A database that cannot be read sweeps nothing, and neither
+    /// does a fictional one (demo, UI test): it lists none of the real keys.
+    nonisolated static func sweepSecretKeys(
+        database: any DatabaseWriter,
+        secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys(),
+        environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        guard !AppDatabase.isFixtureMailbox(environment: environment) else { return }
         _ = try? await PGPSecretKeyLock.shared.run {
             let keep = try await database.read { try PGPKeyTable.secretKeyOwners($0) }
             try secrets.deleteAll(except: keep)
