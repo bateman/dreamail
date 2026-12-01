@@ -7,6 +7,21 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **"Import your secret key…" imports the secret key again.** Settings →
+  OpenPGP keys read which import button was used only after the file panel
+  had closed, when it was already forgotten, so a secret-key backup went
+  through the public import: only its public half was kept, the key was not
+  "Your key", nothing reached the Keychain, and the message still said
+  "Imported 1 key". The button and the account are now fixed when the
+  panel opens, and the confirmation names the account the key goes into. A
+  file that holds a secret key is refused by "Import public key…", with a
+  pointer to the right button. An import reports success only when the
+  account's key list shows the key (as "Your key" for a secret key). A key
+  listed with a secret half that this Mac's Keychain no longer holds shows
+  "Secret key missing on this Mac"; importing the backup with "Import your
+  secret key…" restores it. The import status line clears when you delete
+  a key, switch account or start another import.
+
 - **Send stays on a new message with a tall signature; Full screen.** In
   the floating compose card (500 pt high), a rendered Gmail signature with
   many lines pushed the bottom bar (attach, formatting, Snippets, trash,

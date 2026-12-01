@@ -49,6 +49,14 @@ enum PGPKeyTable {
             """)
     }
 
+    /// The keys of one account whose secret half the database says is
+    /// stored.
+    static func secretKeyReferences(_ db: Database, accountId: String) throws -> Set<PGPKeyReference> {
+        let rows = try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+            .fetchAll(db)
+        return Set(rows.map { PGPKeyReference(fingerprint: $0.fingerprint) })
+    }
+
     /// Every (account, key) whose secret half the database says is stored.
     static func secretKeyOwners(_ db: Database) throws -> Set<PGPSecretKeyOwner> {
         let rows = try PGPKeyRecord.filter(Column("hasSecretKey") == true).fetchAll(db)

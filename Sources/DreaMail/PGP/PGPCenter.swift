@@ -319,13 +319,61 @@ final class PGPCenter {
     /// Public keys from a file; with `secret`, secret keys (each still under
     /// its own passphrase) and their public halves. Only after the user
     /// confirmed what `inspect` showed; the same limits apply.
+    ///
+    /// A file that holds a secret key is refused as a public import (it
+    /// would keep only the public half, and the key would not be "Your
+    /// key"). A secret import counts only once every key's secret half reads
+    /// back from the secret store; otherwise it fails, never "Imported".
     func importKeys(_ data: Data, accountId: String, secret: Bool) async throws -> [PGPKeySummary] {
-        _ = try await inspect(data, accountId: accountId)
+        let inspected = try await inspect(data, accountId: accountId)
+        if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
         let engine = engine(accountId: accountId)
-        let imported = secret ? try await engine.importSecretKeys(data)
-                              : try await engine.importKeys(data)
-        keysChanged(accountId: accountId)
+        // Also on a failure: a secret import stores certificates before the
+        // secret halves, so a Keychain that refuses still changed the keys.
+        defer { keysChanged(accountId: accountId) }
+        let imported: [PGPKeySummary]
+        do {
+            imported = secret ? try await engine.importSecretKeys(data) : try await engine.importKeys(data)
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
+        }
+        try await Self.checkListed(imported, secret: secret, by: engine)
         return imported
+    }
+
+    /// An import reports success only when the account's key list (what
+    /// Settings shows) lists every imported key, as the user's own for a
+    /// secret import.
+    private static func checkListed(_ imported: [PGPKeySummary], secret: Bool,
+                                    by engine: any OpenPGPEngine) async throws {
+        let listed: [PGPKeySummary]
+        do {
+            listed = try await engine.keys()
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
+        }
+        for key in imported {
+            guard let row = listed.first(where: { $0.key == key.key }), !secret || row.hasSecretKey else {
+                throw PGPKeyImportError.notListed
+            }
+        }
+    }
+
+    /// The file holds a secret key: the library says so, or it is armored
+    /// as one (the backup DreaMail writes at generation is).
+    nonisolated static func holdsSecretKeys(_ data: Data, _ keys: [PGPKeySummary]) -> Bool {
+        keys.contains(where: \.hasSecretKey)
+            || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
+    }
+
+    /// Keys of `accountId` whose row says the secret half is stored but
+    /// which `listed` (what `keys` returned) does not show as the user's
+    /// own: their Keychain item is gone. Reads no secret data; a Keychain
+    /// that cannot be read already failed `keys`.
+    func missingSecretKeys(accountId: String, listed: [PGPKeySummary]) async throws -> Set<PGPKeyReference> {
+        guard enabled else { return [] }
+        let flagged = try await database.read { try PGPKeyTable.secretKeyReferences($0, accountId: accountId) }
+        return flagged.subtracting(listed.filter(\.hasSecretKey).map(\.key))
     }
 
     /// Notices for keys this app cannot sign with or encrypt to (DEC-097),
