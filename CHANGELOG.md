@@ -7,6 +7,20 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **An imported secret key signs.** A secret key brought in with "Import
+  your secret key…" showed as "Your key" but was never made the key of its
+  address, so compose offered no Sign or Encrypt. The import now makes it
+  the key of each of the account's sending addresses its user IDs name,
+  when that address has no key yet; an address that already has one keeps
+  it. Keys imported before this fix are bound the same way when Settings →
+  OpenPGP keys opens or a message is composed from their address, with no
+  need to import them again.
+
+- **A reopened draft opens at the normal size.** Opening a draft from the
+  list empties the reading pane, and the compose card filled the empty pane
+  to almost the window's height. As in Gmail, a reopened draft now opens as
+  the 500 pt floating card; Full screen still makes it taller.
+
 - **"Import your secret key…" imports the secret key again.** Settings →
   OpenPGP keys read which import button was used only after the file panel
   had closed, when it was already forgotten, so a secret-key backup went

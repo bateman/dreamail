@@ -322,6 +322,9 @@ struct PGPKeySettings: View {
         }
         do {
             let listed = try await store.openPGP.keys(accountId: account)
+            await store.openPGP.bindImportedKeys(
+                accountId: account,
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
             let missing = try await store.openPGP.missingSecretKeys(accountId: account, listed: listed)
             let addresses = try await store.openPGP.identities(accountId: account)
             let notices = await store.openPGP.outboundNotices(stored: listed, accountId: account)
@@ -380,8 +383,9 @@ struct PGPKeySettings: View {
 
     private func confirmImport(_ pending: PendingImport) async {
         do {
-            let imported = try await store.openPGP.importKeys(pending.data, accountId: pending.accountId,
-                                                              secret: pending.kind == .secretKeys)
+            let imported = try await store.openPGP.importKeys(
+                pending.data, accountId: pending.accountId, secret: pending.kind == .secretKeys,
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: pending.accountId))
             // The status belongs to the list on screen: another account's
             // import says nothing about it.
             guard pending.accountId == accountId else { return }
@@ -524,9 +528,7 @@ private struct PGPKeyGenerationSheet: View {
     /// The account's sending addresses, primary first as Gmail lists them;
     /// the account's own address when none are known yet.
     private var addresses: [String] {
-        var seen: Set<String> = []
-        let list = identities.map { PGPIdentityTable.normalized($0.email) }.filter { seen.insert($0).inserted }
-        return list.isEmpty ? [PGPIdentityTable.normalized(accountId)] : list
+        PGPIdentityTable.sendingAddresses(identities, accountId: accountId)
     }
 
     private var problem: PGPKeyGeneration.PassphraseProblem? {

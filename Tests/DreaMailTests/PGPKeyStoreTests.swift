@@ -203,6 +203,63 @@ final class PGPKeyStoreTests: XCTestCase {
         XCTAssertEqual(key, secret("1"))
     }
 
+    /// An imported secret key becomes the key of a free sending address in
+    /// the same transaction as its flag; an address that has a key keeps it.
+    func testAnImportedSecretKeyBindsOnlyFreeAddresses() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        var storeA = store(a, q, secrets)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                          PGPArmoredKey(key: k2, armored: cert("2"))])
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k2, armored: secret("2"))])
+        try await q.write { try PGPIdentityTable.set($0, accountId: self.a, address: "alias@x.com", key: self.k2) }
+        storeA.identityBindings = [k1: [a, "Alias@X.com"]]
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
+        let identities = try await q.read { try PGPIdentityTable.identities($0, accountId: self.a) }
+        XCTAssertEqual(identities, [a: k1, "alias@x.com": k2])
+    }
+
+    func testAFailedSecretImportBindsNothing() async throws {
+        let q = try makeDB()
+        var storeA = store(a, q, MemorySecretKeys())
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        storeA.identityBindings = [k1: [a]]
+        do {
+            try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1")),
+                                            PGPArmoredKey(key: k2, armored: secret("2"))])
+            XCTFail("expected a failure")
+        } catch {}
+        let identities = try await q.read { try PGPIdentityTable.identities($0, accountId: self.a) }
+        XCTAssertEqual(identities, [:])
+    }
+
+    /// Only a key whose secret half is listed is bound.
+    func testAPublicKeyIsNeverBound() async throws {
+        let q = try makeDB()
+        try await store(a, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        try await q.write { try PGPIdentityTable.bindIfFree($0, accountId: self.a, address: self.a, key: self.k1) }
+        let identities = try await q.read { try PGPIdentityTable.identities($0, accountId: self.a) }
+        XCTAssertEqual(identities, [:])
+    }
+
+    func testBindableAddressesAreTheSendingAddressesAValidKeyNames() {
+        func key(_ userIDs: [String], _ validity: PGPKeyValidity = .valid) -> PGPKeySummary {
+            PGPKeySummary(key: k1, userIDs: userIDs, hasSecretKey: true, created: nil, expires: nil,
+                          validity: validity)
+        }
+        let sending = ["me@x.com", "alias@x.com"]
+        XCTAssertEqual(PGPIdentityTable.bindableAddresses(key(["Me <ME@x.com>", "<other@y.com>"]), sending: sending),
+                       ["me@x.com"], "an address that is not a sending address is not bound")
+        XCTAssertEqual(PGPIdentityTable.bindableAddresses(key(["<me@x.com>"], .expired), sending: sending), [])
+        XCTAssertEqual(PGPIdentityTable.bindableAddresses(key(["<me@x.com>"], .revoked), sending: sending), [])
+        XCTAssertEqual(PGPIdentityTable.sendingAddresses([], accountId: "Me@X.com"), ["me@x.com"])
+        let identities = [SendIdentity(email: "Alias@x.com", displayName: "", accountId: "me@x.com",
+                                       isPrimary: false, isDefault: false),
+                          SendIdentity(email: "b@x.com", displayName: "", accountId: "b@x.com",
+                                       isPrimary: true, isDefault: true)]
+        XCTAssertEqual(PGPIdentityTable.sendingAddresses(identities, accountId: "me@x.com"), ["alias@x.com"])
+    }
+
     func testForgettingAllPassphrases() {
         let passphrases = PGPPassphrases()
         passphrases.set(Data("one".utf8), accountId: a)

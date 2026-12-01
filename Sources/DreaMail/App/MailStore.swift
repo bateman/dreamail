@@ -1441,6 +1441,9 @@ struct ComposeRequest: Identifiable {
         /// pop-out / hide-pane can promote inline → floating without remount.
         var presentation: ComposePresentation = .floating
 
+        /// A saved draft opened again (Gmail, Outbox or encrypted).
+        var reopensDraft: Bool { editDraft != nil || localDraft != nil || encryptedDraft != nil }
+
         /// Thread this compose is bound to (reply parent or draft), if any.
         var boundThreadId: String? { replyTo?.threadId ?? editDraft?.threadId }
     }

@@ -307,6 +307,15 @@ final class ComposePlacementTests: XCTestCase {
             .pane)
     }
 
+    /// The owner's report: a draft opened from the list (the selection is
+    /// cleared, the pane empty) filled the window's height.
+    func testAReopenedDraftStaysTheFloatingCardOverAnEmptyPane() {
+        XCTAssertEqual(
+            ComposePlacement.resolvedPresentation(
+                .floating, paneHeight: 800, readingPaneEmpty: true, paneWidth: 480, reopensDraft: true),
+            .floating)
+    }
+
     func testOccupiedPaneKeepsFloatingCard() {
         // Conversation open in the reading pane — Gmail-style dock, not fill.
         XCTAssertEqual(

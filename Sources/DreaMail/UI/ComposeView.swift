@@ -1012,6 +1012,12 @@ struct ComposeView: View {
         }
         .task(id: "\(signingAccountId)|\(signingAddress)") {
             guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
+            // A secret key imported before imports bound it to its address.
+            let from = PGPIdentityTable.normalized(signingAddress)
+            await store.openPGP.bindImportedKeys(
+                accountId: signingAccountId,
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: signingAccountId)
+                    .filter { $0 == from })
             signKey = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
             // A reply that started encrypted is signed too, as turning
             // Encrypt on does, once the key is known (analysis 5.1).

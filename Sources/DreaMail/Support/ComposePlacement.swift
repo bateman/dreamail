@@ -59,11 +59,15 @@ enum ComposePlacement {
     /// - Replies stay `.inline` and never become `.pane` — the thread remains
     ///   the primary surface.
     /// - Split is never demoted by pane metrics (it owns the window).
+    /// - A reopened draft stays the floating card: Gmail reopens a draft at
+    ///   its normal size. Opening a draft-only row clears the selection, so
+    ///   the pane is always empty then and would otherwise be filled.
     static func resolvedPresentation(
         _ preferred: ComposePresentation,
         paneHeight: CGFloat,
         readingPaneEmpty: Bool = false,
-        paneWidth: CGFloat = 0
+        paneWidth: CGFloat = 0,
+        reopensDraft: Bool = false
     ) -> ComposePresentation {
         switch preferred {
         case .split:
@@ -76,7 +80,7 @@ enum ComposePlacement {
         case .floating, .pane:
             // `.pane` is derived-only (never stored on ComposeRequest). If a
             // caller ever persisted it, demote when the pane is no longer empty.
-            guard readingPaneEmpty,
+            guard readingPaneEmpty, !reopensDraft,
                   shouldPaneFill(paneHeight: paneHeight, paneWidth: paneWidth)
             else { return .floating }
             return .pane

@@ -324,10 +324,22 @@ final class PGPCenter {
     /// would keep only the public half, and the key would not be "Your
     /// key"). A secret import counts only once every key's secret half reads
     /// back from the secret store; otherwise it fails, never "Imported".
-    func importKeys(_ data: Data, accountId: String, secret: Bool) async throws -> [PGPKeySummary] {
+    ///
+    /// A secret key becomes the key of each of `sendingAddresses` its user
+    /// IDs name and that has no key yet, so it can sign (as a generated key
+    /// does); an address's existing key is kept.
+    func importKeys(_ data: Data, accountId: String, secret: Bool,
+                    sendingAddresses: [String] = []) async throws -> [PGPKeySummary] {
         let inspected = try await inspect(data, accountId: accountId)
         if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
-        let engine = engine(accountId: accountId)
+        var store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        if secret {
+            for key in inspected where store.identityBindings[key.key] == nil {
+                store.identityBindings[key.key] = PGPIdentityTable.bindableAddresses(key, sending: sendingAddresses)
+            }
+        }
+        let engine = makeEngine(store)
         // Also on a failure: a secret import stores certificates before the
         // secret halves, so a Keychain that refuses still changed the keys.
         defer { keysChanged(accountId: accountId) }
@@ -444,6 +456,43 @@ final class PGPCenter {
            !owners.contains(where: { $0.accountId == accountId }) {
             forgetSendPermission(accountId)
         }
+    }
+
+    /// Secret keys imported before an import bound them to an address:
+    /// each becomes the key of the `sendingAddresses` its user IDs name that
+    /// have no key yet, as an import now does. Idempotent; never replaces a
+    /// binding; reads certificates only, no secret key; nothing over a
+    /// fictional mailbox (demo, UI test). Errors bind nothing.
+    func bindImportedKeys(accountId: String, sendingAddresses: [String],
+                          environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        guard enabled, !AppDatabase.isFixtureMailbox(environment: environment) else { return }
+        guard let read = try? await database.read({ db in
+            (try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+                .order(Column("addedAt"), Column("fingerprint")).fetchAll(db),
+             try PGPIdentityTable.identities(db, accountId: accountId))
+        }) else { return }
+        let (rows, bound) = read
+        let free = sendingAddresses.map(PGPIdentityTable.normalized).filter { bound[$0] == nil }
+        guard !free.isEmpty, !rows.isEmpty else { return }
+        let engine = engine(accountId: accountId)
+        var bindings: [(key: PGPKeyReference, address: String)] = []
+        for row in rows {
+            guard let listed = try? await engine.inspectKeys(row.certificate) else { continue }
+            for key in listed where key.key.fingerprint == row.fingerprint {
+                bindings += PGPIdentityTable.bindableAddresses(key, sending: free).map { (key: key.key, address: $0) }
+            }
+        }
+        guard !bindings.isEmpty else { return }
+        let toBind = bindings
+        let changed = (try? await database.write { db -> Bool in
+            var changed = false
+            for binding in toBind {
+                try PGPIdentityTable.bindIfFree(db, accountId: accountId, address: binding.address, key: binding.key)
+                changed = changed || db.changesCount > 0
+            }
+            return changed
+        }) ?? false
+        if changed { keysRevision &+= 1 }
     }
 
     /// The key each sending address of `accountId` uses.

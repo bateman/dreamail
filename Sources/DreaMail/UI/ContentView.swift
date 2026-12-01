@@ -910,7 +910,8 @@ struct ContentView: View {
             request.presentation,
             paneHeight: readingPaneFrame.height,
             readingPaneEmpty: readingPaneIsEmpty,
-            paneWidth: readingPaneFrame.width)
+            paneWidth: readingPaneFrame.width,
+            reopensDraft: request.reopensDraft)
         // Full screen is a floating card as tall as the host (also over an
         // empty pane, which would otherwise fill only the pane).
         let fullScreen = store.composeFullScreen && !minimized

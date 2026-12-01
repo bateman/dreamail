@@ -62,6 +62,35 @@ enum PGPIdentityTable {
             """, arguments: [accountId, normalized(address), key.fingerprint])
     }
 
+    /// Makes `key` the account's key for `address` only when the address
+    /// has none and the key's secret half is listed: an existing binding is
+    /// never replaced.
+    static func bindIfFree(_ db: Database, accountId: String, address: String, key: PGPKeyReference) throws {
+        try db.execute(sql: """
+            INSERT INTO pgpIdentity (accountId, address, fingerprint)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM pgpKey
+                                         WHERE accountId = ? AND fingerprint = ? AND hasSecretKey = 1)
+            ON CONFLICT(accountId, address) DO NOTHING
+            """, arguments: [accountId, normalized(address), key.fingerprint, accountId, key.fingerprint])
+    }
+
+    /// The account's sending addresses, normalized, in order; the account's
+    /// own address when none are known yet.
+    static func sendingAddresses(_ identities: [SendIdentity], accountId: String) -> [String] {
+        var seen: Set<String> = []
+        let list = identities.filter { $0.accountId == accountId }
+            .map { normalized($0.email) }.filter { seen.insert($0).inserted }
+        return list.isEmpty ? [normalized(accountId)] : list
+    }
+
+    /// The addresses of `sending` that a valid imported secret key names in
+    /// its user IDs: those it can become the key for.
+    static func bindableAddresses(_ key: PGPKeySummary, sending: [String]) -> [String] {
+        guard key.validity == .valid else { return [] }
+        let own = Set(PGPSecurityRules.signerAddresses(key).map(normalized))
+        return sending.map(normalized).filter(own.contains)
+    }
+
     /// Also cascades with the account row and the key row; deleted by name
     /// so a removal does not depend on the foreign keys alone.
     static func forget(_ db: Database, accountId: String) throws {

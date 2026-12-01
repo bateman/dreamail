@@ -233,6 +233,9 @@ struct DatabasePGPKeyStore: PGPKeyStore {
     let database: any DatabaseWriter
     let secrets: any PGPSecretKeyStorage
     let passphrases: PGPPassphrases
+    /// Addresses each secret key `addSecretKeys` stores becomes the key for,
+    /// where none is bound yet (`PGPIdentityTable.bindIfFree`).
+    var identityBindings: [PGPKeyReference: [String]] = [:]
 
     private func owner(_ key: PGPKeyReference) -> PGPSecretKeyOwner {
         PGPSecretKeyOwner(accountId: accountId, key: key)
@@ -329,15 +332,19 @@ struct DatabasePGPKeyStore: PGPKeyStore {
             throw error
         }
         let account = accountId
+        let bindings = identityBindings
         do {
             // One transaction: a key without its certificate row rolls back
-            // every flag of the batch.
+            // every flag and binding of the batch.
             try await database.write { db in
                 for key in keys {
                     try db.execute(sql: """
                         UPDATE pgpKey SET hasSecretKey = 1 WHERE accountId = ? AND fingerprint = ?
                         """, arguments: [account, key.key.fingerprint])
                     if db.changesCount == 0 { throw PGPEngineError.malformed }
+                    for address in bindings[key.key] ?? [] {
+                        try PGPIdentityTable.bindIfFree(db, accountId: account, address: address, key: key.key)
+                    }
                 }
             }
         } catch {
