@@ -651,36 +651,45 @@ extension ComposeSignature {
     }
 
     /// The inner HTML of the last `gmail_signature` block of the authored
-    /// head, when nothing but markup and blanks follows it there.
+    /// head, when nothing but markup and blanks follows it there. One pass
+    /// over the head's `div` tags; a head over `maxDraftHeadLength` is not read.
     static func signatureBlockInnerHTML(_ html: String) -> String? {
         let head = String(html[..<quoteStart(inHTML: html)])
+        guard head.utf16.count <= maxDraftHeadLength else { return nil }
         let ns = head as NSString
-        guard let open = signatureOpeningRegex.matches(in: head, range: NSRange(location: 0, length: ns.length)).last
+        let tags = divTagRegex.matches(in: head, range: NSRange(location: 0, length: ns.length))
+        guard let open = tags.lastIndex(where: { isSignatureOpening(ns.substring(with: $0.range)) })
         else { return nil }
-        let start = open.range.location + open.range.length
-        var depth = 1
-        var cursor = start
-        while depth > 0 {
-            guard let tag = divTagRegex.firstMatch(
-                in: head, range: NSRange(location: cursor, length: ns.length - cursor)) else { return nil }
+        let start = tags[open].range.location + tags[open].range.length
+        var depth = 0
+        for tag in tags[open...] {
             depth += ns.substring(with: tag.range).hasPrefix("</") ? -1 : 1
-            if depth == 0 {
-                let inner = ns.substring(with: NSRange(location: start, length: tag.range.location - start))
-                let after = ns.substring(from: tag.range.location + tag.range.length)
-                let text = markupRegex.stringByReplacingMatches(
-                    in: after, range: NSRange(location: 0, length: (after as NSString).length), withTemplate: "")
-                    .replacingOccurrences(of: "&nbsp;", with: "", options: .caseInsensitive)
-                return text.allSatisfy(\.isWhitespace) ? inner : nil
-            }
-            cursor = tag.range.location + tag.range.length
+            guard depth == 0 else { continue }
+            let inner = ns.substring(with: NSRange(location: start, length: tag.range.location - start))
+            let after = ns.substring(from: tag.range.location + tag.range.length)
+            let text = markupRegex.stringByReplacingMatches(
+                in: after, range: NSRange(location: 0, length: (after as NSString).length), withTemplate: "")
+                .replacingOccurrences(of: "&nbsp;", with: "", options: .caseInsensitive)
+            return text.allSatisfy(\.isWhitespace) ? inner : nil
         }
         return nil
     }
 
-    private static let signatureOpeningRegex: NSRegularExpression = {
-        try! NSRegularExpression(
-            pattern: #"<div\b[^<>]*\bclass\s*=\s*("[^"<>]*\bgmail_signature\b[^"<>]*"|'[^'<>]*\bgmail_signature\b[^'<>]*')[^<>]*>"#,
-            options: .caseInsensitive)
+    /// Larger authored heads are not searched for a signature block.
+    static let maxDraftHeadLength = 512 * 1024
+
+    /// An opening `div` whose class list holds `gmail_signature`.
+    private static func isSignatureOpening(_ tag: String) -> Bool {
+        guard !tag.hasPrefix("</"), tag.utf16.count <= 4096,
+              let match = classAttributeRegex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
+        else { return false }
+        let value = (1...3).lazy.compactMap { Range(match.range(at: $0), in: tag) }.first.map { tag[$0] } ?? ""
+        return value.split(whereSeparator: \.isWhitespace).contains { $0.lowercased() == "gmail_signature" }
+    }
+
+    private static let classAttributeRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"\sclass\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'|([^\s"'<>]+))"#,
+                                 options: .caseInsensitive)
     }()
 
     private static let divTagRegex: NSRegularExpression = {
