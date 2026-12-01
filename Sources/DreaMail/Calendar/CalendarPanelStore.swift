@@ -517,7 +517,8 @@ enum CalendarPanelText {
         // run of unclosed "<" never rescans the rest.
         var nextClose = [Int](repeating: -1, count: chars.count + 1)
         for i in stride(from: chars.count - 1, through: 0, by: -1) {
-            nextClose[i] = chars[i] == ">" ? i : nextClose[i + 1]
+            let closer: Unicode.Scalar = ">"
+            nextClose[i] = chars[i] == closer ? i : nextClose[i + 1]
         }
         var out: [Unicode.Scalar] = []
         out.reserveCapacity(chars.count)
@@ -525,11 +526,14 @@ enum CalendarPanelText {
         func emit(_ string: String) { out.append(contentsOf: string.unicodeScalars) }
         var i = 0
         while i < chars.count {
-            let c = chars[i]
+            let c: Unicode.Scalar = chars[i]
             // A tag starts with a letter or "/" ("1 < 2" is text).
-            let opensTag = i + 1 < chars.count
-                && (chars[i + 1] == "/" || chars[i + 1].properties.isAlphabetic)
-            guard c == "<", opensTag, nextClose[i] >= 0 else {
+            var opensTag = false
+            if c == "<", i + 1 < chars.count {
+                let after: Unicode.Scalar = chars[i + 1]
+                opensTag = after == "/" || after.properties.isAlphabetic
+            }
+            guard opensTag, nextClose[i] >= 0 else {
                 out.append(c)
                 i += 1
                 continue
