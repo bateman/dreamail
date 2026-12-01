@@ -2,6 +2,7 @@ import XCTest
 
 /// Dragging one divider of the three-pane layout changes only the two columns
 /// beside it: 2|3 keeps the sidebar's width, 1|2 keeps the reading pane's.
+/// A window resize afterwards still goes to the reading pane, as on main.
 /// Demo inbox; the three-pane threshold is lowered for the 1024 pt CI screen.
 final class SplitDividerUITests: XCTestCase {
     private func launch() -> XCUIApplication {
@@ -76,5 +77,25 @@ final class SplitDividerUITests: XCTestCase {
         XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
         XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
         XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
+        // A window resize after the drags: the priorities are back, so the
+        // reading pane takes the change, as on main, and the sidebar and the
+        // list keep their widths.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let frameBefore = window.frame
+        let sidebarAtResize = anchor.frame
+        let dividersAtResize = found.map { $0.frame.minX }
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
+        edge.press(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 50, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        found = dividers(app)
+        report("after window resize")
+        let grown = window.frame.width - frameBefore.width
+        XCTAssertGreaterThan(grown, 10, "the window grew from its right edge (\(frameBefore) -> \(window.frame))")
+        XCTAssertEqual(found.count, 2)
+        guard found.count == 2 else { return }
+        XCTAssertEqual(anchor.frame.minX, sidebarAtResize.minX, accuracy: 1, "the window resize moved the sidebar")
+        XCTAssertEqual(found[0].frame.minX, dividersAtResize[0], accuracy: 1, "the window resize resized the sidebar")
+        XCTAssertEqual(found[1].frame.minX, dividersAtResize[1], accuracy: 1,
+                       "the window resize moved the list | pane divider: the reading pane did not take the change")
     }
 }

@@ -2,21 +2,35 @@ import SwiftUI
 import AppKit
 
 /// Keeps the far column's width while the user drags a divider of the
-/// three-pane `NavigationSplitView` (`SplitDividerHold`): during the drag the
-/// far column's holding priority is raised above the drag's own, then put back.
-/// Reacts only to a resize whose userInfo carries a divider index (a user
-/// drag), never to a window resize or a layout pass.
+/// three-pane `NavigationSplitView`: during the drag the far column's holding
+/// priority is raised above the drag's own (`dragThatCannotResizeWindow`,
+/// 490), then put back. The columns' own priorities (260, 255, 250) sit below
+/// it, so AppKit let a drag spill onto the column not next to the divider.
+/// Acts only on a mouse drag of a divider: a collapse, a pane shown or
+/// hidden, or a window move also post a resize with a divider index, without
+/// a left-mouse event; a window resize or a layout pass posts none.
 struct SplitDividerHolder: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { Probe() }
+    func makeNSView(context: Context) -> NSView { HolderView() }
     func updateNSView(_ view: NSView, context: Context) {}
 
-    private final class Probe: NSView {
+    private final class HolderView: NSView {
         private var observer: NSObjectProtocol?
-        /// The holding priorities before the drag; non-nil while one is held.
-        private var saved: [NSLayoutConstraint.Priority]?
+        private weak var controller: NSSplitViewController?
+        /// The holding priorities before the drag, and the column held; non-nil
+        /// while one is held.
+        private var saved: (priorities: [NSLayoutConstraint.Priority], column: Int)?
         private var restoreWork: DispatchWorkItem?
+        /// True while the first drag settles divider 1: its own resize is not a drag.
+        private var settling = false
+        /// Split views whose divider 1 was already settled by a first drag.
+        private static let settled = NSHashTable<NSSplitView>.weakObjects()
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        deinit {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            restoreWork?.cancel()
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -26,34 +40,10 @@ struct SplitDividerHolder: NSViewRepresentable {
             guard window != nil, let split = splitView() else { return }
             observer = NotificationCenter.default.addObserver(
                 forName: NSSplitView.willResizeSubviewsNotification, object: split, queue: .main
-            ) { [weak self] notification in
-                MainActor.assumeIsolated { self?.hold(split, notification) }
-            }
-            settleOnce(split)
-        }
-
-        /// Windows whose divider 1 was already settled.
-        private static let settled = NSHashTable<NSWindow>.weakObjects()
-
-        /// The first hold after launch squeezed the reading pane (macOS 27):
-        /// once per window, after the first layout, set divider 1 where it
-        /// already is, so the first drag finds a settled layout. Never again:
-        /// the split is rebuilt on every layout change (pane shown, full-window
-        /// conversation closed), and a settle then fixed a stale position.
-        private func settleOnce(_ split: NSSplitView, attempt: Int = 0) {
-            guard let window = split.window, !Self.settled.contains(window), attempt < 20 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak split] in
+            ) { [weak self, weak split] notification in
                 MainActor.assumeIsolated {
-                    guard let self, let split, let window = split.window,
-                          !Self.settled.contains(window) else { return }
-                    let views = split.arrangedSubviews
-                    guard window.isVisible, views.count == 3,
-                          views[1].frame.width > 0, views[2].frame.width > 0,
-                          !split.isSubviewCollapsed(views[2]) else {
-                        return self.settleOnce(split, attempt: attempt + 1)
-                    }
-                    Self.settled.add(window)
-                    split.setPosition(views[1].frame.maxX, ofDividerAt: 1)
+                    guard let self, let split else { return }
+                    self.hold(split, notification)
                 }
             }
         }
@@ -68,19 +58,31 @@ struct SplitDividerHolder: NSViewRepresentable {
         }
 
         private func hold(_ split: NSSplitView, _ notification: Notification) {
-            // Only a drag of the divider by the mouse: a collapse, a pane
-            // shown or hidden, or a window move also carry a divider index.
-            guard let event = NSApp.currentEvent, event.window === split.window,
+            guard !settling, let event = NSApp.currentEvent, event.window === split.window,
                   event.type == .leftMouseDown || event.type == .leftMouseDragged,
                   let index = notification.userInfo?["NSSplitViewDividerIndex"] as? Int,
-                  let column = SplitDividerHold.heldColumn(draggedDivider: index),
+                  index == 0 || index == 1,
                   let controller = split.delegate as? NSSplitViewController,
                   controller.splitViewItems.count == 3 else { return }
+            // The first hold on a split squeezed the reading pane (macOS 27):
+            // on its first drag, set divider 1 where it already is, so the
+            // hold finds a settled layout. Never before the user drags.
+            if !Self.settled.contains(split) {
+                Self.settled.add(split)
+                settling = true
+                split.setPosition(split.arrangedSubviews[1].frame.maxX, ofDividerAt: 1)
+                settling = false
+            }
+            // 1|2 holds the reading pane, 2|3 the sidebar.
+            let column = index == 0 ? 2 : 0
+            // Another divider within 0.3 s: put the other column back first.
+            if let saved, saved.column != column { restore() }
             let items = controller.splitViewItems
             if saved == nil {
-                saved = items.map { $0.holdingPriority }
+                saved = (items.map { $0.holdingPriority }, column)
+                self.controller = controller
             }
-            items[column].holdingPriority = NSLayoutConstraint.Priority(SplitDividerHold.heldPriority)
+            items[column].holdingPriority = NSLayoutConstraint.Priority(600)
             // The drag ends without a notification of its own: put the
             // priorities back shortly after the last drag step.
             restoreWork?.cancel()
@@ -94,13 +96,10 @@ struct SplitDividerHolder: NSViewRepresentable {
         private func restore() {
             restoreWork?.cancel()
             restoreWork = nil
-            guard let saved, let split = splitView(),
-                  let controller = split.delegate as? NSSplitViewController else { self.saved = nil; return }
-            let items = controller.splitViewItems
-            if saved.count == items.count {
-                for (item, value) in zip(items, saved) { item.holdingPriority = value }
-            }
-            self.saved = nil
+            defer { saved = nil; controller = nil }
+            guard let saved, let items = controller?.splitViewItems,
+                  saved.priorities.count == items.count else { return }
+            for (item, value) in zip(items, saved.priorities) { item.holdingPriority = value }
         }
     }
 }
