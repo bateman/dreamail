@@ -167,7 +167,8 @@ final class PGPDisplayTests: XCTestCase {
             encryption: .notEncrypted,
             signature: .checked([.good(signer: FakeOpenPGPEngine.alice)], coversWholeMessage: true),
             fromHeader: from, signedContent: signed)
-        XCTAssertFalse(indicator(security).render.blocksRemoteContent, "the user's image rules apply")
+        XCTAssertTrue(indicator(security).render.blocksRemoteContent,
+                      "a remote image is not signed: none under the signed mark")
         XCTAssertEqual(display(security),
                        .html("<div>Ciao</div><div><a href=\"https://example.org\">Fabio</a></div>",
                              text: "Ciao\r\n-- \r\nFabio <https://example.org>"))

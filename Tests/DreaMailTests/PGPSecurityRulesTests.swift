@@ -43,7 +43,8 @@ final class PGPSecurityRulesTests: XCTestCase {
         XCTAssertEqual(indicator.tone, .positive)
         XCTAssertTrue(indicator.showsSignedMark)
         XCTAssertFalse(indicator.showsLock)
-        XCTAssertEqual(indicator.render, .plain, "signing alone changes nothing in rendering")
+        XCTAssertEqual(indicator.render, PGPRenderPolicy(decryptedContent: .none, blocksRemoteContent: true),
+                       "under the signed mark nothing unsigned: no remote content")
         XCTAssertEqual(signed([.good(signer: alice)], from: "ALICE@Example.ORG").reason,
                        .signed(address: "alice@example.org"))
     }

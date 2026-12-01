@@ -169,10 +169,15 @@ enum PGPSecurityRules {
                 : PGPIndicator(tone: .none, reason: .none, showsSignedMark: false,
                                showsLock: false, render: render)
         case .signed(let address):
+            // Under the signed mark only what the signature covers: a remote
+            // image is not signed and can change after signing, so none is
+            // loaded and "Load images" is not offered.
             return PGPIndicator(tone: .positive,
                                 reason: encryptedWhole ? .encryptedAndSigned(address: address)
                                                        : .signed(address: address),
-                                showsSignedMark: true, showsLock: encryptedWhole, render: render)
+                                showsSignedMark: true, showsLock: encryptedWhole,
+                                render: PGPRenderPolicy(decryptedContent: render.decryptedContent,
+                                                        blocksRemoteContent: true))
         case .problem(let tone, let reason):
             return PGPIndicator(tone: tone, reason: reason, showsSignedMark: false,
                                 showsLock: encryptedWhole, render: render)

@@ -90,7 +90,8 @@ final class PGPCenterTests: XCTestCase {
         XCTAssertEqual(source.requests, ["m1"], "one raw fetch per message")
         let reading = try XCTUnwrap(center.readings["a@x.com:m1"])
         XCTAssertEqual(reading.indicator.reason, .signed(address: "alice@example.org"))
-        XCTAssertFalse(center.blocksRemoteContent(message(), candidate: true), "signed only: the policy decides")
+        XCTAssertTrue(center.blocksRemoteContent(message(), candidate: true),
+                      "good signature: nothing unsigned (remote images) under the signed mark")
 
         // Not a candidate: no request at all.
         await center.check(message("m2", body: "hello"), attachments: [], fetchRaw: source.fetch)

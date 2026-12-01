@@ -136,7 +136,8 @@ an error.
   popover; a decrypted or signed message renders like any other (its HTML
   part, only from the decrypted or signed entity, through the same
   renderer, CSP and link handling; its text part for "Show plain text" and
-  for replies); remote images blocked for the whole of an encrypted message; encrypted parts inside a larger message
+  for replies); remote images blocked for the whole of an encrypted message and under a
+  valid signature (not covered by it); encrypted parts inside a larger message
   decrypted only on request (EFAIL); every decryption failure with the same
   text ("This message could not be decrypted."), while a message waiting
   for the passphrase or encrypted to a key this Mac lacks has a neutral

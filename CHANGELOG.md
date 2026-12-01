@@ -13,8 +13,9 @@ minor versions may still change behavior.
   check found (Gmail never shows S/MIME's `smime.p7s`); a key or a
   signature attached on its own still is. Messages synced earlier lose them
   at the next sync. A signed or decrypted message now shows its HTML, as
-  Gmail does, through the same renderer as other mail; an encrypted one
-  never loads remote images, and replies quote its text only. A message
+  Gmail does, through the same renderer as other mail; remote images never
+  load in an encrypted message or under a valid signature (the signature
+  does not cover them), and replies quote the text only. A message
   waiting for your passphrase, or encrypted to a key this Mac does not
   have, shows a grey "Encrypted" lock instead of the red "could not be
   decrypted".
