@@ -1,56 +1,78 @@
 import CoreGraphics
 import Foundation
 
-/// Hit-target contract for file chips under a message in `ThreadDetailView`.
+/// Geometry of the attachment strip under a message in `ThreadDetailView`
+/// (Gmail on the web): fixed-width tiles that wrap onto new lines.
 ///
-/// The screenshot bug: padding and background sat on an outer `HStack` while
-/// the Quick Look `Button` wrapped only the icon + filename. `.buttonStyle(.plain)`
-/// then hit-tested the text glyphs, so clicks on the chip chrome, icon, size
-/// line, or padding did nothing.
+/// The old strip was one horizontal row in a `ScrollView`: with more than a
+/// couple of files, or long names, tiles ran off the right edge and could
+/// not be seen, opened or downloaded. Contract now: every tile has a fixed
+/// width, never wider than the pane, and tiles flow onto new rows, so
+/// nothing is ever clipped horizontally.
 ///
-/// Contract: every region of the chip is a button. The preview region includes
-/// the leading/vertical chip padding. Eye and Save keep distinct trailing
-/// targets. `MessageAttachmentChip` uses these values.
+/// Hit-target contract (kept from the earlier chip fix): the tile is one
+/// button over its whole area, padding included; the preview (eye) and
+/// download buttons sit on top of its trailing edge and appear on hover or
+/// keyboard focus.
 enum MessageAttachmentChipLayout {
+    static let cornerRadius: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let verticalPadding: CGFloat = 8
-    static let iconTextSpacing: CGFloat = 8
-    static let actionInnerPadding: CGFloat = 4
-    /// Matches `PMRadius.md`. Kept numeric so tests compile without Styles.
-    static let cornerRadius: CGFloat = 8
+    static let iconTextSpacing: CGFloat = 10
 
-    /// No gap between regions — a non-zero spacing was dead chrome.
-    static let regionSpacing: CGFloat = 0
+    /// Fixed tile size. The width only shrinks when the pane is narrower.
+    static let tileWidth: CGFloat = 220
+    static let tileHeight: CGFloat = 52
+    static let spacing: CGFloat = 8
 
-    /// Leading → trailing interactive regions. `preview` is the icon +
-    /// filename + size + chip padding (not text-only).
-    static let regions = ["preview", "quickLook", "save"]
-
-    static let previewAction = "quickLook"
-    static let quickLookAction = "quickLook"
-    static let saveAction = "save"
-
-    /// Insets applied *inside* the preview button so padding is part of the
-    /// hit target. Trailing inset equals icon-text spacing so the gap before
-    /// the eye is still preview, not dead chrome.
-    static func previewHitInsets() -> (leading: CGFloat, trailing: CGFloat, vertical: CGFloat) {
-        (horizontalPadding, iconTextSpacing, verticalPadding)
+    /// Tile width for a pane `available` points wide: the fixed width,
+    /// capped at the pane.
+    static func effectiveTileWidth(available: CGFloat) -> CGFloat {
+        guard available.isFinite else { return tileWidth }
+        return max(0, min(tileWidth, available))
     }
 
-    /// Save's trailing inset is the chip's trailing padding so the rounded
-    /// corner is still a button hit, not dead chrome.
-    static func saveHitInsets() -> (leading: CGFloat, trailing: CGFloat, vertical: CGFloat) {
-        (actionInnerPadding, horizontalPadding, verticalPadding)
+    /// Tiles per row for a pane `available` points wide (at least one).
+    static func columns(available: CGFloat) -> Int {
+        guard available.isFinite else { return Int.max }
+        let width = effectiveTileWidth(available: available)
+        return max(1, Int(((available + spacing) / (width + spacing)).rounded(.down)))
     }
 
-    /// True when chip padding lives inside the preview button rather than
-    /// an inert wrapper. The old layout set this to false (screenshot bug).
-    static var previewIncludesChipPadding: Bool { true }
+    /// Frames of `count` tiles in a pane `available` points wide, row by
+    /// row, and the size of the whole strip. Every frame lies inside
+    /// `0...available` horizontally. With no width limit (`.infinity`) the
+    /// tiles sit in one row.
+    static func frames(count: Int, available: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        guard count > 0 else { return ([], .zero) }
+        let width = effectiveTileWidth(available: available)
+        let perRow = min(count, columns(available: available))
+        var frames: [CGRect] = []
+        frames.reserveCapacity(count)
+        for index in 0..<count {
+            let row = index / perRow
+            let column = index % perRow
+            frames.append(CGRect(x: CGFloat(column) * (width + spacing),
+                                 y: CGFloat(row) * (tileHeight + spacing),
+                                 width: width, height: tileHeight))
+        }
+        let rows = (count + perRow - 1) / perRow
+        return (frames, CGSize(width: CGFloat(perRow) * width + CGFloat(perRow - 1) * spacing,
+                               height: CGFloat(rows) * tileHeight + CGFloat(rows - 1) * spacing))
+    }
 
-    /// Eye and Save are shorter than the 20pt file icon. They grow to this
-    /// height so the band above/below them is not dead. Min — not max —
-    /// so a horizontal `ScrollView` cannot stretch the chip.
-    static var chipMinHeight: CGFloat { 20 + verticalPadding * 2 }
+    /// Header above the tiles: "1 attachment" / "N attachments".
+    static func headerTitle(count: Int) -> String {
+        count == 1 ? "1 attachment" : "\(count) attachments"
+    }
 
-    static var regionsFillChipHeight: Bool { true }
+    /// The download-all button's accessibility label (its help reads
+    /// "Download all"); kept from the old "Download all (N)" button.
+    static func downloadAllLabel(count: Int) -> String { "Download all (\(count))" }
+
+    /// Tooltip and accessibility label of a tile: the full name, never the
+    /// truncated one.
+    static func tileAccessibilityLabel(filename: String, sizeText: String) -> String {
+        "\(filename), \(sizeText)"
+    }
 }

@@ -3182,25 +3182,33 @@ struct MessageCard: View {
             }
         }
         if !fileAtts.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
+            // Gmail's strip: a header line ("N attachments", download-all
+            // on its right), then fixed-width tiles that wrap onto new rows.
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
+                    Text(MessageAttachmentChipLayout.headerTitle(count: fileAtts.count))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("attachmentsHeader")
+                    Spacer(minLength: 0)
                     if fileAtts.count > 1 {
                         Button {
                             store.saveAllAttachments(fileAtts, message: message)
                         } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "arrow.down.to.line")
-                                Text("Download all (\(fileAtts.count))")
-                                    .font(.system(size: 12, weight: .medium))
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(.accentFill.opacity(0.15),
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .contentShape(RoundedRectangle(cornerRadius: 8))
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 24)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Save every attachment to a folder you choose")
+                        .help("Download all")
+                        .accessibilityLabel(
+                            MessageAttachmentChipLayout.downloadAllLabel(count: fileAtts.count))
+                        .accessibilityIdentifier("attachmentsDownloadAll")
                     }
+                }
+                AttachmentTileGrid {
                     ForEach(fileAtts, id: \.displayIdentity) { att in
                         MessageAttachmentChip(
                             filename: att.filename,
@@ -3218,7 +3226,6 @@ struct MessageCard: View {
                         )
                     }
                 }
-                .padding(.vertical, 2)
             }
         }
         // A deleted message has no actions but "Restore" (in its header),
@@ -3691,67 +3698,87 @@ private struct MessageAttachmentChip: View {
     let onSave: () -> Void
     let onOpen: () -> Void
 
+    private enum Control: Hashable { case tile, preview, save }
+    @State private var hovering = false
+    @FocusState private var focus: Control?
+
+    /// Eye and download show on hover and on keyboard focus (Gmail). Hidden
+    /// by opacity, not removed, so Tab still reaches them.
+    private var revealed: Bool { hovering || focus != nil }
+
     var body: some View {
-        HStack(spacing: MessageAttachmentChipLayout.regionSpacing) {
-            Button(action: onQuickLook) {
-                let insets = MessageAttachmentChipLayout.previewHitInsets()
-                HStack(spacing: MessageAttachmentChipLayout.iconTextSpacing) {
-                    Image(systemName: iconName)
-                        .font(.system(size: 20))
-                        .foregroundStyle(Color.stable(for: filename))
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(filename)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .lineLimit(1)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(sizeBytes),
-                                                       countStyle: .file))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
+        let sizeText = ByteCountFormatter.string(fromByteCount: Int64(sizeBytes),
+                                                 countStyle: .file)
+        // One button over the whole tile, padding included.
+        Button(action: onQuickLook) {
+            HStack(spacing: MessageAttachmentChipLayout.iconTextSpacing) {
+                Image(systemName: iconName)
+                    .font(.system(size: 22))
+                    .foregroundStyle(Color.stable(for: filename))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(filename)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .lineLimit(1)
+                        // Cut at the end, as Gmail does; the full name is the tooltip.
+                        .truncationMode(.tail)
+                    Text(sizeText)
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
-                .padding(.leading, insets.leading)
-                .padding(.trailing, insets.trailing)
-                .padding(.vertical, insets.vertical)
-                .frame(minHeight: MessageAttachmentChipLayout.chipMinHeight)
-                .contentShape(Rectangle())
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .help("Quick Look — Esc closes the preview")
-
-            Button(action: onQuickLook) {
-                Image(systemName: "eye")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, MessageAttachmentChipLayout.verticalPadding)
-                    .padding(.horizontal, MessageAttachmentChipLayout.actionInnerPadding)
-                    .frame(minHeight: MessageAttachmentChipLayout.chipMinHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Quick Look")
-
-            Button(action: onSave) {
-                let insets = MessageAttachmentChipLayout.saveHitInsets()
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, insets.leading)
-                    .padding(.trailing, insets.trailing)
-                    .padding(.vertical, insets.vertical)
-                    .frame(minHeight: MessageAttachmentChipLayout.chipMinHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Save As… (you choose where)")
+            .padding(.horizontal, MessageAttachmentChipLayout.horizontalPadding)
+            .padding(.vertical, MessageAttachmentChipLayout.verticalPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        // Nested chips: flat fill only. Elevation lives on the
-        // parent MessageCard so we don't stack soft shadows.
+        .buttonStyle(.plain)
+        .focused($focus, equals: .tile)
+        .help(filename)
+        .accessibilityLabel(MessageAttachmentChipLayout.tileAccessibilityLabel(
+            filename: filename, sizeText: sizeText))
+        .accessibilityHint("Opens the preview")
+        .accessibilityIdentifier("attachmentTile")
+        // The hover buttons below are hidden by opacity, so VoiceOver
+        // reaches the same actions here.
+        .accessibilityAction(named: "Quick Look", onQuickLook)
+        .accessibilityAction(named: "Download", onSave)
+        .overlay(alignment: .trailing) {
+            HStack(spacing: 0) {
+                hoverButton("eye", help: "Preview", label: "Preview \(filename)",
+                            id: "attachmentPreview", control: .preview, action: onQuickLook)
+                hoverButton("arrow.down.circle", help: "Download",
+                            label: "Download \(filename)",
+                            id: "attachmentDownload", control: .save, action: onSave)
+            }
+            .padding(.horizontal, 2)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.trailing, 4)
+            .opacity(revealed ? 1 : 0)
+        }
         .background(Color.secondary.opacity(0.1),
                     in: RoundedRectangle(cornerRadius: MessageAttachmentChipLayout.cornerRadius))
+        .onHover { hovering = $0 }
         .contextMenu {
             Button("Quick Look", action: onQuickLook)
             Button("Open", action: onOpen)
             Button("Save As…", action: onSave)
         }
+    }
+
+    private func hoverButton(_ symbol: String, help: String, label: String, id: String,
+                             control: Control, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($focus, equals: control)
+        .help(help)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 }
 

@@ -246,13 +246,11 @@ struct PGPDecryptedAttachmentsView: View {
             Label("Attachments in the encrypted message", systemImage: "lock")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(listing.shown) { attachment in
-                        chip(attachment)
-                    }
+            // Wraps onto new rows, so no chip runs off the pane.
+            AttachmentTileGrid {
+                ForEach(listing.shown) { attachment in
+                    chip(attachment)
                 }
-                .padding(.vertical, 2)
             }
             if listing.notShown > 0 {
                 Text("\(listing.notShown) more not shown")
@@ -276,15 +274,17 @@ struct PGPDecryptedAttachmentsView: View {
                     Text(attachment.filename)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                        // The extension stays in sight however long the name.
-                        .truncationMode(.middle)
+                        // Cut at the end, as Gmail does.
+                        .truncationMode(.tail)
                     Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
                 Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
                     .font(.system(size: 16))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }
