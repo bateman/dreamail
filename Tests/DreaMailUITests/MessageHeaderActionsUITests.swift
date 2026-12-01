@@ -176,13 +176,31 @@ final class MessageHeaderActionsUITests: XCTestCase {
                       ["Filter messages like this", "Print", "Download message", "Show original"]]
         let menu = moreMenu(app)
         XCTAssertTrue(menu.appears(timeout: 5), "the menu opens")
-        var tops: [[CGFloat]] = []
+        // The menu's frames are read once they are laid out: right after it
+        // opens, items can report a minY of 0 (CI: two items at 0.0, then a
+        // 24 pt step), so wait until every item has its own, strictly
+        // increasing position and two reads agree. Each read is one snapshot
+        // of the menu (as `frames(_:in:)`), so the items are measured together.
+        func readTops() -> [[CGFloat]] {
+            var minY: [String: CGFloat] = [:]
+            func walk(_ node: XCUIElementSnapshot) {
+                if node.elementType == .menuItem { minY[node.title] = node.frame.minY }
+                node.children.forEach(walk)
+            }
+            if let snapshot = try? menu.snapshot() { walk(snapshot) }
+            return groups.map { $0.map { minY[$0] ?? 0 } }
+        }
+        var tops = readTops()
+        _ = waitUntil(15) {
+            let now = readTops()
+            defer { tops = now }
+            let flat = now.flatMap { $0 }
+            return now == tops && flat.allSatisfy { $0 > 0 } && zip(flat, flat.dropFirst()).allSatisfy { $0 < $1 }
+        }
         for group in groups {
-            tops.append(group.map { title in
-                let item = menu.menuItems[title]
-                XCTAssertTrue(item.exists, "\(title) is in the menu")
-                return item.frame.minY
-            })
+            for title in group {
+                XCTAssertTrue(menu.menuItems[title].exists, "\(title) is in the menu")
+            }
         }
         let flat = tops.flatMap { $0 }
         XCTAssertEqual(flat, flat.sorted(), "Gmail's order")

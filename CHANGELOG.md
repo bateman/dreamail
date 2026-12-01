@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **The top band keeps its colour with a conversation open.** With a
+  conversation filling the window (a window narrower than three panes), the
+  window toolbar painted its own background over the first 52 pt of the
+  rail's top band, so the strip above the rail and the sidebar toggle showed
+  white (dark mode: grey) instead of the rail colour. The toolbar background
+  is now hidden in that layout (macOS 15 and later).
+
 - **Calendar side panel, first part (behind the Calendar build switch).**
   In a build with `DREAMAIL_CALENDAR = YES`, a Calendar button sits at the
   window's top-right corner, after the toolbar, and never moves; ⌥⌘K (View

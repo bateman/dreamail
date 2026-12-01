@@ -12,7 +12,6 @@ final class SplitDividerUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
         // Start from the default column widths, whatever an earlier test of
         // the run left (macOS 27 keeps them across launches).
-        app.launchEnvironment["DREAMAIL_UI_TEST_RESET_SPLITS"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",

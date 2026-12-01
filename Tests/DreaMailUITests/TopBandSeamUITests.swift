@@ -69,6 +69,14 @@ final class TopBandSeamUITests: XCTestCase {
             for (a, b) in zip(left, reference) {
                 XCTAssertTrue(same(a, b), "dark band \(a) differs from the expanded band \(b); \(desc)")
             }
+            // The same band along the top edge (y=5) with a conversation open
+            // (compact layout): the toolbar's own background once painted the
+            // content colour over it.
+            let top = rgb(wide, [84, 88, 92, 96, 100])
+            XCTAssertEqual(top.count, 5)
+            for (a, b) in zip(top, reference) {
+                XCTAssertTrue(same(a, b), "dark top edge (y=5) \(a) differs from the expanded band \(b)")
+            }
         } else {
             // Rail colour on both sides of the old seam at x=104 (the toggle),
             // the same as the expanded band.

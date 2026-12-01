@@ -85,9 +85,10 @@ by the rest of the suite:
   `click(forDuration:thenDragTo:)` does.
 - AppKit keeps split-view widths (the `NSSplitView` autosave and the
   `NSWindow Frame` entries) from one UI-test launch to the next.
-  `UITestLaunchDefaults` clears only the app's own keys, not AppKit's
-  (`NS…`, `Apple…`), so it does not reset them: a test that moves a divider
-  changes the layout the next launch starts from.
+  `UITestLaunchDefaults` now clears those two kinds of key too (the rest of
+  AppKit's `NS…` and `Apple…` keys stay), so every launch opens at the
+  default layout; a test that relaunches to read a saved frame sets
+  `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch.
 
 ## Code layout
 
