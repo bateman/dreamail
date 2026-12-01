@@ -11,10 +11,10 @@ final class PGPKeyExportTests: XCTestCase {
     private let account = "a@x.com"
 
     /// Armor lines only, no key material.
-    private static func armored(_ kind: String) -> Data {
+    nonisolated private static func armored(_ kind: String) -> Data {
         Data("-----BEGIN PGP \(kind) BLOCK-----\n\n=AAAA\n-----END PGP \(kind) BLOCK-----\n".utf8)
     }
-    private static let publicBlock = armored("PUBLIC KEY")
+    nonisolated private static let publicBlock = armored("PUBLIC KEY")
 
     private func makeCenter(enabled: Bool = true, engine: FakeOpenPGPEngine,
                             stored: Data? = PGPKeyExportTests.publicBlock) throws -> PGPCenter {
