@@ -2,7 +2,7 @@ import XCTest
 
 /// The attachment strip under a message wraps its tiles onto new rows, so
 /// every attachment stays visible and clickable at any pane width (Gmail on
-/// the web). Demo t12 has eight attachments, most with very long names.
+/// the web). Demo t13 has eight attachments, most with very long names.
 final class AttachmentStripUITests: XCTestCase {
     private let account = "you@example.com"
     private let fileCount = 8
@@ -34,23 +34,23 @@ final class AttachmentStripUITests: XCTestCase {
             .allElementsBoundByIndex
     }
 
-    /// t12 is the oldest Inbox conversation: scroll the list down to it, open it.
+    /// t13 is the oldest Inbox conversation: scroll the list down to it, open it.
     private func openT12(_ app: XCUIApplication) {
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
         let anchor = element("threadRow.\(account):t1", in: app)
         XCTAssertTrue(anchor.appears(timeout: 10))
-        let row = element("threadRow.\(account):t12", in: app)
+        let row = element("threadRow.\(account):t13", in: app)
         var tries = 0
         while !(row.exists && row.isHittable), tries < 20 {
             let target = row.exists ? row : anchor
             if target.exists { target.scroll(byDeltaX: 0, deltaY: -300) }
             tries += 1
         }
-        XCTAssertTrue(row.exists && row.isHittable, "the t12 row is on screen")
+        XCTAssertTrue(row.exists && row.isHittable, "the t13 row is on screen")
         row.click()
         XCTAssertTrue(element("attachmentsHeader", in: app).appears(timeout: 10),
-                      "t12 shows the attachments header")
+                      "t13 shows the attachments header")
     }
 
     /// Every tile is inside the pane horizontally and can be reached (the

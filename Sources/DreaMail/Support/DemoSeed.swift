@@ -490,7 +490,7 @@ enum DemoSeed {
         // Many attachments with long names: the reading pane's wrapping tile
         // strip. The oldest in the Inbox and read, so the rows above keep
         // their places and the unread counts stay as they were.
-        add("t12", from: "Riley Moreno <riley@example.com>",
+        add("t13", from: "Riley Moreno <riley@example.com>",
             subject: "Documents for the quarterly review",
             snippet: "All the documents for the review are attached: the deck, the budget, the signed amendment and the scans.",
             body: "Hi Alex,\n\nAll the documents for the review are attached: the deck, the budget, the signed amendment and the scans.\n\nRiley",
@@ -499,7 +499,7 @@ enum DemoSeed {
         return out
     }
 
-    /// Attachment rows of the demo thread t12 (file names long enough to
+    /// Attachment rows of the demo thread t13 (file names long enough to
     /// truncate, short ones, and enough of them to wrap). No bytes behind
     /// them: the demo never downloads.
     static let manyAttachmentFiles: [(name: String, mime: String, size: Int)] = [
@@ -517,7 +517,7 @@ enum DemoSeed {
     ]
 
     private static func attachments(for message: Message) -> [AttachmentRow] {
-        guard message.threadId.hasPrefix("\(account):t12") else { return [] }
+        guard message.threadId.hasPrefix("\(account):t13") else { return [] }
         return manyAttachmentFiles.enumerated().map { index, file in
             AttachmentRow(id: nil, messageId: message.id,
                           gmailAttachmentId: "demo-att-\(index)",

@@ -3719,8 +3719,8 @@ private struct MessageAttachmentChip: View {
                     Text(filename)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                        // Ellipsis in the middle: the extension stays visible.
-                        .truncationMode(.middle)
+                        // Cut at the end, as Gmail does; the full name is the tooltip.
+                        .truncationMode(.tail)
                     Text(sizeText)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }

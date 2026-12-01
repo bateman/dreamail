@@ -97,7 +97,7 @@ final class DemoSeedTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.bool(forKey: "demoModeEnabled"))
     }
 
-    /// t12 feeds the attachment strip's UI tests: many files, long names. It
+    /// t13 feeds the attachment strip's UI tests: many files, long names. It
     /// is added without moving the earlier messages' ids.
     func testDemoHasAThreadWithManyLongNamedAttachments() throws {
         let (pool, path) = try makeDatabase()
@@ -107,11 +107,11 @@ final class DemoSeedTests: XCTestCase {
             (try String.fetchAll(db, sql: """
                 SELECT a.filename FROM attachment a JOIN message m ON m.id = a.messageId
                 WHERE m.threadId = ? ORDER BY a.id
-                """, arguments: ["\(DemoSeed.account):t12"]),
+                """, arguments: ["\(DemoSeed.account):t13"]),
              try String.fetchOne(db, sql: "SELECT id FROM message WHERE threadId = ?",
                                  arguments: ["\(DemoSeed.account):t1"]),
              try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message WHERE threadId = ? AND isUnread = 1",
-                              arguments: ["\(DemoSeed.account):t12"]) ?? -1)
+                              arguments: ["\(DemoSeed.account):t13"]) ?? -1)
         }
         XCTAssertEqual(names, DemoSeed.manyAttachmentFiles.map(\.name))
         XCTAssertGreaterThanOrEqual(names.count, 8)
