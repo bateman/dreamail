@@ -546,15 +546,16 @@ class CIWorkflowShapeTests(unittest.TestCase):
 
     def test_main_and_release_runs_are_never_cancelled(self):
         # A run on main or a tag gets a group of its own (its run id); every
-        # other run shares its branch's group, a fork's branch kept apart.
+        # other run shares its branch's group; a fork's pull request is `pr:N`.
         group = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$",
                           self.TEXT, re.M)
         self.assertIsNotNone(group, "ci.yml lost its top-level concurrency block")
         self.assertIn("(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))"
                       " && github.run_id ||", group[1])
-        self.assertIn("github.event.pull_request.head.repo.full_name || github.repository",
-                      group[1])
-        self.assertIn("github.head_ref || github.ref_name", group[1])
+        self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request"
+                      ".head.repo.full_name != github.repository) && format('pr:{0}', "
+                      "github.event.pull_request.number) ||", group[1])
+        self.assertTrue(group[1].endswith("|| github.head_ref || github.ref_name }}"), group[1])
 
     def test_a_pull_request_run_is_the_whole_ci(self):
         # The UI shards run on every event, skipped only with the unit tests
