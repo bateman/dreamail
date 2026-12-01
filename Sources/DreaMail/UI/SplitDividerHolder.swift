@@ -13,6 +13,18 @@ struct SplitDividerHolder: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { HolderView() }
     func updateNSView(_ view: NSView, context: Context) {}
 
+    /// The three-column split view a view of the list column sits in: its
+    /// first ancestor `NSSplitView` with three arranged subviews. Shared
+    /// with `SplitColumns`, which moves divider 1 for the Calendar panel.
+    static func threeColumnSplit(above view: NSView) -> NSSplitView? {
+        var ancestor = view.superview
+        while let candidate = ancestor {
+            if let split = candidate as? NSSplitView, split.arrangedSubviews.count == 3 { return split }
+            ancestor = candidate.superview
+        }
+        return nil
+    }
+
     private final class HolderView: NSView {
         private var observer: NSObjectProtocol?
         private weak var controller: NSSplitViewController?
@@ -48,14 +60,7 @@ struct SplitDividerHolder: NSViewRepresentable {
             }
         }
 
-        private func splitView() -> NSSplitView? {
-            var ancestor = superview
-            while let view = ancestor {
-                if let split = view as? NSSplitView, split.arrangedSubviews.count == 3 { return split }
-                ancestor = view.superview
-            }
-            return nil
-        }
+        private func splitView() -> NSSplitView? { SplitDividerHolder.threeColumnSplit(above: self) }
 
         private func hold(_ split: NSSplitView, _ notification: Notification) {
             guard !settling, let event = NSApp.currentEvent, event.window === split.window,

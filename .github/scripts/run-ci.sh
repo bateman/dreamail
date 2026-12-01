@@ -32,9 +32,12 @@ if [ "$reuse" = true ]; then
     --jq '.[] | select((.event == "pull_request" or .event == "push" or .event == "workflow_dispatch")
                        and .status == "completed" and .conclusion == "success") | .databaseId')
   for id in $candidates; do
+    # The unit tests, every UI shard and the Calendar UI job, all passed.
     if [ "$(gh run view "$id" --json jobs --jq '[.jobs[]
-          | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests (")))
-          | .conclusion] | (length >= 2 and all(. == "success"))')" = true ]; then
+          | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests ("))
+                   or .name == "UI tests with Google Calendar on")]
+          | (length >= 3 and any(.name == "UI tests with Google Calendar on")
+             and all(.conclusion == "success"))')" = true ]; then
       echo "A CI run with the UI shards already passed on $ref ($sha): run $id." >&2
       echo "$id"
       exit 0

@@ -14,10 +14,18 @@ The last shard runs everything except what the other shards run
 After a shard's run, `check` reads its log and fails when a class assigned
 to it ran no test, so no class can silently stop running.
 
+The classes under Tests/DreaMailUITests/CalendarSwitch/ need a build with
+DREAMAIL_CALENDAR=YES: no shard runs them (the last one skips them too).
+CI's Calendar job builds with the switch on and runs them with the classes
+in CALENDAR_ALSO (`calendar`), and `check-calendar` fails when one of them
+ran no test.
+
 Usage:
   ui-shards.py flags SHARD COUNT   xcodebuild arguments for shard SHARD of COUNT
   ui-shards.py check LOG SHARD COUNT
   ui-shards.py show COUNT          the split, with the expected time per shard
+  ui-shards.py calendar            xcodebuild arguments for the Calendar job
+  ui-shards.py check-calendar LOG
 """
 
 import re
@@ -28,6 +36,11 @@ REPO = Path(__file__).resolve().parent.parent.parent
 SOURCES = REPO / "Tests" / "DreaMailUITests"
 DURATIONS = REPO / ".github" / "ui-test-durations.txt"
 TARGET = "DreaMailUITests"
+# Classes that need DREAMAIL_CALENDAR=YES live in this folder.
+SWITCH_DIR = "CalendarSwitch"
+# Run again in the Calendar job, with the panel in the build: the three-pane
+# divider rules (C-100) must hold with the panel's code there.
+CALENDAR_ALSO = ["SplitDividerUITests"]
 # About the mean of the measured classes (November 2026).
 DEFAULT_SECONDS = 60.0
 
@@ -41,10 +54,13 @@ CLASS = re.compile(
 TEST_CASE = re.compile(r"Test Case '-\[(?:\w+\.)?(?P<cls>\w+) \w+\]' (?:passed|failed|skipped)")
 
 
-def find_classes(sources: Path = SOURCES) -> list[str]:
+def find_classes(sources: Path = SOURCES, switch: bool = False) -> list[str]:
+    """The test classes of the default shards, or (`switch`) those that need
+    the Calendar switch."""
     classes = set()
     for path in sorted(sources.rglob("*.swift")):
-        classes.update(CLASS.findall(path.read_text(errors="replace")))
+        if (SWITCH_DIR in path.relative_to(sources).parts[:-1]) == switch:
+            classes.update(CLASS.findall(path.read_text(errors="replace")))
     return sorted(classes)
 
 
@@ -81,11 +97,30 @@ def shard_index(shard: str, count: str) -> tuple[int, int]:
     return int(shard) - 1, int(count)
 
 
-def flags(shards: list[list[str]], index: int) -> list[str]:
+def flags(shards: list[list[str]], index: int, never: list[str] = ()) -> list[str]:
+    """`never`: classes no shard runs (they need the Calendar switch)."""
     if index < len(shards) - 1:
         return [f"-only-testing:{TARGET}/{name}" for name in shards[index]]
     others = [name for i, shard in enumerate(shards) if i != index for name in shard]
-    return [f"-skip-testing:{TARGET}/{name}" for name in others]
+    return [f"-skip-testing:{TARGET}/{name}" for name in others + sorted(never)]
+
+
+def calendar_classes(switch_classes: list[str]) -> list[str]:
+    return sorted(set(switch_classes) | set(CALENDAR_ALSO))
+
+
+def check_calendar(log: str, classes: list[str]) -> int:
+    ran: dict[str, int] = {}
+    for match in TEST_CASE.finditer(log):
+        ran[match["cls"]] = ran.get(match["cls"], 0) + 1
+    print(f"Calendar job: {len(classes)} classes, {sum(ran.values())} tests")
+    status = 0
+    for name in classes:
+        print(f"  {name}: {ran.get(name, 0)} tests")
+        if name not in ran:
+            print(f"::error::{name} is part of the Calendar UI job but ran no test")
+            status = 1
+    return status
 
 
 def check(log: str, shards: list[list[str]], index: int) -> int:
@@ -124,10 +159,21 @@ def main(argv: list[str]) -> int:
             print(f"::error::no XCTestCase class found in {SOURCES}", file=sys.stderr)
             return 1
         durations = read_durations()
+        switch_classes = find_classes(switch=True)
         if command == "flags" and len(args) == 2:
             index, count = shard_index(*args)
-            print(" ".join(flags(split(classes, durations, count), index)))
+            print(" ".join(flags(split(classes, durations, count), index, switch_classes)))
             return 0
+        if command == "calendar" and not args:
+            if not switch_classes:
+                print(f"::error::no XCTestCase class found in {SOURCES / SWITCH_DIR}", file=sys.stderr)
+                return 1
+            print(" ".join(f"-only-testing:{TARGET}/{name}"
+                           for name in calendar_classes(switch_classes)))
+            return 0
+        if command == "check-calendar" and len(args) == 1:
+            log = Path(args[0]).read_text(errors="replace")
+            return check_calendar(log, calendar_classes(switch_classes))
         if command == "check" and len(args) == 3:
             index, count = shard_index(args[1], args[2])
             log = Path(args[0]).read_text(errors="replace")

@@ -10,6 +10,8 @@ final class SplitDividerUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
+        // Start from the default column widths, whatever an earlier test of
+        // the run left (macOS 27 keeps them across launches).
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
@@ -33,8 +35,7 @@ final class SplitDividerUITests: XCTestCase {
 
     private func drag(_ divider: XCUIElement, by dx: CGFloat) {
         let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.2,
-                    thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
+        start.drag(to: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
     /// 1|2 must leave the reading pane alone; 2|3 must leave the sidebar alone.
@@ -52,7 +53,7 @@ final class SplitDividerUITests: XCTestCase {
         // minimum at most) makes the test independent of that order.
         let rightEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -1, dy: 0))
-        rightEdge.press(forDuration: 0.2, thenDragTo: rightEdge.withOffset(CGVector(dx: -50, dy: 0)))
+        rightEdge.drag(to: rightEdge.withOffset(CGVector(dx: -50, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         var found = dividers(app)
         guard found.count == 2 else {
@@ -95,7 +96,7 @@ final class SplitDividerUITests: XCTestCase {
         // it has room to grow again on the runner screens seen so far.
         let shrinkEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -1, dy: 0))
-        shrinkEdge.press(forDuration: 0.2, thenDragTo: shrinkEdge.withOffset(CGVector(dx: -150, dy: 0)))
+        shrinkEdge.drag(to: shrinkEdge.withOffset(CGVector(dx: -150, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         found = dividers(app)
         report("after window shrink")
@@ -105,7 +106,7 @@ final class SplitDividerUITests: XCTestCase {
         let sidebarAtResize = anchor.frame
         let dividersAtResize = found.map { $0.frame.minX }
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
-        edge.press(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 50, dy: 0)))
+        edge.drag(to: edge.withOffset(CGVector(dx: 50, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         found = dividers(app)
         report("after window resize")
