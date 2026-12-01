@@ -431,7 +431,7 @@ Aggiornato il 1° dicembre 2026.
 ### Da verificare
 
 - DNS prefetch / preconnect in WebKit: non è verificato se il visualizzatore HTML, mostrando un messaggio, contatta in anticipo i server dei link (`<link rel=dns-prefetch>`, `<link rel=preconnect>`, prefetch dei link). Non è coperto dalla CSP né dalla regola che blocca le immagini; riguarda tutta la posta HTML, non solo OpenPGP (emerso nella revisione di #176). Prova sul Mac con un registro DNS locale; se trapela, disattivare la preferenza di WebKit o togliere quei tag.
-- Difetto noto della libreria OpenPGP (rPGP 0.21.1, `docs/openpgp-integration-analysis.md`): rifiuta circa una chiave Ed25519 su 256 (seme che inizia con 0x00), quindi `RPGPLinkedTests` fallisce ogni tanto (~1,2% dei run). Da correggere con una PR alla libreria (`dreamail-openpgp`) in un altro momento; nessuna segnalazione pubblica dalle sessioni (DEC-097).
+- Difetto noto della libreria OpenPGP (rPGP 0.21.1, `docs/openpgp-integration-analysis.md`): rifiuta circa una chiave Ed25519 su 256 (seme che inizia con 0x00), quindi `RPGPLinkedTests` fallisce ogni tanto (~1,2% dei run). Da correggere con una PR alla libreria (`dreamail-openpgp`) in un altro momento; nessuna segnalazione pubblica dalle sessioni (DEC-097). Upstream: https://github.com/rpgp/rpgp/issues/901, aperta, stesso sintomo su chiavi esportate da GnuPG (causa probabile: zeri iniziali tolti dagli MPI); non verificato che sia lo stesso percorso dei nostri test.
 
 ### Rimandato dal proprietario
 
