@@ -123,8 +123,9 @@ struct CalendarPanelView: View {
             records = await integration.panelFetch(day: shownDay, calendars: drawn,
                                                    zone: calendar.timeZone) ?? []
         }
-        // A later day may have been chosen meanwhile.
-        guard shownDay == day else { return }
+        // A later day may have been chosen meanwhile, or a newer reload
+        // (after a disconnect) started.
+        guard shownDay == day, !Task.isCancelled else { return }
         let names = Dictionary(all.map { (CalendarPanelStore.CalendarKey(accountId: $0.accountId,
                                                                         calendarId: $0.calendarId), $0.name) },
                                uniquingKeysWith: { a, _ in a })

@@ -219,11 +219,32 @@ enum CalendarPanelStore {
         }
     }
 
-    /// The panel's choice for one calendar, kept on this Mac only.
+    /// The panel's choice for one calendar, kept on this Mac only. A
+    /// calendar hidden here keeps no cached event (§7.2).
     static func setShown(_ db: Database, accountId: String, calendarId: String, shown: Bool) throws {
         try db.execute(sql: """
             UPDATE calendarPanelCalendar SET userShown = ? WHERE accountId = ? AND calendarId = ?
             """, arguments: [shown, accountId, calendarId])
+        if !shown { try clearEvents(db, accountId: accountId, calendarId: calendarId) }
+    }
+
+    /// At each refresh: no cached event of a calendar that is not shown, no
+    /// event details the current grant no longer allows (a reconnect with
+    /// `calendar.events` unticked), no busy block without free/busy.
+    static func prune(_ db: Database, accountId: String, canReadEvents: Bool,
+                      canReadAvailability: Bool) throws {
+        for calendar in try CalendarPanelCalendarRecord.filter(Column("accountId") == accountId).fetchAll(db)
+        where !calendar.shown {
+            try clearEvents(db, accountId: accountId, calendarId: calendar.calendarId)
+        }
+        if !canReadEvents {
+            try db.execute(sql: "DELETE FROM calendarPanelEvent WHERE accountId = ? AND busyOnly = 0",
+                           arguments: [accountId])
+        }
+        if !canReadAvailability {
+            try db.execute(sql: "DELETE FROM calendarPanelEvent WHERE accountId = ? AND busyOnly = 1",
+                           arguments: [accountId])
+        }
     }
 
     /// One calendar's window, replaced whole: what Google no longer lists
@@ -491,7 +512,9 @@ enum CalendarPanelPolling {
 /// address in view.
 enum CalendarPanelText {
     static func plain(_ description: String) -> String {
-        var text = description
+        // Bounded before any pattern runs: a sender's huge description must
+        // not cost quadratic regex time on the main actor.
+        var text = String(String.UnicodeScalarView(description.unicodeScalars.prefix(4 * CalendarPanelStore.maxDetails)))
         if text.contains("<") {
             // `<a href="X">T</a>` → "T (X)", or X alone when T is X.
             text = replace(#"(?is)<a\b[^>]*?href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a\s*>"#, in: text) { groups in

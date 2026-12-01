@@ -198,6 +198,33 @@ final class CalendarPanelDataTests: XCTestCase {
         XCTAssertTrue(conflicts.allSatisfy { $0.calendarId != "hidden@example.com" })
     }
 
+    func testHidingACalendarDropsItsCachedEvents() async throws {
+        let h = try harness()
+        h.replies.setEvents([PanelFixture.events([PanelFixture.event("one")])])
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        XCTAssertEqual(try count(h, "calendarPanelEvent"), 1)
+        let shown = await h.integration.panelCalendars(accountIds: [account]).filter(\.shown)
+        await h.integration.setPanelShown(false, calendar: shown[0])
+        XCTAssertEqual(try count(h, "calendarPanelEvent"), 0)
+    }
+
+    func testRefreshDropsDetailsTheGrantNoLongerAllows() async throws {
+        let h = try harness()
+        h.replies.setEvents([PanelFixture.events([PanelFixture.event("one")])])
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        // Reconnected with calendar.events unticked: free/busy only.
+        let account = self.account
+        try await h.db.write { db in
+            try CalendarStore.saveGrant(db, accountId: account,
+                                        scopes: [CalendarScope.eventsFreeBusy,
+                                                 CalendarScope.calendarListReadOnly].joined(separator: " "),
+                                        at: Date())
+        }
+        await h.integration.load(accountId: account)
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        XCTAssertTrue(try events(h).allSatisfy(\.busyOnly), "no title or details left")
+    }
+
     func testCalendarNoLongerListedGoesWithItsEvents() async throws {
         let h = try harness()
         h.replies.setEvents([PanelFixture.events([PanelFixture.event("one")])])

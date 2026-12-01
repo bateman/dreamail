@@ -99,6 +99,8 @@ extension CalendarIntegration {
             let shown = try await db.write { db -> [CalendarPanelCalendarRecord] in
                 try CalendarPanelStore.saveCalendarList(db, accountId: accountId, entries: entries,
                                                         palette: palette)
+                try CalendarPanelStore.prune(db, accountId: accountId, canReadEvents: grant.canReadEvents,
+                                             canReadAvailability: grant.canReadAvailability)
                 return try CalendarPanelStore.calendars(db)
                     .filter { $0.accountId == accountId && $0.shown }
             }
