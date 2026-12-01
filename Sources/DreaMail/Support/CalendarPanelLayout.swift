@@ -28,7 +28,7 @@ enum CalendarPanelLayout {
     static func resolvedPaneMinWidth(environment: [String: String]) -> CGFloat {
         if environment["DREAMAIL_UI_TEST"] == "1",
            let raw = environment["DREAMAIL_CALENDAR_PANE_MIN_WIDTH"],
-           let value = Double(raw), value > 0 {
+           let value = Double(raw), value.isFinite, value > 0 {
             return CGFloat(value)
         }
         return 360
