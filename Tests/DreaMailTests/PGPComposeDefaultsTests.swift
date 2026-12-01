@@ -94,7 +94,10 @@ final class PGPComposeDefaultsTests: XCTestCase {
     // MARK: Storage
 
     private func freshDefaults() throws -> UserDefaults {
-        try XCTUnwrap(UserDefaults(suiteName: "PGPComposeDefaultsTests-\(UUID().uuidString)"))
+        let name = "PGPComposeDefaultsTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
     }
 
     func testTheSettingIsPerAccountAndNoneByDefault() throws {
@@ -144,6 +147,10 @@ final class PGPComposeDefaultsTests: XCTestCase {
         XCTAssertLessThan(keySet.lowerBound, apply.lowerBound, "applied once the key is known")
         XCTAssertTrue(compose.contains("guard PGPFeatures.isEnabled, !didFinish, !isSigning,"))
         XCTAssertTrue(compose.contains("current: .init(sign: signOn, encrypt: encryptOn))"))
+        // Suggested replies wait for the default on an encrypt-by-default
+        // account, and are asked again once it settled.
+        XCTAssertTrue(compose.contains("|| PGPComposeDefault.stored(accountId: signingAccountId) != .signAndEncrypt else { return }"))
+        XCTAssertTrue(compose.contains("pgpDefaultSettled = true\n                suggestRepliesIfEligible()"))
         XCTAssertTrue(compose.contains("if start.encrypt && !encryptOn { toggleEncrypt() }"),
                       "the default turns Encrypt on, never off")
         // The sign button, the encrypt button and shortcut (both through

@@ -165,6 +165,10 @@ struct ComposeView: View {
     /// The user turned Sign or Encrypt on or off in this window: the From
     /// account's default no longer applies, From change included (DEC-106).
     @State private var pgpToggledByHand = false
+    /// The first key lookup has ended and the default was applied (or did
+    /// not apply): until then suggested replies wait on an account set to
+    /// Sign and encrypt, so the thread never goes to the AI first.
+    @State private var pgpDefaultSettled = false
     /// The decrypted quote is still being worked out: Send waits.
     @State private var decryptingQuote = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
@@ -2756,6 +2760,9 @@ struct ComposeView: View {
     private func suggestRepliesIfEligible() {
         guard suggestionsEligible, suggestions == .idle,
               request.prefillBody == nil, authoredHeadIsEmpty else { return }
+        // Wait for the OpenPGP default (DEC-106): it may turn Encrypt on.
+        guard !PGPFeatures.isEnabled || pgpDefaultSettled
+                || PGPComposeDefault.stored(accountId: signingAccountId) != .signAndEncrypt else { return }
         suggestReplies()
     }
 
@@ -3770,6 +3777,12 @@ struct ComposeView: View {
     /// a manual toggle and a From address without a key keep it out, and
     /// it never turns Encrypt off (`PGPComposeStart`).
     private func applyPGPComposeDefault() {
+        defer {
+            if !pgpDefaultSettled {
+                pgpDefaultSettled = true
+                suggestRepliesIfEligible()
+            }
+        }
         guard PGPFeatures.isEnabled, !didFinish, !isSigning,
               let start = PGPComposeStart.state(
                 reopened: request.restore != nil || editingDraft != nil
