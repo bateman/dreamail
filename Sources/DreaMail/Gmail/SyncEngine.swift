@@ -225,8 +225,66 @@ actor SyncEngine {
             }
         }
 
+        // One-shot (v79): messages synced before PGP/MIME structural parts
+        // stopped being attachments are read again, so `signature.asc` and
+        // `encrypted.asc` leave the chips, the count and the paperclip.
+        let pgpKey = Self.pgpStructureRepairDefaultsKey(accountId: accountId)
+        if PGPFeatures.isEnabled, !UserDefaults.standard.bool(forKey: pgpKey) {
+            let report = try await repairPGPStructuralAttachments()
+            try await deriveThreads(for: report.touchedKeys)
+            if report.completedCleanly {
+                UserDefaults.standard.set(true, forKey: pgpKey)
+            }
+        }
+
         try await commitAccountState(lastSyncAt: Date())
         return drainContentChange()
+    }
+
+    /// UserDefaults key for the one-shot PGP/MIME structural-part repair.
+    static func pgpStructureRepairDefaultsKey(accountId: String) -> String {
+        "backfill.pgpStructure.\(accountId)"
+    }
+
+    /// Local messages of the account parsed before v79 (`isPGPMIME` not
+    /// recorded) that carry an attachment row which may be a PGP/MIME
+    /// structural part: `application/pgp-signature`,
+    /// `application/pgp-encrypted`, or an `.asc` octet stream. A false hit
+    /// (an OpenPGP file attached normally) is only read again and keeps
+    /// its row.
+    static func gmailIdsNeedingPGPStructureRepair(_ db: Database, accountId: String) throws -> [String] {
+        try String.fetchAll(db, sql: """
+            SELECT DISTINCT m.gmailId FROM message m
+            JOIN attachment a ON a.messageId = m.id
+            WHERE m.accountId = ? AND m.isPGPMIME IS NULL
+              AND (lower(a.mimeType) IN ('application/pgp-signature', 'application/pgp-encrypted')
+                   OR (lower(a.mimeType) = 'application/octet-stream'
+                       AND lower(a.filename) LIKE '%.asc'))
+            """, arguments: [accountId])
+    }
+
+    /// Reads the messages `gmailIdsNeedingPGPStructureRepair` names again in
+    /// full and stores them as a fresh sync would.
+    private func repairPGPStructuralAttachments() async throws -> AttachmentRepairReport {
+        let ids = try await db.read { [accountId] db in
+            try Self.gmailIdsNeedingPGPStructureRepair(db, accountId: accountId)
+        }
+        var touchedKeys = Set<String>()
+        var completedCleanly = true
+        var writeBuffer: [PendingUpsert] = []
+        for chunk in Self.sqlChunks(ids) {
+            let report = try await client.getMessages(ids: Array(chunk), format: "full")
+            if report.hasRetryExhausted { completedCleanly = false }
+            let parsed = await MessageParser.parseConcurrently(report.messages, accountId: accountId)
+            for (message, attachments) in parsed {
+                writeBuffer.append(PendingUpsert(message: message, attachments: attachments))
+                if writeBuffer.count >= Self.writeChunkSize {
+                    try await flushUpserts(&writeBuffer, into: &touchedKeys)
+                }
+            }
+        }
+        try await flushUpserts(&writeBuffer, into: &touchedKeys)
+        return AttachmentRepairReport(touchedKeys: touchedKeys, completedCleanly: completedCleanly)
     }
 
     /// Records whether the window listing reached its last page. A listing
@@ -1788,6 +1846,9 @@ actor SyncEngine {
                         msg.isEncrypted = true
                         msg.snippet = existing.snippet
                     }
+                    // Same for the PGP/MIME structure: a metadata payload has
+                    // no parts, so what the full read recorded stands.
+                    msg.isPGPMIME = existing.isPGPMIME
                 }
                 msg.bodyText = ""
                 msg.bodyHTML = nil

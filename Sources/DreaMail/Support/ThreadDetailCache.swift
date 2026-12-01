@@ -883,7 +883,7 @@ actor ThreadDetailRepository {
                        bccHeader, subject, date, snippet,
                        '' AS bodyText, NULL AS bodyHTML,
                        messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                       senderAuth, replyToHeader, deliveredTo, isEncrypted,
+                       senderAuth, replyToHeader, deliveredTo, isEncrypted, isPGPMIME,
                        listUnsubscribe, listUnsubscribePost, precedence
                 FROM message
                 WHERE threadId = ?

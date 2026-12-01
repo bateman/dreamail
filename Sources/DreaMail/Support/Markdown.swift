@@ -513,11 +513,58 @@ enum Markdown {
         return (result, NSRange(location: block.location, length: (replacement as NSString).length))
     }
 
-    /// The text with the `<u>` / `</u>` tags dropped, for the text/plain
-    /// part of a sent message (a drafts keeps them: it reopens from them).
-    static func withoutUnderlineTags(_ text: String) -> String {
-        guard text.contains("<u>") else { return text }
-        return replaceAll(text, regex: CompiledPattern.underline) { $0[2] }
+    /// The text/plain part of a sent message, as Gmail writes it from the
+    /// HTML it sends: a link is `label <url>` (only the URL when the label
+    /// is the URL), bold and italic are `*text*`, and the other markers go
+    /// (headings, strikethrough, underline tags, inline-code backticks,
+    /// code fences). Lists, `>` quotes, math and bare URLs stay as typed.
+    /// A draft keeps the Markdown: it reopens from it.
+    static func plainText(_ source: String) -> String {
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        var out: [String] = []
+        var inFence = false
+        for line in lines {
+            if line.hasPrefix("```") {
+                inFence.toggle()
+                continue
+            }
+            out.append(inFence ? String(line) : inlinePlainText(stripHeadingPrefix(String(line))))
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// One line of `plainText`. Code, math and URLs are set aside first so
+    /// the emphasis rules never touch them (`snake_case` in a URL).
+    private static func inlinePlainText(_ text: String) -> String {
+        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        var protected: [String] = []
+        func protect(_ kept: String) -> String {
+            protected.append(kept)
+            return "\u{FFFC}\(protected.count - 1)\u{FFFC}"
+        }
+        work = replaceAll(work, regex: CompiledPattern.inlineCode) { protect($0[1]) }
+        work = replaceAll(work, regex: CompiledPattern.displayMath) { protect($0[0]) }
+        work = replaceAll(work, regex: CompiledPattern.inlineMath) { protect($0[0]) }
+        work = replaceAll(work, regex: CompiledPattern.link) { m in
+            // Same allowlist as the HTML part: an invalid scheme stays as typed.
+            guard let href = ComposeLinks.normalizeURL(m[2]) else { return m[0] }
+            let label = m[1].trimmingCharacters(in: .whitespaces)
+            if label.isEmpty || label == m[2] || label == href { return protect(href) }
+            // An address linked to itself: the address alone.
+            if "mailto:" + label == href { return protect(label) }
+            return label + " " + protect("<\(href)>")
+        }
+        work = replaceAll(work, regex: TextDirection.bareURLRegex) { protect($0[0]) }
+        work = replaceAll(work, regex: CompiledPattern.underline) { $0[2] }
+        work = replaceAll(work, regex: CompiledPattern.boldStar) { "*\($0[2])*" }
+        work = replaceAll(work, regex: CompiledPattern.boldUnderscore) { "*\($0[2])*" }
+        work = replaceAll(work, regex: CompiledPattern.strikethrough) { $0[1] }
+        work = replaceAll(work, regex: CompiledPattern.italicUnderscore) { "*\($0[2])*" }
+        for (index, kept) in protected.enumerated().reversed() {
+            work = work.replacingOccurrences(of: "\u{FFFC}\(index)\u{FFFC}", with: kept)
+        }
+        return work
     }
 
     /// ⌘U over several lines: each non-empty line gets its own `<u>…</u>`

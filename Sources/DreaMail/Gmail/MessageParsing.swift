@@ -63,8 +63,13 @@ enum MessageParser {
         /// Keyed by normalized Content-ID for parse-time `cid:` rewrite.
         var inlineBlobs: [String: (mimeType: String, data: Data)] = [:]
         let localId = "\(accountId):\(g.id)"
+        // OpenPGP (switch on): the structural parts of a PGP/MIME entity
+        // (`signature.asc`, `encrypted.asc`) are not attachments.
+        let outline = (pgp ? g.payload : nil).map { MIMEOutline(gmail: $0) }
+        let structural = outline.map { PGPStructure.structuralPaths(in: $0, enabled: pgp) } ?? []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
-                     attachments: &attachments, inlineBlobs: &inlineBlobs)
+                     attachments: &attachments, inlineBlobs: &inlineBlobs,
+                     path: [], skipping: structural)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             bodyHTML = CIDImageInliner.rewrite(bodyHTML, parts: inlineBlobs)
             html = bodyHTML
@@ -106,9 +111,12 @@ enum MessageParser {
         )
         // OpenPGP (switch on): decided from the MIME structure only, never a
         // signature verdict. The ciphertext is not a snippet.
-        if PGPDisplay.looksEncrypted(PGPInspection.findings(inGmail: g.payload, enabled: pgp)) {
-            message.isEncrypted = true
-            message.snippet = PGPDisplay.encryptedSnippet
+        if let outline {
+            if PGPDisplay.looksEncrypted(PGPStructure.findings(in: outline, enabled: pgp)) {
+                message.isEncrypted = true
+                message.snippet = PGPDisplay.encryptedSnippet
+            }
+            message.isPGPMIME = !structural.isEmpty
         }
         return (message, attachments)
     }
@@ -191,11 +199,15 @@ enum MessageParser {
         part.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
     }
 
+    /// `path` is the part's place in the tree (child indexes, as in
+    /// `MIMEOutline`); a part in `skipping` and everything under it is
+    /// neither text nor attachment.
     private static func collectParts(_ part: GMessage.Part?, messageId: String,
                                      text: inout String, html: inout String?,
                                      attachments: inout [AttachmentRow],
-                                     inlineBlobs: inout [String: (mimeType: String, data: Data)]) {
-        guard let part else { return }
+                                     inlineBlobs: inout [String: (mimeType: String, data: Data)],
+                                     path: [Int] = [], skipping: Set<[Int]> = []) {
+        guard let part, !skipping.contains(path) else { return }
         let mime = part.mimeType ?? "application/octet-stream"
         let isImage = mime.lowercased().hasPrefix("image/")
         let contentIdRaw = partHeader(part, "Content-ID")
@@ -290,9 +302,10 @@ enum MessageParser {
                 }
             }
         }
-        for child in part.parts ?? [] {
+        for (index, child) in (part.parts ?? []).enumerated() {
             collectParts(child, messageId: messageId, text: &text, html: &html,
-                         attachments: &attachments, inlineBlobs: &inlineBlobs)
+                         attachments: &attachments, inlineBlobs: &inlineBlobs,
+                         path: path + [index], skipping: skipping)
         }
     }
 

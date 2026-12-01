@@ -196,6 +196,37 @@ enum PGPStructure {
         }
     }
 
+    /// The paths of the structural parts of every PGP/MIME entity in the
+    /// tree (RFC 3156): the `application/pgp-signature` second part of a
+    /// `multipart/signed` with that protocol, and both parts of a
+    /// `multipart/encrypted` with protocol `application/pgp-encrypted`.
+    /// They are never attachments, whatever the verdict (Gmail never lists
+    /// an S/MIME `smime.p7s`); the badge says what they mean. Content types
+    /// only, so a malformed entity's parts are hidden too. An OpenPGP file
+    /// attached in a `multipart/mixed` is not structural. Empty with the
+    /// switch off.
+    static func structuralPaths(in root: MIMEOutline, enabled: Bool) -> Set<[Int]> {
+        guard enabled else { return [] }
+        var out = Set<[Int]>()
+        var pending: [(MIMEOutline, [Int])] = [(root, [])]
+        while let (node, path) = pending.popLast() {
+            let type = node.contentType
+            let children = node.children.map(\.contentType)
+            if type.mimeType == "multipart/signed", protocolIs(type, signatureProtocol),
+               children.count == 2, children[1].mimeType == signatureProtocol {
+                out.insert(path + [1])
+            } else if type.mimeType == "multipart/encrypted", protocolIs(type, encryptedProtocol),
+                      children.count == 2 {
+                out.insert(path + [0])
+                out.insert(path + [1])
+            }
+            for (index, child) in node.children.enumerated() where !out.contains(path + [index]) {
+                pending.append((child, path + [index]))
+            }
+        }
+        return out
+    }
+
     private static func protocolIs(_ type: MIMEContentType, _ expected: String) -> Bool {
         type.parameters["protocol"]?.trimmingCharacters(in: .whitespaces).lowercased() == expected
     }

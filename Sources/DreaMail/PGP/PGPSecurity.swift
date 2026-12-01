@@ -52,14 +52,16 @@ struct PGPMessageSecurity: Sendable, Equatable {
 }
 
 /// How the message view must treat content, decided with the indicator so a
-/// caller cannot take one without the other. Decrypted content is always
-/// plain text (no HTML), and decrypted text never leaves the message view:
-/// not the search index, the AI context, a notification or a server draft.
+/// caller cannot take one without the other. Decrypted content is shown only
+/// from the decrypted entity (its HTML part through the same renderer as
+/// any mail, with remote content always blocked), a reply quotes only its
+/// text, and decrypted text never leaves the message view: not the search
+/// index, the AI context, a notification or a server draft.
 struct PGPRenderPolicy: Sendable, Equatable {
     enum DecryptedContent: Sendable, Equatable {
         /// Nothing encrypted.
         case none
-        /// Shown in place, as plain text.
+        /// Shown in place (`PGPBodyDisplay`).
         case inline
         /// An encrypted part of a larger message, decrypted on request: shown
         /// apart from the rest, as plain text.
@@ -106,6 +108,12 @@ struct PGPIndicator: Sendable, Equatable {
         case notChecked
         /// Encrypted, but this build has no OpenPGP library.
         case decryptionUnavailable
+        /// Encrypted, waiting for the passphrase of the user's key: not a
+        /// failure, the user has yet to unlock it.
+        case passphraseRequired
+        /// Encrypted to keys this Mac has no secret half of: not a failure
+        /// of the message either.
+        case noSecretKey
         case decryptionFailed
         /// Decrypted without an integrity check: content withheld (EFAIL).
         case notIntegrityProtected
@@ -133,6 +141,10 @@ enum PGPSecurityRules {
             let (tone, reason): (PGPIndicator.Tone, PGPIndicator.Reason)
             switch error {
             case .unavailable: (tone, reason) = (.neutral, .decryptionUnavailable)
+            // Waiting for the user, not something wrong with the message:
+            // a neutral lock, as Gmail shows an encrypted message.
+            case .passphraseRequired: (tone, reason) = (.neutral, .passphraseRequired)
+            case .noSecretKey: (tone, reason) = (.neutral, .noSecretKey)
             case .notIntegrityProtected: (tone, reason) = (.error, .notIntegrityProtected)
             default: (tone, reason) = (.error, .decryptionFailed)
             }

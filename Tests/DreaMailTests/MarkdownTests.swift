@@ -468,9 +468,52 @@ final class MarkdownTests: XCTestCase {
     }
 
     func testSentPlainTextHasNoUnderlineTags() {
-        XCTAssertEqual(Markdown.withoutUnderlineTags("call <u>domani</u>, **ok** <u>x</u>"),
-                       "call domani, **ok** x")
-        XCTAssertEqual(Markdown.withoutUnderlineTags("a < b"), "a < b")
+        XCTAssertEqual(Markdown.plainText("call <u>domani</u>, **ok** <u>x</u>"),
+                       "call domani, *ok* x")
+        XCTAssertEqual(Markdown.plainText("a < b"), "a < b")
+    }
+
+    // MARK: - Sent text/plain (Gmail's form)
+
+    /// Links as Gmail writes them in the text part: `label <url>`, or the
+    /// URL alone when the label is the URL.
+    func testSentPlainTextWritesLinksAsGmailDoes() {
+        XCTAssertEqual(Markdown.plainText("See [the docs](https://example.org/a_b_c) now"),
+                       "See the docs <https://example.org/a_b_c> now")
+        XCTAssertEqual(Markdown.plainText("[https://example.org](https://example.org)"),
+                       "https://example.org")
+        XCTAssertEqual(Markdown.plainText("[](https://example.org)"), "https://example.org")
+        XCTAssertEqual(Markdown.plainText("[a@example.org](mailto:a@example.org)"), "a@example.org")
+        XCTAssertEqual(Markdown.plainText("[Mail me](mailto:a@example.org)"),
+                       "Mail me <mailto:a@example.org>")
+        // An unsafe scheme is not a link in the HTML part either: as typed.
+        XCTAssertEqual(Markdown.plainText("[x](javascript:alert(1))"), "[x](javascript:alert(1))")
+    }
+
+    /// A signature imported from Gmail (rich, with links), as the owner saw
+    /// it in a decrypted message: no Markdown left in the text part.
+    func testSentPlainTextOfALinkedSignature() {
+        let body = "Ciao\n\n-- \n**Fabio**\n[Website](https://example.org) | [Blog](https://blog.example.org/x_y)"
+        XCTAssertEqual(Markdown.plainText(body),
+                       "Ciao\n\n-- \n*Fabio*\nWebsite <https://example.org> | Blog <https://blog.example.org/x_y>")
+    }
+
+    /// Bold and italic are `*text*`; the other markers go.
+    func testSentPlainTextDropsOtherMarkers() {
+        XCTAssertEqual(Markdown.plainText("**bold** __also__ *it* _it_ ~~gone~~"),
+                       "*bold* *also* *it* *it* gone")
+        XCTAssertEqual(Markdown.plainText("# Title\n## Sub"), "Title\nSub")
+        XCTAssertEqual(Markdown.plainText("run `make_all` now"), "run make_all now")
+        XCTAssertEqual(Markdown.plainText("```\nlet a_b_c = 1 **x**\n```\nafter"),
+                       "let a_b_c = 1 **x**\nafter")
+    }
+
+    /// What is not formatting stays as typed.
+    func testSentPlainTextKeepsWhatIsNotFormatting() {
+        let kept = "- one\n- two\n1. a\n> quoted\nsnake_case 2 * 3 * 4 $E=mc^2$ https://x.org/a_b_"
+        XCTAssertEqual(Markdown.plainText(kept), kept)
+        XCTAssertEqual(Markdown.plainText("-- \nRon"), "-- \nRon")
+        XCTAssertEqual(Markdown.plainText("a\r\nb"), "a\nb")
     }
 
     func testIndentLeavesQuotesAndTheSignatureAlone() {

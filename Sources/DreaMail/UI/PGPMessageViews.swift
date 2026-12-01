@@ -142,29 +142,44 @@ struct PGPUncheckableIndicator: View {
 }
 
 /// What replaces the body of an OpenPGP message: the decrypted or signed
-/// text (plain text, never HTML), or a notice. A locked key asks for its
-/// passphrase here; it is kept in memory for this session only.
+/// content (its HTML part through the same renderer as any mail, else its
+/// text), or a notice. A locked key asks for its passphrase here; it is
+/// kept in memory for this session only.
 struct PGPBodyReplacement: View {
     @Environment(MailStore.self) private var store
     let display: PGPBodyDisplay
     let accountId: String
     let fontScale: Double
+    /// The web view's identity for an HTML body (`HTMLBodyView.contentID`).
+    var contentID: String = ""
+    /// The card's decision: always false for anything encrypted
+    /// (`PGPRenderPolicy.blocksRemoteContent`, EFAIL).
+    var allowRemoteImages = false
+    /// The card's "Show plain text".
+    var showPlainText = false
     @State private var passphrase = ""
+    @State private var htmlHeight: CGFloat = 40
 
     var body: some View {
         switch display {
         case .original:
             EmptyView()
+        case .html(let html, let text):
+            if showPlainText {
+                plainText(text)
+            } else {
+                // Same renderer, CSP, script and link rules as any HTML mail;
+                // only the engine's output reaches it.
+                HTMLBodyView(contentID: contentID, html: html,
+                             allowRemoteImages: allowRemoteImages, fontScale: fontScale,
+                             height: $htmlHeight)
+                    .frame(height: htmlHeight)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("messageBody")
+            }
         case .text(let text):
-            // Plain on purpose: decrypted or signed text is not scanned for
-            // links, so nothing in it becomes something to click (or a
-            // request that could carry it out).
-            Text(text)
-                .font(.system(size: 14.5 * fontScale))
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("messageBody")
+            plainText(text)
         case .notice(let notice):
             VStack(alignment: .leading, spacing: 8) {
                 Label(notice.text, systemImage: "lock")
@@ -198,6 +213,19 @@ struct PGPBodyReplacement: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
         }
+    }
+
+    /// Plain on purpose: decrypted or signed text is not scanned for links,
+    /// so nothing in it becomes something to click (or a request that could
+    /// carry it out). Links are clickable only in the HTML part, as the
+    /// sender marked them up, under the app's link handling.
+    private func plainText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14.5 * fontScale))
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("messageBody")
     }
 
     private func unlock() {

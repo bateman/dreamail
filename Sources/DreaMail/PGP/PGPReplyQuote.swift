@@ -173,8 +173,8 @@ enum PGPReplyQuote {
         guard case .decrypted(let result, true) = security.encryption else { return nil }
         let reading = PGPCenter.Reading.build(security, displayedFrom: displayedFrom)
         guard reading.indicator.render.decryptedContent == .inline else { return nil }
-        let text: String?
-        if case .text(let shown) = reading.body { text = shown } else { text = nil }
+        // Text only, also for an HTML body: decrypted HTML is never quoted.
+        let text = reading.body.shownText
         guard withAttachments else {
             return PGPQuotedOriginal(text: text, attachments: [], omittedAttachments: 0)
         }
@@ -209,8 +209,8 @@ extension PGPCenter {
     /// The decrypted text the reading pane holds for `message` now, if it
     /// shows one in place.
     func cachedQuoteText(for message: Message) -> String? {
-        guard isEncryptedOriginal(message), case .text(let text)? = readings[message.id]?.body else { return nil }
-        return text
+        guard isEncryptedOriginal(message) else { return nil }
+        return readings[message.id]?.body.shownText
     }
 
     /// `message` decrypted again for a reply or forward: its text and, with
