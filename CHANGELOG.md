@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Export public key.** Settings → OpenPGP keys has an export button on
+  every key row, your own keys and your correspondents' alike. It saves the
+  key's public certificate, as stored (user IDs and self-signatures
+  included), to an ASCII-armored file named `<address> OpenPGP public
+  key.asc`, ready for "Import public key…" in another account or another
+  OpenPGP client. Only the stored public certificate is written, never the
+  secret key: DreaMail checks that the file is one ASCII-armored public key
+  block of that key alone, with nothing before or after it and no secret
+  part, and otherwise saves nothing.
+
 - **"Import your secret key…" imports the secret key again.** Settings →
   OpenPGP keys read which import button was used only after the file panel
   had closed, when it was already forgotten, so a secret-key backup went
