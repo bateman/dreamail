@@ -255,7 +255,8 @@ final class CalendarIntegration {
     @ObservationIgnored var panelRefreshing: Set<String> = []
     /// Accounts asked to refresh while one ran (a calendar just ticked):
     /// read once more when it ends.
-    @ObservationIgnored var panelRefreshAgain: Set<String> = []
+    /// The newest window and zone asked for, by account.
+    @ObservationIgnored var panelRefreshAgain: [String: (window: DateInterval, zone: TimeZone)] = [:]
     /// The last refresh failure by account, as one sentence for the
     /// panel's tooltip; nil after a success.
     var panelFailures: [String: String] = [:]

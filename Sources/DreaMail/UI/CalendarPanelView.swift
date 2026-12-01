@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// The Calendar side panel's content: a day view as Gmail's panel (§3.2 of
 /// `docs/calendar-side-panel-analysis.md`): Today, previous and next day,
@@ -35,6 +36,9 @@ struct CalendarPanelView: View {
     @State private var unavailableOffline = false
     @State private var allDayExpanded = false
     @State private var selected: String?
+    /// A day outside the cached window, read online: kept for that day and
+    /// view, so the panel's other updates do not ask Google again.
+    @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
 
     private static let gutterWidth: CGFloat = 52
 
@@ -48,7 +52,14 @@ struct CalendarPanelView: View {
     }
 
     private var visible: [CalendarPanelCalendarRecord] {
-        CalendarPanelMerge.visible(calendars, accountOrder: accountIds, scope: scope)
+        CalendarPanelMerge.visible(calendars, accountOrder: accountIds, scope: scope,
+                                   readsEvents: integration.panelReadsEvents(accountIds: accountIds))
+    }
+
+    private struct RemoteKey: Hashable {
+        var day: Date
+        var scope: String?
+        var accounts: [String]
     }
 
     private struct ReloadKey: Hashable {
@@ -99,6 +110,13 @@ struct CalendarPanelView: View {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
         }
+        // Back in front, or awake again: refresh now, not at the next tick.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !offline { Task { await refresh(scopeAccounts) } }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
+        }
     }
 
     // MARK: Data
@@ -111,7 +129,8 @@ struct CalendarPanelView: View {
     private func reload() async {
         let shownDay = day
         let all = await integration.panelCalendars(accountIds: accountIds)
-        let drawn = CalendarPanelMerge.visible(all, accountOrder: accountIds, scope: scope)
+        let drawn = CalendarPanelMerge.visible(all, accountOrder: accountIds, scope: scope,
+                                               readsEvents: integration.panelReadsEvents(accountIds: accountIds))
         let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
         var records: [CalendarPanelEventRecord] = []
         var unavailable = false
@@ -120,8 +139,17 @@ struct CalendarPanelView: View {
         } else if offline {
             unavailable = true
         } else {
-            records = await integration.panelFetch(day: shownDay, calendars: drawn,
-                                                   zone: calendar.timeZone) ?? []
+            let key = RemoteKey(day: shownDay.start, scope: scope, accounts: accountIds)
+            if let cached = remoteDay, cached.key == key {
+                // Accounts disconnected since then are not shown.
+                let connected = Set(all.map(\.accountId))
+                records = cached.records.filter { connected.contains($0.accountId) }
+            } else {
+                records = await integration.panelFetch(day: shownDay, calendars: drawn,
+                                                       zone: calendar.timeZone) ?? []
+                guard !Task.isCancelled else { return }
+                remoteDay = (key, records)
+            }
         }
         // A later day may have been chosen meanwhile, or a newer reload
         // (after a disconnect) started.
@@ -166,6 +194,7 @@ struct CalendarPanelView: View {
             Spacer(minLength: 4)
             picker
             Button {
+                remoteDay = nil
                 Task { await refresh(scopeAccounts) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")

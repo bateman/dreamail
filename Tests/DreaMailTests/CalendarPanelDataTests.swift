@@ -500,6 +500,10 @@ final class CalendarPanelDataTests: XCTestCase {
         let single = CalendarPanelMerge.visible(rows, accountOrder: order, scope: "a@x")
         XCTAssertEqual(Set(single.map(\.calendarId)), ["a@x", "team", "holidays"],
                        "one account's view: its own calendars, shared ones included")
+        // Effective access: an account that reads only busy periods loses
+        // the shared calendar to one that reads its events.
+        let effective = CalendarPanelMerge.visible(rows, accountOrder: order, scope: nil, readsEvents: ["a@x"])
+        XCTAssertEqual(effective.first { $0.calendarId == "team" }?.accountId, "a@x")
         // Accounts no longer in the rail are not drawn.
         XCTAssertTrue(CalendarPanelMerge.visible(rows, accountOrder: ["c@x"], scope: nil).isEmpty)
     }
@@ -583,6 +587,45 @@ final class CalendarPanelDataTests: XCTestCase {
         // Capped, with the ellipsis `textSafe` adds.
         XCTAssertLessThanOrEqual(CalendarPanelText.plain(String(repeating: "é", count: 9_000))
             .unicodeScalars.count, CalendarPanelStore.maxDetails + 1)
+    }
+
+    /// A crafted invitation cannot freeze the app: the parse is linear.
+    func testPathologicalDescriptionsParseQuickly() {
+        let inputs = [String(repeating: "<", count: 40_000),
+                      String(repeating: "<a href='x'>", count: 5_000),
+                      String(repeating: "<a href='x'>y</a>", count: 3_000),
+                      String(repeating: "&#", count: 20_000)]
+        for input in inputs {
+            let start = Date()
+            _ = CalendarPanelText.plain(input)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1, "\(input.prefix(16))…")
+        }
+    }
+
+    func testTagStripperKeepsLinksInView() {
+        XCTAssertEqual(CalendarPanelText.stripTags(#"see <A HREF='https://a.example.com/x'>here</a>."#),
+                       "see here (https://a.example.com/x).")
+        XCTAssertEqual(CalendarPanelText.stripTags("<a href=https://b.example.com></a>"),
+                       "https://b.example.com")
+        XCTAssertEqual(CalendarPanelText.stripTags("1 < 2 and <b>bold</b>"), "1 < 2 and bold",
+                       "a < with no > is text")
+        XCTAssertEqual(CalendarPanelText.stripTags("a<br>b</p>c"), "a\nb\nc")
+    }
+
+    func testDailyLimitPausesTheAccount() {
+        let body = Data(#"{"error":{"errors":[{"reason":"dailyLimitExceeded"}]}}"#.utf8)
+        XCTAssertEqual(CalendarError.classify(status: 403, body: body, retryAfterHeader: nil),
+                       .rateLimited(retryAfter: nil))
+    }
+
+    func testTruncatedWindowIsSaid() async throws {
+        let h = try harness()
+        h.replies.setEvents([#"{"timeZone":"UTC","nextPageToken":"more","items":[\#(PanelFixture.event("one"))]}"#])
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        XCTAssertEqual(eventRequests(h).count, CalendarClient.panelMaxPages)
+        XCTAssertEqual(h.integration.panelFailures[account], CalendarIntegration.truncatedMessage)
+        let query = URLComponents(url: eventRequests(h)[0].url!, resolvingAgainstBaseURL: false)!.queryItems!
+        XCTAssertEqual(query.first { $0.name == "orderBy" }?.value, "startTime")
     }
 
     func testLinksOnlyWhereSafe() {

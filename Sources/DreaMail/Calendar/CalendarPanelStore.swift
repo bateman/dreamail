@@ -63,7 +63,6 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     /// Plain text, never HTML (`CalendarPanelText.plain`).
     var details: String
     var organizerEmail: String?
-    var organizerName: String?
     var organizerIsSelf: Bool
     /// JSON `[CalendarPanelAttendee]`, at most `CalendarPanelStore.maxAttendees`.
     var attendees: String
@@ -76,17 +75,11 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     var colorHex: String
     var textHex: String?
     var eventType: String?
-    var transparency: String?
     var recurringEventId: String?
-    var originalStart: String?
     var hangoutLink: String?
     /// JSON `[GEntryPoint]`.
     var entryPoints: String
     var htmlLink: String?
-    var etag: String?
-    var guestsCanModify: Bool
-    var locked: Bool
-    var privateCopy: Bool
     /// A busy period from freebusy.query: no title, no details.
     var busyOnly: Bool
 
@@ -139,7 +132,6 @@ enum CalendarPanelStore {
             t.column("location", .text).notNull()
             t.column("details", .text).notNull()
             t.column("organizerEmail", .text)
-            t.column("organizerName", .text)
             t.column("organizerIsSelf", .boolean).notNull()
             t.column("attendees", .text).notNull()
             t.column("attendeesOmitted", .boolean).notNull()
@@ -149,16 +141,10 @@ enum CalendarPanelStore {
             t.column("colorHex", .text).notNull()
             t.column("textHex", .text)
             t.column("eventType", .text)
-            t.column("transparency", .text)
             t.column("recurringEventId", .text)
-            t.column("originalStart", .text)
             t.column("hangoutLink", .text)
             t.column("entryPoints", .text).notNull()
             t.column("htmlLink", .text)
-            t.column("etag", .text)
-            t.column("guestsCanModify", .boolean).notNull()
-            t.column("locked", .boolean).notNull()
-            t.column("privateCopy", .boolean).notNull()
             t.column("busyOnly", .boolean).notNull()
             t.primaryKey(["accountId", "calendarId", "eventId"])
             // A calendar that goes takes its events with it.
@@ -352,21 +338,16 @@ enum CalendarPanelStore {
             location: CalendarInvite.displaySafe(event.location ?? "", limit: maxLine),
             details: CalendarPanelText.plain(event.description ?? ""),
             organizerEmail: event.organizer?.email.map { CalendarInvite.displaySafe($0, limit: maxLine) },
-            organizerName: event.organizer?.displayName.map { CalendarInvite.displaySafe($0, limit: maxLine) },
             organizerIsSelf: organizerIsSelf,
             attendees: json(Array(attendees.prefix(maxAttendees))),
             attendeesOmitted: event.attendeesOmitted == true || attendees.count > maxAttendees,
             guestsHidden: hidden,
             selfResponse: event.selfResponse,
             colorId: event.colorId, colorHex: colours.background, textHex: colours.foreground,
-            eventType: event.eventType, transparency: event.transparency,
-            recurringEventId: event.recurringEventId,
-            originalStart: event.originalStartTime?.dateTime ?? event.originalStartTime?.date,
+            eventType: event.eventType, recurringEventId: event.recurringEventId,
             hangoutLink: event.hangoutLink.map { CalendarInvite.displaySafe($0, limit: maxLine) },
             entryPoints: json(Array(points)),
             htmlLink: event.htmlLink.map { CalendarInvite.displaySafe($0, limit: maxLine) },
-            etag: event.etag, guestsCanModify: event.guestsCanModify == true,
-            locked: event.locked == true, privateCopy: event.privateCopy == true,
             busyOnly: false)
     }
 
@@ -376,12 +357,10 @@ enum CalendarPanelStore {
         CalendarPanelEventRecord(
             accountId: accountId, calendarId: calendar.calendarId, eventId: "busy-\(index)",
             startAt: interval.start, endAt: interval.end, isAllDay: false, title: busyTitle,
-            location: "", details: "", organizerEmail: nil, organizerName: nil,
-            organizerIsSelf: false, attendees: "[]", attendeesOmitted: false, guestsHidden: false,
+            location: "", details: "", organizerEmail: nil, organizerIsSelf: false, attendees: "[]", attendeesOmitted: false, guestsHidden: false,
             selfResponse: nil, colorId: nil, colorHex: CalendarPanelColors.busyHex, textHex: nil,
-            eventType: nil, transparency: nil, recurringEventId: nil, originalStart: nil,
-            hangoutLink: nil, entryPoints: "[]", htmlLink: nil, etag: nil, guestsCanModify: false,
-            locked: true, privateCopy: false, busyOnly: true)
+            eventType: nil, recurringEventId: nil, hangoutLink: nil, entryPoints: "[]", htmlLink: nil,
+            busyOnly: true)
     }
 
     private static func json<T: Encodable>(_ value: T) -> String {
@@ -439,18 +418,28 @@ enum CalendarPanelMerge {
         }
     }
 
+    /// `readsEvents`: the accounts whose grant reads event details (nil:
+    /// all). Access counts as it is in effect: a calendar of an account that
+    /// gets only busy periods ranks as free/busy whatever its role, so the
+    /// unified view shows details whenever any account can read them.
     static func visible(_ calendars: [CalendarPanelCalendarRecord], accountOrder: [String],
-                        scope: String?) -> [CalendarPanelCalendarRecord] {
+                        scope: String?, readsEvents: Set<String>? = nil) -> [CalendarPanelCalendarRecord] {
         let shown = calendars.filter { $0.shown && accountOrder.contains($0.accountId) }
         if let scope { return shown.filter { $0.accountId == scope } }
         func order(_ id: String) -> Int { accountOrder.firstIndex(of: id) ?? Int.max }
+        func rank(_ calendar: CalendarPanelCalendarRecord) -> Int {
+            if let readsEvents, !readsEvents.contains(calendar.accountId) {
+                return Self.rank("freeBusyReader")
+            }
+            return Self.rank(calendar.accessRole)
+        }
         var best: [String: CalendarPanelCalendarRecord] = [:]
         for calendar in shown {
             guard let current = best[calendar.calendarId] else {
                 best[calendar.calendarId] = calendar
                 continue
             }
-            let (a, b) = (rank(calendar.accessRole), rank(current.accessRole))
+            let (a, b) = (rank(calendar), rank(current))
             if a > b || (a == b && order(calendar.accountId) < order(current.accountId)) {
                 best[calendar.calendarId] = calendar
             }
@@ -512,25 +501,81 @@ enum CalendarPanelPolling {
 /// address in view.
 enum CalendarPanelText {
     static func plain(_ description: String) -> String {
-        // Bounded before any pattern runs: a sender's huge description must
-        // not cost quadratic regex time on the main actor.
-        var text = String(String.UnicodeScalarView(description.unicodeScalars.prefix(4 * CalendarPanelStore.maxDetails)))
-        if text.contains("<") {
-            // `<a href="X">T</a>` → "T (X)", or X alone when T is X.
-            text = replace(#"(?is)<a\b[^>]*?href\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a\s*>"#, in: text) { groups in
-                let href = decodeEntities(groups[0])
-                let label = decodeEntities(strip(groups[1])).trimmingCharacters(in: .whitespaces)
-                if label.isEmpty || label == href { return href }
-                return "\(label) (\(href))"
-            }
-            text = replace(#"(?i)<br\s*/?>|</p\s*>|</div\s*>|</li\s*>"#, in: text) { _ in "\n" }
-            text = strip(text)
-        }
+        // Bounded before anything runs: a sender's huge description costs
+        // little, and the one pass below is linear (no backtracking regex).
+        let bounded = String(description.unicodeScalars.prefix(4 * CalendarPanelStore.maxDetails))
+        let text = bounded.contains("<") ? stripTags(bounded) : bounded
         return CalendarInvite.textSafe(decodeEntities(text), limit: CalendarPanelStore.maxDetails)
     }
 
-    private static func strip(_ s: String) -> String {
-        replace(#"<[^>]*>"#, in: s) { _ in "" }
+    /// One pass over the scalars. `<a href="X">T</a>` → "T (X)", or X alone
+    /// when T is X or empty; `<br>`, `</p>`, `</div>`, `</li>` → a line
+    /// break; any other tag goes. A `<` with no `>` after it is text.
+    static func stripTags(_ html: String) -> String {
+        let chars = Array(html.unicodeScalars)
+        // Where the next ">" is, from each position: one backward pass, so a
+        // run of unclosed "<" never rescans the rest.
+        var nextClose = [Int](repeating: -1, count: chars.count + 1)
+        for i in stride(from: chars.count - 1, through: 0, by: -1) {
+            nextClose[i] = chars[i] == ">" ? i : nextClose[i + 1]
+        }
+        var out: [Unicode.Scalar] = []
+        out.reserveCapacity(chars.count)
+        var anchor: (href: String, labelStart: Int)?
+        func emit(_ string: String) { out.append(contentsOf: string.unicodeScalars) }
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            // A tag starts with a letter or "/" ("1 < 2" is text).
+            let opensTag = i + 1 < chars.count
+                && (chars[i + 1] == "/" || chars[i + 1].properties.isAlphabetic)
+            guard c == "<", opensTag, nextClose[i] >= 0 else {
+                out.append(c)
+                i += 1
+                continue
+            }
+            let close = nextClose[i]
+            let tag = String(String.UnicodeScalarView(chars[(i + 1)..<close]))
+            i = close + 1
+            let name = tag.prefix { !$0.isWhitespace && $0 != ">" }.lowercased()
+            switch name {
+            case "a":
+                if let href = attribute("href", in: tag) {
+                    anchor = (decodeEntities(href), out.count)
+                }
+            case "/a":
+                guard let open = anchor else { break }
+                anchor = nil
+                // Only the label is copied: labels never overlap, so the
+                // whole pass stays linear.
+                let label = String(String.UnicodeScalarView(out[open.labelStart...]))
+                let shown = decodeEntities(label).trimmingCharacters(in: .whitespaces)
+                if shown.isEmpty || shown == open.href {
+                    out.removeSubrange(open.labelStart...)
+                    emit(open.href)
+                } else {
+                    emit(" (\(open.href))")
+                }
+            case "br", "br/", "/p", "/div", "/li":
+                emit("\n")
+            default:
+                break
+            }
+        }
+        return String(String.UnicodeScalarView(out))
+    }
+
+    /// An attribute's value in a tag's text, quoted or not. Linear.
+    private static func attribute(_ name: String, in tag: String) -> String? {
+        guard let range = tag.range(of: name + "=", options: .caseInsensitive)
+                ?? tag.range(of: name + " =", options: .caseInsensitive) else { return nil }
+        var rest = tag[range.upperBound...].drop { $0 == " " }
+        guard let first = rest.first else { return nil }
+        if first == "\"" || first == "'" {
+            rest = rest.dropFirst()
+            return String(rest.prefix { $0 != first })
+        }
+        return String(rest.prefix { !$0.isWhitespace })
     }
 
     static func decodeEntities(_ s: String) -> String {

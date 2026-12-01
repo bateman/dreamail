@@ -44,6 +44,12 @@ extension CalendarIntegration {
         return accountIds.filter { !status(for: $0).isConnected }
     }
 
+    /// Accounts whose grant reads event details, for the unified view's
+    /// dedup (`CalendarPanelMerge.visible`).
+    func panelReadsEvents(accountIds: [String]) -> Set<String> {
+        Set(accountIds.filter { status(for: $0).grant?.canReadEvents == true })
+    }
+
     /// The cached events of `calendars` overlapping `day`. Works offline.
     func panelEvents(in day: DateInterval,
                      calendars: [CalendarPanelCalendarRecord]) async -> [CalendarPanelEventRecord] {
@@ -72,17 +78,20 @@ extension CalendarIntegration {
     }
 
     /// One refresh per account at a time; one asked meanwhile (the picker
-    /// just showed a calendar) runs once the current one ends.
+    /// just showed a calendar) runs once the current one ends, with the
+    /// newest window and zone (past midnight, the window moved).
     func panelRefresh(accountId: String, window: DateInterval, zone: TimeZone) async {
         guard !panelRefreshing.contains(accountId) else {
-            panelRefreshAgain.insert(accountId)
+            panelRefreshAgain[accountId] = (window, zone)
             return
         }
         panelRefreshing.insert(accountId)
-        repeat {
-            panelRefreshAgain.remove(accountId)
-            await panelRefreshOnce(accountId: accountId, window: window, zone: zone)
-        } while panelRefreshAgain.contains(accountId)
+        var next: (window: DateInterval, zone: TimeZone)? = (window, zone)
+        while let request = next {
+            panelRefreshAgain[accountId] = nil
+            await panelRefreshOnce(accountId: accountId, window: request.window, zone: request.zone)
+            next = panelRefreshAgain[accountId]
+        }
         panelRefreshing.remove(accountId)
     }
 
@@ -124,9 +133,13 @@ extension CalendarIntegration {
                 if grant.canReadEvents, !calendar.isBusyOnly {
                     let records: [CalendarPanelEventRecord]
                     do {
-                        records = try await panelWindow(client, accountId: accountId, calendar: calendar,
+                        let read = try await panelWindow(client, accountId: accountId, calendar: calendar,
                                                         window: window, zone: zone, palette: palette,
                                                         clearOnGone: true)
+                        records = read.records
+                        // Past the page cap the window is read in part
+                        // (earliest first): said, never silent.
+                        if read.truncated, unreadable == nil { unreadable = Self.truncatedMessage }
                     } catch let error as CalendarError where Self.skipsOneCalendar(error) {
                         // That calendar only (deleted by its owner, access
                         // withdrawn): its cache stays, the others refresh.
@@ -171,6 +184,8 @@ extension CalendarIntegration {
         var all: [CalendarPanelEventRecord] = []
         var read = false
         for (accountId, list) in Dictionary(grouping: calendars, by: \.accountId) {
+            // The user moved to another day: stop asking Google.
+            guard !Task.isCancelled else { break }
             guard case .connected(let grant) = status(for: accountId), !isPaused(accountId) else { continue }
             let started = generation[accountId, default: 0]
             let client = self.client(accountId, grant)
@@ -181,7 +196,7 @@ extension CalendarIntegration {
                     if grant.canReadEvents, !calendar.isBusyOnly {
                         all += try await panelWindow(client, accountId: accountId, calendar: calendar,
                                                      window: day, zone: zone, palette: palette,
-                                                     clearOnGone: false)
+                                                     clearOnGone: false).records
                     } else if grant.canReadAvailability {
                         busy.append(calendar)
                     }
@@ -204,12 +219,18 @@ extension CalendarIntegration {
 
     // MARK: Plumbing
 
+    static let truncatedMessage = "Some events could not be shown: too many in this calendar."
+
     /// One calendar's events in `window`. A 410 (Google: start again) wipes
     /// the calendar's cache first when `clearOnGone`, then reads once more.
+    /// Google documents 410 for `syncToken` and `updatedMin`, neither of
+    /// which this sends: the branch is for that answer should it come.
+    /// The mapping (sanitising, parsing, JSON) runs off the main actor.
     private func panelWindow(_ client: CalendarClient, accountId: String,
                              calendar: CalendarPanelCalendarRecord, window: DateInterval,
                              zone: TimeZone, palette: GColors?,
-                             clearOnGone: Bool) async throws -> [CalendarPanelEventRecord] {
+                             clearOnGone: Bool) async throws
+        -> (records: [CalendarPanelEventRecord], truncated: Bool) {
         let page: CalendarEventPage
         do {
             page = try await client.panelEvents(calendarId: calendar.calendarId, in: window)
@@ -223,11 +244,15 @@ extension CalendarIntegration {
             }
             page = try await client.panelEvents(calendarId: calendar.calendarId, in: window)
         }
-        return page.events.compactMap {
-            CalendarPanelStore.record($0, accountId: accountId, calendar: calendar,
-                                      calendarTimeZone: page.calendarTimeZone, fallback: zone,
-                                      palette: palette)
-        }
+        let read = page
+        let records = await Task.detached(priority: .utility) {
+            read.events.compactMap {
+                CalendarPanelStore.record($0, accountId: accountId, calendar: calendar,
+                                          calendarTimeZone: read.calendarTimeZone, fallback: zone,
+                                          palette: palette)
+            }
+        }.value
+        return (records, page.truncated)
     }
 
     /// Busy blocks by calendar id; a calendar Google could not answer for

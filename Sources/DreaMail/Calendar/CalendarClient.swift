@@ -63,7 +63,7 @@ enum CalendarError: LocalizedError, Equatable {
             return .rateLimited(retryAfter: retryAfter(retryAfterHeader))
         case 403:
             if let reason, reason.lowercased().contains("ratelimitexceeded")
-                || reason == "quotaExceeded" {
+                || reason == "quotaExceeded" || reason == "dailyLimitExceeded" {
                 return .rateLimited(retryAfter: retryAfter(retryAfterHeader))
             }
             if let reason, ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
@@ -341,10 +341,6 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let conferenceData: GConferenceData?
     let attendeesOmitted: Bool?
     let guestsCanSeeOtherGuests: Bool?
-    let guestsCanModify: Bool?
-    let locked: Bool?
-    let etag: String?
-    let originalStartTime: GEventDateTime?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
@@ -373,10 +369,6 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.conferenceData = nil
         self.attendeesOmitted = nil
         self.guestsCanSeeOtherGuests = nil
-        self.guestsCanModify = nil
-        self.locked = nil
-        self.etag = nil
-        self.originalStartTime = nil
     }
 
     /// Not the invitation Google delivered but a copy, for which Google
@@ -506,14 +498,15 @@ actor CalendarClient {
             "timeMin": Self.rfc3339(interval.start),
             "timeMax": Self.rfc3339(interval.end),
             "fields": Self.panelFields,
+            // Earliest first: a window cut at the page cap keeps the near days.
+            "orderBy": "startTime",
         ], maxPages: Self.panelMaxPages, truncate: true)
     }
 
     static let panelMaxPages = 8
     static let panelFields = "nextPageToken,timeZone,items(id,status,summary,description,location,"
         + "colorId,eventType,htmlLink,hangoutLink,conferenceData(entryPoints(entryPointType,uri,label)),"
-        + "start,end,originalStartTime,transparency,recurringEventId,etag,privateCopy,locked,"
-        + "guestsCanModify,guestsCanSeeOtherGuests,attendeesOmitted,organizer(email,displayName,self),"
+        + "start,end,recurringEventId,guestsCanSeeOtherGuests,attendeesOmitted,organizer(email,self),"
         + "attendees(email,displayName,self,organizer,resource,responseStatus))"
 
     /// colors.get: the palettes `colorId` refers to. Google accepts
