@@ -194,21 +194,28 @@ enum CalendarDayLayout {
 
     /// An hour row's label in the user's 12/24-hour style ("9 AM", "09:00").
     static func hourLabel(_ instant: Date, calendar: Calendar, locale: Locale = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = locale
-        formatter.setLocalizedDateFormatFromTemplate("j")
-        return formatter.string(from: instant)
+        formatter("j", calendar: calendar, locale: locale).string(from: instant)
     }
 
     /// The header's date: "Monday, 1 December" in the user's locale.
     static func dateLabel(_ day: DateInterval, calendar: Calendar, locale: Locale = .current) -> String {
+        formatter("EEEEdMMMM", calendar: calendar, locale: locale).string(from: day.start)
+    }
+
+    /// One formatter per template, calendar, zone and locale: a grid draws
+    /// 25 hour labels each time.
+    private static let formatters = NSCache<NSString, DateFormatter>()
+
+    private static func formatter(_ template: String, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = "\(template)|\(calendar.identifier)|\(calendar.timeZone.identifier)|\(locale.identifier)"
+            as NSString
+        if let cached = formatters.object(forKey: key) { return cached }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.locale = locale
-        formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
-        return formatter.string(from: day.start)
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters.setObject(formatter, forKey: key)
+        return formatter
     }
 }

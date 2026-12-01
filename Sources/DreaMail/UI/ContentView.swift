@@ -84,6 +84,9 @@ struct ContentView: View {
     /// True for a moment after the panel moved divider 1, while the columns
     /// settle: no switch to overlay from a half-updated measurement.
     @State private var calendarSettling = false
+    @State private var calendarSettleGeneration = 0
+    /// A switch to overlay waits for the mouse to come up.
+    @State private var calendarOverlayCheckPending = false
     @State private var splitColumns = SplitColumns()
     @State private var showDefaultMailPrompt = false
     @State private var settingDefaultMail = false
@@ -196,7 +199,9 @@ struct ContentView: View {
                 Group {
                     if splitComposeActive {
                         // The compose card fills the last column: the
-                        // Calendar panel only overlays here.
+                        // conversation and the card leave the open Calendar
+                        // panel its width at the trailing side, where it
+                        // overlays.
                         calendarColumn(
                             splitComposeLayout(hostWidth: proxy.size.width - panelWidth - calendarInset)
                                 .padding(.trailing, calendarInset))
@@ -472,12 +477,16 @@ struct ContentView: View {
     }
 
     /// With the list only: the pane buttons, then the Calendar toggle, last
-    /// at the window's trailing end.
+    /// at the window's trailing end. Under the centre peek's card (the pane
+    /// buttons are root items there): the toggle alone.
     @ViewBuilder
     private var listTrailingButtons: some View {
-        paneButtons
+        if layoutMode == .list { paneButtons }
         if CalendarFeatures.isEnabled { CalendarPanelButton() }
     }
+
+    /// The centre peek's card is open over the list layout.
+    private var peekShown: Bool { centerPeekThreads && layoutMode == .threadFocus }
 
     var body: some View {
         // The account rail sits outside the mailbox layout, so it stays
@@ -526,7 +535,7 @@ struct ContentView: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.85),
                        value: store.composeRequest?.presentation)
             // Keep the card inside the mailbox column when Ask AI is open.
-            .padding(.trailing, askAIPanelWidth + calendarInset)
+            .padding(.trailing, askAIPanelWidth + calendarComposeInset)
         }
         .animation(.easeOut(duration: 0.2), value: store.threadFocusMode)
         .animation(.easeOut(duration: 0.1), value: splitComposeActive)
@@ -844,7 +853,9 @@ struct ContentView: View {
                 Color.black.opacity(CenterPeekLayout.backdropOpacity)
                     .contentShape(Rectangle())
                     .onTapGesture { store.threadFocusMode = false }
-                detailPane(compact: false)
+                // The Calendar toggle stays on the list's toolbar, under
+                // the card.
+                detailPane(compact: false, calendarButton: false)
                     .frame(width: card.width, height: card.height)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
@@ -1030,13 +1041,14 @@ struct ContentView: View {
 
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
-            trailingButtons: layoutMode == .list ? listTrailingButtons : nil,
+            trailingButtons: layoutMode == .list || (peekShown && CalendarFeatures.isEnabled)
+                ? listTrailingButtons : nil,
             fillsColumn: layoutMode == .threePane))
             .background(ToolbarSeparatorHider().accessibilityHidden(true))
     }
 
     @ViewBuilder
-    private func detailPane(compact: Bool) -> some View {
+    private func detailPane(compact: Bool, calendarButton: Bool = true) -> some View {
         // Equatable host: ContentView re-renders for many reasons (compose,
         // toasts, layout) but must not rebuild ThreadDetailView until
         // openedThreadId actually changes.
@@ -1047,6 +1059,7 @@ struct ContentView: View {
             },
             compact: compact,
             focusMode: store.threadFocusMode,
+            calendarButton: calendarButton,
             paneHidden: effectivePaneHidden,
             inlineReserve: inlineComposeReserveHeight,
             // Read here because DetailPaneHost is deliberately store-free.
@@ -1121,6 +1134,9 @@ private struct DetailPaneHost: View, Equatable {
     let thread: MailThread?
     let compact: Bool
     let focusMode: Bool
+    /// The Calendar toggle in this pane's toolbar (not in the centre peek's
+    /// card: the list's toolbar has it).
+    let calendarButton: Bool
     let paneHidden: Bool
     let inlineReserve: CGFloat
     /// The open thread is shown from its trashed messages only
@@ -1146,6 +1162,7 @@ private struct DetailPaneHost: View, Equatable {
             && lhs.thread == rhs.thread
             && lhs.compact == rhs.compact
             && lhs.focusMode == rhs.focusMode
+            && lhs.calendarButton == rhs.calendarButton
             && lhs.paneHidden == rhs.paneHidden
             && lhs.inlineReserve == rhs.inlineReserve
             && lhs.trashReader == rhs.trashReader
@@ -1175,6 +1192,7 @@ private struct DetailPaneHost: View, Equatable {
                     thread: thread,
                     compactMode: compact,
                     focusMode: focusMode,
+                    calendarButton: calendarButton,
                     model: toolbarModel,
                     initialMessages: initialPayload?.messages,
                     onBack: onBack,
@@ -1187,7 +1205,7 @@ private struct DetailPaneHost: View, Equatable {
                     // column's last item (an open one's comes with its
                     // actions, `ThreadDetailToolbar`).
                     .toolbar {
-                        if CalendarFeatures.isEnabled {
+                        if CalendarFeatures.isEnabled, calendarButton {
                             ToolbarItem { CalendarPanelButton() }
                         }
                     }
@@ -2812,12 +2830,20 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
 /// (`CalendarPanelLayout`, §8.2 of `docs/calendar-side-panel-analysis.md`).
 private extension ContentView {
 
+    /// The layout on screen: the centre peek keeps the list layout under
+    /// its card.
+    var calendarShownLayout: MailLayoutMode {
+        centerPeekThreads && layoutMode == .threadFocus ? .list : layoutMode
+    }
+
     /// The narrowest the column's own content may get beside a pushed
     /// panel: the list with the list only, else the conversation. Split
-    /// compose fills its column: the panel only overlays there.
+    /// compose fills its column with the card: the panel only overlays
+    /// there, in room the card leaves it (`calendarInset`).
     var calendarContentMin: CGFloat {
         if splitComposeActive { return .infinity }
-        return layoutMode == .list ? CalendarPanelLayout.listMinWidth : CalendarPanelLayout.paneMinWidth
+        return calendarShownLayout == .list
+            ? CalendarPanelLayout.listMinWidth : CalendarPanelLayout.paneMinWidth
     }
 
     /// The last column's content with the panel beside it (pushed) or over
@@ -2841,7 +2867,9 @@ private extension ContentView {
                 if let placement = calendarPlacement {
                     calendarPanel(width: calendarDrag?.width ?? placement.width,
                                   pushed: placement.isPushed)
-                        .shadow(color: .black.opacity(placement.isPushed ? 0 : 0.2), radius: 12, x: -2)
+                        // A shadow only where it lies over the content.
+                        .shadow(color: placement.isPushed ? .clear : .black.opacity(0.2),
+                                radius: placement.isPushed ? 0 : 12, x: placement.isPushed ? 0 : -2)
                 }
             }
             .background(
@@ -2860,7 +2888,8 @@ private extension ContentView {
     func calendarPanel(width: CGFloat, pushed: Bool) -> some View {
         HStack(spacing: 0) {
             Divider()
-            CalendarPanelView(demo: store.demoMode, onClose: { calendarShown = false })
+            CalendarPanelView(demo: store.demoMode, pushed: pushed,
+                              onClose: { calendarShown = false })
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
@@ -2877,12 +2906,23 @@ private extension ContentView {
         }
     }
 
-    /// What the compose card leaves at the window's trailing side for the
-    /// panel, which always sits there; in split compose the conversation and
-    /// the card also make room for it.
+    /// The panel's width while it is open (0 closed): the panel always sits
+    /// at the window's trailing side.
     var calendarInset: CGFloat {
         guard let placement = calendarPlacement else { return 0 }
         return calendarDrag?.width ?? placement.width
+    }
+
+    /// What the compose card leaves for the panel, as it does for Ask AI.
+    /// Not for an inline card: it is pinned to the conversation, whose frame
+    /// already excludes a pushed panel.
+    var calendarComposeInset: CGFloat {
+        if let request = store.composeRequest, !store.composeMinimized,
+           ComposePlacement.resolvedPresentation(request.presentation,
+                                                 paneHeight: readingPaneFrame.height) == .inline {
+            return 0
+        }
+        return calendarInset
     }
 
     /// `interactionLayer` with the panel's hooks: open and close follow the
@@ -2891,21 +2931,22 @@ private extension ContentView {
         interactionLayer
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
-                // One side panel at a time, as Gmail's.
-                if store.showAskAI, calendarShown { calendarShown = false }
+                guard store.showAskAI else { return }
+                calendarShown = CalendarPanelLayout.sidePanels(
+                    opening: .askAI, calendar: calendarShown, askAI: true).calendar
             }
-            // A new layout (mode, split compose) is a new column: the panel
-            // is placed again in it, without moving anything back.
-            .onChange(of: layoutMode) { calendarReplace() }
+            // A new layout (mode, peek, split compose) is a new column: the
+            // panel is placed again in it.
+            .onChange(of: calendarShownLayout) { calendarReplace() }
             .onChange(of: splitComposeActive) { calendarReplace() }
             .onAppear {
                 guard CalendarFeatures.isEnabled, calendarShown else { return }
                 // Open where it was left, once the columns have their widths.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openCalendarPanel() }
             }
-            // On quit, a pushed panel gives the list its width back, so the
-            // split view saves the columns as without the panel and the
-            // next launch does not take the width twice.
+            // On quit, the list gets its width back, so the split view saves
+            // the columns as without the panel and the next launch does not
+            // take the width twice.
             .onReceive(NotificationCenter.default.publisher(
                 for: NSApplication.willTerminateNotification)) { _ in
                 giveBackCalendarWidth()
@@ -2916,7 +2957,10 @@ private extension ContentView {
         guard CalendarFeatures.isEnabled else { return }
         if calendarShown {
             let askAIWasOpen = store.showAskAI
-            if askAIWasOpen { store.showAskAI = false }
+            if askAIWasOpen {
+                store.showAskAI = CalendarPanelLayout.sidePanels(
+                    opening: .calendar, calendar: true, askAI: true).askAI
+            }
             // Never inside the click or key event's own pass, and after Ask
             // AI's width has gone back to the mailbox.
             DispatchQueue.main.asyncAfter(deadline: .now() + (askAIWasOpen ? 0.25 : 0)) {
@@ -2927,17 +2971,19 @@ private extension ContentView {
         }
     }
 
+    /// True while a mouse button is down: a window-resize, divider or edge
+    /// drag. Divider 1 never moves then.
+    var mouseIsDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
+
     func openCalendarPanel() {
         guard CalendarFeatures.isEnabled, calendarShown, calendarPlacement == nil else { return }
-        // A mouse button is down (a window-resize or divider drag crossed a
-        // layout threshold): wait for it, never move divider 1 mid-drag.
-        guard NSEvent.pressedMouseButtons & 1 == 0 else {
+        guard !mouseIsDown else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { openCalendarPanel() }
             return
         }
         let stored = CalendarPanelLayout.clampedWidth(calendarStoredWidth)
         let opening: CalendarPanelLayout.Opening
-        if layoutMode == .threePane, !splitComposeActive {
+        if calendarShownLayout == .threePane, !splitComposeActive {
             guard let widths = splitColumns.widths() else {
                 // The split view was not found: overlay, move nothing.
                 calendarPlacement = .overlay(width: CalendarPanelLayout.overlayWidth(
@@ -2968,13 +3014,19 @@ private extension ContentView {
         calendarDrag = nil
     }
 
-    /// A pushed panel with three panes: divider 1 moves right by the list's
-    /// share of the panel's width, in the current proportion.
+    /// With three panes, whatever the list gave goes back to it. Still
+    /// pushed: the panel's width, in the proportion the list and the
+    /// conversation have now. Turned into an overlay since: what the list
+    /// gave, as it was (the conversation took the rest of the shrink).
     func giveBackCalendarWidth() {
-        guard case .pushed(let width)? = calendarPlacement, layoutMode == .threePane,
-              !splitComposeActive, let widths = splitColumns.widths() else { return }
-        let gets = CalendarPanelLayout.closing(list: widths.list, pane: widths.column - width,
-                                               panel: width)
+        guard splitColumns.listGave != 0, calendarShownLayout == .threePane, !splitComposeActive,
+              let widths = splitColumns.widths() else { return }
+        let gets: CGFloat
+        if case .pushed(let width)? = calendarPlacement {
+            gets = CalendarPanelLayout.share(width, list: widths.list, pane: widths.column - width)
+        } else {
+            gets = splitColumns.listGave
+        }
         settleCalendarColumns()
         splitColumns.moveListDivider(by: -gets)
         splitColumns.listGave = 0
@@ -2993,23 +3045,35 @@ private extension ContentView {
 
     func calendarColumnResized(_ width: CGFloat) {
         calendarColumnWidth = width
-        // The window shrank, or a divider was dragged, under a pushed panel:
-        // overlay rather than squeeze the conversation or the sidebar.
-        guard case .pushed(let panel)? = calendarPlacement, calendarDrag == nil, !calendarSettling,
-              CalendarPanelLayout.needsOverlay(column: width, panel: panel,
-                                               contentMin: calendarContentMin) else { return }
-        calendarPlacement = .overlay(width: CalendarPanelLayout.overlayWidth(panel, column: width))
-        // An overlay closes without any resize: the list keeps its width.
-        splitColumns.listGave = 0
+        checkCalendarOverlay()
     }
 
     func calendarHostResized(_ width: CGFloat) {
         calendarHostWidth = width
-        if case .pushed(let panel)? = calendarPlacement, width < CalendarPanelLayout.minHostWidth {
-            calendarPlacement = .overlay(width: CalendarPanelLayout.overlayWidth(
-                panel, column: calendarColumnWidth))
-            splitColumns.listGave = 0
+        checkCalendarOverlay()
+    }
+
+    /// The window shrank, or a divider was dragged, under a pushed panel, and
+    /// the conversation would go below its minimum (or the window below
+    /// 900 pt): the panel lies over it instead of squeezing it or the
+    /// sidebar. Only once the mouse is up, never in the middle of a drag;
+    /// what the list gave is kept for the close (`giveBackCalendarWidth`).
+    func checkCalendarOverlay() {
+        guard case .pushed(let panel)? = calendarPlacement, calendarDrag == nil, !calendarSettling,
+              CalendarPanelLayout.needsOverlay(column: calendarColumnWidth, panel: panel,
+                                               contentMin: calendarContentMin)
+                || calendarHostWidth < CalendarPanelLayout.minHostWidth else { return }
+        guard !mouseIsDown else {
+            guard !calendarOverlayCheckPending else { return }
+            calendarOverlayCheckPending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                calendarOverlayCheckPending = false
+                checkCalendarOverlay()
+            }
+            return
         }
+        calendarPlacement = .overlay(width: CalendarPanelLayout.overlayWidth(
+            panel, column: calendarColumnWidth))
     }
 
     /// The panel's edge was let go: keep the width, and with three panes let
@@ -3023,7 +3087,8 @@ private extension ContentView {
         let delta = drag.width - drag.start
         if placement.isPushed {
             calendarPlacement = .pushed(width: drag.width)
-            if layoutMode == .threePane, !splitComposeActive, let widths = splitColumns.widths() {
+            if calendarShownLayout == .threePane, !splitComposeActive,
+               let widths = splitColumns.widths() {
                 // The conversation took the change during the drag.
                 let gives = CalendarPanelLayout.share(
                     delta, list: widths.list, pane: widths.column - drag.start,
@@ -3041,8 +3106,14 @@ private extension ContentView {
         calendarDrag = nil
     }
 
+    /// For a moment after divider 1 moved, a column measurement may be half
+    /// updated: no switch to overlay from it. The latest move counts.
     func settleCalendarColumns() {
+        calendarSettleGeneration += 1
+        let generation = calendarSettleGeneration
         calendarSettling = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { calendarSettling = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            if calendarSettleGeneration == generation { calendarSettling = false }
+        }
     }
 }

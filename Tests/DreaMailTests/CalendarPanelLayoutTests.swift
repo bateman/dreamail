@@ -122,15 +122,15 @@ final class CalendarPanelLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(openList, Layout.listMinWidth)
         XCTAssertGreaterThanOrEqual(openColumn - width, Layout.paneMinWidth)
         // Closing gives back exactly what each had.
-        let gets = Layout.closing(list: openList, pane: openColumn - width, panel: width)
+        let gets = Layout.share(width, list: openList, pane: openColumn - width)
         XCTAssertEqual(openList + gets, list)
         XCTAssertEqual(openColumn - gets, column)
     }
 
     func testClosingAfterADragKeepsTheLatestProportion() {
         // The user dragged divider 1 while the panel was open: 600 | 600.
-        XCTAssertEqual(Layout.closing(list: 600, pane: 600, panel: 300), 150)
-        XCTAssertEqual(Layout.closing(list: 0, pane: 0, panel: 300), 0)
+        XCTAssertEqual(Layout.share(300, list: 600, pane: 600), 150)
+        XCTAssertEqual(Layout.share(300, list: 0, pane: 0), 0)
     }
 
     /// The panel's width is not taken off the width the layout mode is
@@ -159,6 +159,14 @@ final class CalendarPanelLayoutTests: XCTestCase {
         let compose = Layout.opening(list: 1_000, pane: 0, stored: 300, listMin: .infinity,
                                      paneMin: 0, column: 1_000, hostWidth: 1_400)
         XCTAssertEqual(compose.placement, .overlay(width: 300))
+    }
+
+    /// Ask AI and Calendar: one side panel at a time, whichever opened last.
+    func testSidePanelsCloseEachOther() {
+        XCTAssertTrue(Layout.sidePanels(opening: .calendar, calendar: true, askAI: true) == (true, false))
+        XCTAssertTrue(Layout.sidePanels(opening: .askAI, calendar: true, askAI: true) == (false, true))
+        XCTAssertTrue(Layout.sidePanels(opening: .calendar, calendar: true, askAI: false) == (true, false))
+        XCTAssertTrue(Layout.sidePanels(opening: .askAI, calendar: false, askAI: true) == (false, true))
     }
 
     func testShrinkingSwitchesToOverlay() {

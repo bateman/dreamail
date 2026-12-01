@@ -117,6 +117,12 @@ enum CalendarPanelDemo {
                 ?? midnight
             return CalendarClient.rfc3339(date)
         }
+        func nextDay(_ hour: Int, _ minute: Int) -> String {
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: midnight) ?? midnight
+            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: tomorrow)
+                ?? tomorrow
+            return CalendarClient.rfc3339(date)
+        }
         func day(_ offset: Int) -> String {
             let date = calendar.date(byAdding: .day, value: offset, to: midnight) ?? midnight
             let parts = calendar.dateComponents([.year, .month, .day], from: date)
@@ -137,7 +143,7 @@ enum CalendarPanelDemo {
                 timed("standup", "Daily stand-up", at(9), at(9, 15)),
                 timed("review", "Design review", at(10), at(11, 30)),
                 timed("focus", "Focus time", at(14), at(16)),
-                timed("dinner", "Dinner with Alex", at(20), at(23, 59)),
+                timed("dinner", "Dinner with Alex", at(20), nextDay(0, 30)),
                 allDay("trip", "Trip to Lisbon", -1, 2),
             ]
         case "team@example.com":

@@ -18,6 +18,7 @@ import XCTest
 /// panel could only overlay there.
 final class CalendarPanelUITests: XCTestCase {
     private func launch(env: [String: String] = [:], args: [String] = [],
+                        openStyle: String = "readingPane",
                         keepDefaults: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
@@ -28,7 +29,7 @@ final class CalendarPanelUITests: XCTestCase {
         for (key, value) in env { app.launchEnvironment[key] = value }
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
-                                "-threadOpenStyle", "readingPane"] + args
+                                "-threadOpenStyle", openStyle] + args
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -46,6 +47,17 @@ final class CalendarPanelUITests: XCTestCase {
     }
 
     private func panel(_ app: XCUIApplication) -> XCUIElement { element(app, "calendarPanel") }
+
+    /// "pushed" or "overlay" (the panel's accessibility value).
+    private func placement(_ app: XCUIApplication) -> String {
+        panel(app).value as? String ?? ""
+    }
+
+    private func quitAndWait(_ app: XCUIApplication) {
+        // ⌘Q, not terminate(): the app's quit hooks must run.
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(10) { app.state == .notRunning }, "the app quit")
+    }
 
     private func dividers(_ app: XCUIApplication) -> [XCUIElement] {
         app.windows.firstMatch.splitters.allElementsBoundByIndex
@@ -202,6 +214,7 @@ final class CalendarPanelUITests: XCTestCase {
         toggle(app, open: true, byKey: true)
         guard let open = columns(app, "open") else { return }
         let panelFrame = panel(app).frame
+        XCTAssertEqual(placement(app), "pushed")
         // Same mode: still three panes, the sidebar untouched.
         XCTAssertEqual(open.sidebarMinX, before.sidebarMinX, accuracy: 1, "opening moved the sidebar")
         XCTAssertEqual(open.sidebarWidth, before.sidebarWidth, accuracy: 1, "opening resized the sidebar")
@@ -280,7 +293,94 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertEqual(after.sidebarMinX, open.sidebarMinX, accuracy: 1, "the drag moved the sidebar")
         XCTAssertEqual(after.sidebarWidth, open.sidebarWidth, accuracy: 1, "the drag resized the sidebar")
         XCTAssertTrue(panel(app).exists, "the panel is still open")
+        XCTAssertTrue(UITestWait.until(3) { self.placement(app) == "overlay" },
+                      "the squeezed panel did not turn into an overlay: \(placement(app))")
         XCTAssertGreaterThan(panel(app).frame.minX, after.columnMinX, "the panel lies over the reading pane")
+    }
+
+    /// A window shrink under a pushed panel turns it into an overlay without
+    /// touching the sidebar; closing still gives the list its width back.
+    func testWindowShrinkTurnsThePanelIntoAnOverlayAndCloseRestoresTheList() {
+        guard let app = launchThreePanes(), let before = columns(app, "before") else { return }
+        toggle(app, open: true)
+        XCTAssertEqual(placement(app), "pushed")
+        guard let open = columns(app, "open") else { return }
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        // The conversation beside the panel is about 170 pt, its minimum 100.
+        drag(edge, by: -120)
+        XCTAssertTrue(UITestWait.until(3) { self.placement(app) == "overlay" },
+                      "the shrink did not turn the panel into an overlay: \(placement(app))")
+        guard let shrunk = columns(app, "shrunk") else { return }
+        XCTAssertEqual(shrunk.sidebarMinX, open.sidebarMinX, accuracy: 1, "the shrink moved the sidebar")
+        XCTAssertEqual(shrunk.sidebarWidth, open.sidebarWidth, accuracy: 1, "the shrink resized the sidebar")
+        XCTAssertEqual(shrunk.list, open.list, accuracy: 1, "the shrink resized the list")
+        toggle(app, open: false)
+        guard let closed = columns(app, "closed") else { return }
+        XCTAssertEqual(closed.list, before.list, accuracy: 2, "the list did not get its width back")
+        XCTAssertEqual(closed.sidebarWidth, before.sidebarWidth, accuracy: 1)
+    }
+
+    /// Quit with the panel pushed and relaunch: it opens again, and closing
+    /// leaves the list as wide as a launch with the panel closed had it.
+    func testRelaunchDoesNotTakeTheWidthTwice() {
+        guard let first = launchThreePanes() else { return }
+        quitAndWait(first)
+        let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "100"]
+        let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "260"]
+        // Whatever the split view keeps across launches, with no panel.
+        let second = launch(env: env, args: args, keepDefaults: true)
+        XCTAssertTrue(element(second, "composeButton").appears(timeout: 10), "the sidebar is open")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        guard let baseline = columns(second, "baseline") else { return }
+        toggle(second, open: true)
+        XCTAssertEqual(placement(second), "pushed")
+        quitAndWait(second)
+        let third = launch(env: env, args: args, keepDefaults: true)
+        XCTAssertTrue(panel(third).appears(timeout: 10), "the panel reopened")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        toggle(third, open: false)
+        guard let after = columns(third, "after") else { return }
+        XCTAssertEqual(after.list, baseline.list, accuracy: 2,
+                       "the relaunch took the list's width twice (\(baseline.list) -> \(after.list))")
+        XCTAssertEqual(after.sidebarWidth, baseline.sidebarWidth, accuracy: 1)
+    }
+
+    /// Centre peek: the toggle stays on the list's toolbar, at the top-right,
+    /// under the card.
+    func testButtonStaysAtTopRightWithTheCentrePeek() {
+        let app = launch(args: ["-readingPaneHidden", "NO"], openStyle: "centerPeek")
+        let row = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(row.appears(timeout: 10))
+        assertButtonStill(app, "centre peek, list")
+        row.click()
+        XCTAssertTrue(app.buttons["exitFocusButton"].appears(timeout: 5), "the peek card is open")
+        assertButtonStill(app, "centre peek, card open")
+        XCTAssertEqual(app.buttons.matching(identifier: "calendarPanelButton").count, 1,
+                       "one Calendar toggle, not one per toolbar")
+    }
+
+    /// Side-by-side compose: the toggle at the top-right, the panel visible
+    /// beside the card, not under it.
+    func testButtonAndPanelWithSideBySideCompose() {
+        let app = launch(args: ["-readingPaneHidden", "NO"])
+        let row = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(row.appears(timeout: 10))
+        row.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5))
+        let reply = app.buttons.matching(NSPredicate(format: "label == 'Reply'")).firstMatch
+        XCTAssertTrue(reply.appears(timeout: 5))
+        reply.click()
+        app.typeKey("\r", modifierFlags: [.command, .shift])
+        let split = element(app, "composeSplit")
+        XCTAssertTrue(split.appears(timeout: 8), "side-by-side compose")
+        assertButtonStill(app, "side-by-side compose")
+        toggle(app, open: true)
+        XCTAssertTrue(panel(app).isHittable, "the panel is under the compose card")
+        XCTAssertGreaterThanOrEqual(panel(app).frame.minX, split.frame.maxX - 1,
+                                    "the compose card overlaps the panel (\(split.frame), \(panel(app).frame))")
+        toggle(app, open: false)
     }
 
     /// The panel's leading edge widens it; the sidebar stays; the width is
@@ -314,28 +414,27 @@ final class CalendarPanelUITests: XCTestCase {
         toggle(again, open: false)
     }
 
-    /// With the stock 360 pt conversation minimum, the CI screen leaves the
-    /// list and the pane less than 260 pt to give: the panel overlays and
-    /// nothing is resized. (Where they can give it, it pushes, and divider 1
-    /// moves: the test checks whichever the measured room calls for.)
+    /// When the list and the pane cannot give 260 pt above their minimums
+    /// (forced: a 2,000 pt conversation minimum), the panel overlays and
+    /// nothing is resized, opening or closing.
     func testOverlayWhenTheColumnsCannotGiveTheWidth() {
-        let app = launch(args: ["-readingPaneHidden", "NO", "-sidebarHidden", "NO"])
+        let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "2000"],
+                         args: ["-readingPaneHidden", "NO", "-sidebarHidden", "NO"])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 10), "the sidebar is open")
         guard let before = columns(app, "before") else { return }
-        let room = max(0, before.list - 420) + max(0, before.pane - 360)
         toggle(app, open: true)
+        XCTAssertEqual(placement(app), "overlay")
         guard let open = columns(app, "open") else { return }
         XCTAssertEqual(open.sidebarWidth, before.sidebarWidth, accuracy: 1, "opening resized the sidebar")
         XCTAssertEqual(open.divider0, before.divider0, accuracy: 1)
-        if room < 260 {
-            XCTAssertEqual(open.divider1, before.divider1, accuracy: 1, "an overlay must resize nothing")
-            XCTAssertGreaterThan(panel(app).frame.minX, open.divider1, "over the reading pane")
-        } else {
-            XCTAssertLessThanOrEqual(open.divider1, before.divider1 + 1)
-        }
+        XCTAssertEqual(open.divider1, before.divider1, accuracy: 1, "an overlay must resize nothing")
+        XCTAssertGreaterThan(panel(app).frame.minX, open.columnMinX, "over the reading pane")
+        XCTAssertLessThanOrEqual(panel(app).frame.width,
+                                 app.windows.firstMatch.frame.maxX - open.columnMinX - 39,
+                                 "the overlay covers the whole column")
         toggle(app, open: false)
         guard let closed = columns(app, "closed") else { return }
-        XCTAssertEqual(closed.divider1, before.divider1, accuracy: 2)
+        XCTAssertEqual(closed.divider1, before.divider1, accuracy: 1, "closing an overlay resized the columns")
         XCTAssertEqual(closed.sidebarWidth, before.sidebarWidth, accuracy: 1)
     }
 }

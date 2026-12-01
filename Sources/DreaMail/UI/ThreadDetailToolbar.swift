@@ -54,6 +54,8 @@ struct ThreadDetailToolbar: ViewModifier {
     let compactMode: Bool
     var focusMode: Bool = false
     var splitMode: Bool = false
+    /// The Calendar panel's toggle, last (DEC-111); not in the centre peek.
+    var calendarButton: Bool = true
     let model: ThreadToolbarModel
     /// Covers the frames before the remounted pane publishes: the host
     /// already holds the warm payload the pane seeds itself from.
@@ -364,7 +366,7 @@ struct ThreadDetailToolbar: ViewModifier {
                 }
                 // The Calendar panel's toggle: the last item of the last
                 // column, so the window's top-right corner (DEC-111).
-                if CalendarFeatures.isEnabled {
+                if CalendarFeatures.isEnabled, calendarButton {
                     ToolbarItem { CalendarPanelButton() }
                 }
             }

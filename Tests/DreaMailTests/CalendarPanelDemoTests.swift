@@ -71,7 +71,9 @@ final class CalendarPanelDemoTests: XCTestCase {
             for (index, line) in lines.enumerated()
             where line.contains("CalendarPanelButton()") || line.contains("CalendarPanelView(")
                 || line.contains("SplitColumnsLocator(") {
-                let context = lines[max(0, index - 30)...index].joined(separator: "\n")
+                // The gate, or the gated `calendarColumn` that calls the
+                // panel's builder, sits just above.
+                let context = lines[max(0, index - 60)...index].joined(separator: "\n")
                 XCTAssertTrue(context.contains("CalendarFeatures.isEnabled"),
                               "\(path):\(index + 1) is not behind CalendarFeatures.isEnabled")
             }

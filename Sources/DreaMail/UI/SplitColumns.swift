@@ -13,8 +13,7 @@ import AppKit
 /// `SplitDividerHolder` (which acts only on left-mouse down or drag) does
 /// not take part.
 final class SplitColumns {
-    struct Widths: Equatable {
-        var sidebar: CGFloat
+    struct Widths {
         var list: CGFloat
         /// The reading pane's column, panel included.
         var column: CGFloat
@@ -33,8 +32,7 @@ final class SplitColumns {
     func widths() -> Widths? {
         guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return nil }
         let views = split.arrangedSubviews
-        let sidebar = split.isSubviewCollapsed(views[0]) || views[0].isHidden ? 0 : views[0].frame.width
-        return Widths(sidebar: sidebar, list: views[1].frame.width, column: views[2].frame.width)
+        return Widths(list: views[1].frame.width, column: views[2].frame.width)
     }
 
     /// Moves divider 1 left by `listGives` points (right when negative).

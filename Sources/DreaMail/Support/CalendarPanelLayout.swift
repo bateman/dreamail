@@ -108,7 +108,9 @@ enum CalendarPanelLayout {
     }
 
     /// The list's part of `amount` taken from (or, negative, given to) the
-    /// list and the pane in proportion to their widths, kept within what
+    /// list and the pane in proportion to their widths (closing: `amount` is
+    /// the panel's width and `pane` the conversation beside it; with no drag
+    /// meanwhile, each gets back exactly what it gave), kept within what
     /// each can give (`listRoom`, `paneRoom`); a whole number of points,
     /// the remainder going to the pane.
     static func share(_ amount: CGFloat, list: CGFloat, pane: CGFloat,
@@ -126,12 +128,16 @@ enum CalendarPanelLayout {
         return gives
     }
 
-    /// Closing a pushed panel with three panes: what the list gets back, in
-    /// the proportion the list and the conversation have now (`pane` is the
-    /// conversation beside the panel). If nobody dragged meanwhile, this is
-    /// exactly what each had before opening.
-    static func closing(list: CGFloat, pane: CGFloat, panel: CGFloat) -> CGFloat {
-        share(panel, list: list, pane: pane)
+    /// The two side panels, Calendar and Ask AI: one at a time, as Gmail's.
+    enum SidePanel { case calendar, askAI }
+
+    /// Which side panels stay open once `opening` opens.
+    static func sidePanels(opening: SidePanel, calendar: Bool,
+                           askAI: Bool) -> (calendar: Bool, askAI: Bool) {
+        switch opening {
+        case .calendar: return (true, false)
+        case .askAI: return (false, true)
+        }
     }
 
     /// A pushed panel whose conversation would go below its minimum (the

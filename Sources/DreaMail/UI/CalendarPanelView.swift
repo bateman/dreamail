@@ -13,6 +13,9 @@ struct CalendarPanelView: View {
     /// The fictional demo calendars (`DREAMAIL_DEMO=1`); otherwise no
     /// events yet (no network in this version).
     let demo: Bool
+    /// Beside the column's content, or over it: its accessibility value, for
+    /// the UI tests and VoiceOver.
+    let pushed: Bool
     let onClose: () -> Void
 
     @State private var dayStart = Calendar.current.startOfDay(for: Date())
@@ -35,6 +38,7 @@ struct CalendarPanelView: View {
         .background(Color.mailContent)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarPanel")
+        .accessibilityValue(pushed ? "pushed" : "overlay")
         .task(id: dayStart) {
             let shown = day
             let loaded = await CalendarPanelSource.events(on: shown, demo: demo)

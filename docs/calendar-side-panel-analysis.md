@@ -424,17 +424,28 @@ How the width moves, with the C-100 holder (`SplitDividerHolder`, PR #155):
   ⌥⌘K (*key down*): the holder does not act, and no priority is raised.
   Its "settle divider 1 on the first drag" step also does not run, since
   this is not a drag; it runs on the user's next real drag as today.
-- While the panel is pushed, the third column's minimum becomes `Pmin + W`
-  (`navigationSplitViewColumnWidth(min:)`), so the user's later drags of
-  divider 1 (holder active: sidebar held at 600) cannot squeeze the
-  conversation below `Pmin`, and divider 0 drags (reading pane held) do
-  not touch the panel. A drag of the panel's own edge applies the same
-  proportional rule to divider 1, again without a mouse event on the split.
-- Window shrinking with the panel pushed: when `R` would go below 0 (the
-  split view would otherwise collapse the sidebar or refuse to shrink),
-  the panel switches to overlay, the minimum goes back to `Pmin`, the
-  columns behave as today. Growing the window again does not switch back on
-  its own; the next open does (simpler, no flicker) [P].
+- As built (PR 1): the third column's minimum is **not** raised while the
+  panel is pushed. Changing a `NavigationSplitView` column's minimum at run
+  time was judged the larger risk for C-100 (it changes the constraints
+  the holder works with, and a window shrink would then take width from
+  the list and the sidebar). Instead, when a divider drag or a window
+  shrink leaves the conversation beside a pushed panel below `Pmin` (or
+  the window below 900 pt), the panel switches to overlay **once the mouse
+  is up**, never in the middle of the drag; until then the conversation is
+  squeezed. Divider 0 drags (reading pane held) do not touch the panel. A
+  drag of the panel's own edge resizes it against the conversation during
+  the drag and, on mouse-up, applies the proportional rule to divider 1.
+- Window shrinking with the panel pushed: the reading pane's column takes
+  the shrink, as today (sidebar and list keep their widths), and the panel
+  switches to overlay as above. What the list gave on opening is kept and
+  given back when the panel closes. Growing the window again does not
+  switch back on its own; the next open does (simpler, no flicker).
+- Divider 1 is moved only on the next main-queue turn after a mouse-up or
+  a key-down, and never while a mouse button is down (a layout change in
+  the middle of a window-resize drag waits for mouse-up). When the
+  three-pane split goes away with the panel pushed (focus, another layout,
+  quit), the list gets back what it gave first, so the next three-pane
+  layout or launch does not take the width twice.
 
 Closing:
 
@@ -445,7 +456,8 @@ Closing:
   exactly the width each had before opening; if they did, their latest
   proportion is kept. Nothing is stored for it. The third column's minimum
   goes back to `Pmin`.
-- An overlaid panel closes without any resize.
+- An overlaid panel closes without any resize, except one that was pushed
+  first: the list gets back what it gave (see window shrinking above).
 
 Other layouts:
 
