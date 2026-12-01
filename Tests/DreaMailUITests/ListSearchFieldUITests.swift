@@ -565,8 +565,15 @@ final class ListSearchFieldUITests: XCTestCase {
                       "nothing selected again")
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         print("ListSearchField [three panes, nothing selected again]: toolbar \(toolbarDump(app))")
-        XCTAssertEqual(toggle.frame.minX, conversationToggleX, accuracy: 4,
-                       "nothing selected again: the pane toggle where it sat with a conversation")
+        // Measured from the divider, not at an absolute x. Dragging the
+        // list/pane divider keeps the sidebar's width (owner's rule,
+        // `SplitDividerHolder`), so the -200 pt drag above leaves the list
+        // at its 420 pt minimum and the reading pane at about 231 pt. An
+        // open conversation asks the pane for about 236 pt, and the divider
+        // moves 5 pt with it; before, the sidebar gave way instead.
+        let againDividerMaxX = listPaneDivider(app, row: row)?.frame.maxX ?? 0
+        XCTAssertEqual(toggle.frame.minX - againDividerMaxX, conversationToggleX - dividerMaxX, accuracy: 4,
+                       "nothing selected again: the pane toggle where it sat with a conversation (\(toggle.frame.minX), divider \(againDividerMaxX); with it \(conversationToggleX), divider \(dividerMaxX))")
     }
 
     /// The window away from the screen's origin, as on the owner's Mac where
