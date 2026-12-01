@@ -2,7 +2,8 @@ import GRDB
 import XCTest
 
 /// The message list's padlock and snippet (OpenPGP, plan item 10): decided
-/// from the MIME structure alone. Never a signature verdict in the list.
+/// from the MIME structure alone; and the seal of a signed message, only
+/// from a verified reading (`PGPCenter.listSeals`), never the structure.
 final class PGPListTests: XCTestCase {
     private func gmail(snippet: String, payload: String) throws -> GMessage {
         try JSONDecoder().decode(GMessage.self, from: Data("""
@@ -311,5 +312,117 @@ final class PGPListTests: XCTestCase {
         for status in [PGPSignatureLine.Status.valid, .invalid, .unknownKey, .revoked, .unsupported] {
             XCTAssertNil(PGPDisplay.note(for: status))
         }
+    }
+
+    // MARK: - Signed mark (seal)
+
+    private func indicator(_ tone: PGPIndicator.Tone, _ reason: PGPIndicator.Reason,
+                           signed: Bool = false, lock: Bool = false) -> PGPIndicator {
+        PGPIndicator(tone: tone, reason: reason, showsSignedMark: signed, showsLock: lock, render: .plain)
+    }
+
+    private let aliceFrom = "Alice <alice@example.org>"
+
+    /// Only the reading pane's green "Body signed by …" earns the seal.
+    func testTheSealNeedsAValidSignatureBoundToTheSender() {
+        let signed = indicator(.positive, .signed(address: "alice@example.org"), signed: true)
+        XCTAssertEqual(PGPDisplay.listSealSigner(signed, fromHeader: aliceFrom), "alice@example.org")
+        XCTAssertEqual(PGPDisplay.listSealSigner(PGPDisplay.bound(signed, displayedFrom: aliceFrom),
+                                                 fromHeader: aliceFrom), "alice@example.org")
+        // The same signature, but the card shows another sender.
+        XCTAssertNil(PGPDisplay.listSealSigner(PGPDisplay.bound(signed, displayedFrom: "Boss <boss@corp.com>"),
+                                               fromHeader: "Boss <boss@corp.com>"))
+        let others: [PGPIndicator] = [
+            indicator(.none, .none),
+            indicator(.warning, .signerIsNotSender),
+            indicator(.neutral, .unknownKey(keyID: "0x1234")),
+            indicator(.error, .badSignature),
+            indicator(.warning, .keyNotValid),
+            indicator(.neutral, .unsupported),
+            indicator(.neutral, .notChecked),
+            indicator(.warning, .partlySigned),
+            indicator(.warning, .partlyEncrypted),
+            indicator(.positive, .encrypted, lock: true),
+            indicator(.positive, .encryptedAndSigned(address: "alice@example.org"), signed: true, lock: true),
+            indicator(.neutral, .decryptionUnavailable),
+            indicator(.neutral, .passphraseRequired),
+            indicator(.error, .decryptionFailed),
+            indicator(.error, .notIntegrityProtected),
+            // Defence in depth: a signed reason without the mark or the tone.
+            indicator(.positive, .signed(address: "alice@example.org")),
+            indicator(.warning, .signed(address: "alice@example.org"), signed: true),
+        ]
+        for other in others {
+            XCTAssertNil(PGPDisplay.listSealSigner(other, fromHeader: aliceFrom), "\(other.reason)")
+        }
+    }
+
+    /// A display name holding another address: the row would show it next
+    /// to the seal, so no seal.
+    func testNoSealWhenTheDisplayNameNamesAnotherAddress() {
+        let signed = indicator(.positive, .signed(address: "mallory@evil.example"), signed: true)
+        for header in ["\"ceo@company.com\" <mallory@evil.example>", "CEO (ceo@company.com) <mallory@evil.example>",
+                       "ceo@company.com via Mallory <mallory@evil.example>"] {
+            XCTAssertNil(PGPDisplay.listSealSigner(signed, fromHeader: header), header)
+        }
+        for header in ["Mallory <mallory@evil.example>", "\"MALLORY@evil.example\" <mallory@evil.example>",
+                       "mallory@evil.example"] {
+            XCTAssertEqual(PGPDisplay.listSealSigner(signed, fromHeader: header), "mallory@evil.example", header)
+        }
+        XCTAssertEqual(PGPDisplay.listSealText(signer: "alice@example.org"),
+                       "Latest message body signed by alice@example.org")
+    }
+
+    private func listMessage(_ id: String, account: String = "a@example.com", date: Date, subject: String = "S",
+                             from: String = "Alice <alice@example.org>", snippet: String = "Hi") -> Message {
+        Message(id: "\(account):\(id)", accountId: account, gmailId: id, threadId: "\(account):t1",
+                fromHeader: from, toHeader: account, ccHeader: "", bccHeader: "", subject: subject,
+                date: date, snippet: snippet, bodyText: "", bodyHTML: nil,
+                messageIdHeader: "", referencesHeader: "", labelIds: "INBOX",
+                isUnread: false, hasAttachment: false)
+    }
+
+    private func derive(_ messages: [Message], account: String = "a@example.com") throws -> MailThread {
+        try XCTUnwrap(SyncEngine.deriveThread(threadKey: "\(account):t1", gmailThreadId: "t1",
+                                              accountId: account, messages: messages, existing: nil))
+    }
+
+    private func seal(_ message: Message) -> [PGPCenter.ListSealKey: String] {
+        [PGPCenter.ListSealKey(threadId: message.threadId, date: message.date,
+                               fromHeader: message.fromHeader, snippet: message.snippet): "alice@example.org"]
+    }
+
+    /// The two key builders agree: the key of a checked message equals the
+    /// key of the row `deriveThread` makes from it, also when the row's
+    /// subject comes from an older message.
+    func testTheRowKeyIsTheNewestMessagesKey() throws {
+        let newest = Date(timeIntervalSince1970: 1_800_000_000.123)
+        let m2 = listMessage("m2", date: newest, subject: "Re: Plan", snippet: "Latest")
+        let m1 = listMessage("m1", date: newest.addingTimeInterval(-3600), subject: "Plan", snippet: "First")
+        let thread = try derive([m2, m1])
+        XCTAssertEqual(PGPCenter.ListSealKey(thread: thread), seal(m2).keys.first)
+        XCTAssertNotEqual(PGPCenter.ListSealKey(thread: thread), seal(m1).keys.first)
+        // The same conversation id in another account is another row.
+        let other = try derive([listMessage("m2", account: "b@example.com", date: newest,
+                                            subject: "Re: Plan", snippet: "Latest")], account: "b@example.com")
+        XCTAssertNotEqual(PGPCenter.ListSealKey(thread: other), seal(m2).keys.first)
+        XCTAssertNil(PGPDisplay.listSealText(for: other, seals: seal(m2)))
+    }
+
+    /// The row: the seal only for the newest message's verified reading,
+    /// its text for the tooltip and VoiceOver, and never with the padlock.
+    func testTheRowShowsTheSealOnlyForTheNewestMessage() throws {
+        let newest = Date(timeIntervalSince1970: 1_800_000_000)
+        let m2 = listMessage("m2", date: newest, from: "Bob <b@example.com>", snippet: "Reply")
+        let m1 = listMessage("m1", date: newest.addingTimeInterval(-60))
+        let thread = try derive([m2, m1])
+        XCTAssertNil(PGPDisplay.listSealText(for: thread, seals: [:]))
+        // An older signed message, a newer unsigned reply: no seal.
+        XCTAssertNil(PGPDisplay.listSealText(for: thread, seals: seal(m1)))
+        XCTAssertEqual(PGPDisplay.listSealText(for: thread, seals: seal(m2)),
+                       "Latest message body signed by alice@example.org")
+        var encrypted = thread
+        encrypted.isEncrypted = true
+        XCTAssertNil(PGPDisplay.listSealText(for: encrypted, seals: seal(m2)), "padlock only")
     }
 }

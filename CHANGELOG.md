@@ -7,6 +7,17 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **A seal marks signed messages in the list.** A conversation whose
+  latest message has a valid OpenPGP signature from its sender shows a small
+  seal next to it, like the padlock of encrypted mail; its tooltip and
+  VoiceOver say "Latest message body signed by" and the address. It
+  appears once the message has been checked, that is after you open it,
+  and goes when the screen locks, the Mac sleeps or keys change, until the
+  message is checked again. An unknown key, a bad or expired signature, a
+  signature by someone other than the sender, or a sender name that holds
+  another address gives no seal; an encrypted message keeps only the
+  padlock.
+
 - **OpenPGP: a default for new messages, per account.** Settings →
   OpenPGP keys has "Default for new messages": None (as before), Sign, or
   Sign and encrypt. A new message, reply, reply all or forward opens with
