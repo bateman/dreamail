@@ -153,7 +153,8 @@ enum CalendarPanelLayout {
                              contentMin: CGFloat, pushed: Bool) -> CGFloat {
         // The handle is on the panel's leading edge: dragging left widens.
         var width = min(max(start - translation, minWidth), maxWidth)
-        if pushed { width = min(width, max(minWidth, column - contentMin)) }
+        width = pushed ? min(width, max(minWidth, column - contentMin))
+                       : min(width, overlayWidth(width, column: column))
         return width.rounded()
     }
 }

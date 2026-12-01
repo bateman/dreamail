@@ -21,6 +21,11 @@ final class SplitColumns {
     }
 
     fileprivate weak var split: NSSplitView?
+    /// What the list has given the pushed panel (divider 1 moved left by
+    /// it): given back if the split view goes away first (layout change,
+    /// window closed), so the next three-pane layout does not start with a
+    /// narrower list.
+    var listGave: CGFloat = 0
 
     /// The current widths, or nil when the three-pane split is not on
     /// screen.
@@ -40,6 +45,14 @@ final class SplitColumns {
               split.arrangedSubviews.count == 3 else { return }
         let position = split.arrangedSubviews[1].frame.maxX - listGives
         split.setPosition(position.rounded(), ofDividerAt: 1)
+    }
+
+    /// The split view is leaving its window with the panel still pushed.
+    @MainActor
+    fileprivate func giveBack() {
+        guard listGave != 0 else { return }
+        moveListDivider(by: -listGave)
+        listGave = 0
     }
 }
 
@@ -62,6 +75,11 @@ struct SplitColumnsLocator: NSViewRepresentable {
         required init?(coder: NSCoder) { return nil }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { columns.giveBack() }
+            super.viewWillMove(toWindow: newWindow)
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()

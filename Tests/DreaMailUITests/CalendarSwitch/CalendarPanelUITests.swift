@@ -246,6 +246,43 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertTrue(panel(app).exists, "the panel is still open")
     }
 
+    /// Leaving three panes with the panel pushed (focus and back) gives the
+    /// list its width back: after closing, the list is as wide as before.
+    func testFocusRoundTripKeepsTheListWidth() {
+        guard let app = launchThreePanes() else { return }
+        let row = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(row.appears(timeout: 10))
+        row.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        guard let before = columns(app, "before") else { return }
+        toggle(app, open: true)
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(app.buttons["exitFocusButton"].appears(timeout: 5), "focus")
+        XCTAssertTrue(panel(app).appears(timeout: 5), "the panel stays open in focus")
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(5) { self.dividers(app).count == 2 }, "back to three panes")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        toggle(app, open: false)
+        guard let after = columns(app, "after") else { return }
+        XCTAssertEqual(after.sidebarWidth, before.sidebarWidth, accuracy: 1, "the round trip resized the sidebar")
+        XCTAssertEqual(after.list, before.list, accuracy: 2, "the round trip left the list narrower")
+    }
+
+    /// Divider 1 dragged right under a pushed panel squeezes the
+    /// conversation: the panel turns into an overlay, the sidebar stays.
+    func testDraggingTheListWiderTurnsThePanelIntoAnOverlay() {
+        guard let app = launchThreePanes() else { return }
+        toggle(app, open: true)
+        guard let open = columns(app, "open") else { return }
+        drag(dividers(app)[1], by: 160)
+        guard let after = columns(app, "after") else { return }
+        XCTAssertEqual(after.sidebarMinX, open.sidebarMinX, accuracy: 1, "the drag moved the sidebar")
+        XCTAssertEqual(after.sidebarWidth, open.sidebarWidth, accuracy: 1, "the drag resized the sidebar")
+        XCTAssertTrue(panel(app).exists, "the panel is still open")
+        XCTAssertGreaterThan(panel(app).frame.minX, after.columnMinX, "the panel lies over the reading pane")
+    }
+
     /// The panel's leading edge widens it; the sidebar stays; the width is
     /// kept across close, reopen and relaunch.
     func testPanelEdgeResizesAndTheWidthPersists() {

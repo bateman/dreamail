@@ -241,13 +241,25 @@ struct CalendarPanelView: View {
 struct CalendarPanelResizeHandle: View {
     let onChanged: (CGFloat) -> Void
     let onEnded: () -> Void
+    @State private var cursorPushed = false
 
     var body: some View {
         Color.clear
             .frame(width: 6)
             .contentShape(Rectangle())
             .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                if inside, !cursorPushed {
+                    NSCursor.resizeLeftRight.push()
+                    cursorPushed = true
+                } else if !inside, cursorPushed {
+                    NSCursor.pop()
+                    cursorPushed = false
+                }
+            }
+            // Closed with the pointer on it (⌥⌘K): no cursor left pushed.
+            .onDisappear {
+                if cursorPushed { NSCursor.pop() }
+                cursorPushed = false
             }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)

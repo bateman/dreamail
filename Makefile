@@ -300,7 +300,7 @@ ui-test-ci:
 # unit-test job's DerivedData cache instead of recompiling the app.
 # The app under test is io.github.bateman.DreaMail.uitest (UI_TEST_BUNDLE_ID
 # above), never the daily Debug app; locally it builds into $(UI_DD).
-# No UI_SHARD: the whole suite.
+# No UI_SHARD: the whole suite, but for the Calendar classes (one shard of one).
 # UI_CALENDAR=1: the Calendar job instead. The build has DREAMAIL_CALENDAR=YES
 # (on this command line only: Config/Signing.xcconfig, install and release
 # keep the tracked value) and runs the classes that need it
@@ -331,6 +331,8 @@ ui-test: gen
 		flags=$$(python3 .github/scripts/ui-shards.py calendar) || exit 1; \
 	elif [ -n "$(UI_SHARD)" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py flags "$(UI_SHARD)" "$(UI_SHARDS)") || exit 1; \
+	else \
+		flags=$$(python3 .github/scripts/ui-shards.py flags 1 1) || exit 1; \
 	fi; \
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \

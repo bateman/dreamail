@@ -184,6 +184,9 @@ final class CalendarPanelLayoutTests: XCTestCase {
                                            contentMin: 360, pushed: true), 260)
         XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -500, column: 1_000,
                                            contentMin: 360, pushed: false), 480)
+        // An overlay never covers the whole column.
+        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -200, column: 420,
+                                           contentMin: 360, pushed: false), 380)
         // Pushed, the conversation keeps its minimum.
         XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -100, column: 700,
                                            contentMin: 360, pushed: true), 340)
