@@ -67,29 +67,27 @@ final class RPGPLinkedTests: XCTestCase {
         /// returns its fingerprint. GnuPG 2.4 marks its keys as taking its
         /// own OCB packet (type 20, not in RFC 9580) and then encrypts to
         /// them with it; unless `gnupgAEAD`, the preferences are reset so it
-        /// writes standard SEIPD v1, as other clients do. A key the library
-        /// cannot read back is deleted and made again (`RPGPAcceptedKeys`);
-        /// it is checked unprotected, then given its passphrase.
+        /// writes standard SEIPD v1, as other clients do. A key whose secret
+        /// export the library refuses (rpgp#901) is deleted and made again
+        /// (`RPGPAcceptedKeys`).
         func makeKey(_ userID: String, passphrase: String = "", gnupgAEAD: Bool = false) async throws -> String {
-            let fingerprint = try await RPGPAcceptedKeys.make("GnuPG key \(userID)", {
+            try await RPGPAcceptedKeys.make("GnuPG key \(userID)", {
                 () throws -> (key: String, secretKey: Data) in
-                let fingerprint = try newKey(userID, gnupgAEAD: gnupgAEAD)
-                return (fingerprint, try secretKey(fingerprint))
+                let fingerprint = try newKey(userID, passphrase: passphrase, gnupgAEAD: gnupgAEAD)
+                return (fingerprint, try secretKey(fingerprint, passphrase: passphrase))
             }, discard: { (fingerprint: String) in
                 _ = try run(["--yes", "--delete-secret-and-public-key", fingerprint])
             })
-            if !passphrase.isEmpty { try run(unlock(passphrase) + ["--passwd", fingerprint]) }
-            return fingerprint
         }
 
-        private func newKey(_ userID: String, gnupgAEAD: Bool) throws -> String {
-            try run(unlock("") + ["--quick-gen-key", userID, "ed25519", "sign,cert", "never"])
+        private func newKey(_ userID: String, passphrase: String, gnupgAEAD: Bool) throws -> String {
+            try run(unlock(passphrase) + ["--quick-gen-key", userID, "ed25519", "sign,cert", "never"])
             let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
             let fingerprint = try XCTUnwrap(listing.split(separator: "\n")
                 .first { $0.hasPrefix("fpr:") }?.split(separator: ":", omittingEmptySubsequences: false)[9])
-            try run(unlock("") + ["--quick-add-key", String(fingerprint), "cv25519", "encr", "never"])
+            try run(unlock(passphrase) + ["--quick-add-key", String(fingerprint), "cv25519", "encr", "never"])
             if !gnupgAEAD {
-                try run(unlock("") + ["--command-fd", "0", "--edit-key", String(fingerprint)],
+                try run(unlock(passphrase) + ["--command-fd", "0", "--edit-key", String(fingerprint)],
                         input: Data("setpref AES256 AES128 SHA256 ZLIB\ny\nsave\n".utf8))
             }
             return String(fingerprint)
@@ -343,8 +341,8 @@ final class RPGPLinkedTests: XCTestCase {
             XCTAssertEqual(keys.map(\.canEncryptOutbound), [false], fingerprint)
         }
 
-        let made = try await libraryKey(PGPKeyGenerationRequest(userID: "Bob <bob@example.org>"),
-                                        passphrase: bobPassphrase, by: engine)
+        let made = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Bob <bob@example.org>"),
+                                                passphrase: bobPassphrase)
         let modern = try await engine.inspectKeys(made.publicKey)
         XCTAssertEqual(modern.map(\.canSignOutbound), [true])
         XCTAssertEqual(modern.map(\.canEncryptOutbound), [true])
@@ -386,33 +384,14 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// A key made by the library and imported into `engine`'s store, as a
-    /// secret key from a file is.
+    /// secret key from a file is. No retry: the library's v6 keys are not
+    /// hit by rpgp#901, so any failure here is real.
     private func generatedKey(_ userID: String, passphrase: Data,
                               into engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        let key = try await libraryKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase, by: engine)
+        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
         let imported = try await engine.importSecretKeys(key.secretKey)
         XCTAssertEqual(imported.map(\.key), [key.summary.key])
         return key
-    }
-
-    /// A key made by the library that it reads back (`RPGPAcceptedKeys`).
-    private func libraryKey(_ request: PGPKeyGenerationRequest, passphrase: Data,
-                            by engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        try await RPGPAcceptedKeys.make("library key \(request.userID)") {
-            let key = try await engine.generateKey(request, passphrase: passphrase)
-            return (key, key.secretKey)
-        }
-    }
-
-    /// A key made by `PGPCenter.generateKey`, which reads it back itself
-    /// (three tries); through `RPGPAcceptedKeys` like every other test key.
-    private func centerKey(_ center: PGPCenter, accountId: String, name: String, address: String,
-                           passphrase: Data) async throws -> PGPGeneratedKey {
-        try await RPGPAcceptedKeys.make("app key \(address)") {
-            let key = try await center.generateKey(accountId: accountId, name: name, address: address,
-                                                   passphrase: passphrase)
-            return (key, key.secretKey)
-        }
     }
 
     /// The backup's revocation file is neutralized as GnuPG does it:
@@ -472,9 +451,9 @@ final class RPGPLinkedTests: XCTestCase {
         let offered = try await engine.capabilities().profiles
         XCTAssertEqual(Set(offered), Set(expected.keys))
         for profile in offered {
-            let key = try await libraryKey(
+            let key = try await engine.generateKey(
                 PGPKeyGenerationRequest(userID: "Alice Example <alice@example.org>", profile: profile),
-                passphrase: alicePassphrase, by: engine)
+                passphrase: alicePassphrase)
             XCTAssertEqual(key.profile, profile)
             XCTAssertEqual(PGPKeyAlgorithms.text(for: key.summary), expected[profile])
             let read = try await engine.inspectKeys(key.publicKey)
@@ -590,8 +569,8 @@ final class RPGPLinkedTests: XCTestCase {
                                makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
                   forgetSendPermission: { _ in })
         let from = "alice@example.org"
-        let alice = try await centerKey(center, accountId: account, name: "Alice Example", address: from,
-                                        passphrase: alicePassphrase)
+        let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
+                                                 passphrase: alicePassphrase)
         try await DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets,
                                       passphrases: PGPPassphrases())
             .addGeneratedKey(alice, address: from)
@@ -688,8 +667,8 @@ final class RPGPLinkedTests: XCTestCase {
         var publicKeys: [String: Data] = [:]
         for (account, name, passphrase) in [(aliceAccount, "Alice Example", alicePassphrase),
                                             (bobAccount, "Bob", bobPassphrase)] {
-            let key = try await centerKey(center, accountId: account, name: name, address: account,
-                                          passphrase: passphrase)
+            let key = try await center.generateKey(accountId: account, name: name, address: account,
+                                                   passphrase: passphrase)
             try await DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets,
                                           passphrases: PGPPassphrases())
                 .addGeneratedKey(key, address: account)
@@ -844,8 +823,8 @@ final class RPGPLinkedTests: XCTestCase {
                                makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
                                forgetSendPermission: { _ in })
         let from = "alice@example.org"
-        let alice = try await centerKey(center, accountId: account, name: "Alice Example", address: from,
-                                        passphrase: alicePassphrase)
+        let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
+                                                 passphrase: alicePassphrase)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -923,8 +902,8 @@ final class RPGPLinkedTests: XCTestCase {
                                makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
                                forgetSendPermission: { _ in })
         func backup(_ address: String) async throws -> PGPGeneratedKey {
-            try await centerKey(center, accountId: me, name: "Alice", address: address,
-                                passphrase: alicePassphrase)
+            try await center.generateKey(accountId: me, name: "Alice", address: address,
+                                         passphrase: alicePassphrase)
         }
 
         // Imported: bound to the account's address, and it signs.
@@ -994,8 +973,8 @@ final class RPGPLinkedTests: XCTestCase {
                                forgetSendPermission: { _ in })
         func kept(_ name: String, _ address: String, in accountId: String,
                   passphrase: Data) async throws -> PGPGeneratedKey {
-            let key = try await centerKey(center, accountId: accountId, name: name, address: address,
-                                          passphrase: passphrase)
+            let key = try await center.generateKey(accountId: accountId, name: name, address: address,
+                                                   passphrase: passphrase)
             try await DatabasePGPKeyStore(accountId: accountId, database: q, secrets: secrets,
                                           passphrases: PGPPassphrases())
                 .addGeneratedKey(key, address: address)
