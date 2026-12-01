@@ -565,8 +565,11 @@ final class ListSearchFieldUITests: XCTestCase {
                       "nothing selected again")
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         print("ListSearchField [three panes, nothing selected again]: toolbar \(toolbarDump(app))")
-        XCTAssertEqual(toggle.frame.minX, conversationToggleX, accuracy: 4,
-                       "nothing selected again: the pane toggle where it sat with a conversation")
+        // Measured from the divider: a conversation can need a few points
+        // more than the empty pane and move it (the list at its minimum).
+        let againDividerMaxX = listPaneDivider(app, row: row)?.frame.maxX ?? 0
+        XCTAssertEqual(toggle.frame.minX - againDividerMaxX, conversationToggleX - dividerMaxX, accuracy: 4,
+                       "nothing selected again: the pane toggle where it sat with a conversation (\(toggle.frame.minX), divider \(againDividerMaxX); with it \(conversationToggleX), divider \(dividerMaxX))")
     }
 
     /// The window away from the screen's origin, as on the owner's Mac where
