@@ -7,12 +7,15 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
-- **Send stays on a new message with a tall signature.** In the floating
-  compose card (500 pt high), a rendered Gmail signature with many lines
-  pushed the bottom bar (attach, formatting, Snippets, trash, Send) below
-  the card's edge, where it was cut off. The signature now gives way when
-  the card is short and scrolls inside, so the bar always shows. UI test
-  with a long demo signature (`DREAMAIL_DEMO_SIGNATURE=long`).
+- **Send stays on a new message with a tall signature; Full screen.** In
+  the floating compose card (500 pt high), a rendered Gmail signature with
+  many lines pushed the bottom bar (attach, formatting, Snippets, trash,
+  Send) below the card's edge, where it was cut off. The signature now
+  shares the room with the text, down to about three lines, and scrolls
+  inside; whatever does not fit between the header and the bar (Cc and Bcc,
+  panels, notices) is cut there instead of the bar. As in Gmail, a new message's
+  header now has Full screen between Minimize and Close: the card takes
+  the window's height, and the same button brings it back.
 
 - **Signed and encrypted mail arrives intact** (behind the build switch):
   Gmail's API rewrote OpenPGP messages before delivering them (the recipient

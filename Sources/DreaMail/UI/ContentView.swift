@@ -906,11 +906,16 @@ struct ContentView: View {
     @ViewBuilder
     private func composeChrome(_ request: MailStore.ComposeRequest) -> some View {
         let minimized = store.composeMinimized
-        let presentation = ComposePlacement.resolvedPresentation(
+        let resolved = ComposePlacement.resolvedPresentation(
             request.presentation,
             paneHeight: readingPaneFrame.height,
             readingPaneEmpty: readingPaneIsEmpty,
             paneWidth: readingPaneFrame.width)
+        // Full screen is a floating card as tall as the host (also over an
+        // empty pane, which would otherwise fill only the pane).
+        let fullScreen = store.composeFullScreen && !minimized
+            && (resolved == .floating || resolved == .pane)
+        let presentation: ComposePresentation = fullScreen ? .floating : resolved
         // Minimized always docks like floating regardless of presentation.
         let chromePresentation: ComposePresentation = minimized ? .floating : presentation
         let inline = presentation == .inline && !minimized
@@ -929,6 +934,8 @@ struct ContentView: View {
         let paneHeight = ComposePlacement.effectivePaneCardHeight(
             paneHeight: readingPaneFrame.height)
         let cardHeight: CGFloat = minimized ? 40
+            : fullScreen ? ComposePlacement.fullScreenCardHeight(
+                hostHeight: composeHostFrame.height)
             : split ? max(composeHostFrame.height - splitPad * 2, 400)
             : pane ? paneHeight
             : (inline ? inlineHeight

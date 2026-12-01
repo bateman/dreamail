@@ -429,6 +429,22 @@ final class ComposePlacementTests: XCTestCase {
             ComposePlacement.preferredFloatingCardHeight)
     }
 
+    // MARK: Full screen new message
+
+    func testFullScreenCardFillsHostLessGutters() {
+        XCTAssertEqual(
+            ComposePlacement.fullScreenCardHeight(hostHeight: 900),
+            900 - ComposePlacement.floatingBottomPadding - ComposePlacement.floatingTopGutter,
+            accuracy: 0.001)
+    }
+
+    func testFullScreenCardKeepsFloorAndUnmeasuredDefault() {
+        XCTAssertEqual(ComposePlacement.fullScreenCardHeight(hostHeight: 100),
+                       ComposePlacement.minFloatingCardHeight)
+        XCTAssertEqual(ComposePlacement.fullScreenCardHeight(hostHeight: 0),
+                       ComposePlacement.preferredFloatingCardHeight)
+    }
+
     func testFloatingCardHeightNeverBelowFloor() {
         // Pathologically short host: still at least minFloatingCardHeight.
         let h = ComposePlacement.effectiveFloatingCardHeight(hostHeight: 100)

@@ -35,12 +35,12 @@ enum DemoSeed {
 
     /// What the demo account's Gmail returns for its signature: imported at
     /// launch by the same code as a real account's (no network).
-    /// `DREAMAIL_DEMO_SIGNATURE=long` (UI tests only) adds lines past the
-    /// compose block's height limit, as a full postal signature.
+    /// With `DREAMAIL_UI_TEST=1`, `DREAMAIL_DEMO_SIGNATURE=long` adds lines
+    /// past the compose block's height limit, as a full postal signature.
     static func gmailSignatures(environment: [String: String]) -> [String: String] {
         var html = "<div dir=\"ltr\">Alex Rivera<br><b>Example Studio</b><br>"
             + "<a href=\"https://example.com\">example.com</a>"
-        if environment["DREAMAIL_DEMO_SIGNATURE"] == "long" {
+        if environment["DREAMAIL_UI_TEST"] == "1", environment["DREAMAIL_DEMO_SIGNATURE"] == "long" {
             html += (1...14).map { "<br>Example line \($0)" }.joined()
         }
         return [account: html + "</div>"]

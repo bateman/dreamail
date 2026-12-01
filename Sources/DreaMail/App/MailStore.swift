@@ -489,10 +489,14 @@ final class MailStore {
         didSet {
             guard oldValue?.id != composeRequest?.id else { return }
             composeMode = .expanded
+            composeFullScreen = false
             slashPickerVisible = false
             fromPickerOpen = false
         }
     }
+    /// The floating card fills the window's height (Gmail's Full screen);
+    /// off again for every new card.
+    var composeFullScreen = false
     enum ComposeMode { case expanded, minimized, finishing }
     var composeMode: ComposeMode = .expanded
     /// Compose card is collapsed to a title strip. Draft
