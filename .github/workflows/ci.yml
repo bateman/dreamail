@@ -14,13 +14,19 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run it replaces. On main, runs
-# for different commits never cancel each other: each push run decides from
-# its own commits whether to build (see the `changes` job), so a cancelled
-# run would leave its commits untested. Two runs for the same main commit
-# (a push and a manual run) still collapse into the later one.
+# One group per branch: a pull request run (keyed by its head branch) and a
+# manual run on that branch share it, so a new head cancels the run of the
+# head it replaces, whichever event started either. A pull request from a
+# fork (or from a deleted fork) is keyed by its number instead, `pr:N`: no
+# branch name can hold a colon, so it cannot cancel a run of ours.
+# Runs on main and on tags (a release) get a group of their own (`run:` and
+# the run id, which no branch name can equal) and are never cancelled: each push run on main decides from its own
+# commits whether to build (see the `changes` job), so a cancelled run would
+# leave them untested, and `make release` waits for its run. A group with
+# `cancel-in-progress: false` would not do: a newer pending run still
+# replaces an older pending one in the same group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('run:{0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -54,7 +60,7 @@ jobs:
       - name: Shellcheck the shell scripts
         run: make shellcheck
 
-  # Whether the macOS job below has anything to do: not when every changed
+  # Whether the macOS jobs below have anything to do: not when every changed
   # file is documentation that neither the build nor a test reads
   # (.github/scripts/needs-build.py has the list). A pull request into main
   # compares its merge commit with main; a push to main compares with the
@@ -163,13 +169,15 @@ jobs:
   # The next toolchain, ahead of the runner move: the app and both test
   # targets built with Xcode 27 (Swift 6.4) and warnings as errors, and the
   # unit tests run. Advisory: `continue-on-error` keeps a red result here
-  # from failing the run. Like `ui-test`, only for a release and a manual run
-  # (`make ui-test-ci`), so it never competes with the `test` job for the
-  # macOS runners on a push or a pull request. No build cache: a cold build,
-  # with nothing saved for the other jobs.
+  # from failing the run. Not on a pull request: it gates nothing, so once
+  # per commit on main (and on a release or a manual run) is enough, and it
+  # leaves the macOS runners to the jobs that do gate a merge. Skipped like
+  # `test` for a docs-only change. No build cache: a cold build, with
+  # nothing saved for the other jobs.
   build-xcode-27:
     name: Build with Xcode 27 (advisory)
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.build != 'false' }}
     runs-on: xcode-27
     continue-on-error: true
     timeout-minutes: 25
@@ -212,11 +220,14 @@ jobs:
     # the test classes by measured duration. `make release` and
     # `make ui-test-ci` wait for the whole run, so they need every shard.
     name: UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})
-    # Not on every push or pull request. Runs when a release is published
-    # and on a manual run; `make release` starts a manual run on main and
-    # waits for it before it publishes, and `make ui-test-ci` starts one on
-    # any pushed branch.
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    # On every event, so a pull request run is the whole CI and nobody has to
+    # start a second, manual run for the same commit. Skipped like `test`
+    # (same condition) when `changes` found a docs-only change; a release and
+    # a manual run always build. A skipped shard reports the unexpanded name
+    # `UI smoke tests (${{ matrix.shard }} of ...)`: harmless while the shards
+    # are not required checks; a required check would wait forever on it.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: macos-26
     strategy:
       # One shard failing must not cancel the others: every result counts.

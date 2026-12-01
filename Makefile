@@ -12,7 +12,7 @@
 #   make test      is the gate: run it before every commit (the pre-commit
 #                  hook from `make hooks` does it).
 #   make ui-test   is CI-only locally: XCUITest hijacks the desktop. GitHub
-#                  runs it for a release only (`make ui-test-ci` starts it).
+#                  runs it in every CI run (`make ui-test-ci` starts one).
 #                  Locally it refuses unless UI_TEST_LOCAL=1.
 #   make build     just compile the test (Debug) app; don't launch it.
 #   make checks    the Linux CI checks: workflow/package pins, the Python
@@ -257,36 +257,27 @@ test: gen
 	xcodebuild test -project $(PROJECT) -scheme DreaMailTests \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS)
 
-# Run the CI workflow, UI smoke tests included, on GitHub for the pushed HEAD
-# and wait for the result. The branch must be pushed. Requires the gh CLI.
-# A manual run is the only event besides a published release that runs the
-# UI job (see .github/workflows/ci.yml).
+# The whole CI workflow, UI smoke tests included, green on GitHub for the
+# pushed HEAD. A pull request, push or manual run that already passed there
+# with every UI shard counts (a push to main runs the whole CI, so
+# `make release` usually starts nothing); otherwise a manual run starts and
+# this waits for it. It cancels a run in progress on the same branch (never
+# on main). The branch must be pushed. Requires the gh CLI.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
-	start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	echo "Starting CI with the UI smoke tests on $$ref ($$sha)…"; \
-	gh workflow run ci.yml --ref "$$ref" || exit 1; \
-	id=""; for i in 1 2 3 4 5 6 7 8 9 10; do \
-		sleep 3; \
-		id=$$(gh run list --workflow ci.yml --event workflow_dispatch --commit "$$sha" \
-			--limit 5 --json databaseId,createdAt \
-			-q "[.[] | select(.createdAt >= \"$$start\")][0].databaseId // empty"); \
-		[ -n "$$id" ] && break; \
-	done; \
-	[ -n "$$id" ] || { echo "Could not find the run that was just started."; exit 1; }; \
-	gh run watch "$$id" --exit-status --interval 20
+	echo "CI with the UI smoke tests on $$ref ($$sha)..."; \
+	.github/scripts/run-ci.sh --reuse "$$ref" "$$sha" > /dev/null
 
 # Small end-to-end pass over the fictional inbox. No Google account or network
 # is involved; this catches launch, navigation, compose, and Settings regressions.
 #
 # CI-ONLY locally: XCUITest cannot run headless on macOS — it launches the app,
 # takes focus, and injects keyboard/mouse events into the live desktop, so a
-# local run hijacks the machine for its duration. GitHub Actions runs unit
-# tests + build on every pull_request and push to main. The UI suite takes
-# about 20 minutes of tests (two parallel CI jobs, each on a restored
-# build cache), so it runs only for a release: `make release` starts it
-# on GitHub and waits (`make ui-test-ci`), and it runs again when the release
-# is published. Locally the gate is `make test`. To run the UI suite here
+# local run hijacks the machine for its duration. GitHub Actions runs it,
+# with the unit tests and the build, on every pull request, push to main,
+# release and manual run, in two parallel jobs on a restored build cache
+# (about 20 minutes of tests); `make release` starts a run on main and waits
+# (`make ui-test-ci`). Locally the gate is `make test`. To run the UI suite here
 # anyway (and surrender the desktop while it runs):
 # UI_TEST_LOCAL=1 make ui-test
 #

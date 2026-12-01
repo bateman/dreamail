@@ -426,7 +426,6 @@ Aggiornato il 1° dicembre 2026.
 - Selettore della lingua per messaggio.
 - Avatar nel selettore del mittente.
 - Asterischi `**` visibili nella finestra di scrittura (offerto il 1° dicembre 2026, non avviato).
-- CI: evitare il doppio run sulle PR (quello automatico su `pull_request` più quello lanciato a mano dall'orchestratore), che raddoppia il consumo dei runner macOS già saturi; il 1° dicembre 2026 molti job sono stati annullati senza trovare un runner. Modifica alla CI, livello standard.
 
 ### Da verificare
 
