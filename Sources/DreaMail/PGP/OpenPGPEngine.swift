@@ -200,6 +200,14 @@ enum PGPEngineError: Error, Sendable, Equatable {
     case keysUnavailable
 }
 
+/// Why a key import in Settings was refused or did not take.
+enum PGPKeyImportError: Error, Equatable {
+    /// "Import public key…" with a file that holds a secret key.
+    case secretKeyInPublicImport
+    /// The import ran but the account's key list does not show the key.
+    case notListed
+}
+
 extension OpenPGPEngine {
     /// Engines that never read a key just made (test stand-ins) refuse.
     func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
