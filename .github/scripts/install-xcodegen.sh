@@ -20,7 +20,14 @@ url="https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}
 dest="${RUNNER_TEMP:?RUNNER_TEMP is not set}/xcodegen-${XCODEGEN_VERSION}"
 zip="${dest}.zip"
 
-curl --fail --silent --show-error --location --retry 3 \
+# GitHub's release CDN sometimes answers with odd errors (HTTP 618, exit 56)
+# that plain --retry treats as permanent, failing the whole macOS job. Retry
+# every error: 6 retries with curl's doubling backoff (1, 2, 4 ... 32 s) span
+# about a minute, and --max-time bounds each attempt so a stalled transfer is
+# retried too. curl drops a failed attempt's partial file before retrying, and
+# the SHA-256 check below still decides whether the zip is accepted.
+curl --fail --silent --show-error --location \
+  --retry 6 --retry-all-errors --max-time 120 \
   --proto '=https' --proto-redir '=https' \
   --output "$zip" "$url"
 
