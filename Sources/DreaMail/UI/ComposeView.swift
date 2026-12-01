@@ -129,6 +129,11 @@ struct ComposeView: View {
     /// A signed schedule whose passphrase sheet opens once the date sheet
     /// has gone.
     @State private var pendingSignPrompt: ComposeSignedFinish?
+    /// The send or schedule waiting for Google's permission to send OpenPGP
+    /// mail over SMTP for this account (DEC-104); the pending one opens once
+    /// the date sheet has gone.
+    @State private var sendPermissionPrompt: ComposeSignedFinish?
+    @State private var pendingSendPermissionPrompt: ComposeSignedFinish?
     @State private var signPassphrase = ""
     @State private var signPassphraseWrong = false
     /// Signing or encrypting in flight: the card is locked and nothing is
@@ -1041,6 +1046,8 @@ struct ComposeView: View {
                 // However the sheet goes, the typed text goes with it.
                 .onDisappear { signPassphrase = "" }
         }
+        // Its own view, so this chain stays within the type checker's limit.
+        .background(sendPermissionAlertAnchor)
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
@@ -1062,13 +1069,7 @@ struct ComposeView: View {
             // with the primary just because identities loaded late).
             ensureFromSelection(preferCurrent: true)
         }
-        .sheet(isPresented: presenting(.schedule), onDismiss: {
-            // A signed schedule asks its passphrase once this sheet is gone.
-            if let next = pendingSignPrompt {
-                pendingSignPrompt = nil
-                signPrompt = next
-            }
-        }) {
+        .sheet(isPresented: presenting(.schedule), onDismiss: scheduleSheetDismissed) {
             // Same natural-language picker as snooze (type "tomorrow 9am"),
             // with send-time presets. Past dates are filtered out.
             DatePickSheet(
@@ -3870,7 +3871,8 @@ struct ComposeView: View {
     /// a recipient who can't read it, a Bcc, or nobody to send to: says so,
     /// asks nothing, sends nothing.
     private func requestProtection(_ kind: ComposeSignedFinish) {
-        guard !didFinish, !isSigning, signPrompt == nil, pendingSignPrompt == nil else { return }
+        guard !didFinish, !isSigning, signPrompt == nil, pendingSignPrompt == nil,
+              sendPermissionPrompt == nil, pendingSendPermissionPrompt == nil else { return }
         guard let signKey else {
             error = encryptsOutgoing
                 ? PGPComposeEncryption.message(for: PGPComposeEncryptionError.senderNotReady(.noKey),
@@ -3878,11 +3880,12 @@ struct ComposeView: View {
                 : PGPComposeSigning.message(for: PGPOutboundError.noSecretKey)
             return
         }
+        // Sent over SMTP as it is, the Bcc header would reach everyone.
+        if hasBccRecipients {
+            error = encryptsOutgoing ? PGPComposeEncryption.bccRefused : PGPComposeSigning.bccRefused
+            return
+        }
         if encryptsOutgoing {
-            if hasBccRecipients {
-                error = PGPComposeEncryption.bccRefused
-                return
-            }
             if let readiness = currentEncryptReadiness, !readiness.notReady.isEmpty {
                 error = PGPComposeEncryption.message(
                     for: PGPComposeEncryptionError.recipientsNotReady(readiness.notReady),
@@ -3891,15 +3894,77 @@ struct ComposeView: View {
             }
         }
         guard !cannotSend else { return }
+        // Sent over Gmail's SMTP server (DEC-104): Google's permission first,
+        // asked for this account only, before anything is signed.
+        // `signingAccountId` is the mailbox SMTP authenticates as: the same
+        // `SendIdentityResolver` call `MailStore.send` makes, with the same
+        // From account, reply, forward and draft (`buildPendingSend`).
+        guard store.hasOpenPGPSendPermission(accountId: signingAccountId) else {
+            // From the date sheet, the alert waits until the sheet is gone.
+            if case .schedule = kind, accessory == .schedule {
+                pendingSendPermissionPrompt = kind
+            } else {
+                sendPermissionPrompt = kind
+            }
+            return
+        }
         error = nil
         signPassphraseWrong = false
         if !signsOutgoing || store.openPGP.hasSigningPassphrase(accountId: signingAccountId, key: signKey) {
             finishProtected(kind, passphrase: nil)
-        } else if case .schedule = kind {
-            // The date sheet is closing; its onDismiss opens this one.
+        } else if case .schedule = kind, accessory == .schedule {
+            // The date sheet is closing; its onDismiss opens this one. (Not
+            // after the OpenPGP permission alert: the sheet is gone then.)
             pendingSignPrompt = kind
         } else {
             signPrompt = kind
+        }
+    }
+
+    /// A signed schedule asks its passphrase, or the OpenPGP sending
+    /// permission, once the date sheet is gone.
+    private func scheduleSheetDismissed() {
+        if let next = pendingSignPrompt {
+            pendingSignPrompt = nil
+            signPrompt = next
+        }
+        if let next = pendingSendPermissionPrompt {
+            pendingSendPermissionPrompt = nil
+            sendPermissionPrompt = next
+        }
+    }
+
+    /// Asks for Google's permission to send OpenPGP mail (DEC-104).
+    private var sendPermissionAlertAnchor: some View {
+        Color.clear
+            .alert("Allow sending OpenPGP mail?",
+                   isPresented: Binding(get: { sendPermissionPrompt != nil },
+                                        set: { if !$0 { sendPermissionPrompt = nil } }),
+                   presenting: sendPermissionPrompt) { kind in
+                Button("Continue in Browser") { requestSendPermission(then: kind) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(SMTPSendAuthorization.explanation(accountId: signingAccountId))
+            }
+    }
+
+    /// The browser consent for sending OpenPGP mail from this account; the
+    /// card stays locked meanwhile. Granted: the send goes on. Refused or
+    /// failed: nothing is sent, and the card says why.
+    private func requestSendPermission(then kind: ComposeSignedFinish) {
+        guard !didFinish, !isSigning else { return }
+        let account = signingAccountId
+        let encrypting = encryptsOutgoing
+        isSigning = true
+        Task { @MainActor in
+            do {
+                try await store.allowOpenPGPSending(accountId: account)
+                isSigning = false
+                requestProtection(kind)
+            } catch {
+                isSigning = false
+                self.error = SMTPSendAuthorization.refusedMessage(error, encrypting: encrypting)
+            }
         }
     }
 

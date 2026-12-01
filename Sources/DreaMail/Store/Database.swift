@@ -173,6 +173,10 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// Same nil/empty rule as `listUnsubscribe`. Tells which own address a
     /// Bcc, list, or forwarded message reached (`DeliveredAddress`).
     var deliveredTo: String? = nil
+    /// Raw `Precedence` (v78), e.g. "bulk" or "list". Same nil/empty rule as
+    /// `listUnsubscribe`. Tells bulk mail for the body-link unsubscribe
+    /// fallback (`ListUnsubscribe.bodyLink`).
+    var precedence: String? = nil
     /// Looks OpenPGP-encrypted by MIME structure alone (v72; `PGPDisplay.looksEncrypted`).
     /// Its `snippet` is then "Encrypted message", not ciphertext. Optional like
     /// the other late columns: earlier migrations read `Message` rows before
@@ -3123,6 +3127,14 @@ final class AppDatabase: @unchecked Sendable {
                 """)
             try db.execute(sql: "DROP INDEX IF EXISTS thread_gmail_snoozed")
             try db.execute(sql: "ALTER TABLE thread DROP COLUMN gmailSnoozed")
+        }
+        // v78: `Precedence` header for the body-link unsubscribe fallback.
+        // NULL = not recorded (the reading pane's metadata fetch fills it);
+        // empty = parsed and absent, as for v37.
+        m.registerMigration("v78") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "precedence", .text)
+            }
         }
         return m
     }

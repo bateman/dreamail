@@ -19,6 +19,64 @@ minor versions may still change behavior.
   delete the Debug app's OpenPGP secret keys, sign-ins and attachment
   copies, and it rewrote the saved account order.
 
+- **Signed and encrypted mail arrives intact** (behind the build switch):
+  Gmail's API rewrote OpenPGP messages before delivering them (the recipient
+  got `multipart/mixed` with `signature.asc` as a plain attachment, and the
+  signature no longer verified), while the Sent copy stayed intact. Messages
+  with Sign or Encrypt on now go through Gmail's SMTP server (TLS on port
+  465, OAuth), which delivers the bytes as they are, on every path: immediate,
+  Undo send, scheduled and offline. Every other message still uses the API.
+  SMTP needs Google's full-mail permission (`https://mail.google.com/`),
+  asked for separately and only for an account that sends OpenPGP mail: at
+  its first signed or encrypted send, or from Settings → OpenPGP keys
+  (Allow… / Remove). Without it nothing is signed or sent, and the window
+  says why. A temporary refusal from Gmail, or a connection that breaks
+  while the message is handed over, keeps it in Scheduled; it is sent again
+  only once Sent shows it did not arrive. Sign with Bcc recipients is now refused like Encrypt:
+  over SMTP the Bcc line would reach everyone. Your own Google Cloud project
+  must list the new scope (README). DEC-104.
+
+- **OpenPGP badge next to the sender** (behind the build switch): the
+  signed, "can't verify", warning and error badges sit right after the
+  sender's name, as Gmail's verified-sender check, in a fixed square, so the
+  date and the header buttons keep their place; shown on collapsed and open
+  messages. With a badge the sender's address is always shown next to the
+  name (the signature vouches for the address, not the name), and check,
+  seal or padlock symbols at the end of a sender's name are dropped from
+  the message header. A
+  two-part `multipart/signed` message with an OpenPGP signature part but no
+  usable `protocol` parameter now says "Can't verify the signature" instead
+  of showing only `signature.asc`.
+- **Meeting link kept on imported invitations.** "Add to Calendar", and
+  the import after an e-mail answer, now carry the invitation's
+  description (meeting ID, passcode, dial-in) and its online-meeting link
+  into Google Calendar, as Gmail does. The link comes from the Teams or
+  Outlook properties, Google Meet's, or a Teams/Zoom/Meet/Webex/… link in
+  the `URL` property, the location or the description; only plain https
+  links are kept. When the location has
+  no link, the link is added after its text (a Teams invitation reads
+  "Microsoft Teams Meeting https://…"), and to the description when that
+  lacks it. A Google Meet link becomes the event's Meet conference (Join
+  button) instead; if Google refuses it, the event is imported without it
+  and the link goes in the location. The description is sent as text:
+  control and invisible characters dropped, markup escaped (Outlook's
+  `text<https://…>` links become `text https://…`), at most 8,000
+  characters.
+
+- **Unsubscribe from the link in the message, as Gmail does.** Bulk mail
+  (`Precedence: bulk`/`list`, or in Promotions, Updates, Social or Forums)
+  that arrives without a usable `List-Unsubscribe` header, for example
+  through iCloud Hide My Email, which removes it, now shows Unsubscribe
+  when its HTML has exactly one unsubscribe link. `Precedence` counts only
+  when the sender passes Gmail's DMARC check. The link opens in the browser
+  after a confirmation that names its domain, says it comes from the
+  message and was not checked, and warns when it is not on the sender's
+  domain; never a one-click request or an email. Only HTTPS links without
+  credentials or IP addresses count. As in Gmail, Unsubscribe no longer
+  shows in Spam. The `Precedence`
+  header is now stored (migration v78) and filled in when an older message
+  is opened.
+
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account
   comes back to the view it was last on (Inbox the first time, or when that

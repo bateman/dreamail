@@ -15,10 +15,15 @@ struct CalendarInviteFacts: Equatable, Sendable {
     /// The parser offers an answer at all (`CalendarInvite.isActionable`:
     /// a request, not cancelled, a valid organizer, a safe reply).
     var isAnswerable: Bool
+    /// The invitation's DESCRIPTION as written (unchecked; `importBody`
+    /// cleans and bounds it).
+    var description: String
+    /// The meeting properties as written (`CalendarInvite.meetingLinkValues`).
+    var meetingLinkValues: [String: String]
 
     init(uid: String, summary: String = "", location: String = "", organizerEmail: String = "",
          span: CalendarSpan?, isSingleOccurrence: Bool = false, isRecurring: Bool = false,
-         isAnswerable: Bool = true) {
+         isAnswerable: Bool = true, description: String = "", meetingLinkValues: [String: String] = [:]) {
         self.uid = uid
         self.summary = summary
         self.location = location
@@ -27,6 +32,8 @@ struct CalendarInviteFacts: Equatable, Sendable {
         self.isSingleOccurrence = isSingleOccurrence
         self.isRecurring = isRecurring
         self.isAnswerable = isAnswerable
+        self.description = description
+        self.meetingLinkValues = meetingLinkValues
     }
 
     init(_ invite: CalendarInvite) {
@@ -41,7 +48,14 @@ struct CalendarInviteFacts: Equatable, Sendable {
         self.init(uid: invite.uid, summary: invite.summary, location: invite.location,
                   organizerEmail: invite.organizerEmail, span: span,
                   isSingleOccurrence: invite.recurrenceIdLine != nil,
-                  isRecurring: invite.isRecurring, isAnswerable: invite.isActionable)
+                  isRecurring: invite.isRecurring, isAnswerable: invite.isActionable,
+                  description: invite.description, meetingLinkValues: invite.meetingLinkValues)
+    }
+
+    /// The online meeting's safe https link, if any (`CalendarMeetingLink.find`).
+    /// Worked out when asked (an import), not each time the card is drawn.
+    var meetingLink: String? {
+        CalendarMeetingLink.find(properties: meetingLinkValues, location: location, description: description)
     }
 
     var identity: CalendarInviteIdentity? {
@@ -147,8 +161,8 @@ enum CalendarInvitePlan {
         response != .declined
     }
 
-    /// The `events.import` body: the invitation's UID, title, place, time,
-    /// organizer, and the calendar's owner (`ownerEmail`, the account's
+    /// The `events.import` body: the invitation's UID, title, place,
+    /// description, meeting link, time, organizer, and the calendar's owner (`ownerEmail`, the account's
     /// Google address) as the one guest, with `response` as their answer
     /// (none yet when nil). Google refuses an import whose organizer and
     /// guests leave out the calendar's owner
@@ -156,12 +170,34 @@ enum CalendarInvitePlan {
     /// received the invitation (an alias, a forward, a list) is not the
     /// guest; Google marks the owner as `self`. All-day dates are local days
     /// in `zone`, end exclusive.
+    ///
+    /// The meeting link is kept as Gmail keeps it. A Google Meet link
+    /// becomes the event's conference (`meetConference`, unless
+    /// `conference` is false), so Google shows its Join button; no
+    /// conference is ever created. Otherwise, when the place has no link,
+    /// the link is added to it (after the place's text, which may name a
+    /// room). It is added to the description when that lacks it. The
+    /// description is sent as text escaped for HTML (`descriptionHTML`).
     static func importBody(_ facts: CalendarInviteFacts, ownerEmail: String,
-                           response: CalendarResponse? = nil, zone: TimeZone) -> [String: Any]? {
+                           response: CalendarResponse? = nil, zone: TimeZone,
+                           conference: Bool = true) -> [String: Any]? {
         guard let span = facts.span, !facts.uid.isEmpty, !ownerEmail.isEmpty else { return nil }
         var body: [String: Any] = ["iCalUID": facts.uid]
         if !facts.summary.isEmpty { body["summary"] = facts.summary }
-        if !facts.location.isEmpty { body["location"] = facts.location }
+        let link = facts.meetingLink
+        let conferenceData = conference ? link.flatMap(CalendarMeetingLink.meetConference) : nil
+        var location = facts.location
+        if let link, conferenceData == nil, !location.contains("://") {
+            location = location.isEmpty ? link : location + " " + link
+        }
+        if !location.isEmpty { body["location"] = location }
+        var description = CalendarMeetingLink.unwrapOutlookLinks(
+            CalendarInvite.textSafe(facts.description, limit: CalendarMeetingLink.maxDescriptionLength))
+        if let link, !description.contains(link) {
+            description = description.isEmpty ? link : description + "\n\n" + link
+        }
+        if !description.isEmpty { body["description"] = CalendarMeetingLink.escapeHTML(description) }
+        if let conferenceData { body["conferenceData"] = conferenceData }
         if !facts.organizerEmail.isEmpty { body["organizer"] = ["email": facts.organizerEmail] }
         body["attendees"] = [["email": ownerEmail, "responseStatus": response?.rawValue ?? "needsAction"]]
         body["extendedProperties"] = ["private": [importedMarker: "1"]]
@@ -318,5 +354,166 @@ struct CalendarInviteService: Sendable {
     static func isPerCalendar(_ error: CalendarError) -> Bool {
         guard case .http(let code, _) = error, !error.isAPINotEnabled else { return false }
         return code == 404 || code == 403
+    }
+}
+
+/// The online meeting an invitation points to (Teams, Zoom, Google Meet,
+/// Webex, ...), found as Gmail keeps it when it adds an invitation. All of
+/// it is written by the sender: only a plain https link is kept, never
+/// another scheme, credentials in the link or an unbounded value.
+enum CalendarMeetingLink {
+    /// Longest link kept, in bytes.
+    static let maxLength = 2_048
+    /// Characters of the invitation's description written to the calendar.
+    static let maxDescriptionLength = 8_000
+    /// Links read from a text before giving up.
+    private static let maxScanned = 50
+
+    /// Conferencing services whose link is taken from a description (the
+    /// domain itself or any subdomain). A description holds many links
+    /// (help pages, dial-in lists): only these name the meeting.
+    static let conferencingDomains = [
+        "teams.microsoft.com", "teams.live.com", "zoom.us", "zoomgov.com", "meet.google.com",
+        "webex.com", "gotomeeting.com", "meet.goto.com", "whereby.com", "meet.jit.si",
+        "chime.aws", "bluejeans.com",
+    ]
+
+    /// The first safe link, in this order: the meeting properties
+    /// (`CalendarInvite.meetingLinkProperties`), then the first link in
+    /// LOCATION, then in DESCRIPTION. `URL` (any page about the event, RFC
+    /// 5545), LOCATION and DESCRIPTION count only with a link to a known
+    /// conferencing service: a maps or help link is not the meeting.
+    static func find(properties: [String: String], location: String, description: String) -> String? {
+        for name in CalendarInvite.meetingLinkProperties {
+            guard let raw = properties[name],
+                  let link = https(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+            if name == "URL", !isConferencing(link) { continue }
+            return link
+        }
+        return firstURL(in: location, where: isConferencing)
+            ?? firstURL(in: description, where: isConferencing)
+    }
+
+    /// `raw` when it is a plain https link: ASCII without spaces, quotes or
+    /// angle brackets, no user or password before the host (a link that
+    /// reads as one host and opens another), a dotted host name (not an IP
+    /// address: its last label has a letter), bounded length. Punycode
+    /// (`xn--`) hosts are kept as written, as Gmail shows them.
+    static func https(_ raw: String) -> String? {
+        guard !raw.isEmpty, raw.utf8.count <= maxLength,
+              raw.lowercased().hasPrefix("https://"),
+              raw.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7F && !forbidden.contains($0) }),
+              let parts = URLComponents(string: raw), parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil,
+              let host = parts.host, isHostName(host) else { return nil }
+        return raw
+    }
+
+    private static let forbidden = Set("<>\"'`\\^{}|".unicodeScalars)
+
+    private static func isHostName(_ host: String) -> Bool {
+        host.contains(".") && !host.hasPrefix(".") && !host.hasSuffix(".")
+            && host.unicodeScalars.allSatisfy { isASCIILetterOrDigit($0) || $0 == "." || $0 == "-" }
+            && host.split(separator: ".").last?.unicodeScalars.contains {
+                (0x61...0x7A).contains($0.value) || (0x41...0x5A).contains($0.value)
+            } == true
+    }
+
+    private static func isASCIILetterOrDigit(_ u: Unicode.Scalar) -> Bool {
+        (0x61...0x7A).contains(u.value) || (0x41...0x5A).contains(u.value) || (0x30...0x39).contains(u.value)
+    }
+
+    static func isConferencing(_ link: String) -> Bool {
+        guard let host = URLComponents(string: link)?.host?.lowercased() else { return false }
+        return conferencingDomains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// The first safe https link in free text that `accept` takes. A link
+    /// ends at white space, a quote or an angle bracket (Outlook writes
+    /// `text<https://...>`); trailing punctuation is not part of it.
+    static func firstURL(in text: String, where accept: (String) -> Bool = { _ in true }) -> String? {
+        var searchStart = text.startIndex
+        var scanned = 0
+        while scanned < maxScanned,
+              let found = text.range(of: "https://", options: .caseInsensitive,
+                                     range: searchStart..<text.endIndex) {
+            scanned += 1
+            var end = found.upperBound
+            while end < text.endIndex, !isLinkEnd(text[end]) { end = text.index(after: end) }
+            var candidate = Substring(text[found.lowerBound..<end])
+            while let last = candidate.last, ".,;:!?)]}".contains(last) { candidate = candidate.dropLast() }
+            if let link = https(String(candidate)), accept(link) { return link }
+            searchStart = end
+        }
+        return nil
+    }
+
+    private static func isLinkEnd(_ c: Character) -> Bool {
+        c.isWhitespace || "<>\"'`".contains(c)
+    }
+
+    /// Outlook writes links as `text<https://…>`. Google Calendar reads the
+    /// description as HTML, so that form would vanish once escaped as text:
+    /// it becomes `text https://…`, which Calendar links by itself. Only a
+    /// bracket around one http(s) link without spaces is unwrapped.
+    static func unwrapOutlookLinks(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var out = ""
+        var i = text.startIndex
+        while i < text.endIndex {
+            if text[i] == "<", let close = outlookLinkClose(text, after: i) {
+                if let last = out.last, !last.isWhitespace { out.append(" ") }
+                out += text[text.index(after: i)..<close]
+                i = text.index(after: close)
+            } else {
+                out.append(text[i])
+                i = text.index(after: i)
+            }
+        }
+        return out
+    }
+
+    private static func outlookLinkClose(_ text: String, after open: String.Index) -> String.Index? {
+        let start = text.index(after: open)
+        let head = text[start...].prefix(8).lowercased()
+        guard head.hasPrefix("https://") || head.hasPrefix("http://") else { return nil }
+        var i = start
+        var length = 0
+        while i < text.endIndex, length <= maxLength {
+            let c = text[i]
+            if c == ">" { return i }
+            if c.isWhitespace || c == "<" { return nil }
+            length += 1
+            i = text.index(after: i)
+        }
+        return nil
+    }
+
+    /// Text made safe for a field Google renders as HTML: no tag or entity
+    /// of the sender's survives, so a link reads where it leads.
+    static func escapeHTML(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    /// A Google Meet link as the event's conference: the meeting code from
+    /// the link, the entry point rebuilt from that code (the sender's link
+    /// is not copied). Nil for any other link. Copies an existing meeting
+    /// (`conferenceDataVersion=1`); never a `createRequest`.
+    static func meetConference(_ link: String) -> [String: Any]? {
+        guard let parts = URLComponents(string: link), parts.host?.lowercased() == "meet.google.com"
+        else { return nil }
+        let code = String(parts.path.dropFirst()).lowercased()
+        let groups = code.split(separator: "-", omittingEmptySubsequences: false)
+        guard groups.map(\.count) == [3, 4, 3],
+              code.unicodeScalars.allSatisfy({ (0x61...0x7A).contains($0.value) || $0 == "-" })
+        else { return nil }
+        return [
+            "conferenceId": code,
+            "conferenceSolution": ["key": ["type": "hangoutsMeet"]],
+            "entryPoints": [["entryPointType": "video", "uri": "https://meet.google.com/\(code)",
+                             "label": "meet.google.com/\(code)"]],
+        ]
     }
 }

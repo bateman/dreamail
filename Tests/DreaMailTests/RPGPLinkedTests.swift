@@ -565,7 +565,8 @@ final class RPGPLinkedTests: XCTestCase {
         }
         let secrets = MemorySecretKeys()
         let center = PGPCenter(database: q, enabled: true, secrets: secrets,
-                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) })
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                  forgetSendPermission: { _ in })
         let from = "alice@example.org"
         let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
                                                  passphrase: alicePassphrase)
@@ -638,6 +639,117 @@ final class RPGPLinkedTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? PGPComposeEncryptionError, .recipientsNotReady(["dave@example.org"]))
         }
+    }
+
+    /// A message signed in the app (A's key, made at run time) as each
+    /// account sees it, through `PGPCenter.check` as the message view runs
+    /// it: A's Sent copy is signed; B's Inbox copy, as Gmail delivers it,
+    /// says "can't verify: unknown key" while B lacks A's key (with Import
+    /// key), and is signed once B imports it. B has a key of its own, as in
+    /// the owner's test. It takes the well-formed `protocol` path, which the
+    /// code before this branch handles the same way: a regression guard, not
+    /// a reproduction of the missing indicator seen on a real Inbox copy.
+    @MainActor
+    func testASignedMessageAsTheSenderAndTheRecipientSeeIt() async throws {
+        let aliceAccount = "alice@example.org", bobAccount = "bob@example.org"
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            for id in [aliceAccount, bobAccount] {
+                try Account(id: id, displayName: id, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            }
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                  forgetSendPermission: { _ in })
+        var publicKeys: [String: Data] = [:]
+        for (account, name, passphrase) in [(aliceAccount, "Alice Example", alicePassphrase),
+                                            (bobAccount, "Bob", bobPassphrase)] {
+            let key = try await center.generateKey(accountId: account, name: name, address: account,
+                                                   passphrase: passphrase)
+            try await DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets,
+                                          passphrases: PGPPassphrases())
+                .addGeneratedKey(key, address: account)
+            publicKeys[account] = key.publicKey
+        }
+
+        let envelope = MIMEBuilder.Envelope(from: "Alice Example <alice@example.org>", to: "Bob <bob@example.org>",
+                                            subject: "Signed", messageId: "<s1@example.org>")
+        let content = MIMEBuilder.Content(bodyText: "Hello Bob\n", bodyHTML: "<p>Hello Bob</p>")
+        let sent = try await center.signedMessage(envelope, content, accountId: aliceAccount,
+                                                  address: aliceAccount, passphrase: alicePassphrase)
+        let delivered = Self.asDelivered(sent)
+
+        func message(_ account: String, label: String) -> Message {
+            Message(id: "\(account):m1", accountId: account, gmailId: "m1", threadId: "\(account):t1",
+                    fromHeader: "Alice Example <alice@example.org>", toHeader: "Bob <bob@example.org>",
+                    ccHeader: "", subject: "Signed", date: Date(timeIntervalSince1970: 1_800_000_000),
+                    snippet: "Hello Bob", bodyText: "Hello Bob\n", bodyHTML: "<p>Hello Bob</p>",
+                    messageIdHeader: "<s1@example.org>", referencesHeader: "", labelIds: label,
+                    isUnread: label == "INBOX", hasAttachment: true)
+        }
+        // The attachment row Gmail's `format=full` gives for the signature part.
+        func signatureRow(_ account: String) -> [AttachmentRow] {
+            [AttachmentRow(id: nil, messageId: "\(account):m1", gmailAttachmentId: "att",
+                           filename: "signature.asc", mimeType: "application/pgp-signature", size: 400)]
+        }
+
+        let sentCopy = message(aliceAccount, label: "SENT")
+        let inboxCopy = message(bobAccount, label: "INBOX")
+        XCTAssertTrue(center.isCandidate(inboxCopy, attachments: signatureRow(bobAccount)))
+        await center.check(sentCopy, attachments: signatureRow(aliceAccount), fetchRaw: { _ in sent })
+        await center.check(inboxCopy, attachments: signatureRow(bobAccount), fetchRaw: { _ in delivered })
+
+        let sender = try XCTUnwrap(center.readings[sentCopy.id], "the Sent copy is checked")
+        XCTAssertEqual(sender.indicator.tone, .positive)
+        XCTAssertEqual(sender.indicator.reason, .signed(address: aliceAccount))
+
+        let recipient = try XCTUnwrap(center.readings[inboxCopy.id], "the Inbox copy is checked")
+        XCTAssertFalse(center.plain.contains(inboxCopy.id))
+        XCTAssertEqual(recipient.indicator.tone, .neutral)
+        guard case .unknownKey = recipient.indicator.reason else {
+            return XCTFail("\(recipient.indicator.reason)")
+        }
+        XCTAssertEqual(PGPDisplay.summary(recipient.indicator)?.title, "Can’t verify the signature: unknown key")
+        XCTAssertEqual(recipient.signatures.map(\.status), [.unknownKey], "the details offer Import key")
+        XCTAssertEqual(recipient.body, .original, "nothing replaces the body")
+
+        // B imports A's public key: the Inbox copy is checked again, signed.
+        _ = try await center.importKeys(try XCTUnwrap(publicKeys[aliceAccount]), accountId: bobAccount, secret: false)
+        XCTAssertNil(center.readings[inboxCopy.id], "a key change drops B's verdicts")
+        XCTAssertNotNil(center.readings[sentCopy.id], "and keeps A's")
+        await center.check(inboxCopy, attachments: signatureRow(bobAccount), fetchRaw: { _ in delivered })
+        let verified = try XCTUnwrap(center.readings[inboxCopy.id])
+        XCTAssertEqual(verified.indicator.tone, .positive)
+        XCTAssertEqual(verified.indicator.reason, .signed(address: aliceAccount))
+        guard case .text(let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        XCTAssertTrue(shown.hasPrefix("Hello Bob"), shown)
+    }
+
+    /// `sent` as a Gmail mailbox hands out a delivered copy (`format=raw`):
+    /// trace and authentication headers on top, and the long
+    /// `Content-Type` folded the way an MTA folds it.
+    private static func asDelivered(_ sent: Data) -> Data {
+        var text = String(decoding: sent, as: UTF8.self)
+        if let range = text.range(of: "Content-Type: multipart/signed; ") {
+            let line = text[range.lowerBound...].prefix { $0 != "\r" }
+            let folded = line.replacingOccurrences(of: "; micalg=", with: ";\r\n\tmicalg=")
+                .replacingOccurrences(of: "; protocol=", with: ";\r\n\tprotocol=")
+            text.replaceSubrange(range.lowerBound..<line.endIndex, with: folded)
+        }
+        let trace = [
+            "Delivered-To: bob@example.org",
+            "Received: by 2002:a05:0000:0000 with SMTP id x1csp1;",
+            "        Mon, 30 Nov 2026 10:00:00 -0800 (PST)",
+            "ARC-Seal: i=1; a=rsa-sha256; t=1800000000; cv=none;",
+            "        d=example.org; s=arc; b=AAAA",
+            "Authentication-Results: mx.example.org; dkim=pass header.i=@example.org;",
+            "       dmarc=pass (p=NONE) header.from=example.org",
+            "Date: Mon, 30 Nov 2026 10:00:00 -0800",
+            "",
+        ].joined(separator: "\r\n")
+        return Data((trace + text).utf8)
     }
 
     /// The library's refusals reach the caller as their own cases, and none

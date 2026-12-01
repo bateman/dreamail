@@ -1118,27 +1118,41 @@ final class MailStore {
         Task { await performUnsubscribe(message) }
     }
 
-    /// Fill `listUnsubscribe` on pre-v37 rows and `replyToHeader` on pre-v43
-    /// rows (nil) via a metadata get. Returns the header values so the
-    /// reading pane can patch in place without replacing the hydrated body.
-    func refreshUnsubscribeHeaders(_ message: Message) async
-        -> (String, String, replyTo: String, deliveredTo: String)? {
-        if let header = message.listUnsubscribe, let replyTo = message.replyToHeader,
-           let deliveredTo = message.deliveredTo {
-            return (header, message.listUnsubscribePost ?? "", replyTo, deliveredTo)
+    /// Header values the reading pane patches in place after a refresh.
+    struct UnsubscribeHeaders {
+        var listUnsubscribe: String
+        var listUnsubscribePost: String
+        var replyTo: String
+        var deliveredTo: String
+        var precedence: String
+    }
+
+    /// Fill `listUnsubscribe` on pre-v37 rows, `replyToHeader` on pre-v43,
+    /// `deliveredTo` on pre-v47 and `precedence` on pre-v78 rows (nil) via a
+    /// metadata get. Returns the header values so the reading pane can patch
+    /// in place without replacing the hydrated body.
+    func refreshUnsubscribeHeaders(_ message: Message) async -> UnsubscribeHeaders? {
+        func recorded(_ m: Message) -> UnsubscribeHeaders? {
+            guard let header = m.listUnsubscribe, let replyTo = m.replyToHeader,
+                  let deliveredTo = m.deliveredTo, let precedence = m.precedence
+            else { return nil }
+            return UnsubscribeHeaders(
+                listUnsubscribe: header, listUnsubscribePost: m.listUnsubscribePost ?? "",
+                replyTo: replyTo, deliveredTo: deliveredTo, precedence: precedence)
         }
+        if let known = recorded(message) { return known }
         guard let stored = try? await db.read({
             try Message.fetchOne($0, key: message.id)
         }) else {
             return nil
         }
-        if let header = stored.listUnsubscribe, let replyTo = stored.replyToHeader,
-           let deliveredTo = stored.deliveredTo {
-            return (header, stored.listUnsubscribePost ?? "", replyTo, deliveredTo)
-        }
+        if let known = recorded(stored) { return known }
         guard !demoMode else {
-            return (stored.listUnsubscribe ?? "", stored.listUnsubscribePost ?? "",
-                    stored.replyToHeader ?? "", stored.deliveredTo ?? "")
+            return UnsubscribeHeaders(
+                listUnsubscribe: stored.listUnsubscribe ?? "",
+                listUnsubscribePost: stored.listUnsubscribePost ?? "",
+                replyTo: stored.replyToHeader ?? "", deliveredTo: stored.deliveredTo ?? "",
+                precedence: stored.precedence ?? "")
         }
         do {
             let g = try await client(for: message.accountId)
@@ -1153,8 +1167,11 @@ final class MailStore {
                 try SyncEngine.deriveThreads(
                     db, for: [parsed.threadId], accountId: message.accountId)
             }
-            return (parsed.listUnsubscribe ?? "", parsed.listUnsubscribePost ?? "",
-                    parsed.replyToHeader ?? "", parsed.deliveredTo ?? "")
+            return UnsubscribeHeaders(
+                listUnsubscribe: parsed.listUnsubscribe ?? "",
+                listUnsubscribePost: parsed.listUnsubscribePost ?? "",
+                replyTo: parsed.replyToHeader ?? "", deliveredTo: parsed.deliveredTo ?? "",
+                precedence: parsed.precedence ?? "")
         } catch {
             return nil
         }
@@ -1189,6 +1206,9 @@ final class MailStore {
         case .open(let url):
             NSWorkspace.shared.open(url)
             showNotice("Opened the sender's unsubscribe page")
+        case .bodyLink(let url):
+            NSWorkspace.shared.open(url)
+            showNotice("Opened the unsubscribe link in your browser")
         }
     }
 
@@ -5135,6 +5155,11 @@ struct ComposeRequest: Identifiable {
     /// Row the due-sweep is sending right now.
     @ObservationIgnored
     var scheduledSendInFlightRowId: Int64?
+    /// Message-ID → when an OpenPGP message last went to Gmail's SMTP
+    /// server (DEC-104). Gmail files it in Sent a little later, so a Sent
+    /// check right after can miss it (`ScheduledSendPolicy.waitsForSentCopy`).
+    @ObservationIgnored
+    var smtpAttemptAt: [String: Date] = [:]
 
 
     // MARK: - Calendar invite RSVP

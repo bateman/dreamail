@@ -22,7 +22,10 @@ extension MailStore {
         // lands in the Keychain and the account insert then fails, leaving
         // an orphan token for an account the app never shows.
         guard cacheAcceptsWrites() else { return }
-        accountSignInTask = Task {
+        // `[self]`: the task holds the store until sign-in ends, as it did
+        // when `self` was captured implicitly; Swift 6.4 wants it spelled out
+        // because `store:` below captures it weakly (#ImplicitStrongCapture).
+        accountSignInTask = Task { [self] in
             defer { accountSignInTask = nil }
             do {
                 let pool = db
@@ -334,6 +337,7 @@ extension MailStore {
     private static func removeOutsideDatabase(accountId id: String) async {
         Keychain.delete("refreshToken.\(id)")
         Keychain.delete(CalendarAuthorization.keychainKey(accountId: id))
+        Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: id))
         // DEC-019: its OpenPGP secret keys (the certificates went with the
         // database purge).
         PGPCenter.removeSecretKeys(accountId: id)

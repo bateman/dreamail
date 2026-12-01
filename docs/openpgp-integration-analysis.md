@@ -143,7 +143,9 @@ an error.
 - **Compose**: no OpenPGP code. `MailStore.send`
   (`App/MailStore+Compose.swift:542`) builds the message with
   `MIMEBuilder.build` (`Gmail/MessageParsing.swift:1393`, `Bcc:` in the sent
-  text) and hands it to Gmail's `messages.send`. "Undo send" (10 s) and
+  text) and hands it to Gmail's `messages.send` (later finding: that call
+  rewrites the MIME on delivery, so OpenPGP messages now go through Gmail's
+  SMTP server instead, DEC-104). "Undo send" (10 s) and
   scheduled send keep body and recipients in the `scheduledSend` table of
   the encrypted database. Drafts are saved to Gmail (`saveDraft`).
 - **Message list**: no OpenPGP icon.

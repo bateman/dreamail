@@ -85,6 +85,9 @@ final class CalendarFeaturesTests: XCTestCase {
             "Store/Database.swift": ["CalendarStore"],
             "App/MailStore+Accounts.swift": ["CalendarAuthorization"],
             "Auth/OAuth.swift": ["CalendarAuthorization"],
+            // The SMTP permission (DEC-104) reuses the Calendar consent's
+            // steps (browser consent, userinfo check); no Calendar call.
+            "Auth/SMTPSendAuthorization.swift": ["CalendarAuthorization"],
             "Support/AccountLifecycle.swift": ["CalendarStore"],
         ]
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?

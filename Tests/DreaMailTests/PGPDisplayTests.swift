@@ -18,6 +18,24 @@ final class PGPDisplayTests: XCTestCase {
 
     // MARK: - Inline cleartext
 
+    /// Next to a badge, a name cannot end in something that looks like one.
+    func testBadgeLookalikesLeaveTheEndOfAName() {
+        for name in ["Acme ✅", "Acme ✔︎", "Acme✓", "Acme 🔏", "Acme 🔒 ", "Acme ☑️", "Acme ✅🔒"] {
+            XCTAssertEqual(PGPDisplay.withoutBadgeLookalikes(name), "Acme", name)
+        }
+        XCTAssertEqual(PGPDisplay.withoutBadgeLookalikes("Acme ✅ Support"), "Acme ✅ Support", "only at the end")
+        XCTAssertEqual(PGPDisplay.withoutBadgeLookalikes("Zoë Ångström"), "Zoë Ångström")
+        XCTAssertEqual(PGPDisplay.withoutBadgeLookalikes("✅"), "✅", "never an empty name")
+    }
+
+    /// The address shown next to the badge is the From mailbox, not an
+    /// address the display name spells out.
+    func testTheAddressNextToTheBadgeIsTheMailbox() {
+        let from = "\"security@bank.example\" <mallory@evil.example>"
+        XCTAssertEqual(MessageParser.emailAddress(from), "mallory@evil.example")
+        XCTAssertEqual(PGPSecurityRules.senderAddress(from), "mallory@evil.example")
+    }
+
     func testInlineCleartextGoesToTheEngineAndShowsOnlyItsText() async throws {
         let engine = FakeOpenPGPEngine()
         engine.cleartext = .success(PGPCleartextResult(

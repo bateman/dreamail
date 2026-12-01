@@ -172,6 +172,9 @@ extension MailStore {
         case deferredOffline
         /// Gmail rejected it; the message is back in compose with the error.
         case failed
+        /// Gmail's SMTP server said "later" (4xx) to an OpenPGP message:
+        /// it waits in Scheduled and is tried again (DEC-104).
+        case deferredRetry
     }
 
     /// Undo window elapsed. Offline, the message moves to the Scheduled list
@@ -183,6 +186,8 @@ extension MailStore {
             break
         case .deferredOffline:
             queueSendForReconnect(p)
+        case .deferredRetry:
+            queueSendForReconnect(p, notice: Self.smtpRetryNotice)
         }
     }
 
@@ -194,6 +199,12 @@ extension MailStore {
             if OfflinePolicy.shouldDefer(error) {
                 isOffline = true
                 return .deferredOffline
+            }
+            // A 4xx, or a broken exchange after the message was handed
+            // over: kept in Scheduled, whose sweep checks Sent before any
+            // new try. Never back into compose, where it could go twice.
+            if let smtp = error as? SMTPError, smtp.isTemporary || smtp == .outcomeUnknown {
+                return .deferredRetry
             }
             restoreFailedSend(p, error: error)
             return .failed
@@ -246,7 +257,10 @@ extension MailStore {
 
     /// Park a send that found no network: a scheduled row due *now*, which
     /// the reconnect flush and the poll backstop both pick up.
-    private func queueSendForReconnect(_ p: PendingSend) {
+    private static let smtpRetryNotice = "Not sent yet — DreaMail checks Sent and tries again"
+
+    private func queueSendForReconnect(_ p: PendingSend,
+                                       notice: String = OfflinePolicy.queuedSendNotice) {
         do {
             try insertScheduledNow(p)
         } catch {
@@ -256,7 +270,7 @@ extension MailStore {
         reloadScheduledSends()
         // The scheduled row now owns this draft until it is sent, edited, or discarded.
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
-        showNotice(OfflinePolicy.queuedSendNotice)
+        showNotice(notice)
     }
 
     /// Update the local visibility before compose opens/closes. The underlying
@@ -580,7 +594,12 @@ extension MailStore {
                 }
                 continue
             case .notSent:
-                break
+                // Gmail may not have filed an SMTP send in Sent yet.
+                if p.rawMessage != nil,
+                   ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[p.messageId], now: now) {
+                    holds[rowId] = .next(.retry, previous: previous, now: now)
+                    continue
+                }
             case .unknown(let error):
                 failure = error
                 action = ScheduledSendPolicy.action(
@@ -612,7 +631,7 @@ extension MailStore {
             case .hold(let hold):
                 if hold == .signIn { requireReauthorization(for: account) }
                 // Banner once per streak, not once per retry.
-                if hold == .rejected, previous?.hold != .rejected, let failure {
+                if hold == .rejected || hold == .sendPermission, previous?.hold != hold, let failure {
                     lastError = "Scheduled send failed: \(failure.localizedDescription)"
                 }
                 if hold.blocksAccount { blockedAccounts[account] = hold }
@@ -666,20 +685,32 @@ extension MailStore {
                 replyThreadId: threadParent?.threadId,
                 draftThreadId: draft?.threadId),
             apiAccountId: apiAccountId)
-        let gmail = client(for: apiAccountId)
-        do {
-            try await gmail.send(raw: raw, threadId: gmailThreadId)
-        } catch {
-            // Thread gone on the server (deleted draft-only conversation,
-            // pruned history, etc.): still deliver as a new conversation.
-            guard gmailThreadId != nil, SendThreading.isNotFound(error) else { throw error }
-            try await gmail.send(raw: raw, threadId: nil)
+        // A signed or encrypted message (`rawMessage`, made only by Sign or
+        // Encrypt in compose) goes through SMTP, which delivers its bytes
+        // as they are; the API would rebuild its MIME (DEC-104). Gmail
+        // threads it by its In-Reply-To and References headers.
+        if rawMessage != nil {
+            try await sendOverSMTP(raw: raw, accountId: apiAccountId, messageId: messageId)
+        } else {
+            let gmail = client(for: apiAccountId)
+            do {
+                try await gmail.send(raw: raw, threadId: gmailThreadId)
+            } catch {
+                // Thread gone on the server (deleted draft-only conversation,
+                // pruned history, etc.): still deliver as a new conversation.
+                guard gmailThreadId != nil, SendThreading.isNotFound(error) else { throw error }
+                try await gmail.send(raw: raw, threadId: nil)
+            }
         }
         if let draft { await deleteUnderlyingDraft(draft, silent: true) }
         // Not awaited: a sync pass can queue behind a long one, and the
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
-        Task { await self.sync(accountId: apiAccountId) }
+        if rawMessage != nil {
+            Task { await self.adoptSentCopy(accountId: apiAccountId) }
+        } else {
+            Task { await self.sync(accountId: apiAccountId) }
+        }
     }
 
     /// The message `send` builds from these fields, as envelope and

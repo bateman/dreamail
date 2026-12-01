@@ -17,11 +17,17 @@ enum ScheduledSendPolicy {
         /// Gmail rejected the message, but the compose card is occupied.
         /// Handed back as soon as it is free.
         case rejected
+        /// A signed or encrypted message, and the account has no (or no longer has)
+        /// Google's permission to send it over SMTP (DEC-104). Waits until
+        /// the user allows it again.
+        case sendPermission
 
         /// Whether later rows of the same account are skipped this sweep.
-        /// A rejection is about one message; the other two are about the
-        /// account and would fail the same way for each of its rows.
-        var blocksAccount: Bool { self != .rejected }
+        /// A rejection is about one message; a missing permission for signed or encrypted mail
+        /// only about the account's signed or encrypted messages, not its others. The
+        /// other two are about the account and would fail the same way for
+        /// each of its rows.
+        var blocksAccount: Bool { self != .rejected && self != .sendPermission }
     }
 
     struct HoldState: Equatable {
@@ -55,6 +61,7 @@ enum ScheduledSendPolicy {
     static func action(afterSendFailure error: Error, composeIsOpen: Bool,
                        failingSince: Date?, now: Date = Date()) -> Action {
         let handBack: Action = composeIsOpen ? .hold(.rejected) : .restoreToCompose
+        if needsSendPermission(error) { return .hold(.sendPermission) }
         switch RemoteFailureKind.classify(error) {
         case .offline: return .stopSweep
         case .reauth: return .hold(.signIn)
@@ -78,6 +85,25 @@ enum ScheduledSendPolicy {
         case .retryable:
             return gaveUp(failingSince: failingSince, now: now) ? nil : .hold(.retry)
         }
+    }
+
+    /// How long after an SMTP attempt a Sent check that finds nothing is
+    /// not trusted: Gmail files a message sent over SMTP in Sent by itself,
+    /// a little after accepting it.
+    static let sentCopyGrace: TimeInterval = 60
+
+    /// The Sent check found nothing, but the message went to SMTP less than
+    /// `sentCopyGrace` ago and its outcome may be "taken": wait and look
+    /// again rather than send it twice.
+    static func waitsForSentCopy(lastSMTPAttempt: Date?, now: Date = Date()) -> Bool {
+        guard let lastSMTPAttempt else { return false }
+        return now.timeIntervalSince(lastSMTPAttempt) < sentCopyGrace
+    }
+
+    /// The permission to send signed or encrypted mail is missing or was refused by the server.
+    static func needsSendPermission(_ error: Error) -> Bool {
+        error as? SMTPSendPermissionError == .notGranted
+            || error as? SMTPError == .authenticationFailed
     }
 
     private static func gaveUp(failingSince: Date?, now: Date) -> Bool {
@@ -121,6 +147,8 @@ enum ScheduledSendPolicy {
             return ("Gmail is busy — retrying", "arrow.clockwise")
         case .rejected:
             return ("Not sent — edit to fix", "exclamationmark.triangle")
+        case .sendPermission:
+            return ("Waiting for permission to send signed or encrypted mail", "lock.trianglebadge.exclamationmark")
         }
     }
 }
