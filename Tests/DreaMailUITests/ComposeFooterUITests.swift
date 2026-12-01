@@ -131,7 +131,11 @@ final class ComposeFooterUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(UITestWait.until(5) { !card.exists }, "the untouched message closes")
 
-        let drafts = app.descendants(matching: .any).matching(identifier: "sidebar.drafts").firstMatch
+        // Go → Drafts: the sidebar starts collapsed in UI tests.
+        let go = app.menuBars.menuBarItems["Go"]
+        XCTAssertTrue(go.appears(timeout: 5))
+        go.click()
+        let drafts = app.menuItems["Drafts"]
         XCTAssertTrue(drafts.appears(timeout: 5))
         drafts.click()
         let row = app.descendants(matching: .any)
