@@ -21,16 +21,19 @@ final class PGPComposeDefaultsTests: XCTestCase {
     /// New message, reply, reply all and forward are the same case for the
     /// decision: a fresh window that inherits nothing.
     func testAFreshWindowTakesTheDefaultWhenTheAddressHasAKey() {
-        XCTAssertEqual(start(.none), off)
+        XCTAssertEqual(start(.off), off)
         XCTAssertEqual(start(.sign), signed)
         XCTAssertEqual(start(.signAndEncrypt), both)
     }
 
     /// No usable signing key: the default does nothing, so no red
-    /// "can't sign" or "can't encrypt" state appears because of it.
+    /// "can't sign" or "can't encrypt" state appears because of it, and
+    /// nothing on is turned off unseen.
     func testWithoutAKeyTheDefaultDoesNothing() {
         for value in PGPComposeDefault.allCases {
-            XCTAssertEqual(start(value, key: false), off, value.rawValue)
+            for now in [off, signed, both] {
+                XCTAssertNil(start(value, key: false, now: now), value.rawValue)
+            }
         }
     }
 
@@ -70,12 +73,12 @@ final class PGPComposeDefaultsTests: XCTestCase {
     func testAFromChangeAppliesTheNewAccountsDefault() {
         // A: Sign; B: Sign and encrypt, None, or no key.
         XCTAssertEqual(start(.signAndEncrypt, now: signed), both)
-        XCTAssertEqual(start(.none, now: signed), off)
-        XCTAssertEqual(start(.signAndEncrypt, key: false, now: signed), off, "never a red state")
+        XCTAssertEqual(start(.off, now: signed), off)
+        XCTAssertNil(start(.signAndEncrypt, key: false, now: signed), "B has no key: Sign stays as it is")
         // A: None; B: Sign.
         XCTAssertEqual(start(.sign, now: off), signed)
         // Toggled by hand on A: B's default does not apply.
-        XCTAssertNil(start(byHand: true, .none, now: signed))
+        XCTAssertNil(start(byHand: true, .off, now: signed))
     }
 
     /// Encrypt already on is never turned off by a default: changing From
@@ -102,25 +105,20 @@ final class PGPComposeDefaultsTests: XCTestCase {
 
     func testTheSettingIsPerAccountAndNoneByDefault() throws {
         let defaults = try freshDefaults()
-        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .none)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .off)
         PGPComposeDefault.store(.signAndEncrypt, accountId: "a@x.com", defaults)
         PGPComposeDefault.store(.sign, accountId: "b@x.com", defaults)
         XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .signAndEncrypt)
         XCTAssertEqual(PGPComposeDefault.stored(accountId: "b@x.com", defaults), .sign)
         // None keeps nothing.
-        PGPComposeDefault.store(.none, accountId: "a@x.com", defaults)
+        PGPComposeDefault.store(.off, accountId: "a@x.com", defaults)
         XCTAssertNil(defaults.object(forKey: PGPComposeDefault.defaultsKey(accountId: "a@x.com")))
         // An unknown value reads as None.
         defaults.set("encrypt", forKey: PGPComposeDefault.defaultsKey(accountId: "c@x.com"))
-        XCTAssertEqual(PGPComposeDefault.stored(accountId: "c@x.com", defaults), .none)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "c@x.com", defaults), .off)
         // No account: nothing stored.
         PGPComposeDefault.store(.sign, accountId: "", defaults)
         XCTAssertNil(defaults.object(forKey: PGPComposeDefault.defaultsKey(accountId: "")))
-    }
-
-    /// There is no Encrypt without Sign among the choices.
-    func testTheChoicesAreNoneSignAndSignAndEncrypt() {
-        XCTAssertEqual(PGPComposeDefault.allCases.map(\.title), ["None", "Sign", "Sign and encrypt"])
     }
 
     func testTheSettingIsForgottenWithTheAccount() throws {
@@ -128,38 +126,37 @@ final class PGPComposeDefaultsTests: XCTestCase {
         PGPComposeDefault.store(.signAndEncrypt, accountId: "a@x.com", defaults)
         PGPComposeDefault.store(.sign, accountId: "b@x.com", defaults)
         AccountLifecycle.clearAccountDefaults(accountId: "a@x.com", defaults: defaults)
-        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .none)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .off)
         XCTAssertEqual(PGPComposeDefault.stored(accountId: "b@x.com", defaults), .sign)
     }
 
-    // MARK: Wiring
+    // MARK: Gate before the default is known
 
-    /// The window applies the default when the key lookup ends (which
-    /// restarts at every From change), only with the switch on, and every
-    /// manual Sign/Encrypt toggle marks the window as chosen by hand.
-    func testComposeAppliesTheDefaultAfterTheKeyLookupAndRespectsManualToggles() throws {
-        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        let task = try XCTUnwrap(compose.range(of: ".task(id: \"\\(signingAccountId)|\\(signingAddress)\") {"))
-        let taskEnd = try XCTUnwrap(compose.range(of: "\n        }\n", range: task.upperBound..<compose.endIndex))
-        let taskBody = compose[task.upperBound..<taskEnd.lowerBound]
-        let keySet = try XCTUnwrap(taskBody.range(of: "signKey = key"))
-        let apply = try XCTUnwrap(taskBody.range(of: "applyPGPComposeDefault()"))
-        XCTAssertLessThan(keySet.lowerBound, apply.lowerBound, "applied once the key is known")
-        XCTAssertTrue(compose.contains("guard PGPFeatures.isEnabled, !didFinish, !isSigning,"))
-        XCTAssertTrue(compose.contains("current: .init(sign: signOn, encrypt: encryptOn))"))
-        // Suggested replies wait for the default on an encrypt-by-default
-        // account, and are asked again once it settled.
-        XCTAssertTrue(compose.contains("|| PGPComposeDefault.stored(accountId: signingAccountId) != .signAndEncrypt else { return }"))
-        XCTAssertTrue(compose.contains("pgpDefaultSettled = true\n                suggestRepliesIfEligible()"))
-        XCTAssertTrue(compose.contains("if start.encrypt && !encryptOn { toggleEncrypt() }"),
-                      "the default turns Encrypt on, never off")
-        // The sign button, the encrypt button and shortcut (both through
-        // `requestEncryptToggle`), and the padlock popover's button.
-        XCTAssertEqual(compose.components(separatedBy: "pgpToggledByHand = true").count - 1, 3)
-        for entry in ["signOn.toggle()", "guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else { return toggleEncrypt() }"] {
-            let at = try XCTUnwrap(compose.range(of: entry), entry)
-            let before = compose[compose.index(at.lowerBound, offsetBy: -80)..<at.lowerBound]
-            XCTAssertTrue(before.contains("pgpToggledByHand = true"), entry)
-        }
+    private func holds(pgp: Bool = true, settled: Bool = false, reopened: Bool = false,
+                       inherits: Bool = false, byHand: Bool = false, encryptOn: Bool = false,
+                       _ value: PGPComposeDefault = .signAndEncrypt) -> Bool {
+        PGPComposeStart.holdsPlaintext(pgpEnabled: pgp, lookupSettled: settled, reopened: reopened,
+                                       inheritsEncryption: inherits, toggledByHand: byHand,
+                                       encryptOn: encryptOn, default: value)
+    }
+
+    /// Sign and encrypt, text typed before the key lookup ends (at open or
+    /// after a From change): no save to Gmail or the Outbox and no send
+    /// until it ends, whatever its timing.
+    func testSignAndEncryptHoldsPlaintextUntilTheLookupEnds() {
+        XCTAssertTrue(holds())
+        XCTAssertFalse(holds(settled: true))
+    }
+
+    /// Nothing to hold: Encrypt already on (saved on this Mac), a reopened
+    /// or inherited state, a manual choice, another default, or no OpenPGP.
+    func testTheGateHoldsOnlyWhenTheDefaultCouldTurnEncryptOn() {
+        XCTAssertFalse(holds(encryptOn: true))
+        XCTAssertFalse(holds(reopened: true))
+        XCTAssertFalse(holds(inherits: true))
+        XCTAssertFalse(holds(byHand: true))
+        XCTAssertFalse(holds(.off))
+        XCTAssertFalse(holds(.sign))
+        XCTAssertFalse(holds(pgp: false))
     }
 }

@@ -37,7 +37,7 @@ struct PGPKeySettings: View {
     @State private var askingSendPermission = false
     @State private var sendPermissionError: String?
     /// Sign/Encrypt state of a new compose window for this account (DEC-106).
-    @State private var composeDefault: PGPComposeDefault = .none
+    @State private var composeDefault: PGPComposeDefault = .off
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -106,6 +106,12 @@ struct PGPKeySettings: View {
             .accessibilityIdentifier("settings.openPGP.composeDefault")
             Text("Applies when you write, reply or forward from this account and its address has a key. Drafts keep their own setting, and replies to encrypted mail stay encrypted.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+            // No sending address has a key to sign with yet.
+            if keysAccount == accountId && identities.isEmpty {
+                Text("Applies once this account has a key you can sign with.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.openPGP.composeDefaultNoKey")
+            }
         }
     }
 

@@ -8,7 +8,8 @@ import Foundation
 /// `AccountLifecycle.accountDefaultsKeys` forgets it with the account.
 /// With the switch off (`PGPFeatures`) it is never read.
 enum PGPComposeDefault: String, CaseIterable, Identifiable {
-    case none
+    /// Stored as "none" (the first name of the case).
+    case off = "none"
     case sign
     case signAndEncrypt
 
@@ -16,7 +17,7 @@ enum PGPComposeDefault: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .none: return "None"
+        case .off: return "None"
         case .sign: return "Sign"
         case .signAndEncrypt: return "Sign and encrypt"
         }
@@ -26,15 +27,15 @@ enum PGPComposeDefault: String, CaseIterable, Identifiable {
         "pgpComposeDefault.\(accountId)"
     }
 
-    /// `.none` when unset or unreadable.
+    /// `.off` when unset or unreadable.
     static func stored(accountId: String, _ defaults: UserDefaults = .standard) -> PGPComposeDefault {
-        defaults.string(forKey: defaultsKey(accountId: accountId)).flatMap(Self.init(rawValue:)) ?? .none
+        defaults.string(forKey: defaultsKey(accountId: accountId)).flatMap(Self.init(rawValue:)) ?? .off
     }
 
-    /// `.none` removes the key: nothing is kept for the default value.
+    /// `.off` removes the key: nothing is kept for the default value.
     static func store(_ value: PGPComposeDefault, accountId: String, _ defaults: UserDefaults = .standard) {
         guard !accountId.isEmpty else { return }
-        if value == .none {
+        if value == .off {
             defaults.removeObject(forKey: defaultsKey(accountId: accountId))
         } else {
             defaults.set(value.rawValue, forKey: defaultsKey(accountId: accountId))
@@ -62,21 +63,33 @@ enum PGPComposeStart {
     /// - toggledByHand: the user turned Sign or Encrypt on or off in this
     ///   window; a manual choice is never overridden, From change included.
     /// - hasSigningKey: without a usable key for the From address the
-    ///   default does nothing, so no "can't sign" state comes from it.
+    ///   default does nothing: no "can't sign" state comes from it, and a
+    ///   From change to such an address turns nothing off unseen.
     /// - current: the window's state now. Encrypt already on is never
-    ///   turned off by a default (a From change to an account set to None,
-    ///   or to an address without a key): that would save and send in
-    ///   clear text the user saw as encrypted (DEC-097). Only a manual
-    ///   toggle turns it off.
+    ///   turned off by a default (a From change to an account set to None
+    ///   or Sign): that would save and send in clear text the user saw as
+    ///   encrypted (DEC-097). Only a manual toggle turns it off.
     static func state(reopened: Bool, inheritsEncryption: Bool, toggledByHand: Bool,
                       default value: PGPComposeDefault, hasSigningKey: Bool,
                       current: State) -> State? {
-        guard !reopened, !inheritsEncryption, !toggledByHand, !current.encrypt else { return nil }
-        guard hasSigningKey else { return State(sign: false, encrypt: false) }
+        guard !reopened, !inheritsEncryption, !toggledByHand, !current.encrypt,
+              hasSigningKey else { return nil }
         switch value {
-        case .none: return State(sign: false, encrypt: false)
+        case .off: return State(sign: false, encrypt: false)
         case .sign: return State(sign: true, encrypt: false)
         case .signAndEncrypt: return State(sign: true, encrypt: true)
         }
+    }
+
+    /// The window may not let text leave the Mac yet: its From account is
+    /// set to Sign and encrypt and the key lookup that decides whether
+    /// Encrypt comes on has not ended (at open, or after a From change).
+    /// While true nothing is saved to Gmail or the Outbox and nothing is
+    /// sent: a gate, not a race against the lookup.
+    static func holdsPlaintext(pgpEnabled: Bool, lookupSettled: Bool, reopened: Bool,
+                               inheritsEncryption: Bool, toggledByHand: Bool, encryptOn: Bool,
+                               default value: PGPComposeDefault) -> Bool {
+        pgpEnabled && !lookupSettled && !reopened && !inheritsEncryption && !toggledByHand
+            && !encryptOn && value == .signAndEncrypt
     }
 }

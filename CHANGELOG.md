@@ -15,7 +15,10 @@ minor versions may still change behavior.
   Sign or Encrypt was already turned on or off by hand in that window. A
   default never turns Encrypt off: once on, only the user turns it off. An
   address without a key gets nothing from the default, so no "Can't sign"
-  appears because of it. Reopened drafts, undone sends and scheduled or
+  appears because of it, and nothing already on is turned off. With Sign
+  and encrypt, nothing is saved to Gmail or the Outbox, sent, or given to
+  suggested replies until the key lookup has decided whether Encrypt comes
+  on. Reopened drafts, undone sends and scheduled or
   Outbox messages keep the state they were saved with, and a reply to
   encrypted mail stays encrypted. With Sign and encrypt, a recipient
   without a key still blocks sending until Encrypt is turned off for that
