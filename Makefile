@@ -55,10 +55,13 @@ DEBUG_APP = $(DD)/Build/Products/Debug/DreaMail Debug.app
 # in step.
 UI_TEST_BUNDLE_ID = io.github.bateman.DreaMail.uitest
 # Locally the UI-test build gets a DerivedData of its own, so it never replaces
-# the daily "DreaMail Debug.app" under $(DD) with the UI-test identity. CI has no
-# daily app and restores its build cache into $(DD) (GitHub sets CI=true).
-UI_DD = $(if $(filter true,$(CI)),$(DD),build/dduitest.noindex)
+# the daily "DreaMail Debug.app" under $(DD) with the UI-test identity. A GitHub
+# runner has no daily app and restores its build cache into $(DD). Keyed on
+# GITHUB_ACTIONS, not CI: a local CI=true must not touch the daily app.
+UI_DD = $(if $(filter true,$(GITHUB_ACTIONS)),$(DD),build/dduitest.noindex)
 UI_APP = $(UI_DD)/Build/Products/Debug/DreaMail Debug.app
+# A separate UI_DD still shares $(DD)'s Swift package checkouts.
+UI_PACKAGE_FLAGS = $(if $(filter $(DD),$(UI_DD)),,-clonedSourcePackagesDirPath $(DD)/SourcePackages)
 # Always ad-hoc: the UI tests run the fictional inbox and never touch the
 # Keychain, and a personal team's automatic signing would want a profile for
 # the extra bundle id. CI's tracked Config/Signing.xcconfig already says this.
@@ -324,7 +327,7 @@ ui-test: gen
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \
 		-destination '$(DESTINATION)' -derivedDataPath $(UI_DD) $(WARNING_FLAGS) $$flags \
-		DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
+		$(UI_PACKAGE_FLAGS) DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
 		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).
@@ -353,12 +356,12 @@ require-run-signing:
 	fi
 
 run: require-run-signing build
-	-pkill -f "DreaMail Debug" 2>/dev/null || true
+	-pkill -f "$(DEBUG_APP)/" 2>/dev/null || true
 	open -n "$(DEBUG_APP)" --env DREAMAIL_DEMO=$(DEMO) --env DREAMAIL_PERF=$(PERF)
 
 # Explicit alias for the screenshot/demo verb.
 demo: build
-	-pkill -f "DreaMail Debug" 2>/dev/null || true
+	-pkill -f "$(DEBUG_APP)/" 2>/dev/null || true
 	open -n "$(DEBUG_APP)" --env DREAMAIL_DEMO=1
 
 # Build Release and install it as your real /Applications app — the "ship it to

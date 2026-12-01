@@ -7,13 +7,17 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
-- **UI tests can no longer wipe the Debug app's settings.** `make ui-test`
-  (local and CI) builds the app under test as
+- **UI tests and the demo can no longer wipe the Debug app's data.**
+  `make ui-test` (local and CI) builds the app under test as
   `io.github.bateman.DreaMail.uitest`, with its own sandbox container, and
   clears only that app's settings. Before, a local run shared the Debug
   app's identity and reset its settings, OAuth client ID included, so the
-  Debug app could no longer refresh its tokens. The app also refuses the
-  UI-test reset of settings and database unless it is the UI-test build.
+  Debug app could no longer refresh its tokens. A UI test run any other way
+  (Xcode's Cmd+U, a plain `xcodebuild test`) now quits the app at launch
+  instead. The demo inbox (`make demo`) and UI tests no longer run the
+  launch cleanup of removed accounts: over the fictional mailbox it could
+  delete the Debug app's OpenPGP secret keys, sign-ins and attachment
+  copies, and it rewrote the saved account order.
 
 - **Sidebar view remembered per account.** Switching accounts no longer
   carries one account's folder, label or view to the other: each account

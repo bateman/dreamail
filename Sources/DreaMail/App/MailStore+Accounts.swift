@@ -276,6 +276,11 @@ extension MailStore {
         // From here on, a deleted message's copies outside the database go
         // with it (the scrub after each deletion drains the queue).
         AppDatabase.shared.deletedMessageHandler = Self.removeOutsideDatabase(deletedMail:)
+        // A fictional mailbox lists none of the real accounts or keys: the
+        // sweep would take them all for removed (sign-ins, OpenPGP secret
+        // keys, attachment copies of the Debug app under `make demo`).
+        guard AccountLifecycle.sweepsLaunchResidue(environment: ProcessInfo.processInfo.environment)
+        else { return }
         guard cacheAcceptsWrites(silent: true) else { return }
         AppDatabase.shared.scheduleScrub()
         let pool = db

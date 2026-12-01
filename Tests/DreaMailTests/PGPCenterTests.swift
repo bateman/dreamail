@@ -201,8 +201,22 @@ final class PGPCenterTests: XCTestCase {
         try secrets.setSecretKey(Data("y".utf8), of: b)
         PGPCenter.removeSecretKeys(accountId: "a@x.com", secrets: secrets)
         XCTAssertEqual(Array(secrets.stored.keys), [b])
-        await PGPCenter.sweepSecretKeys(database: q, secrets: secrets)
+        await PGPCenter.sweepSecretKeys(database: q, secrets: secrets, environment: [:])
         XCTAssertEqual(secrets.stored, [:], "no row lists b's key")
+    }
+
+    /// A fictional mailbox (demo, UI test) lists none of the real keys: the
+    /// sweep keeps them all (`make demo` runs the Debug app, its Keychain).
+    func testTheLaunchSweepKeepsEveryKeyOverAFictionalMailbox() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let secrets = MemorySecretKeys()
+        let a = PGPSecretKeyOwner(accountId: "a@x.com", key: PGPKeyReference(fingerprint: "AAAA"))
+        try secrets.setSecretKey(Data("x".utf8), of: a)
+        for environment in [["DREAMAIL_DEMO": "1"], ["DREAMAIL_UI_TEST": "1"]] {
+            await PGPCenter.sweepSecretKeys(database: q, secrets: secrets, environment: environment)
+            XCTAssertEqual(Array(secrets.stored.keys), [a], "\(environment)")
+        }
     }
 
     /// S4: a lock or sleep forgets passphrases and decrypted text.

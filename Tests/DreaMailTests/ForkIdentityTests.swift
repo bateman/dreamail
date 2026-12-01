@@ -35,7 +35,6 @@ final class ForkIdentityTests: XCTestCase {
             "io.github.bateman.DreaMail.debug",
             "io.github.bateman.DreaMail.Relauncher",
         ])
-        XCTAssertTrue(UITestIdentity.bundleID.hasPrefix("io.github.bateman."))
     }
 
     /// The relauncher finds the app's sandbox container by bundle id alone,

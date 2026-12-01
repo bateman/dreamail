@@ -66,6 +66,23 @@ final class UITestLaunchDefaultsTests: XCTestCase {
         }
     }
 
+    /// Cmd+U or a plain xcodebuild builds the Debug id: that launch quits.
+    func testAUITestLaunchOfAnotherBuildIsForeign() {
+        let uiTest = ["DREAMAIL_UI_TEST": "1"]
+        for other in ["io.github.bateman.DreaMail.debug", "io.github.bateman.DreaMail", nil] {
+            XCTAssertTrue(UITestIdentity.isForeignUITestLaunch(environment: uiTest, bundleIdentifier: other),
+                          String(describing: other))
+        }
+        XCTAssertFalse(UITestIdentity.isForeignUITestLaunch(environment: uiTest,
+                                                            bundleIdentifier: UITestIdentity.bundleID))
+        for environment in [[:], ["DREAMAIL_DEMO": "1"], ["DREAMAIL_UI_TEST": "0"]] {
+            XCTAssertFalse(UITestIdentity.isForeignUITestLaunch(
+                environment: environment, bundleIdentifier: "io.github.bateman.DreaMail.debug"))
+        }
+        // The guard returns, so the test process goes on.
+        UITestIdentity.quitIfForeignUITestLaunch(environment: [:], bundleIdentifier: nil)
+    }
+
     func testDevelopmentBundles() {
         XCTAssertTrue(UITestIdentity.isDevelopmentBundle("io.github.bateman.DreaMail.debug"))
         XCTAssertTrue(UITestIdentity.isDevelopmentBundle(UITestIdentity.bundleID))

@@ -112,6 +112,10 @@ struct DreaMailApp: App {
     // UI tests: the settings a previous test left are cleared before the
     // store, or any view, reads them (`UITestLaunchDefaults`).
     @State private var store: MailStore = {
+        // First: a UI test outside `make ui-test` (Xcode's Cmd+U, a plain
+        // xcodebuild) launches the daily Debug app; it quits before reading
+        // or writing anything.
+        UITestIdentity.quitIfForeignUITestLaunch()
         UITestLaunchDefaults.resetIfUITest()
         return MailStore()
     }()
