@@ -35,11 +35,17 @@ a docs-only commit after a red one has a green run.
 `make ui-test` is a separate CI job for launch, demo navigation, compose, and
 Settings. It runs as two parallel jobs of about eleven minutes each, in every
 CI run that builds: pull requests, pushes to `main`, releases and manual runs.
-`make release` starts a run on `main` and waits; `make ui-test-ci` starts one
-by hand for a pushed branch without a pull request (or one whose pull request
-has a merge conflict, which starts no run). A newer push to the same branch
-cancels the run it replaces; runs on `main` and for a release are never
-cancelled. The app it
+A pull request's merge gate is one green full run on its exact head commit:
+its `pull_request` run, or, when none starts within about five minutes (a
+merge conflict, a pull request opened with `GITHUB_TOKEN`), one manual run
+(`make ui-test-ci`, or `gh workflow run ci.yml --ref BRANCH`). Do not start a
+manual run while a pull request run for the same head is queued or running:
+the two share a concurrency group, so the later one cancels the earlier, and
+a cancelled run never counts. `make ui-test-ci` reuses a run that already
+passed in full on the commit instead of starting another; `make release`
+calls it on `main`, where the push run usually is one. A newer push to the
+same branch cancels the run it replaces; runs on `main` and for a release are
+never cancelled. The app it
 tests is built as `io.github.bateman.DreaMail.uitest`, with its own sandbox
 container (locally under `build/dduitest.noindex`), and clears only its own
 settings and database: a local run never touches the Debug app you use with

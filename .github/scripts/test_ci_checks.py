@@ -5,7 +5,10 @@ Run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 
 import importlib.util
 import io
+import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -534,6 +537,81 @@ class UIShardsTests(TempFiles):
         self.assertIn("ui-shards.py check", body)
 
 
+# A stand-in for gh: `run list` and `run view ID` answer from runs.json and
+# jobs-ID.json next to it, through jq as gh's --jq would; `workflow run` is
+# logged and refused, so a test sees whether run-ci.sh would start a run.
+FAKE_GH = """\
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+here = Path(os.environ["FAKE_GH_DIR"])
+args = sys.argv[1:]
+with open(here / "calls.log", "a") as log:
+    log.write(" ".join(args) + "\\n")
+if args[:2] == ["workflow", "run"]:
+    sys.exit(1)
+data = (here / "runs.json" if args[:2] == ["run", "list"] else here / f"jobs-{args[2]}.json").read_text()
+expr = args[args.index("--jq") + 1]
+sys.exit(subprocess.run(["jq", "-r", expr], input=data, text=True).returncode)
+"""
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq not installed")
+class RunCIReuseTests(TempFiles):
+    """run-ci.sh --reuse counts only a green run whose unit tests and UI shards ran."""
+
+    SCRIPT = HERE / "run-ci.sh"
+
+    def run_ci(self, runs: list[dict], jobs: dict[int, list[tuple[str, str]]]):
+        root = Path(self._dir.name)
+        gh = root / "gh"
+        gh.write_text(FAKE_GH)
+        gh.chmod(0o755)
+        (root / "runs.json").write_text(json.dumps(runs))
+        for run_id, run_jobs in jobs.items():
+            (root / f"jobs-{run_id}.json").write_text(json.dumps(
+                {"jobs": [{"name": name, "conclusion": conclusion} for name, conclusion in run_jobs]}))
+        env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
+        result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", "main", "a" * 40],
+                                capture_output=True, text=True, env=env, timeout=60)
+        calls = (root / "calls.log").read_text()
+        return result, "workflow run" in calls
+
+    @staticmethod
+    def green(run_id: int, event: str) -> dict:
+        return {"databaseId": run_id, "event": event, "status": "completed", "conclusion": "success"}
+
+    FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
+            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success")]
+
+    def test_push_run_with_every_shard_passed_is_reused(self):
+        result, dispatched = self.run_ci([self.green(7, "push")], {7: self.FULL})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "7")
+        self.assertFalse(dispatched)
+
+    def test_docs_only_push_run_is_not_reused(self):
+        skipped = [("Workflow hardening", "success"), ("Unit tests & build", "skipped"),
+                   ("UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})", "skipped")]
+        result, dispatched = self.run_ci([self.green(8, "push")], {8: skipped})
+        self.assertTrue(dispatched, "a run with skipped shards was reused")
+        self.assertEqual(result.returncode, 2)
+
+    def test_run_with_a_failed_shard_or_of_another_event_is_not_reused(self):
+        failed = self.FULL[:-1] + [("UI smoke tests (2 of 2)", "cancelled")]
+        result, dispatched = self.run_ci(
+            [self.green(9, "push"), self.green(10, "release")], {9: failed, 10: self.FULL})
+        self.assertTrue(dispatched)
+        self.assertEqual(result.returncode, 2)
+
+    def test_pull_request_run_is_reused(self):
+        result, dispatched = self.run_ci(
+            [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
+            {11: self.FULL, 12: self.FULL})
+        self.assertEqual(result.stdout.strip(), "12")
+        self.assertFalse(dispatched)
+
+
 class CIWorkflowShapeTests(unittest.TestCase):
     """The parts of ci.yml that decide which runs exist and which get cancelled."""
 
@@ -551,7 +629,7 @@ class CIWorkflowShapeTests(unittest.TestCase):
                           self.TEXT, re.M)
         self.assertIsNotNone(group, "ci.yml lost its top-level concurrency block")
         self.assertIn("(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))"
-                      " && github.run_id ||", group[1])
+                      " && format('run:{0}', github.run_id) ||", group[1])
         self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request"
                       ".head.repo.full_name != github.repository) && format('pr:{0}', "
                       "github.event.pull_request.number) ||", group[1])
@@ -568,8 +646,8 @@ class CIWorkflowShapeTests(unittest.TestCase):
                 self.assertIn(f"    if: {condition}\n", body)
         xcode = self.job("build-xcode-27")
         self.assertIn("    needs: changes\n", xcode)
-        self.assertIn("github.event_name != 'pull_request'", xcode)
-        self.assertIn("needs.changes.outputs.build != 'false'", xcode)
+        self.assertIn("    if: ${{ !cancelled() && github.event_name != 'pull_request' && "
+                      "needs.changes.outputs.build != 'false' }}\n", xcode)
 
 
 class IntegrateOpenPGPTests(unittest.TestCase):

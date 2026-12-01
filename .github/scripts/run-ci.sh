@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Runs the whole CI workflow (a manual run: build, unit tests and all the UI
 # shards) on REF, whose head is SHA, waits for it, and prints the run id on
-# stdout. With --reuse, a manual or push run that already passed on SHA
-# counts and nothing is started, if its unit tests and every UI shard ran
+# stdout. With --reuse, a pull request, push or manual run that already
+# passed on SHA counts and nothing is started, if its unit tests and every UI shard ran
 # and passed (a docs-only push run skips them and is green all the same).
 # Used by the Integrate dreamail-openpgp workflow for main (the baseline)
-# and for its branch. Needs gh with GH_TOKEN and GH_REPO.
+# and for its branch, and by `make ui-test-ci` (and so `make release`).
+# Needs gh, logged in or with GH_TOKEN; GH_REPO outside a checkout.
 #
 # Usage: .github/scripts/run-ci.sh [--reuse] REF SHA
 # Exit status: 0 CI passed, 1 CI failed, 2 the run could not be started,
@@ -28,7 +29,7 @@ runs() {
 if [ "$reuse" = true ]; then
   candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
     --json databaseId,event,status,conclusion \
-    --jq '.[] | select((.event == "push" or .event == "workflow_dispatch")
+    --jq '.[] | select((.event == "pull_request" or .event == "push" or .event == "workflow_dispatch")
                        and .status == "completed" and .conclusion == "success") | .databaseId')
   for id in $candidates; do
     if [ "$(gh run view "$id" --json jobs --jq '[.jobs[]

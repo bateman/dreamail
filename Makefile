@@ -257,26 +257,16 @@ test: gen
 	xcodebuild test -project $(PROJECT) -scheme DreaMailTests \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS)
 
-# Run the CI workflow, UI smoke tests included, on GitHub for the pushed HEAD
-# and wait for the result. The branch must be pushed. Requires the gh CLI.
-# A pull request and a push to main already run the whole CI: this is for a
-# branch without a pull request, or a pull request whose run cannot start
-# (a merge conflict). It cancels a run in progress on the same branch
-# (never on main).
+# The whole CI workflow, UI smoke tests included, green on GitHub for the
+# pushed HEAD. A pull request, push or manual run that already passed there
+# with every UI shard counts (a push to main runs the whole CI, so
+# `make release` usually starts nothing); otherwise a manual run starts and
+# this waits for it. It cancels a run in progress on the same branch (never
+# on main). The branch must be pushed. Requires the gh CLI.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
-	start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	echo "Starting CI with the UI smoke tests on $$ref ($$sha)…"; \
-	gh workflow run ci.yml --ref "$$ref" || exit 1; \
-	id=""; for i in 1 2 3 4 5 6 7 8 9 10; do \
-		sleep 3; \
-		id=$$(gh run list --workflow ci.yml --event workflow_dispatch --commit "$$sha" \
-			--limit 5 --json databaseId,createdAt \
-			-q "[.[] | select(.createdAt >= \"$$start\")][0].databaseId // empty"); \
-		[ -n "$$id" ] && break; \
-	done; \
-	[ -n "$$id" ] || { echo "Could not find the run that was just started."; exit 1; }; \
-	gh run watch "$$id" --exit-status --interval 20
+	echo "CI with the UI smoke tests on $$ref ($$sha)..."; \
+	.github/scripts/run-ci.sh --reuse "$$ref" "$$sha" > /dev/null
 
 # Small end-to-end pass over the fictional inbox. No Google account or network
 # is involved; this catches launch, navigation, compose, and Settings regressions.

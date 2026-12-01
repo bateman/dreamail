@@ -19,14 +19,14 @@ permissions:
 # head it replaces, whichever event started either. A pull request from a
 # fork (or from a deleted fork) is keyed by its number instead, `pr:N`: no
 # branch name can hold a colon, so it cannot cancel a run of ours.
-# Runs on main and on tags (a release) get a group of their own (the run id)
-# and are never cancelled: each push run on main decides from its own
+# Runs on main and on tags (a release) get a group of their own (`run:` and
+# the run id, which no branch name can equal) and are never cancelled: each push run on main decides from its own
 # commits whether to build (see the `changes` job), so a cancelled run would
 # leave them untested, and `make release` waits for its run. A group with
 # `cancel-in-progress: false` would not do: a newer pending run still
 # replaces an older pending one in the same group.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('run:{0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -223,7 +223,9 @@ jobs:
     # On every event, so a pull request run is the whole CI and nobody has to
     # start a second, manual run for the same commit. Skipped like `test`
     # (same condition) when `changes` found a docs-only change; a release and
-    # a manual run always build.
+    # a manual run always build. A skipped shard reports the unexpanded name
+    # `UI smoke tests (${{ matrix.shard }} of ...)`: harmless while the shards
+    # are not required checks; a required check would wait forever on it.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: macos-26
