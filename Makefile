@@ -261,7 +261,8 @@ test: gen
 # and wait for the result. The branch must be pushed. Requires the gh CLI.
 # A pull request and a push to main already run the whole CI: this is for a
 # branch without a pull request, or a pull request whose run cannot start
-# (a merge conflict). It cancels a run in progress on the same branch.
+# (a merge conflict). It cancels a run in progress on the same branch
+# (never on main).
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
 	start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
