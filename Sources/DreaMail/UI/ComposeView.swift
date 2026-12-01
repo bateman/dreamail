@@ -162,6 +162,15 @@ struct ComposeView: View {
     @State private var encryptOffAfterPopover = false
     /// Sign follows the Encrypt a reply inherited, once the key is known.
     @State private var signFollowsInheritedEncrypt = false
+    /// The user turned Sign or Encrypt on or off in this window: the From
+    /// account's default no longer applies, From change included (DEC-106).
+    @State private var pgpToggledByHand = false
+    /// The latest key lookup for the From address has ended and the
+    /// default was applied (or did not apply). False from open and again
+    /// at every From change until the lookup ends: meanwhile suggested
+    /// replies wait, and an account set to Sign and encrypt lets nothing
+    /// leave the Mac (`holdsPlaintextForPGPDefault`).
+    @State private var pgpLookupSettled = false
     /// The decrypted quote is still being worked out: Send waits.
     @State private var decryptingQuote = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
@@ -499,6 +508,9 @@ struct ComposeView: View {
         autosaveTask?.cancel()
         autosaveTask = nil
         guard !didFinish, !isSigning else { return }
+        // Held until the OpenPGP default is known (DEC-106); the lookup's
+        // end asks again.
+        guard !holdsPlaintextForPGPDefault else { return }
         // Demo has nowhere to persist; don't claim "Draft saved".
         guard !store.demoMode else {
             draftStatus = .idle
@@ -562,6 +574,18 @@ struct ComposeView: View {
             draftStatus = .idle
             return
         }
+        // The OpenPGP default may still turn Encrypt on (DEC-106): an
+        // autosave waits for it (the lookup's end asks again); a close or
+        // unmount, which can't wait, keeps the text on this Mac as the
+        // default asks, encrypted and signed.
+        if holdsPlaintextForPGPDefault {
+            guard !silent else {
+                draftStatus = .idle
+                return
+            }
+            encryptOn = true
+            signOn = true
+        }
         // Encrypt on: saved on this Mac only, never to Gmail or the Outbox,
         // whatever asked for the save (autosave, close, unmount, a chained
         // re-save).
@@ -594,10 +618,11 @@ struct ComposeView: View {
         let atts = await withLoadedAttachments(attachments, loading: pendingSources)
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
-        // Encrypt turned on while the attachments loaded: nothing goes to
-        // Gmail or the Outbox (the save that turning it on asked for writes
-        // it on this Mac).
-        guard !encryptsOutgoing else {
+        // Encrypt turned on while the attachments loaded, or a From change
+        // to an account set to Sign and encrypt is waiting for its key:
+        // nothing goes to Gmail or the Outbox (the save that follows
+        // writes it on this Mac).
+        guard !encryptsOutgoing && !holdsPlaintextForPGPDefault else {
             draftStatus = .idle
             return
         }
@@ -1010,6 +1035,7 @@ struct ComposeView: View {
         }
         .task(id: "\(signingAccountId)|\(signingAddress)") {
             guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
+            pgpLookupSettled = false
             var key = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
             // A secret key imported before imports bound it to its address.
             let from = PGPIdentityTable.normalized(signingAddress)
@@ -1028,6 +1054,7 @@ struct ComposeView: View {
                 signFollowsInheritedEncrypt = false
                 if signKey != nil && encryptOn { signOn = true }
             }
+            applyPGPComposeDefault()
         }
         .task(id: encryptionCheckID) {
             // Debounced: recipients change at every chip (analysis 5.2).
@@ -1841,6 +1868,7 @@ struct ComposeView: View {
                     // From change never turns it off unseen.
                     if PGPFeatures.isEnabled && (signKey != nil || signOn) {
                         Button {
+                            pgpToggledByHand = true
                             signOn.toggle()
                             // An encrypted draft keeps Sign as it is
                             // (`lastSaveMatchesEncryption`).
@@ -1948,6 +1976,7 @@ struct ComposeView: View {
             || encryptionBlocksSend
             || loadingAttachments   // forwarded files still downloading
             || decryptingQuote      // the decrypted quote isn't in yet
+            || holdsPlaintextForPGPDefault   // Encrypt may still come on
             || (toTokens.isEmpty && !toDraft.contains("@")
                 && bccTokens.isEmpty && !bccDraft.contains("@"))
     }
@@ -2751,6 +2780,9 @@ struct ComposeView: View {
     private func suggestRepliesIfEligible() {
         guard suggestionsEligible, suggestions == .idle,
               request.prefillBody == nil, authoredHeadIsEmpty else { return }
+        // Wait for From and its key lookup (DEC-106): the OpenPGP default
+        // may turn Encrypt on. The lookup's end asks again.
+        guard !PGPFeatures.isEnabled || (pgpLookupSettled && !fromEmail.isEmpty) else { return }
         suggestReplies()
     }
 
@@ -3588,6 +3620,9 @@ struct ComposeView: View {
         // Unmount immediately: do not wait on an in-flight createDraft round-trip
         // (that made post-Send `e` archive feel stuck behind Gmail). Body comes
         // from the editor; liveDraft is the last *completed* autosave id.
+        // Nothing goes while the OpenPGP default may still turn Encrypt on
+        // (DEC-106); ⌘↩ reaches here past the disabled button.
+        guard !holdsPlaintextForPGPDefault else { return }
         if protectsOutgoing { return requestProtection(.send) }
         guard beginFinish(.send) else { return }
         guard let pending = buildPendingSend() else {
@@ -3758,6 +3793,58 @@ struct ComposeView: View {
         PGPReplyQuote.removing(decryptedQuote, body: body_, quotedTail: quotedTail)
     }
 
+    /// A new message, reply or forward takes its From account's default
+    /// for Sign and Encrypt (DEC-106), once the From address's key is known
+    /// (it runs at the end of the key lookup, which restarts at every From
+    /// change). A reopened draft or undone send, a reply to encrypted mail,
+    /// a manual toggle and a From address without a key keep it out, and
+    /// it never turns Encrypt off (`PGPComposeStart`).
+    private func applyPGPComposeDefault() {
+        let held = holdsPlaintextForPGPDefault
+        defer {
+            pgpLookupSettled = true
+            // What waited for the lookup: suggested replies, and a save the
+            // gate held (also when the default ended with Encrypt off).
+            suggestRepliesIfEligible()
+            if held && hasContent { scheduleAutosave() }
+        }
+        guard PGPFeatures.isEnabled, !didFinish, !isSigning,
+              let start = PGPComposeStart.state(
+                reopened: opensSavedMessage,
+                inheritsEncryption: encryptedOriginal || holdsDecryptedContent,
+                toggledByHand: pgpToggledByHand,
+                default: PGPComposeDefault.stored(accountId: signingAccountId),
+                hasSigningKey: signKey != nil,
+                current: .init(sign: signOn, encrypt: encryptOn))
+        else { return }
+        // Through the same path as the button: a draft already saved to
+        // Gmail moves to this Mac, and AI help stops. Never off here.
+        if start.encrypt && !encryptOn { toggleEncrypt() }
+        if start.sign != signOn {
+            signOn = start.sign
+            scheduleAutosave()
+        }
+    }
+
+    /// A reopened Gmail draft, draft on this Mac or Outbox draft, undone
+    /// send or scheduled row: it keeps the state it was saved with.
+    private var opensSavedMessage: Bool {
+        request.restore != nil || editingDraft != nil
+            || request.encryptedDraft != nil || request.localDraft != nil
+    }
+
+    /// The From account is set to Sign and encrypt and its key lookup has
+    /// not ended: nothing is saved to Gmail or the Outbox, and nothing is
+    /// sent or scheduled, until it does (DEC-106).
+    private var holdsPlaintextForPGPDefault: Bool {
+        PGPComposeStart.holdsPlaintext(
+            pgpEnabled: PGPFeatures.isEnabled, lookupSettled: pgpLookupSettled,
+            reopened: opensSavedMessage,
+            inheritsEncryption: encryptedOriginal || holdsDecryptedContent,
+            toggledByHand: pgpToggledByHand, encryptOn: encryptOn,
+            default: PGPComposeDefault.stored(accountId: signingAccountId))
+    }
+
     /// Every way to turn Encrypt on or off. For a reply to or forward of an
     /// encrypted message, or one holding decrypted content however it came
     /// back (a draft, an undone send), off is a separate, confirmed step:
@@ -3765,7 +3852,10 @@ struct ComposeView: View {
     /// can't be removed safely: Encrypt stays on and the window says why.
     /// Cancel leaves everything as it was, Encrypt on.
     private func requestEncryptToggle() {
-        guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else { return toggleEncrypt() }
+        guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else {
+            pgpToggledByHand = true
+            return toggleEncrypt()
+        }
         if decryptedQuoteRemoval == .refused {
             error = PGPReplyQuote.cannotRemove
         } else {
@@ -3783,6 +3873,7 @@ struct ComposeView: View {
             error = PGPReplyQuote.cannotRemove
             return
         }
+        pgpToggledByHand = true
         autosaveTask?.cancel()
         autosaveTask = nil
         removeDecryptedContent(body: text, quotedTail: tail)
@@ -3890,6 +3981,7 @@ struct ComposeView: View {
                         encryptOffAfterPopover = true
                         showingEncryptionPopover = false
                     } else {
+                        pgpToggledByHand = true
                         toggleEncrypt()
                     }
                 }
@@ -4138,6 +4230,7 @@ struct ComposeView: View {
     }
 
     private func scheduleSend(at date: Date) {
+        guard !holdsPlaintextForPGPDefault else { return }
         if protectsOutgoing { return requestProtection(.schedule(date)) }
         guard beginFinish(.schedule) else { return }
         guard let pending = buildPendingSend(),

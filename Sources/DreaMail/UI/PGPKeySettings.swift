@@ -36,6 +36,8 @@ struct PGPKeySettings: View {
     @State private var sendPermission = false
     @State private var askingSendPermission = false
     @State private var sendPermissionError: String?
+    /// Sign/Encrypt state of a new compose window for this account (DEC-106).
+    @State private var composeDefault: PGPComposeDefault = .off
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -82,6 +84,33 @@ struct PGPKeySettings: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             if let sendPermissionError {
                 Text(sendPermissionError).font(.system(size: 11)).foregroundStyle(.red)
+            }
+        }
+    }
+
+    /// How a new message, reply or forward from this account starts.
+    private var composeDefaultRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Default for new messages", selection: Binding(
+                get: { composeDefault },
+                set: { value in
+                    composeDefault = value
+                    PGPComposeDefault.store(value, accountId: accountId)
+                })) {
+                ForEach(PGPComposeDefault.allCases) { value in
+                    Text(value.title).tag(value)
+                }
+            }
+            .frame(maxWidth: 360)
+            .disabled(accountId.isEmpty)
+            .accessibilityIdentifier("settings.openPGP.composeDefault")
+            Text("Applies when you write, reply or forward from this account and its address has a key. Drafts keep their own setting, and replies to encrypted mail stay encrypted.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            // No sending address has a key to sign with yet.
+            if keysAccount == accountId && identities.isEmpty {
+                Text("Applies once this account has a key you can sign with.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.openPGP.composeDefaultNoKey")
             }
         }
     }
@@ -133,6 +162,7 @@ struct PGPKeySettings: View {
                         Text("A secret key stays under its own passphrase. DreaMail asks for it when a message needs it and keeps it in memory only, until it quits, the screen locks or the Mac sleeps.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                         sendPermissionRow
+                        composeDefaultRow
                         if let importResult {
                             Text(importResult).font(.system(size: 11)).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("settings.openPGP.importResult")
@@ -155,6 +185,7 @@ struct PGPKeySettings: View {
             reviewing = nil
             sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
             sendPermissionError = nil
+            composeDefault = PGPComposeDefault.stored(accountId: accountId)
         }
         .fileImporter(isPresented: $panel.isPresented, allowedContentTypes: [.data, .plainText]) { result in
             guard let request = panel.request else { return }
