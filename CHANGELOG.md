@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **The top band keeps its colour with a conversation open.** With a
+  conversation filling the window (a window narrower than three panes), the
+  window toolbar painted its own background over the first 52 pt of the
+  rail's top band, so the strip above the rail and the sidebar toggle showed
+  white (dark mode: grey) instead of the rail colour. The toolbar background
+  is now hidden in that layout (macOS 15 and later).
+
 - **A seal marks signed messages in the list.** A conversation whose
   latest message has a valid OpenPGP signature from its sender shows a small
   seal next to it, like the padlock of encrypted mail; its tooltip and

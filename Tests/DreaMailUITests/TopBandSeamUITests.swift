@@ -46,7 +46,6 @@ final class TopBandSeamUITests: XCTestCase {
         element(app, "threadRow.you@example.com:t3").click()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let wide = try row(window, "collapsed, reading pane open", y: 5, xMax: Int(window.frame.width) - 16)
-        try describeTopEdge(app, window)
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 5), "expanded")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -70,6 +69,14 @@ final class TopBandSeamUITests: XCTestCase {
             for (a, b) in zip(left, reference) {
                 XCTAssertTrue(same(a, b), "dark band \(a) differs from the expanded band \(b); \(desc)")
             }
+            // The same band along the top edge (y=5) with a conversation open
+            // (compact layout): the toolbar's own background once painted the
+            // content colour over it.
+            let top = rgb(wide, [84, 88, 92, 96, 100])
+            XCTAssertEqual(top.count, 5)
+            for (a, b) in zip(top, reference) {
+                XCTAssertTrue(same(a, b), "dark top edge (y=5) \(a) differs from the expanded band \(b)")
+            }
         } else {
             // Rail colour on both sides of the old seam at x=104 (the toggle),
             // the same as the expanded band.
@@ -89,46 +96,6 @@ final class TopBandSeamUITests: XCTestCase {
             for c in left + right {
                 XCTAssertTrue(same(c, reference), "background \(c) differs from the rail band \(reference); \(desc)")
             }
-        }
-    }
-
-    /// What the top edge looks like after the thread opened, kept in the log
-    /// for the next failure: the layout in use (back button = compact detail,
-    /// no list row = detail only), the window and band frames, and the
-    /// colour going down at three x positions.
-    private func describeTopEdge(_ app: XCUIApplication, _ window: XCUIElement) throws {
-        let band = element(app, "accountRail.topBand").frame
-        let strip = element(app, "sidebarStrip").frame
-        print("TopBandSeam layout: window \(window.frame), band \(band), strip \(strip), "
-              + "compactBack \(element(app, "compactBackButton").exists), "
-              + "threadRow \(element(app, "threadRow.you@example.com:t3").exists), "
-              + "subject \(element(app, "threadSubject").exists)")
-        let frame = window.frame
-        let cg = try XCTUnwrap(window.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil))
-        let rep = NSBitmapImageRep(cgImage: cg)
-        let scale = Double(cg.width) / Double(frame.width)
-        // Everything with a frame that reaches into the top 60 pt.
-        if let snapshot = try? window.snapshot() {
-            var top: [String] = []
-            func walk(_ node: XCUIElementSnapshot, _ depth: Int) {
-                let f = node.frame
-                if f.minY < frame.minY + 60, f.width > 0, f.height > 0 {
-                    top.append("\(String(repeating: ">", count: depth))\(node.elementType.rawValue)|\(node.identifier)|\(node.label)|"
-                               + "\(Int(f.minX)),\(Int(f.minY - frame.minY)),\(Int(f.width)),\(Int(f.height))")
-                }
-                node.children.forEach { walk($0, depth + 1) }
-            }
-            walk(snapshot, 0)
-            print("TopBandSeam top elements: " + top.joined(separator: " ; "))
-        }
-        for x in [20, 80, 120, 300, Int(frame.width / 2), Int(frame.width) - 40] {
-            var column: [String] = []
-            for y in stride(from: 0, through: 120, by: 4) {
-                guard let c = rep.colorAt(x: Int(Double(x) * scale), y: Int(Double(y) * scale))?
-                    .usingColorSpace(.sRGB) else { continue }
-                column.append("\(y):\(String(Int(c.redComponent * 255), radix: 16))")
-            }
-            print("TopBandSeam column x=\(x): " + column.joined(separator: " "))
         }
     }
 
