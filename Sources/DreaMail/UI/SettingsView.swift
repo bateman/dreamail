@@ -1295,7 +1295,7 @@ struct AppearanceSettings: View {
                 Section {
                     AccentColorSetting()
                 } footer: {
-                    Text("Default keeps DreaMail's blue, and your Mac's accent colour for selected rows. A colour you pick is used for buttons, links, badges and highlights, and on macOS 26 and later for selected rows too; text on it turns white or black to stay readable.")
+                    Text("Default keeps DreaMail's blue, and your Mac's accent colour for selected rows. A colour you pick is used for buttons, links, badges and highlights, and for selected rows too; text on it turns white or black to stay readable.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

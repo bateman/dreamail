@@ -121,7 +121,7 @@ Sviluppare un client e-mail desktop per macOS, dedicato esclusivamente agli acco
 
 | Ambito | Scelta | Stato |
 |---|---|---|
-| Linguaggio | Swift 5.10; target macOS 14.0; Xcode 15.3+ | Verificato in `project.yml` |
+| Linguaggio | Swift 5.10; target macOS 27.0; Xcode 27+ (CI: 27.2) | Verificato in `project.yml` |
 | Progetto Xcode | Generato con `xcodegen` da `project.yml`; build tramite `Makefile` | Verificato |
 | Interfaccia | SwiftUI del fork MishMail, con AppKit dove necessario | Indirizzo confermato; dettagli da validare |
 | API e-mail | Gmail REST API | Confermato |

@@ -197,15 +197,20 @@ class CheckWorkflowsTests(TempFiles):
             for job in re.finditer(r"^  (?P<id>[A-Za-z0-9_-]+):\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)",
                                    text, re.M):
                 jobs[(path.name, job["id"])] = job["body"]
-        macos = {key: body for key, body in jobs.items()
-                 if "runs-on:" in body and "runs-on: ubuntu" not in body}
+        # A job whose text stops before its `runs-on:` (a comment at job
+        # indentation) would escape the check below.
+        for key, body in jobs.items():
+            self.assertRegex(body, r"(?m)^    runs-on: ", f"{key}: no runs-on found")
+        macos = {key: body for key, body in jobs.items() if "runs-on: ubuntu" not in body}
         self.assertIn(("ci.yml", "test"), macos)
         self.assertIn(("ci.yml", "ui-test"), macos)
         self.assertNotIn(("ci.yml", "build-xcode-27"), jobs)
         for key, body in macos.items():
             with self.subTest(job=key):
                 self.assertIn("    runs-on: xcode-27\n", body)
-                self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer", body)
+                # The job-level env, not a comment or one step's env.
+                self.assertRegex(body, r"(?m)^    env:\n(?:^      .*\n)*?"
+                                       r"^      DEVELOPER_DIR: /Applications/Xcode_27\.2\.app/Contents/Developer$")
                 self.assertNotIn("continue-on-error", body)
 
     def test_main_reports_and_exits_nonzero(self):
