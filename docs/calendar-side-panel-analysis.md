@@ -1,7 +1,9 @@
 # Analysis: a Google Calendar side panel in the client
 
-Status: analysis, 1 December 2026. The four owner decisions in section 3 are
-taken; everything marked [P] needs the owner's approval. No app code changes
+Status: analysis, 1 December 2026. The owner's four decisions (section 3)
+and the answers to the open questions (section 20, same day) are taken;
+DEC-109 to DEC-113 are final (section 17). [P] marks what this document
+designed, now approved unless section 20 says otherwise. No app code changes
 with this document.
 
 Legend used throughout:
@@ -30,7 +32,10 @@ Example addresses: `example.com` only.
    toolbar**, not beside the split view as Ask AI does. That keeps the
    toggle button at the window's top-right corner whether the panel is open
    or not, which the owner requires. Ask AI and Calendar are mutually
-   exclusive, as Gmail's side panel shows one app at a time.
+   exclusive, as Gmail's side panel shows one app at a time. **Owner's
+   rule**: opening the panel never changes the layout mode and never
+   touches the sidebar; its width comes from the list and the reading pane
+   in proportion, and goes back to them on close (8.2).
 4. **[V]** `syncToken` cannot be combined with `timeMin`/`timeMax`, and push
    notifications need an HTTPS server DreaMail does not have. **[P]** So the
    panel polls a bounded window (today −7 to +30 days) per shown calendar and
@@ -38,7 +43,7 @@ Example addresses: `example.com` only.
    free. `syncToken` stays a later optimisation if quota ever demands it.
 5. **[P]** Storing events locally is new: today's rule is "locally only
    invitation events, nothing stored" (wave 4 defaults, `CalendarStore`).
-   Owner decision 3 (offline read-only) needs it. Proposed DEC with
+   Owner decision 3 (offline read-only) needs it. DEC-110, with
    DEC-019's guarantees: cascade on account removal and disconnect,
    `secure_delete`, no search index, no AI, no MCP, no logs.
 6. **[P]** Six PRs instead of four: the read-only panel is split into a
@@ -370,34 +375,91 @@ panel's window only (proposed DEC-110).
 - **Ask AI**: one or the other, as Gmail's side panel shows one app at a
   time [A]. Opening Calendar closes Ask AI and vice versa.
 
-### 8.2 Widths, narrow windows, compact [P]
+### 8.2 Widths: where the panel's width comes from [P, owner's rule]
 
-- Default 300 pt, min 260, max 480. Resizable by dragging its leading edge
-  (a SwiftUI drag handle, not a nested `NSSplitView`: no interplay with
-  `SplitDividerHolder`, which looks for the first ancestor split with three
-  subviews and acts only on its own dividers [V]). Width persisted in
-  `@AppStorage("calendarPanelWidth")`; open/closed in
+Owner's rule (answer to question 4): opening the panel **never changes the
+layout mode** the user is in (no switch to compact) and **never changes the
+sidebar's width**. The panel takes its width from the list (second column)
+and the reading pane (third column); closing it gives the width back to
+them in the same proportion.
+
+- **Panel width**: default 300 pt, min 260, max 480. Resizable by dragging
+  its leading edge (a SwiftUI drag handle, not a nested `NSSplitView`: the
+  holder looks for the first *ancestor* split with three subviews [V], so a
+  split inside the column would not be confused with it, but a handle is
+  less code). Width in `@AppStorage("calendarPanelWidth")`, open/closed in
   `@AppStorage("calendarPanelShown")`, like `readingPaneHidden`. The shown
   day is not persisted: it opens on today.
-- Layout mode: the panel's width is subtracted before the mode is chosen,
-  exactly as Ask AI's (`MailLayout.modeWidth`): three panes need
-  1,080 pt + panel. On the default 1,200 pt window opening the panel goes
-  to compact, as Ask AI already does. Accepted precedent; to confirm on
-  C-118.
-- With three panes, the reading pane column's minimum width becomes
-  `readingMin (360) + panel width` while the panel is open
-  (`navigationSplitViewColumnWidth(min:)`), so the split view takes the
-  space from the list (to its 420 minimum) and the sidebar, not from the
-  conversation. This changes a column constraint when the panel opens: it
-  is a resize without a mouse drag, which `SplitDividerHolder` ignores [V];
-  a UI test must prove the list|reading divider then still drags as in
-  C-100 (two columns only).
-- Window narrower than 900 pt (Ask AI's floor): the panel **overlays** the
-  column's trailing side with a shadow instead of pushing, so the button
-  still works. Gmail keeps pushing [A]; overlay is the price of a usable
-  narrow window.
-- Full-window conversations style (`fullWindowThreads`) and side-by-side
-  compose: same rule, the panel attaches to whatever column is last.
+- **Layout mode**: unlike Ask AI, the panel's width is **not** subtracted in
+  `MailLayout.modeWidth`; the mode depends on the window and the user's
+  choices only, as if the panel were closed.
+
+Three panes, opening (list width `L`, reading pane width `P`, both without
+the panel; minimums `Lmin` = 420 [V `ContentView.swift`], `Pmin` = 360 [P];
+`W` = the stored panel width):
+
+1. Room: `R = (L − Lmin) + (P − Pmin)`.
+2. `W ≤ R`: the panel opens at `W`. The list gives `W × L / (L + P)`, the
+   reading pane the rest: both keep their proportion.
+3. `260 ≤ R < W`: the panel opens at `R` (its widest that fits), the list
+   and the pane each go to their minimum. The stored width is not changed.
+4. `R < 260`: the panel **overlays** the reading pane's trailing side with
+   a shadow, at `W` (or the column's width less 40 pt, if smaller); nothing
+   is resized. Same overlay as below 900 pt.
+
+How the width moves, with the C-100 holder (`SplitDividerHolder`, PR #155):
+
+- The sidebar's width is the position of divider 0; it is never set. Only
+  divider 1 (list | reading pane column) moves: to `S + L'`, where `S` is
+  the sidebar's current width and `L' = L − W × L/(L+P)`. The panel lives
+  inside the third column, so that column grows by `P' + W − P` and its
+  conversation area shrinks to `P'`.
+- `NSSplitView.setPosition(_:ofDividerAt: 1)` changes only the two views
+  beside divider 1, so the sidebar is untouched by construction. The split
+  view is reached the same way the holder does (an AppKit view inside the
+  list column walking up to the three-column `NSSplitView`); the holder and
+  this mover share that lookup instead of duplicating it.
+- The holder acts only when the current event is a left-mouse *down* or
+  *drag* on that window [V]. Opening comes from a button (*mouse up*) or
+  ⌥⌘K (*key down*): the holder does not act, and no priority is raised.
+  Its "settle divider 1 on the first drag" step also does not run, since
+  this is not a drag; it runs on the user's next real drag as today.
+- While the panel is pushed, the third column's minimum becomes `Pmin + W`
+  (`navigationSplitViewColumnWidth(min:)`), so the user's later drags of
+  divider 1 (holder active: sidebar held at 600) cannot squeeze the
+  conversation below `Pmin`, and divider 0 drags (reading pane held) do
+  not touch the panel. A drag of the panel's own edge applies the same
+  proportional rule to divider 1, again without a mouse event on the split.
+- Window shrinking with the panel pushed: when `R` would go below 0 (the
+  split view would otherwise collapse the sidebar or refuse to shrink),
+  the panel switches to overlay, the minimum goes back to `Pmin`, the
+  columns behave as today. Growing the window again does not switch back on
+  its own; the next open does (simpler, no flicker) [P].
+
+Closing:
+
+- The panel's width `W` goes back to the list and the pane in the
+  proportion they have at that moment: divider 1 moves to
+  `S + L + W × L/(L + P)`, where `L` and `P` are the current list width and
+  conversation-area width. If the user did not drag meanwhile, this is
+  exactly the width each had before opening; if they did, their latest
+  proportion is kept. Nothing is stored for it. The third column's minimum
+  goes back to `Pmin`.
+- An overlaid panel closes without any resize.
+
+Other layouts:
+
+- **List only** (reading pane hidden): the panel sits inside the list
+  column, the list gives the whole width down to `Lmin`; same steps 2–4 with
+  `P = Pmin = 0`. The sidebar does not move (divider 0 is the only divider;
+  its position is not set).
+- **Compact** and **focus**: one visible content column; the panel pushes
+  inside it if the column keeps `Pmin`, else overlays. Mode never changes.
+- **Side-by-side compose** and the full-window conversations style: the
+  panel attaches to the last column with the same rule.
+- **Below 900 pt** window width: always overlay.
+- Rounding: widths are rounded to whole points, the remainder going to the
+  reading pane.
 
 ### 8.3 Keyboard [P]
 
@@ -427,7 +489,7 @@ panel's window only (proposed DEC-110).
   the user unticked it here; a calendar new in Google follows its
   `selected`.
 - Separate from DEC-046's conflict choice (`calendarSource`, primary by
-  default): different purposes, different defaults. Open question 2.
+  default): different purposes, different defaults. Confirmed by the owner (DEC-112).
 - Colours [V fields; P use]: an event with `colorId` uses
   `colors.event[colorId]`; otherwise its calendar's `backgroundColor` and
   `foregroundColor`. Same values in light and dark mode. [A] The API's
@@ -552,7 +614,7 @@ timed, multi-day resize.
   description = the message's text part (sanitised and capped as
   `CalendarInvitePlan.importBody`), guests = the message's recipients.
   Gmail says "the recipient" [V]; [P] From, To and Cc minus the user's own
-  addresses, never Bcc. Time: the next full hour today [A]. Calendar: the
+  addresses, never Bcc (confirmed by the owner). Time: the next full hour today [A]. Calendar: the
   message account's primary.
 - Encrypted OpenPGP messages: description left empty, with "The message is
   encrypted: its text is not copied to Google Calendar." (decrypted text
@@ -566,7 +628,7 @@ timed, multi-day resize.
 - Event data never reaches the AI context, Ask AI, MCP tools, the search
   index, notifications or logs. A unit test scans `Calendar/` and the panel
   views for logging calls (as `RemoteImageFetchTests.swift:432`). Changing
-  this for AI or MCP needs an owner decision (open question 6).
+  this for AI or MCP would need a new owner decision (DEC-113).
 - Errors keep today's rule: status and Google's reason token, never the
   body (`CalendarError.http`).
 - Descriptions, locations and attendee names are sender-controlled
@@ -624,7 +686,8 @@ timed, multi-day resize.
 |---|---|
 | Toolbar placement: the button must stay last and at the corner in every layout; history shows items migrating between columns and focus loss | UI test asserting the button's frame at the window's top-right in all four modes, panel open/closed, after divider drags and sidebar collapse; C-118 |
 | Changing the reading pane's minimum width when the panel opens disturbs `SplitDividerHolder` (C-100) | Resize without mouse is ignored by design [V]; UI test of the divider drag with the panel open |
-| 1,200 pt default window goes compact when the panel opens | Same as Ask AI today; owner confirms on C-118 (open question 4) |
+| Moving divider 1 in code fights the holder or the split view's own constraints (the column minimum changes at the same time) | Order: set the new minimum after the move on open, before the move on close; the holder ignores non-drag events [V]; UI tests: sidebar width unchanged to the point across open/close, proportion restored, divider drags with the panel open still move only their neighbours (C-100) |
+| On a full window with the list and pane at their minimums the panel overlays the conversation | Owner's rule; overlay keeps the button usable |
 | API palette ≠ Calendar web colours | C-119; mapping table only if needed |
 | "This and following" splits a series | Own PR, help text, owner test C-123 |
 | Events stored locally (personal data at rest) | Encrypted DB, bounded window, DEC-019 deletes; proposed DEC-110 |
@@ -640,18 +703,19 @@ secondary time zone (3.4); offline edit queue; `syncToken` and push;
 tasks; room booking; "Propose a new time"; writing the calendar choice back
 to Google; creating calendars.
 
-## 17. Proposed decisions (for the registry)
+## 17. Decisions confirmed by the owner
 
-To be recorded by the orchestrator; numbers are the next free ones on
-`origin/main` today.
+Confirmed on 1 December 2026 (answers in section 20). Final; to be recorded
+in `docs/registro-decisioni.md` by the orchestrator, with these numbers (the
+next free ones on `origin/main`).
 
 | DEC | Title | Content |
 |---|---|---|
 | DEC-109 | Calendar side panel: multiple accounts | Owner's decision 1 with the limits of 3.1: no merge of the same meeting across accounts; one calendar seen by two accounts shown once; new events default to the open conversation's account; Google colours kept even when they clash |
 | DEC-110 | Calendar side panel: day view and offline cache | Owner's decisions 2 and 3: day view only; events of the shown calendars cached in the encrypted DB for today −7/+30 days, replaced at each refresh, deleted with the account or the Calendar connection; read-only offline, no edit queue; staleness note. Replaces "locally only invitation events" for this window |
-| DEC-111 | Calendar side panel: placement | Button last in the last column's toolbar (window's top-right), panel inside that column under the toolbar; exclusive with Ask AI; width 260–480 (default 300), persisted; overlay below 900 pt; ⌥⌘K, ⌥⌘. / ⌥⌘, |
-| DEC-112 | Calendar side panel: no new scope | Calendars shown chosen locally from Google's `selected`, never written back; display zone = the Mac's; default length 60 minutes. No `calendar.calendarlist` or `calendar.settings.readonly` |
-| DEC-113 | Calendar side panel: data stays out of AI and MCP | Event data never reaches AI context, MCP tools, search index, notifications or logs |
+| DEC-111 | Calendar side panel: placement and width | Button last in the last column's toolbar (window's top-right), never moves; panel inside that column under the toolbar; exclusive with Ask AI; width 260–480 (default 300), persisted. Opening never changes the layout mode and never the sidebar's width: the width comes from the list and the reading pane in proportion (divider 1 only); if they cannot give it above their minimums the panel opens at its widest that fits, at 260 pt at least, else it overlays, as below 900 pt; closing gives the width back in the current proportion. ⌥⌘K toggles, ⌥⌘. / ⌥⌘, move focus |
+| DEC-112 | Calendar side panel: no new scope | Calendars shown chosen locally from Google's `selected`, never written back, separate from DEC-046's conflict choice; display zone = the Mac's; default length 60 minutes. No `calendar.calendarlist` or `calendar.settings.readonly` |
+| DEC-113 | Calendar side panel: data stays out of AI and MCP | Event data never reaches AI context, MCP tools, search index, notifications or logs. |
 | — | Future: secondary time zone | Owner's decision 4; local preference, gutter built as a list of zones (3.4) |
 
 ## 18. PR plan
@@ -660,7 +724,7 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CALENDAR`.
 
 | # | PR (branch) | Content | Tier | Size | Tests |
 |---|---|---|---|---|---|
-| 1 | `feature/calendar-panel-shell` | Button, panel placement inside the last column, width/handle/persistence, Ask AI exclusivity, narrow-window overlay, day grid with layout and overlap packing, demo calendars through a fake transport, CI UI job with the switch on. No network, no storage | Low risk | M | UI: button position in all modes, divider drag with panel open (C-100), widths; unit: packing |
+| 1 | `feature/calendar-panel-shell` | Button, panel placement inside the last column, width taken from list and pane by moving divider 1 (8.2), width/handle/persistence, Ask AI exclusivity, overlay when it does not fit, day grid with layout and overlap packing, demo calendars through a fake transport, CI UI job with the switch on. No network, no storage | Low risk | M | UI: button position in all modes, sidebar width unchanged and proportion restored across open/close, mode unchanged, divider drag with panel open (C-100), overlay fallbacks; unit: packing |
 | 2 | `feature/calendar-panel-readonly` | `calendarList` colours, `colors.get`, window polling, cache tables (migration), staleness, offline read-only, calendar picker, unified/single view, popover (read-only parts), "Open in Google Calendar", no-logging test | Standard (network, storage) | L | Fake transport: window replace, account removal/disconnect purge, 410/429, picker defaults; UI with demo data |
 | 3 | `feature/calendar-panel-edit` | Quick create, full editor, Meet, guest prompt and `sendUpdates`, edit/delete single events, permission table, `If-Match`/412, undo, `events.move` | Standard (network, deletion) | L | Request bodies per case; no write offline; read-only calendars refuse |
 | 4 | `feature/calendar-panel-rsvp-drag` | RSVP in the popover (shared with the invite card), drag move/resize, recurrence "This event / All events" for edit, delete, RSVP | Standard | M | Instance vs series bodies; card ↔ panel agreement |
@@ -679,10 +743,16 @@ Next free after C-117 on `origin/main` and every remote branch (checked
 
 - **C-118** Layout: the Calendar button stays at the window's top-right
   with the panel open and closed, in three panes, list only, compact,
-  focus, side-by-side compose; dragging both dividers with the panel open
-  changes only the two columns beside each (C-100); panel width drag,
-  persisted across relaunch; open state persisted; below 900 pt the panel
-  overlays; Ask AI and Calendar close each other; ⌥⌘K, ⌥⌘., ⌥⌘,.
+  focus, side-by-side compose; opening never changes the layout (compact
+  stays compact, three panes stay three panes) and never the sidebar's
+  width; the list and the reading pane shrink in proportion, and closing
+  gives each back its width; with the list and pane near their minimums the
+  panel opens narrower, and then overlays; shrinking the window with the
+  panel open switches it to overlay without collapsing the sidebar;
+  dragging both dividers with the panel open changes only the two columns
+  beside each (C-100); panel width drag, persisted across relaunch; open
+  state persisted; below 900 pt the panel overlays; Ask AI and Calendar
+  close each other; ⌥⌘K, ⌥⌘., ⌥⌘,.
 - **C-119** Rendering against Google Calendar web, same day side by side:
   calendar colours and event `colorId` colours, light and dark; declined,
   tentative, not answered, past; overlaps; all-day band; red line; zone
@@ -708,18 +778,21 @@ Next free after C-117 on `origin/main` and every remote branch (checked
 - **C-126** VoiceOver: navigate events, hear time, calendar and response;
   create via the custom action; move an event by 15 minutes.
 
-## 20. Open questions for the owner
+## 20. Open questions: answered by the owner (1 December 2026)
 
-1. Approve the six-PR order, with the network-free shell first.
-2. Calendar choice: keep the panel's choice separate from the conflicts
-   choice (DEC-046), as proposed, or one shared choice?
-3. Cache window today −7 / +30 days: enough offline?
-4. Opening the panel on the default 1,200 pt window switches to compact (as
-   Ask AI does). Acceptable, or should the panel overlay there?
-5. Narrow windows: overlay below 900 pt (proposed) or hide the panel as Ask
-   AI does?
-6. Should event data ever reach Ask AI or MCP (e.g. "am I free on
-   Thursday")? Proposed: no, until decided.
-7. Guests for "Create event": Gmail's "the recipient", or From + To + Cc as
-   proposed?
-8. Shortcut ⌥⌘K, or another?
+1. Six-PR order, network-free shell first: **accepted**.
+2. Panel calendar choice separate from the conflicts choice (DEC-046):
+   **accepted**.
+3. Cache window today −7 / +30 days: **accepted**.
+4. Opening the panel switching to compact: **changed**. The panel never
+   changes the layout mode; its width comes from the list and the reading
+   pane, never the sidebar; it opens narrower, then overlays, when they
+   cannot give it; closing gives the width back in proportion (8.2,
+   DEC-111).
+5. Overlay below 900 pt: **accepted**.
+6. Event data never in Ask AI or MCP: **accepted** (DEC-113).
+7. "Create event" guests From + To + Cc, never Bcc: **accepted**.
+8. Shortcut ⌥⌘K: **accepted**.
+
+No question is open. Still to verify on real accounts: the [A] items, in
+particular C-119 (colours) and C-122 (prompt labels).
