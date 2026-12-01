@@ -239,7 +239,7 @@ final class CalendarIntegration {
     private(set) var chosen: [String: [CalendarSourceRecord]] = [:]
     /// Accounts whose grant Google refused since launch. In memory only.
     /// Set here and by the side panel's refresh (`CalendarPanelSync`).
-    internal(set) var needingConsent: Set<String> = []
+    var needingConsent: Set<String> = []
     /// Accounts whose Calendar consent is open in the browser.
     private(set) var connecting: Set<String> = []
     @ObservationIgnored var loaded: Set<String> = []
