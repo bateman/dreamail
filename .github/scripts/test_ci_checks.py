@@ -613,7 +613,17 @@ class RunCIReuseTests(TempFiles):
         return {"databaseId": run_id, "event": event, "status": "completed", "conclusion": "success"}
 
     FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
-            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success")]
+            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success"),
+            ("UI tests with Google Calendar on", "success")]
+
+    def test_run_without_the_calendar_job_passed_is_not_reused(self):
+        for conclusion in ("failure", "skipped", None):
+            with self.subTest(calendar=conclusion):
+                jobs = self.FULL[:-1] + (
+                    [("UI tests with Google Calendar on", conclusion)] if conclusion else [])
+                result, dispatched = self.run_ci([self.green(13, "push")], {13: jobs})
+                self.assertTrue(dispatched, "a run without the Calendar UI job passed was reused")
+                self.assertEqual(result.returncode, 2)
 
     def test_push_run_with_every_shard_passed_is_reused(self):
         result, dispatched = self.run_ci([self.green(7, "push")], {7: self.FULL})
@@ -670,7 +680,7 @@ class CIWorkflowShapeTests(unittest.TestCase):
         # The UI shards run on every event, skipped only with the unit tests
         # for a docs-only change; the advisory Xcode 27 job skips pull requests.
         condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
-        for name in ("test", "ui-test"):
+        for name in ("test", "ui-test", "ui-test-calendar"):
             with self.subTest(job=name):
                 body = self.job(name)
                 self.assertIn("    needs: changes\n", body)

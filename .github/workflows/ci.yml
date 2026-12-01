@@ -338,10 +338,12 @@ jobs:
   # the tracked empty value). This job builds with the switch on, on its
   # xcodebuild line only, and runs Tests/DreaMailUITests/CalendarSwitch/ with
   # SplitDividerUITests, so the three-pane divider rules (C-100) are checked
-  # with the panel's code in the app. Same events as `ui-test`.
+  # with the panel's code in the app. On every event and skipped exactly as
+  # `ui-test` (same condition), so a pull request run is the whole CI.
   ui-test-calendar:
     name: UI tests with Google Calendar on
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: macos-26
     # A different build setting: most of the app recompiles over the
     # restored cache.
