@@ -306,15 +306,15 @@ final class PGPCenterTests: XCTestCase {
         let engine = FakeOpenPGPEngine()
         engine.detachedResults[PGPCorpus.signedPartCanonical] = [.good(signer: FakeOpenPGPEngine.alice)]
         let center = try makeCenter(enabled: true, engine: engine)
-        XCTAssertEqual(center.listSeals, [], "nothing before a check")
+        XCTAssertEqual(center.listSeals, [:], "nothing before a check")
         await center.check(message(), attachments: signatureAttachment,
                            fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
         let key = PGPCenter.ListSealKey(threadId: "a@x.com:t1", date: Date(timeIntervalSince1970: 1_800_000_000),
                                         fromHeader: "Alice Example <alice@example.org>", snippet: "")
-        XCTAssertEqual(center.listSeals, [key])
+        XCTAssertEqual(center.listSeals, [key: "alice@example.org"])
         XCTAssertEqual(key.fromEmail, "alice@example.org")
         center.lockedOrAsleep()
-        XCTAssertEqual(center.listSeals, [])
+        XCTAssertEqual(center.listSeals, [:])
 
         // Not bound to the sender the card shows: no seal.
         var other = message()
@@ -322,7 +322,7 @@ final class PGPCenterTests: XCTestCase {
         await center.check(other, attachments: signatureAttachment,
                            fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
         XCTAssertNotNil(center.readings["a@x.com:m1"])
-        XCTAssertEqual(center.listSeals, [])
+        XCTAssertEqual(center.listSeals, [:])
     }
 
     /// The row matches the newest message's date, sender and snippet: a
@@ -359,7 +359,7 @@ final class PGPCenterTests: XCTestCase {
             await center.check(message(), attachments: signatureAttachment,
                                fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
             XCTAssertNotNil(center.readings["a@x.com:m1"], "\(result)")
-            XCTAssertEqual(center.listSeals, [], "\(result)")
+            XCTAssertEqual(center.listSeals, [:], "\(result)")
         }
     }
 
@@ -373,7 +373,7 @@ final class PGPCenterTests: XCTestCase {
                            fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
         XCTAssertFalse(center.listSeals.isEmpty)
         _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
-        XCTAssertEqual(center.listSeals, [])
+        XCTAssertEqual(center.listSeals, [:])
     }
 
     /// R3, end to end: the card's From decides the signed mark.

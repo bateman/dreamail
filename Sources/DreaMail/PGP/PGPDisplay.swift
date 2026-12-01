@@ -163,10 +163,25 @@ enum PGPDisplay {
     /// message look signed), and never for an unknown key, a bad, expired or
     /// revoked key, part of a message, or a signer who is not the sender.
     /// An encrypted conversation has the padlock instead (`ThreadRowDisplay`).
-    static func showsListSeal(_ indicator: PGPIndicator) -> Bool {
+    ///
+    /// Returns the address the signature is bound to, or nil for no seal.
+    /// Also nil when the From's display name holds an address other than
+    /// that one (`"ceo@company.com" <mallory@…>`): the row shows the name,
+    /// and a seal next to it would vouch for the wrong address.
+    static func listSealSigner(_ indicator: PGPIndicator, fromHeader: String) -> String? {
         guard indicator.tone == .positive, indicator.showsSignedMark, !indicator.showsLock,
-              case .signed = indicator.reason else { return false }
-        return true
+              case .signed(let address) = indicator.reason else { return nil }
+        let name = MessageParser.displayName(fromHeader: fromHeader).lowercased()
+        let others = name.split(whereSeparator: { " \t<>\"'(),;:[]".contains($0) })
+            .filter { $0.contains("@") && $0.lowercased() != address.lowercased() }
+        return others.isEmpty ? address : nil
+    }
+
+    /// The tooltip and VoiceOver text of the list's seal: what it vouches
+    /// for, and no more (the body of the latest message, not its headers
+    /// or the rest of the conversation).
+    static func listSealText(signer: String) -> String {
+        "Latest message body signed by \(signer)"
     }
 
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.

@@ -193,7 +193,7 @@ struct ThreadListView: View {
         // labelSections orders its sections by the accounts list.
         var accounts: [Account]
         // The list's OpenPGP seal, from readings already made.
-        var pgpListSeals: Set<PGPCenter.ListSealKey>
+        var pgpListSeals: [PGPCenter.ListSealKey: String]
     }
 
     private var layoutInputs: LayoutInputs {
@@ -227,11 +227,14 @@ struct ThreadListView: View {
             var display: [String: ThreadRowDisplay] = [:]
             display.reserveCapacity(visibleThreads.count)
             let seals = store.openPGP.listSeals
+            let projected = store.trashViewProjectedIds
             for thread in visibleThreads {
                 let rowChips = thread.labels
                     .compactMap { store.labelChip($0, account: thread.accountId) }
                     .sorted { $0.name < $1.name }
-                display[thread.id] = ThreadRowDisplay(thread: thread, labels: rowChips, seals: seals)
+                // A projected Trash row opens cards with no badge: no seal.
+                display[thread.id] = ThreadRowDisplay(thread: thread, labels: rowChips,
+                                                      seals: projected.contains(thread.id) ? [:] : seals)
             }
             rowDisplay = display
             let mode = PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
@@ -2058,21 +2061,24 @@ struct ThreadRowDisplay: Equatable {
     let isEncrypted: Bool
     /// The snippet is the "Encrypted message" stand-in: shown in italics.
     let snippetIsEncrypted: Bool
-    /// The seal: the newest message's verified reading is the green "Body
-    /// signed by …" (`PGPCenter.listSeals`). Never with the padlock.
-    let isSigned: Bool
+    /// The seal's text ("Latest message body signed by …") when the newest
+    /// message's verified reading is the green "Body signed by …"
+    /// (`PGPCenter.listSeals`); nil otherwise. Never with the padlock.
+    let signedText: String?
+    var isSigned: Bool { signedText != nil }
     let accessibilityLabel: String
     let labels: [ThreadRowLabelChip]
 
     /// `seals`: the messages whose verified reading earns the seal
     /// (`PGPCenter.listSeals`); the row takes it only for its newest one.
-    init(thread: MailThread, labels: [ThreadRowLabelChip], seals: Set<PGPCenter.ListSealKey> = []) {
+    /// The switch is enforced by `listSeals`, empty with the center off.
+    init(thread: MailThread, labels: [ThreadRowLabelChip], seals: [PGPCenter.ListSealKey: String] = [:]) {
         subject = thread.subject.isEmpty ? "(no subject)" : thread.subject.decodingHTMLEntities()
         snippet = thread.snippet.decodingHTMLEntities()
         isEncrypted = PGPFeatures.isEnabled && thread.isEncrypted
         snippetIsEncrypted = isEncrypted && thread.snippet == Message.encryptedSnippet
-        isSigned = PGPFeatures.isEnabled && !isEncrypted && !seals.isEmpty
-            && seals.contains(PGPCenter.ListSealKey(thread: thread))
+        signedText = thread.isEncrypted || seals.isEmpty ? nil
+            : seals[PGPCenter.ListSealKey(thread: thread)].map(PGPDisplay.listSealText(signer:))
         self.labels = labels
         let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
         var parts = [thread.isUnread ? "Unread" : "Read", participants,
@@ -2081,7 +2087,7 @@ struct ThreadRowDisplay: Equatable {
             ? "1 message" : "\(thread.messageCount) messages")
         if thread.hasAttachment { parts.append("Has attachment") }
         if isEncrypted { parts.append("Encrypted") }
-        if isSigned { parts.append("Signed") }
+        if let signedText { parts.append(signedText) }
         if thread.isStarred { parts.append("Starred") }
         if thread.reminderAt != nil { parts.append("Reminder set") }
         // Captures "today" at layout time; the list recomputes on
@@ -2281,12 +2287,12 @@ struct ThreadRow: View, Equatable {
                         .help("Encrypted message")
                         .accessibilityIdentifier("threadRowEncrypted")
                 }
-                if model.display.isSigned {
+                if let signedText = model.display.signedText {
                     // Only from a verified reading, never the MIME structure.
                     Image(systemName: "checkmark.seal.fill")
                         .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
-                        .help("Signed")
-                        .accessibilityLabel("Signed")
+                        .help(signedText)
+                        .accessibilityLabel(signedText)
                         .accessibilityIdentifier("threadRowSigned")
                 }
                 if thread.hasAttachment {

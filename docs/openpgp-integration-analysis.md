@@ -421,7 +421,8 @@ Small proposed changes:
   `multipart/encrypted` or armor in the body, i.e. `PGPDisplay.isCandidate`),
   without decrypting and without a signature verdict.
 - Signed messages (DEC-108): a small grey `checkmark.seal.fill` in the same
-  place, with no text ("Signed" for VoiceOver), only when the newest message
+  place, with no text (tooltip and VoiceOver: "Latest message body signed
+  by <address>"), only when the newest message
   of the conversation has a **verified reading** equal to the reading pane's
   green "Body signed by …" (good signature over the whole body, bound to the
   sender shown). Never from the MIME structure, which anyone can forge. The

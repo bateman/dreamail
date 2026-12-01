@@ -28,8 +28,8 @@ final class PGPCenter {
         /// only (`PGPAttachments`): saved one at a time, on request.
         let attachments: PGPAttachmentListing
         /// Where the list shows this message's seal (`listSeals`), set only
-        /// when the indicator earns it (`PGPDisplay.showsListSeal`).
-        var listSeal: ListSealKey?
+        /// when the indicator earns it (`PGPDisplay.listSealSigner`).
+        var listSeal: ListSeal?
 
         init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
              signatures: [PGPSignatureLine], attachments: PGPAttachmentListing = .empty) {
@@ -97,13 +97,28 @@ final class PGPCenter {
         }
     }
 
-    /// The messages whose reading earns the list's seal. Derived from
-    /// `readings` alone, so it empties wherever they do (lock, sleep, keys,
-    /// passphrase, account). Only messages already checked: nothing is
-    /// verified for the list.
-    var listSeals: Set<ListSealKey> {
-        guard enabled else { return [] }
-        return Set(readings.values.compactMap(\.listSeal))
+    /// A message's seal: where the row shows it, and the address the
+    /// signature is bound to, for the tooltip and VoiceOver.
+    struct ListSeal: Equatable, Sendable {
+        let key: ListSealKey
+        let signer: String
+    }
+
+    /// The messages whose reading earns the list's seal → the signer's
+    /// address. Derived from `readings` alone (`refreshListSeals`, after
+    /// every change to them), so it empties wherever they do (lock, sleep,
+    /// keys, passphrase, account, eviction). Stored and reassigned only when
+    /// it changes, so the list does not lay out again for readings that
+    /// carry no seal. Only messages already checked: nothing is verified
+    /// for the list.
+    private(set) var listSeals: [ListSealKey: String] = [:]
+
+    private func refreshListSeals() {
+        var seals: [ListSealKey: String] = [:]
+        if enabled {
+            for case let seal? in readings.values.map(\.listSeal) { seals[seal.key] = seal.signer }
+        }
+        if seals != listSeals { listSeals = seals }
     }
 
     /// Settings → OpenPGP keys remembers the account it shows here.
@@ -199,6 +214,7 @@ final class PGPCenter {
         wrongPassphrase = []
         readings = [:]
         order = []
+        refreshListSeals()
         generation &+= 1
     }
 
@@ -266,9 +282,11 @@ final class PGPCenter {
             var reading = await Task.detached(priority: .userInitiated) {
                 Reading.build(security, displayedFrom: displayedFrom)
             }.value
-            if PGPDisplay.showsListSeal(reading.indicator) {
-                reading.listSeal = ListSealKey(threadId: message.threadId, date: message.date,
-                                               fromHeader: message.fromHeader, snippet: message.snippet)
+            if let signer = PGPDisplay.listSealSigner(reading.indicator, fromHeader: message.fromHeader) {
+                reading.listSeal = ListSeal(
+                    key: ListSealKey(threadId: message.threadId, date: message.date,
+                                     fromHeader: message.fromHeader, snippet: message.snippet),
+                    signer: signer)
             }
             guard generation == started else { continue }
             uncheckable.remove(message.id)
@@ -341,6 +359,7 @@ final class PGPCenter {
         while order.count > Self.maxReadings {
             readings[order.removeFirst()] = nil
         }
+        refreshListSeals()
     }
 
     /// The passphrase for `accountId`'s secret keys, for this session. The
@@ -945,6 +964,7 @@ final class PGPCenter {
         plain.subtract(gone)
         uncheckable.subtract(gone)
         order.removeAll { gone.contains($0) }
+        refreshListSeals()
         generation &+= 1
     }
 
