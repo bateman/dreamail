@@ -501,6 +501,37 @@ class UIShardsTests(TempFiles):
         self.assertEqual(ui_shards.flags(shards, 2),
                          ["-skip-testing:DreaMailUITests/A", "-skip-testing:DreaMailUITests/B"])
 
+    def test_calendar_switch_classes_stay_out_of_the_shards(self):
+        (Path(self._dir.name) / "CalendarSwitch").mkdir()
+        self.write("Plain.swift", "final class PlainUITests: XCTestCase {}\n")
+        self.write("CalendarSwitch/Panel.swift", "final class PanelUITests: XCTestCase {}\n")
+        root = Path(self._dir.name)
+        self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
+        self.assertEqual(ui_shards.find_classes(root, switch=True), ["PanelUITests"])
+        # The last shard skips them too, so they never run with the switch off.
+        shards = [["A"], ["B"]]
+        self.assertEqual(ui_shards.flags(shards, 1, ["PanelUITests"]),
+                         ["-skip-testing:DreaMailUITests/A",
+                          "-skip-testing:DreaMailUITests/PanelUITests"])
+        self.assertEqual(ui_shards.flags(shards, 0, ["PanelUITests"]),
+                         ["-only-testing:DreaMailUITests/A"])
+        self.assertEqual(ui_shards.calendar_classes(["PanelUITests"]),
+                         ["PanelUITests", "SplitDividerUITests"])
+
+    def test_check_calendar_needs_every_class(self):
+        classes = ["PanelUITests", "SplitDividerUITests"]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ui_shards.check_calendar(
+                self.case("PanelUITests") + self.case("SplitDividerUITests"), classes), 0)
+            self.assertEqual(ui_shards.check_calendar(self.case("PanelUITests"), classes), 1)
+        self.assertIn("SplitDividerUITests is part of the Calendar UI job but ran no test", out.getvalue())
+
+    def test_repository_has_the_calendar_classes(self):
+        self.assertIn("CalendarPanelUITests", ui_shards.find_classes(switch=True))
+        self.assertNotIn("CalendarPanelUITests", ui_shards.find_classes())
+        self.assertIn("SplitDividerUITests", ui_shards.find_classes())
+
     def test_one_shard_runs_everything(self):
         self.assertEqual(ui_shards.flags(ui_shards.split(["A", "B"], {}, 1), 0), [])
 
@@ -612,7 +643,17 @@ class RunCIReuseTests(TempFiles):
         return {"databaseId": run_id, "event": event, "status": "completed", "conclusion": "success"}
 
     FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
-            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success")]
+            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success"),
+            ("UI tests with Google Calendar on", "success")]
+
+    def test_run_without_the_calendar_job_passed_is_not_reused(self):
+        for conclusion in ("failure", "skipped", None):
+            with self.subTest(calendar=conclusion):
+                jobs = self.FULL[:-1] + (
+                    [("UI tests with Google Calendar on", conclusion)] if conclusion else [])
+                result, dispatched = self.run_ci([self.green(13, "push")], {13: jobs})
+                self.assertTrue(dispatched, "a run without the Calendar UI job passed was reused")
+                self.assertEqual(result.returncode, 2)
 
     def test_push_run_with_every_shard_passed_is_reused(self):
         result, dispatched = self.run_ci([self.green(7, "push")], {7: self.FULL})
@@ -669,11 +710,15 @@ class CIWorkflowShapeTests(unittest.TestCase):
         # The UI shards run on every event, skipped only with the unit tests
         # for a docs-only change.
         condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
-        for name in ("test", "ui-test"):
+        for name in ("test", "ui-test", "ui-test-calendar"):
             with self.subTest(job=name):
                 body = self.job(name)
                 self.assertIn("    needs: changes\n", body)
                 self.assertIn(f"    if: {condition}\n", body)
+        # The Calendar UI job runs on macOS 27 (owner's decision).
+        calendar = self.job("ui-test-calendar")
+        self.assertIn("    runs-on: xcode-27\n", calendar)
+        self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer", calendar)
 
 
 class IntegrateOpenPGPTests(unittest.TestCase):

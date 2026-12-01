@@ -13,6 +13,30 @@ minor versions may still change behavior.
   is gone. The in-app updater no longer installs an update that needs a
   newer macOS than the Mac runs: it opens the release page instead.
 
+- **The top band keeps its colour with a conversation open.** With a
+  conversation filling the window (a window narrower than three panes), the
+  window toolbar painted its own background over the first 52 pt of the
+  rail's top band, so the strip above the rail and the sidebar toggle showed
+  white (dark mode: grey) instead of the rail colour. The toolbar background
+  is now hidden in that layout (macOS 15 and later).
+
+- **Calendar side panel, first part (behind the Calendar build switch).**
+  In a build with `DREAMAIL_CALENDAR = YES`, a Calendar button sits at the
+  window's top-right corner, after the toolbar, and never moves; ⌥⌘K (View
+  › Show Calendar) does the same. It opens a day view inside the last column, under the toolbar:
+  Today, previous and next day, the date, the all-day events, the hours
+  with a red line at the current time, the time zone (for example
+  "GMT+01"), and overlapping events side by side. It opens on today,
+  scrolled to now. Opening it never changes the layout or the sidebar: with
+  three panes its width comes from the list and the reading pane in
+  proportion and goes back to them on close; where they cannot spare at
+  least 260 pt, or in a window under 900 pt, the panel lies over the
+  conversation instead. Its width (260–480 pt, 300 by default) is set by
+  dragging its left edge and is kept, as is whether it is open. Calendar
+  and Ask AI close each other. Only the demo inbox shows events yet; no
+  request reaches Google and no event is stored. The shipped build is
+  unchanged: the switch is off there.
+
 - **A seal marks signed messages in the list.** A conversation whose
   latest message has a valid OpenPGP signature from its sender shows a small
   seal next to it, like the padlock of encrypted mail; its tooltip and

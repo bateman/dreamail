@@ -70,7 +70,7 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
     func testTemporaryRedirectRepostsToTheNewHTTPSURL() async throws {
         let moved = URL(string: "https://list.example.com/v2/u/abc")!
         UnsubscribeStubProtocol.state.reset([
-            url.absoluteString: .init(status: 307, redirectTo: moved),
+            url.absoluteString: .init(status: 307, redirectTo: moved, followed: true),
             moved.absoluteString: .init(status: 200),
         ])
         try await perform(url)
@@ -213,6 +213,10 @@ final class UnsubscribeStubProtocol: URLProtocol {
     struct Reply {
         var status: Int
         var redirectTo: URL? = nil
+        /// The session is expected to follow `redirectTo`: the stub then
+        /// answers with nothing more, as a real connection does after a
+        /// redirect. Otherwise the 3xx is also delivered as the answer.
+        var followed = false
     }
 
     struct Seen {
@@ -265,6 +269,10 @@ final class UnsubscribeStubProtocol: URLProtocol {
             // below is the answer.
             client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: target),
                                 redirectResponse: response)
+            // Delivering the 3xx here as well would race the session's
+            // decision: if it lands first, the task ends with the 307
+            // (`httpStatus(307)`) before the redirect is followed.
+            if reply.followed { return }
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocolDidFinishLoading(self)

@@ -1,11 +1,16 @@
+import AppKit
 import XCTest
 
 /// A resized main window comes back at that size after a relaunch.
+/// A UI-test launch clears the saved frame (`UITestLaunchDefaults`), so the
+/// first launch opens at the default size whatever an earlier test left, and
+/// the relaunch asks to keep it.
 final class WindowFrameRestoreUITests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(keepDefaults: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        if keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] = "1" }
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchArguments += ["-accentColor", ""]
@@ -17,9 +22,7 @@ final class WindowFrameRestoreUITests: XCTestCase {
     private func dragCorner(of window: XCUIElement, by delta: CGVector) {
         let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
         corner.withOffset(CGVector(dx: -2, dy: -2))
-            .click(forDuration: 0.2,
-                   thenDragTo: corner.withOffset(
-                       CGVector(dx: -2 + delta.dx, dy: -2 + delta.dy)))
+            .drag(to: corner.withOffset(CGVector(dx: -2 + delta.dx, dy: -2 + delta.dy)))
     }
 
     func testResizedWindowReopensAtSameSize() {
@@ -28,18 +31,12 @@ final class WindowFrameRestoreUITests: XCTestCase {
         XCTAssertTrue(window.appears(timeout: 10))
         let original = window.frame
 
-        // Always put the saved frame back, so later tests and later local
-        // runs start from the size this one found.
-        addTeardownBlock {
-            let app = self.launch()
-            let w = app.windows.firstMatch
-            if w.appears(timeout: 10) {
-                let now = w.frame
-                self.dragCorner(of: w, by: CGVector(dx: original.width - now.width,
-                                                    dy: original.height - now.height))
-            }
-            app.terminate()
-        }
+        // The frame reset works: a first launch opens at the default width
+        // (1200 pt, or the screen's visible width where that is less: 1024
+        // on CI), not at what an earlier test left.
+        let defaultWidth = min(1_200, NSScreen.main?.visibleFrame.width ?? 1_200)
+        XCTAssertEqual(original.width, defaultWidth, accuracy: 2, "the window opens at the default width")
+        addTeardownBlock { first.terminate() }
 
         dragCorner(of: window, by: CGVector(dx: -40, dy: -30))
         let after = window.frame
@@ -47,7 +44,7 @@ final class WindowFrameRestoreUITests: XCTestCase {
                       "window did not resize: \(original) -> \(after)")
         first.terminate()
 
-        let second = launch()
+        let second = launch(keepDefaults: true)
         addTeardownBlock { second.terminate() }
         let reopened = second.windows.firstMatch
         XCTAssertTrue(reopened.appears(timeout: 10))

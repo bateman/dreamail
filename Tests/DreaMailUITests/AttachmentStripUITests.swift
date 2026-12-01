@@ -97,7 +97,7 @@ final class AttachmentStripUITests: XCTestCase {
         // would fail CI (check-test-skips), so this step is conditional.
         guard dividers.count == 2 else { return }
         let start = dividers[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 600, dy: 0)))
+        start.drag(to: start.withOffset(CGVector(dx: 600, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         assertAllTilesReachable(app, "narrow pane")
     }

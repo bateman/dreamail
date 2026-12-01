@@ -12,7 +12,6 @@ final class UITestLaunchDefaultsTests: XCTestCase {
             "sidebarHidden": false,
             "sidebarDensity": "compact",
             "NSWindow Frame main-AppWindow-1": "0 0 1024 640",
-            "NSSplitView Subview Frames main-AppWindow-1": ["0 0 220 640"],
             "AppleLanguages": ["en"],
         ], forName: domain)
     }
@@ -22,12 +21,12 @@ final class UITestLaunchDefaultsTests: XCTestCase {
         super.tearDown()
     }
 
-    func testAUITestLaunchClearsTheAppsSettingsAndSplitWidthsAndKeepsOtherAppKitState() {
+    func testAUITestLaunchClearsTheAppsSettingsAndWindowLayoutAndKeepsTheRestOfAppKitState() {
         UITestLaunchDefaults.resetIfUITest(environment: ["DREAMAIL_UI_TEST": "1"],
                                            defaults: defaults, domain: domain,
                                            bundleIdentifier: UITestIdentity.bundleID)
         let kept = defaults.persistentDomain(forName: domain) ?? [:]
-        XCTAssertEqual(Set(kept.keys), ["NSWindow Frame main-AppWindow-1", "AppleLanguages"])
+        XCTAssertEqual(Set(kept.keys), ["AppleLanguages"])
     }
 
     func testAnyOtherLaunchKeepsEverything() {
@@ -35,7 +34,7 @@ final class UITestLaunchDefaultsTests: XCTestCase {
                             ["DREAMAIL_UI_TEST": "1", "DREAMAIL_UI_TEST_KEEP_DEFAULTS": "1"]] {
             UITestLaunchDefaults.resetIfUITest(environment: environment, defaults: defaults,
                                                domain: domain, bundleIdentifier: UITestIdentity.bundleID)
-            XCTAssertEqual(defaults.persistentDomain(forName: domain)?.count, 6, "\(environment)")
+            XCTAssertEqual(defaults.persistentDomain(forName: domain)?.count, 5, "\(environment)")
         }
     }
 
@@ -47,7 +46,7 @@ final class UITestLaunchDefaultsTests: XCTestCase {
             UITestLaunchDefaults.resetIfUITest(environment: ["DREAMAIL_UI_TEST": "1"],
                                                defaults: defaults, domain: domain,
                                                bundleIdentifier: bundleIdentifier)
-            XCTAssertEqual(defaults.persistentDomain(forName: domain)?.count, 6,
+            XCTAssertEqual(defaults.persistentDomain(forName: domain)?.count, 5,
                            String(describing: bundleIdentifier))
         }
     }
@@ -104,8 +103,9 @@ final class UITestLaunchDefaultsTests: XCTestCase {
 
     func testKeysToReset() {
         XCTAssertEqual(UITestLaunchDefaults.keysToReset(
-            ["sidebarHidden", "NSSplitView Subview Frames x", "AppleInterfaceStyle",
-             "NSWindow Frame x", "readingPaneHidden"]),
-            ["NSSplitView Subview Frames x", "readingPaneHidden", "sidebarHidden"])
+            ["sidebarHidden", "NSSplitView Subview Frames x", "NSWindow Frame main-AppWindow-1",
+             "NSToolbar Configuration x", "AppleInterfaceStyle", "readingPaneHidden"]),
+            ["NSSplitView Subview Frames x", "NSWindow Frame main-AppWindow-1",
+             "readingPaneHidden", "sidebarHidden"])
     }
 }

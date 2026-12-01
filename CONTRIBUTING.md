@@ -73,13 +73,17 @@ job can wait longer for a runner.
 Two behaviours of macOS 27 (Xcode 27.2) the suite allows for:
 
 - `XCUICoordinate.press(forDuration:thenDragTo:)` does not drag;
-  `click(forDuration:thenDragTo:)` does. Drag with `click`.
-- AppKit keeps split-view widths (the `NSSplitView…` autosave keys) from
-  one UI-test launch to the next. `UITestLaunchDefaults` clears them with
-  the app's own keys on every UI-test launch, so a test that moves a
-  divider does not change the layout the next launch starts from. Window
-  frames (`NSWindow Frame…`) are kept: WindowFrameRestoreUITests relaunches
-  to read one.
+  `click(forDuration:thenDragTo:)` does. Every drag goes through
+  `XCUICoordinate.drag(to:)` (`UITestWait.swift`), which clicks.
+- AppKit keeps split-view widths and window frames (the `NSSplitView` autosave
+  and the `NSWindow Frame` entries) from one UI-test launch to the next.
+  `UITestLaunchDefaults` clears those two kinds of key too (the rest of
+  AppKit's `NS…` and `Apple…` keys stay), so every launch opens at the
+  default layout; a test that relaunches to read a saved frame sets
+  `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch.
+
+The Calendar side panel's UI job (*UI tests with Google Calendar on*,
+`make ui-test UI_CALENDAR=1`) runs on the same image, on every event.
 
 ## Code layout
 

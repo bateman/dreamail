@@ -120,6 +120,8 @@ struct DreaMailApp: App {
         return MailStore()
     }()
     @AppStorage("fontScale") private var fontScale = 1.0
+    /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
+    @AppStorage(CalendarPanelLayout.shownKey) private var calendarPanelShown = false
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
 
     init() {
@@ -284,6 +286,14 @@ struct DreaMailApp: App {
                 Divider()
                 Button("Reset Sidebar Order") { store.sidebarOrderResetToken &+= 1 }
                 Divider()
+                // ⌥⌘K, as a menu command: it works wherever the focus is.
+                if CalendarFeatures.isEnabled {
+                    Button(calendarPanelShown ? "Hide Calendar" : "Show Calendar") {
+                        calendarPanelShown.toggle()
+                    }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
+                    Divider()
+                }
             }
             CommandGroup(after: .help) {
                 Button("Keyboard Shortcuts") { store.showShortcutsHelp = true }

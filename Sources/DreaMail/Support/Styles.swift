@@ -235,3 +235,14 @@ struct RoundedCheckStyle: ToggleStyle {
         .animation(.easeOut(duration: 0.15), value: configuration.isOn)
     }
 }
+
+extension View {
+    /// Hides the window toolbar's own background when `hidden`. With a
+    /// conversation filling the window (compact layout) macOS 26 painted
+    /// that background in the content colour over the rail's top band, so
+    /// the band's top 52 pt showed white (dark: grey) instead of the rail
+    /// colour (TopBandSeamUITests, at the default window and split state).
+    func pmToolbarBackgroundHidden(_ hidden: Bool) -> some View {
+        toolbarBackgroundVisibility(hidden ? .hidden : .automatic, for: .windowToolbar)
+    }
+}
