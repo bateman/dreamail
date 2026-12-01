@@ -97,7 +97,7 @@ final class AttachmentStripUITests: XCTestCase {
         }
     }
 
-    /// Hover shows the preview and download buttons of a tile; a long name
+    /// is cut at the end and the tile exposes the full name.
     /// keeps its extension (middle ellipsis) and the tile exposes the full one.
     func testTileOffersHoverActionsAndTheFullName() {
         let app = launch()
