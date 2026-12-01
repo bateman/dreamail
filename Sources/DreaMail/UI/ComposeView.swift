@@ -162,6 +162,9 @@ struct ComposeView: View {
     @State private var encryptOffAfterPopover = false
     /// Sign follows the Encrypt a reply inherited, once the key is known.
     @State private var signFollowsInheritedEncrypt = false
+    /// The user turned Sign or Encrypt on or off in this window: the From
+    /// account's default no longer applies, From change included (DEC-106).
+    @State private var pgpToggledByHand = false
     /// The decrypted quote is still being worked out: Send waits.
     @State private var decryptingQuote = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
@@ -1028,6 +1031,7 @@ struct ComposeView: View {
                 signFollowsInheritedEncrypt = false
                 if signKey != nil && encryptOn { signOn = true }
             }
+            applyPGPComposeDefault()
         }
         .task(id: encryptionCheckID) {
             // Debounced: recipients change at every chip (analysis 5.2).
@@ -1841,6 +1845,7 @@ struct ComposeView: View {
                     // From change never turns it off unseen.
                     if PGPFeatures.isEnabled && (signKey != nil || signOn) {
                         Button {
+                            pgpToggledByHand = true
                             signOn.toggle()
                             // An encrypted draft keeps Sign as it is
                             // (`lastSaveMatchesEncryption`).
@@ -3758,6 +3763,31 @@ struct ComposeView: View {
         PGPReplyQuote.removing(decryptedQuote, body: body_, quotedTail: quotedTail)
     }
 
+    /// A new message, reply or forward takes its From account's default
+    /// for Sign and Encrypt (DEC-106), once the From address's key is known
+    /// (it runs at the end of the key lookup, which restarts at every From
+    /// change). A reopened draft or undone send, a reply to encrypted mail,
+    /// a manual toggle and a From address without a key keep it out
+    /// (`PGPComposeStart`).
+    private func applyPGPComposeDefault() {
+        guard PGPFeatures.isEnabled, !didFinish, !isSigning,
+              let start = PGPComposeStart.state(
+                reopened: request.restore != nil || editingDraft != nil
+                    || request.encryptedDraft != nil || request.localDraft != nil,
+                inheritsEncryption: encryptedOriginal || holdsDecryptedContent,
+                toggledByHand: pgpToggledByHand,
+                default: PGPComposeDefault.stored(accountId: signingAccountId),
+                hasSigningKey: signKey != nil)
+        else { return }
+        // Through the same path as the button: a draft already saved to
+        // Gmail moves to this Mac, and AI help stops.
+        if start.encrypt != encryptOn { toggleEncrypt() }
+        if start.sign != signOn {
+            signOn = start.sign
+            scheduleAutosave()
+        }
+    }
+
     /// Every way to turn Encrypt on or off. For a reply to or forward of an
     /// encrypted message, or one holding decrypted content however it came
     /// back (a draft, an undone send), off is a separate, confirmed step:
@@ -3765,6 +3795,7 @@ struct ComposeView: View {
     /// can't be removed safely: Encrypt stays on and the window says why.
     /// Cancel leaves everything as it was, Encrypt on.
     private func requestEncryptToggle() {
+        pgpToggledByHand = true
         guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else { return toggleEncrypt() }
         if decryptedQuoteRemoval == .refused {
             error = PGPReplyQuote.cannotRemove
@@ -3885,6 +3916,7 @@ struct ComposeView: View {
                 .accessibilityIdentifier("compose.encryptionImportKey")
                 Spacer()
                 Button(encryptOn ? "Turn off encryption" : "Encrypt") {
+                    pgpToggledByHand = true
                     // Asked once the popover has gone (`requestEncryptToggle`).
                     if encryptOn && (encryptedOriginal || holdsDecryptedContent) {
                         encryptOffAfterPopover = true

@@ -7,6 +7,19 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **OpenPGP: a default for new messages, per account.** Settings →
+  OpenPGP keys has "Default for new messages": None (as before), Sign, or
+  Sign and encrypt. A new message, reply, reply all or forward opens with
+  Sign and Encrypt set from the From account's default, once its address's
+  key is known; changing From applies the new account's default, unless
+  Sign or Encrypt was already turned on or off by hand in that window. An
+  address without a key gets nothing from the default, so no "Can't sign"
+  appears because of it. Reopened drafts, undone sends and scheduled or
+  Outbox messages keep the state they were saved with, and a reply to
+  encrypted mail stays encrypted. With Sign and encrypt, a recipient
+  without a key still blocks sending until Encrypt is turned off for that
+  message. The setting is forgotten when the account is removed.
+
 - **Attachments wrap onto new lines.** Under a message, the attachment
   tiles used to sit in one row that ran off the right edge, so with more than
   a couple of files, or long names, some could not be seen, opened or
