@@ -7,6 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Calendar side panel, first part (behind the Calendar build switch).**
+  In a build with `DREAMAIL_CALENDAR = YES`, a Calendar button sits last in
+  the toolbar, at the window's top-right corner, and never moves; ⌥⌘K does
+  the same. It opens a day view inside the last column, under the toolbar:
+  Today, previous and next day, the date, the all-day events, the hours
+  with a red line at the current time, the time zone (for example
+  "GMT+01"), and overlapping events side by side. It opens on today,
+  scrolled to now. Opening it never changes the layout or the sidebar: with
+  three panes its width comes from the list and the reading pane in
+  proportion and goes back to them on close; where they cannot spare at
+  least 260 pt, or in a window under 900 pt, the panel lies over the
+  conversation instead. Its width (260–480 pt, 300 by default) is set by
+  dragging its left edge and is kept, as is whether it is open. Calendar
+  and Ask AI close each other. Only the demo inbox shows events yet; no
+  request reaches Google and no event is stored. The shipped build is
+  unchanged: the switch is off there.
+
 - **A seal marks signed messages in the list.** A conversation whose
   latest message has a valid OpenPGP signature from its sender shows a small
   seal next to it, like the padlock of encrypted mail; its tooltip and

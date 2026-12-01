@@ -321,3 +321,83 @@ jobs:
           path: ${{ runner.temp }}/ui-failure
           retention-days: 7
           if-no-files-found: warn
+
+  # The Calendar side panel's UI tests (DEC-111) need a build with
+  # DREAMAIL_CALENDAR=YES, which no shard above has (the shipped build keeps
+  # the tracked empty value). This job builds with the switch on, on its
+  # xcodebuild line only, and runs Tests/DreaMailUITests/CalendarSwitch/ with
+  # SplitDividerUITests, so the three-pane divider rules (C-100) are checked
+  # with the panel's code in the app. Same events as `ui-test`.
+  ui-test-calendar:
+    name: UI tests with Google Calendar on
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    # A different build setting: most of the app recompiles over the
+    # restored cache.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
+
+      - name: Prepare the build cache
+        id: cache-key
+        run: |
+          python3 scripts/ci-restore-mtimes.py
+          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
+          echo "xcode=$(xcodebuild -version | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      # Restore only, as `ui-test`: the packages and whatever the switch does
+      # not touch still come from it.
+      - name: Restore the build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/dd.noindex
+          key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
+          restore-keys: |
+            dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-
+
+      - name: Drop cached Swift packages
+        run: rm -rf build/dd.noindex/SourcePackages
+
+      - name: Run the Calendar UI tests
+        run: |
+          set -o pipefail
+          make ui-test UI_CALENDAR=1 WARNINGS_AS_ERRORS=1 \
+            UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
+
+      - name: Check that every Calendar UI class ran
+        run: python3 .github/scripts/ui-shards.py check-calendar "$RUNNER_TEMP/ui-tests.log"
+
+      - name: Check that no UI test skipped unexpectedly
+        run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
+
+      # As in `ui-test`: only on failure, seven days, the fictional demo
+      # inbox only, DreaMail* reports only.
+      - name: Collect DreaMail crash and hang reports
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            [ -d "$dir" ] || continue
+            find "$dir" -maxdepth 2 -type f -name 'DreaMail*' \
+              -exec cp {} "$RUNNER_TEMP/ui-failure/DiagnosticReports/" \; 2>/dev/null || true
+          done
+          if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
+            mv "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/ui-failure/"
+          fi
+          echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
+
+      - name: Upload the failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-failure-calendar
+          path: ${{ runner.temp }}/ui-failure
+          retention-days: 7
+          if-no-files-found: warn

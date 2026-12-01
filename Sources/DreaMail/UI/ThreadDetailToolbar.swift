@@ -362,6 +362,11 @@ struct ThreadDetailToolbar: ViewModifier {
                     }
                     .help("More actions")
                 }
+                // The Calendar panel's toggle: the last item of the last
+                // column, so the window's top-right corner (DEC-111).
+                if CalendarFeatures.isEnabled {
+                    ToolbarItem { CalendarPanelButton() }
+                }
             }
     }
 }

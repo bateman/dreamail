@@ -301,6 +301,12 @@ ui-test-ci:
 # The app under test is io.github.bateman.DreaMail.uitest (UI_TEST_BUNDLE_ID
 # above), never the daily Debug app; locally it builds into $(UI_DD).
 # No UI_SHARD: the whole suite.
+# UI_CALENDAR=1: the Calendar job instead. The build has DREAMAIL_CALENDAR=YES
+# (on this command line only: Config/Signing.xcconfig, install and release
+# keep the tracked value) and runs the classes that need it
+# (Tests/DreaMailUITests/CalendarSwitch/) with SplitDividerUITests;
+# `python3 .github/scripts/ui-shards.py calendar` prints them. No shard runs
+# them: they would fail with the switch off.
 # UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
 # that must not exist yet, instead of under DerivedData's Logs/Test.
 ui-test: gen
@@ -321,13 +327,16 @@ ui-test: gen
 	# UI_SHARDS has no default: a shard number without its count fails here
 	# instead of guessing one.
 	flags=""; \
-	if [ -n "$(UI_SHARD)" ]; then \
+	if [ "$(UI_CALENDAR)" = "1" ]; then \
+		flags=$$(python3 .github/scripts/ui-shards.py calendar) || exit 1; \
+	elif [ -n "$(UI_SHARD)" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py flags "$(UI_SHARD)" "$(UI_SHARDS)") || exit 1; \
 	fi; \
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \
 		-destination '$(DESTINATION)' -derivedDataPath $(UI_DD) $(WARNING_FLAGS) $$flags \
 		$(UI_PACKAGE_FLAGS) DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
+		$(if $(filter 1,$(UI_CALENDAR)),DREAMAIL_CALENDAR=YES) \
 		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).
