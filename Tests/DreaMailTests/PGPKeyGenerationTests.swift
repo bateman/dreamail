@@ -45,7 +45,8 @@ final class PGPKeyGenerationTests: XCTestCase {
 
     private func center(_ q: DatabaseQueue, _ secrets: MemorySecretKeys, engine: FakeOpenPGPEngine,
                         enabled: Bool = true) -> PGPCenter {
-        PGPCenter(database: q, enabled: enabled, secrets: secrets, makeEngine: { _ in engine })
+        PGPCenter(database: q, enabled: enabled, secrets: secrets, makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
     }
 
     private func counts(_ q: DatabaseQueue) throws -> (keys: Int, identities: Int) {

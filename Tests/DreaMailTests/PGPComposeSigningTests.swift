@@ -60,7 +60,8 @@ final class PGPComposeSigningTests: XCTestCase {
         let stores = Stores()
         let center = PGPCenter(database: q, enabled: enabled, secrets: secrets,
                                signingPassphrases: PGPSigningPassphrases(now: { clock.now }),
-                               makeEngine: { store in stores.add(store); return engine })
+                               makeEngine: { store in stores.add(store); return engine },
+                  forgetSendPermission: { _ in })
         return Fixture(center: center, engine: engine, clock: clock, stores: stores, db: q)
     }
 
@@ -290,7 +291,8 @@ final class PGPComposeSigningTests: XCTestCase {
         let clock = f.clock
         let cache = PGPSigningPassphrases(now: { clock.now }, after: { later.add($0, $1) })
         let center = PGPCenter(database: f.db, enabled: true, secrets: MemorySecretKeys(),
-                               signingPassphrases: cache, makeEngine: { _ in f.engine })
+                               signingPassphrases: cache, makeEngine: { _ in f.engine },
+                  forgetSendPermission: { _ in })
         let owner = PGPSecretKeyOwner(accountId: account, key: alice)
         cache.set(pw, for: owner)
         later.runAll()

@@ -105,6 +105,16 @@ for the reasoning.)
 > **Advanced → Continue**. The requested scope is `gmail.modify` plus your basic
 > profile (email/name); DreaMail never sees a password.
 
+> **OpenPGP sending (optional).** Signed or encrypted messages go out through
+> Gmail's SMTP server, because Gmail's API rewrites them on delivery and the
+> signature no longer verifies. SMTP with OAuth needs the full-mail scope
+> `https://mail.google.com/`. DreaMail asks for it separately, only for an
+> account that sends OpenPGP mail (at the first signed or encrypted send, or
+> Settings → OpenPGP keys → Allow…). To use it, add
+> `https://mail.google.com/` under **OAuth consent screen → Data access →
+> Add or remove scopes** of your project; accounts that never send OpenPGP
+> mail are never asked.
+
 ### Why bring your own OAuth client?
 
 Shipping a shared client ID would make DreaMail a data broker for every

@@ -69,7 +69,8 @@ final class PGPComposeEncryptionTests: XCTestCase {
                                                          hash: .sha256))
         let stores = Stores()
         let center = PGPCenter(database: q, enabled: enabled, secrets: secrets,
-                               makeEngine: { store in stores.add(store); return engine })
+                               makeEngine: { store in stores.add(store); return engine },
+                  forgetSendPermission: { _ in })
         return Fixture(center: center, engine: engine, db: q, stores: stores)
     }
 
