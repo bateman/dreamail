@@ -267,7 +267,8 @@ final class PGPAttachmentsTests: XCTestCase {
         let s = try makeSetup()
         await s.center.check(message(), attachments: encryptedRows, fetchRaw: s.source.fetch)
         let reading = try XCTUnwrap(s.center.readings["a@x.com:m1"])
-        XCTAssertEqual(reading.body, .text("The plan is attached."))
+        XCTAssertEqual(reading.body, .html("<p>The plan is attached.</p>", text: "The plan is attached."),
+                       "the HTML alternative, as Gmail shows it; the text for plain view and replies")
         XCTAssertEqual(reading.attachments.shown.map(\.filename), ["plan.pdf", "photo.png", "notes.txt"])
         // Names, sizes and digests only: nothing in the reading holds the bytes.
         let mirror = String(describing: reading)

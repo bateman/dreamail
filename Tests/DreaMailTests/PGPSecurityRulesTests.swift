@@ -43,7 +43,8 @@ final class PGPSecurityRulesTests: XCTestCase {
         XCTAssertEqual(indicator.tone, .positive)
         XCTAssertTrue(indicator.showsSignedMark)
         XCTAssertFalse(indicator.showsLock)
-        XCTAssertEqual(indicator.render, .plain, "signing alone changes nothing in rendering")
+        XCTAssertEqual(indicator.render, PGPRenderPolicy(decryptedContent: .none, blocksRemoteContent: true),
+                       "under the signed mark nothing unsigned: no remote content")
         XCTAssertEqual(signed([.good(signer: alice)], from: "ALICE@Example.ORG").reason,
                        .signed(address: "alice@example.org"))
     }
@@ -138,12 +139,31 @@ final class PGPSecurityRulesTests: XCTestCase {
         XCTAssertEqual(noIntegrity.tone, .error)
         XCTAssertEqual(noIntegrity.render, withheld)
 
-        for error in [PGPEngineError.noSecretKey, .passphraseRequired, .malformed, .unsupported] {
+        for error in [PGPEngineError.noSecretKey, .malformed, .unsupported, .tooLarge] {
             let failed = encryption(.failed(error))
             XCTAssertEqual(failed.reason, .decryptionFailed, "\(error)")
             XCTAssertEqual(failed.tone, .error)
             XCTAssertEqual(failed.render, withheld)
             XCTAssertFalse(failed.showsLock)
+        }
+    }
+
+    /// Waiting for the passphrase: a neutral lock, never the red "could not
+    /// be decrypted", and not the green "Encrypted" of a decrypted message.
+    /// No secret key stays the uniform failure (DEC-064).
+    func testWaitingForThePassphraseIsNeutral() {
+        let withheld = PGPRenderPolicy(decryptedContent: .withheld, blocksRemoteContent: true)
+        let locked = encryption(.failed(.passphraseRequired))
+        XCTAssertEqual(locked.reason, .passphraseRequired)
+        XCTAssertEqual(locked.tone, .neutral)
+        XCTAssertEqual(locked.render, withheld)
+        XCTAssertEqual(PGPDisplay.summary(locked)?.title, "Encrypted — enter your passphrase to read it")
+        XCTAssertEqual(PGPDisplay.summary(locked)?.symbol, "lock")
+
+        for error in [PGPEngineError.noSecretKey, .malformed, .unsupported, .notIntegrityProtected] {
+            let failed = encryption(.failed(error))
+            XCTAssertEqual(failed.tone, .error, "\(error)")
+            XCTAssertEqual(PGPDisplay.summary(failed)?.symbol, "lock.slash", "\(error)")
         }
     }
 

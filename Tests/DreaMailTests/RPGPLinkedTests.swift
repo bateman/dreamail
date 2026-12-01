@@ -723,7 +723,10 @@ final class RPGPLinkedTests: XCTestCase {
         let verified = try XCTUnwrap(center.readings[inboxCopy.id])
         XCTAssertEqual(verified.indicator.tone, .positive)
         XCTAssertEqual(verified.indicator.reason, .signed(address: aliceAccount))
-        guard case .text(let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        // DreaMail signs multipart/alternative: the HTML of the signed part
+        // is shown, as Gmail does, with its text for plain view and replies.
+        guard case .html(let html, let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        XCTAssertTrue(html.contains("Hello Bob"), html)
         XCTAssertTrue(shown.hasPrefix("Hello Bob"), shown)
     }
 

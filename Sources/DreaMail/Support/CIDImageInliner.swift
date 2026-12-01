@@ -11,6 +11,8 @@ enum CIDImageInliner {
     /// parse-time rewrite will bake into the persisted body. Anything bigger
     /// stays a broken `cid:` rather than bloating message_body.
     static let maxPersistedBlobBytes = 256 * 1024
+    /// Largest body parse-time rewrite may persist (`message_body`).
+    static let maxPersistedBodyBytes = 8 * 1024 * 1024
 
     /// Normalize a Content-ID header value or `cid:` URL target to a
     /// comparable key: strip optional `cid:` / angle brackets, percent-decode
@@ -53,21 +55,44 @@ enum CIDImageInliner {
         return ids
     }
 
+    /// Default `maxOutputBytes`: far above any real message, far below what
+    /// one image referenced many times could build.
+    static let defaultMaxOutputBytes = 64 * 1_024 * 1_024
+
     /// Replace matching `img src="cid:…"` with `data:` URIs.
     ///
     /// `parts` keys must already be `normalize`d. Unmatched cids are left
-    /// alone (broken-image placeholder stays).
+    /// alone (broken-image placeholder stays). When the result would exceed
+    /// `maxOutputBytes` (each reference gets its own copy, so one image
+    /// referenced many times multiplies), nothing is inlined.
     static func rewrite(_ html: String,
-                        parts: [String: (mimeType: String, data: Data)]) -> String {
+                        parts: [String: (mimeType: String, data: Data)],
+                        maxOutputBytes: Int = defaultMaxOutputBytes) -> String {
+        inlined(html, parts: parts, maxOutputBytes: maxOutputBytes) ?? html
+    }
+
+    /// `rewrite`, or nil when the result would exceed `maxOutputBytes`. The
+    /// size is computed from the matches before anything is built.
+    static func inlined(_ html: String,
+                        parts: [String: (mimeType: String, data: Data)],
+                        maxOutputBytes: Int) -> String? {
         guard !parts.isEmpty, containsCIDReferences(html) else { return html }
         let pattern = #"(src\s*=\s*)(['"]?)cid:([^'"\s>]+)\2"#
         guard let re = try? NSRegularExpression(
             pattern: pattern, options: [.caseInsensitive]) else { return html }
         let ns = html as NSString
         let full = NSRange(location: 0, length: ns.length)
+        let matches = re.matches(in: html, options: [], range: full)
+        // Base64 length plus the `data:<type>;base64,` head and quotes.
+        var total = html.utf8.count
+        for match in matches where match.numberOfRanges >= 4
+            && match.range(at: 3).location != NSNotFound {
+            guard let part = parts[normalize(ns.substring(with: match.range(at: 3)))] else { continue }
+            total += (part.data.count + 2) / 3 * 4 + 64
+            if total > maxOutputBytes { return nil }
+        }
         let result = NSMutableString(string: html)
         // Walk matches reverse so range offsets stay valid.
-        let matches = re.matches(in: html, options: [], range: full)
         for match in matches.reversed() {
             guard match.numberOfRanges >= 4,
                   match.range(at: 3).location != NSNotFound else { continue }
