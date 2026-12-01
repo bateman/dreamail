@@ -1,0 +1,126 @@
+import XCTest
+
+/// A new message keeps its whole bottom bar (format bar, Send) inside the
+/// 500 pt floating card with a tall rendered Gmail signature, also with Cc
+/// and Bcc open, and Full screen makes the card taller and back.
+/// `DREAMAIL_DEMO_SIGNATURE=long` gives the demo account a signature past
+/// the compose block's height limit.
+final class ComposeFooterUITests: XCTestCase {
+    private let gmailName = "you@example.com"
+    private let floatingHeight: CGFloat = 500
+
+    private func launchDemo() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchEnvironment["DREAMAIL_DEMO_SIGNATURE"] = "long"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-accentColor", "",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-readingPaneHidden", "NO",
+                                "-threadOpenStyle", "readingPane"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+        return app
+    }
+
+    /// A conversation open first, so the new message is the floating card
+    /// (an empty reading pane would be filled by it instead).
+    private func openNewMessage(_ app: XCUIApplication) -> XCUIElement {
+        let thread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(thread.appears(timeout: 10))
+        thread.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
+            .appears(timeout: 5), "the conversation is open")
+        app.typeKey("c", modifierFlags: [])
+        let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
+        XCTAssertTrue(card.appears(timeout: 5), "a new message opens the floating card")
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
+                      "the floating card is \(floatingHeight) pt high, not \(card.frame.height)")
+        return card
+    }
+
+    /// Picks the Gmail signature once it has arrived (the launch refresh
+    /// runs in the background) and waits for its block to measure itself.
+    private func chooseGmailSignature(_ app: XCUIApplication) {
+        let button = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'compose.signature' OR label == 'Insert signature'")).firstMatch
+        XCTAssertTrue(button.appears(timeout: 5))
+        var chosen = false
+        let deadline = Date().addingTimeInterval(15)
+        repeat {
+            button.click()
+            if app.menuItems[gmailName].appears(timeout: 2) {
+                app.menuItems[gmailName].click()
+                chosen = true
+            } else {
+                app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            }
+        } while !chosen && Date() < deadline
+        XCTAssertTrue(chosen, "the Gmail signature should be in the menu")
+        let block = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'compose.richSignature' OR label == 'Signature'")).firstMatch
+        XCTAssertTrue(block.appears(timeout: 5), "the rendered signature is shown")
+        XCTAssertTrue(UITestWait.until(10) { block.frame.height > 41 },
+                      "the signature block grows to its content: \(block.frame)")
+    }
+
+    /// Send and the format bar lie inside the card, and Send can be clicked.
+    private func assertFooterInside(_ card: XCUIElement, _ when: String) {
+        let send = card.buttons.matching(NSPredicate(format: "label == 'Send'")).firstMatch
+        let bold = card.descendants(matching: .any).matching(identifier: "composeFormat.bold").firstMatch
+        func inside(_ element: XCUIElement) -> Bool {
+            element.exists && element.frame.minY >= card.frame.minY - 1
+                && element.frame.maxY <= card.frame.maxY + 1
+        }
+        XCTAssertTrue(UITestWait.until(5) { inside(send) && inside(bold) },
+                      "\(when): the footer must stay inside the card: send \(send.frame), "
+                      + "bold \(bold.frame), card \(card.frame)")
+        XCTAssertTrue(send.isHittable, "\(when): Send can be clicked")
+    }
+
+    func testTallSignatureKeepsFooterAndFullScreenToggles() {
+        let app = launchDemo()
+        let card = openNewMessage(app)
+        chooseGmailSignature(app)
+        assertFooterInside(card, "floating")
+
+        // Gmail's header on a new message: Minimize, Full screen, Close.
+        XCTAssertTrue(card.buttons.matching(NSPredicate(format: "label == 'Minimize'"))
+            .firstMatch.exists, "the header has Minimize")
+        XCTAssertTrue(card.buttons.matching(NSPredicate(
+            format: "label == 'Close' OR label == 'Save draft and close'")).firstMatch.exists,
+                      "the header has Close")
+        let fullScreen = card.descendants(matching: .any)
+            .matching(identifier: "compose.fullScreen").firstMatch
+        XCTAssertTrue(fullScreen.appears(timeout: 5), "the header has Full screen")
+
+        fullScreen.click()
+        XCTAssertTrue(UITestWait.until(5) { card.frame.height > self.floatingHeight + 10 },
+                      "full screen makes the card taller: \(card.frame)")
+        assertFooterInside(card, "full screen")
+
+        fullScreen.click()
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
+                      "leaving full screen gives the floating card back: \(card.frame)")
+        assertFooterInside(card, "back to floating")
+    }
+
+    func testCcBccAndTallSignatureKeepFooter() {
+        let app = launchDemo()
+        let card = openNewMessage(app)
+        chooseGmailSignature(app)
+        let cc = card.buttons.matching(NSPredicate(format: "label == 'Cc'")).firstMatch
+        XCTAssertTrue(cc.appears(timeout: 5))
+        cc.click()
+        // Either button opens both fields, and both buttons go.
+        let bcc = card.buttons.matching(NSPredicate(format: "label == 'Bcc'")).firstMatch
+        XCTAssertTrue(UITestWait.until(5) { !cc.exists && !bcc.exists }, "Cc and Bcc are open")
+        assertFooterInside(card, "Cc and Bcc open")
+    }
+}

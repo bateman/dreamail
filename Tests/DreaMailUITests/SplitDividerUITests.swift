@@ -46,6 +46,14 @@ final class SplitDividerUITests: XCTestCase {
         let window = app.windows.firstMatch
         let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
+        // Room for the window resize at the end: a window as wide as the
+        // screen cannot grow. Whether it starts so depends on the frame an
+        // earlier test of the shard left; narrowing first (down to the app's
+        // minimum at most) makes the test independent of that order.
+        let rightEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        rightEdge.press(forDuration: 0.2, thenDragTo: rightEdge.withOffset(CGVector(dx: -50, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         var found = dividers(app)
         guard found.count == 2 else {
             XCTFail("expected the sidebar | list and list | pane dividers, found \(found.count) (window \(window.frame)): "
