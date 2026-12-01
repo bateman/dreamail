@@ -67,8 +67,20 @@ final class RPGPLinkedTests: XCTestCase {
         /// returns its fingerprint. GnuPG 2.4 marks its keys as taking its
         /// own OCB packet (type 20, not in RFC 9580) and then encrypts to
         /// them with it; unless `gnupgAEAD`, the preferences are reset so it
-        /// writes standard SEIPD v1, as other clients do.
-        func makeKey(_ userID: String, passphrase: String = "", gnupgAEAD: Bool = false) throws -> String {
+        /// writes standard SEIPD v1, as other clients do. A key whose secret
+        /// export the library refuses (rpgp#901) is deleted and made again
+        /// (`RPGPAcceptedKeys`).
+        func makeKey(_ userID: String, passphrase: String = "", gnupgAEAD: Bool = false) async throws -> String {
+            try await RPGPAcceptedKeys.make("GnuPG key \(userID)", {
+                () throws -> (key: String, secretKey: Data) in
+                let fingerprint = try newKey(userID, passphrase: passphrase, gnupgAEAD: gnupgAEAD)
+                return (fingerprint, try secretKey(fingerprint, passphrase: passphrase))
+            }, discard: { (fingerprint: String) in
+                _ = try run(["--yes", "--delete-secret-and-public-key", fingerprint])
+            })
+        }
+
+        private func newKey(_ userID: String, passphrase: String, gnupgAEAD: Bool) throws -> String {
             try run(unlock(passphrase) + ["--quick-gen-key", userID, "ed25519", "sign,cert", "never"])
             let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
             let fingerprint = try XCTUnwrap(listing.split(separator: "\n")
@@ -140,7 +152,7 @@ final class RPGPLinkedTests: XCTestCase {
     // MARK: - Tests
 
     func testSignaturesVerifyThroughTheLinkedLibrary() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
         let (engine, _, _, q) = try makeEngine()
         let signedPart = Data("Content-Type: text/plain; charset=utf-8\r\n\r\nHello Bob\r\n".utf8)
         let signature = try gnupg.detachedSignature(signedPart, by: alice)
@@ -192,7 +204,7 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testCleartextSignatureThroughTheLinkedLibrary() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         let signed = try gnupg.clearsign("Meet at noon.\n- dashes\n", by: alice)
@@ -207,8 +219,8 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testDecryptionWithAnImportedSecretKey() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
-        let bob = try gnupg.makeKey("Bob <bob@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>")
         let (engine, secrets, _, q) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         let message = try gnupg.encrypt(Data("Content-Type: text/plain\r\n\r\nThe plan\r\n".utf8),
@@ -248,7 +260,7 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testALockedKeyNeedsItsPassphrase() async throws {
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", passphrase: "correct horse")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", passphrase: "correct horse")
         let (engine, _, passphrases, _) = try makeEngine()
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob, passphrase: "correct horse"))
         let message = try gnupg.encrypt(Data("secret".utf8), to: bob, signedBy: nil)
@@ -275,7 +287,7 @@ final class RPGPLinkedTests: XCTestCase {
     /// Edited or truncated, it is an error, never plaintext, and reads like
     /// any other failed decryption.
     func testAGnuPGOCBMessage() async throws {
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob))
         let message = try gnupg.encrypt(Data("secret".utf8), to: bob, signedBy: nil)
@@ -315,7 +327,7 @@ final class RPGPLinkedTests: XCTestCase {
     /// RSA and legacy EdDSA keys do not qualify; a key the library makes does.
     func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
         let (engine, _, _, _) = try makeEngine()
-        let legacy = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let legacy = try await gnupg.makeKey("Alice Example <alice@example.org>")
         try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "",
                        "--quick-gen-key", "Rita RSA <rita@example.org>", "rsa2048", "sign,cert", "never"])
         let listing = String(decoding: try gnupg.run(["--with-colons", "--list-keys", "rita@example.org"]),
@@ -339,8 +351,8 @@ final class RPGPLinkedTests: XCTestCase {
     /// The round trip above with both keys at GnuPG 2.4's default
     /// preferences, so GnuPG writes its OCB packet, signed inside.
     func testRoundTripWithGnuPGDefaultPreferences() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob))
@@ -372,25 +384,14 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// A key made by the library and imported into `engine`'s store, as a
-    /// secret key from a file is. rPGP 0.21.1 refuses about one Ed25519
-    /// key in 256 when it reads one back (a seed starting with 0x00, which
-    /// the import reports as `.malformed`): only then is a new key made,
-    /// twice at most, so the defect does not make these tests fail. Every
-    /// other failure, of the generation or of the import, fails at once.
+    /// secret key from a file is. No retry: the library's v6 keys are not
+    /// hit by rpgp#901, so any failure here is real.
     private func generatedKey(_ userID: String, passphrase: Data,
                               into engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        for attempt in 1...3 {
-            let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
-            do {
-                let imported = try await engine.importSecretKeys(key.secretKey)
-                XCTAssertEqual(imported.map(\.key), [key.summary.key])
-                return key
-            } catch PGPEngineError.malformed where attempt < 3 {
-                // Nothing of the refused key stays behind.
-                try? await engine.deleteKey(key.summary.key)
-            }
-        }
-        preconditionFailure("the last attempt returns or throws")
+        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
+        let imported = try await engine.importSecretKeys(key.secretKey)
+        XCTAssertEqual(imported.map(\.key), [key.summary.key])
+        return key
     }
 
     /// The backup's revocation file is neutralized as GnuPG does it:
@@ -785,7 +786,7 @@ final class RPGPLinkedTests: XCTestCase {
 
         // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is outside the
         // outbound policy. Its public half only: no GnuPG secret key is read.
-        let carol = try gnupg.makeKey("Carol <carol@example.org>")
+        let carol = try await gnupg.makeKey("Carol <carol@example.org>")
         _ = try await engine.importKeys(try gnupg.publicKey(carol))
         let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: carol)])
         await assertOutbound(.policyViolation) { _ = try await engine.planEncryption(toCarol) }
