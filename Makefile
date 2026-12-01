@@ -12,7 +12,7 @@
 #   make test      is the gate: run it before every commit (the pre-commit
 #                  hook from `make hooks` does it).
 #   make ui-test   is CI-only locally: XCUITest hijacks the desktop. GitHub
-#                  runs it for a release only (`make ui-test-ci` starts it).
+#                  runs it in every CI run (`make ui-test-ci` starts one).
 #                  Locally it refuses unless UI_TEST_LOCAL=1.
 #   make build     just compile the test (Debug) app; don't launch it.
 #   make checks    the Linux CI checks: workflow/package pins, the Python
@@ -47,6 +47,25 @@ DD = build/dd.noindex
 # (arm64 + x86_64 "My Mac" on Apple Silicon).
 DESTINATION = platform=macOS,arch=$(shell uname -m)
 DEBUG_APP = $(DD)/Build/Products/Debug/DreaMail Debug.app
+# `make ui-test` builds the Debug app under its own bundle id, so the app under
+# test has its own sandbox container (defaults, window state, database) and can
+# never read or wipe the daily Debug app's (io.github.bateman.DreaMail.debug).
+# project.yml routes it through DREAMAIL_DEBUG_BUNDLE_ID; the app checks it
+# (UITestIdentity.swift) before any UI-test reset. A unit test keeps the three
+# in step.
+UI_TEST_BUNDLE_ID = io.github.bateman.DreaMail.uitest
+# Locally the UI-test build gets a DerivedData of its own, so it never replaces
+# the daily "DreaMail Debug.app" under $(DD) with the UI-test identity. A GitHub
+# runner has no daily app and restores its build cache into $(DD). Keyed on
+# GITHUB_ACTIONS, not CI: a local CI=true must not touch the daily app.
+UI_DD = $(if $(filter true,$(GITHUB_ACTIONS)),$(DD),build/dduitest.noindex)
+UI_APP = $(UI_DD)/Build/Products/Debug/DreaMail Debug.app
+# A separate UI_DD still shares $(DD)'s Swift package checkouts.
+UI_PACKAGE_FLAGS = $(if $(filter $(DD),$(UI_DD)),,-clonedSourcePackagesDirPath $(DD)/SourcePackages)
+# Always ad-hoc: the UI tests run the fictional inbox and never touch the
+# Keychain, and a personal team's automatic signing would want a profile for
+# the extra bundle id. CI's tracked Config/Signing.xcconfig already says this.
+UI_TEST_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 RELEASE_APP = $(DD)/Build/Products/Release/DreaMail.app
 RELEASE_DIR = $(DD)/Build/Products/Release
 # `make release` builds the same Release configuration as `make install`, but
@@ -238,36 +257,27 @@ test: gen
 	xcodebuild test -project $(PROJECT) -scheme DreaMailTests \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS)
 
-# Run the CI workflow, UI smoke tests included, on GitHub for the pushed HEAD
-# and wait for the result. The branch must be pushed. Requires the gh CLI.
-# A manual run is the only event besides a published release that runs the
-# UI job (see .github/workflows/ci.yml).
+# The whole CI workflow, UI smoke tests included, green on GitHub for the
+# pushed HEAD. A pull request, push or manual run that already passed there
+# with every UI shard counts (a push to main runs the whole CI, so
+# `make release` usually starts nothing); otherwise a manual run starts and
+# this waits for it. It cancels a run in progress on the same branch (never
+# on main). The branch must be pushed. Requires the gh CLI.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
-	start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
-	echo "Starting CI with the UI smoke tests on $$ref ($$sha)…"; \
-	gh workflow run ci.yml --ref "$$ref" || exit 1; \
-	id=""; for i in 1 2 3 4 5 6 7 8 9 10; do \
-		sleep 3; \
-		id=$$(gh run list --workflow ci.yml --event workflow_dispatch --commit "$$sha" \
-			--limit 5 --json databaseId,createdAt \
-			-q "[.[] | select(.createdAt >= \"$$start\")][0].databaseId // empty"); \
-		[ -n "$$id" ] && break; \
-	done; \
-	[ -n "$$id" ] || { echo "Could not find the run that was just started."; exit 1; }; \
-	gh run watch "$$id" --exit-status --interval 20
+	echo "CI with the UI smoke tests on $$ref ($$sha)..."; \
+	.github/scripts/run-ci.sh --reuse "$$ref" "$$sha" > /dev/null
 
 # Small end-to-end pass over the fictional inbox. No Google account or network
 # is involved; this catches launch, navigation, compose, and Settings regressions.
 #
 # CI-ONLY locally: XCUITest cannot run headless on macOS — it launches the app,
 # takes focus, and injects keyboard/mouse events into the live desktop, so a
-# local run hijacks the machine for its duration. GitHub Actions runs unit
-# tests + build on every pull_request and push to main. The UI suite takes
-# about 20 minutes of tests (two parallel CI jobs, each on a restored
-# build cache), so it runs only for a release: `make release` starts it
-# on GitHub and waits (`make ui-test-ci`), and it runs again when the release
-# is published. Locally the gate is `make test`. To run the UI suite here
+# local run hijacks the machine for its duration. GitHub Actions runs it,
+# with the unit tests and the build, on every pull request, push to main,
+# release and manual run, in two parallel jobs on a restored build cache
+# (about 20 minutes of tests); `make release` starts a run on main and waits
+# (`make ui-test-ci`). Locally the gate is `make test`. To run the UI suite here
 # anyway (and surrender the desktop while it runs):
 # UI_TEST_LOCAL=1 make ui-test
 #
@@ -279,6 +289,8 @@ ui-test-ci:
 # `python3 .github/scripts/ui-shards.py show 2` prints the split.
 # CI passes WARNINGS_AS_ERRORS=1 as for `build`, so the UI job reuses the
 # unit-test job's DerivedData cache instead of recompiling the app.
+# The app under test is io.github.bateman.DreaMail.uitest (UI_TEST_BUNDLE_ID
+# above), never the daily Debug app; locally it builds into $(UI_DD).
 # No UI_SHARD: the whole suite.
 # UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
 # that must not exist yet, instead of under DerivedData's Logs/Test.
@@ -288,12 +300,15 @@ ui-test: gen
 		echo "Run it on GitHub with: make ui-test-ci. To run locally anyway: UI_TEST_LOCAL=1 make ui-test"; \
 		exit 1; \
 	fi
-	# XCUITest cannot attach deterministically when another Debug build with the
-	# same bundle id is already open (for example from a different worktree).
-	-pkill -f "DreaMail Debug" 2>/dev/null || true
-	# The throwaway Debug app persists window frames / prefs between runs;
-	# the smoke test asserts default-launch geometry, so start clean.
-	-defaults delete io.github.bateman.DreaMail.debug 2>/dev/null || true
+	@scripts/refresh-module-cache.sh $(UI_DD)
+	# XCUITest cannot attach deterministically when another UI-test build with
+	# the same bundle id is already open (for example from a different
+	# worktree). Only the UI-test build: the daily Debug app stays open.
+	-pkill -f "$(UI_APP)/" 2>/dev/null || true
+	# The UI-test app persists window frames / prefs between runs; the smoke
+	# test asserts default-launch geometry, so start clean. Its own domain
+	# only: never the Debug (.debug) or Release app's.
+	-defaults delete $(UI_TEST_BUNDLE_ID) 2>/dev/null || true
 	# UI_SHARDS has no default: a shard number without its count fails here
 	# instead of guessing one.
 	flags=""; \
@@ -302,7 +317,8 @@ ui-test: gen
 	fi; \
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \
-		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS) $$flags \
+		-destination '$(DESTINATION)' -derivedDataPath $(UI_DD) $(WARNING_FLAGS) $$flags \
+		$(UI_PACKAGE_FLAGS) DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
 		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).
@@ -331,12 +347,12 @@ require-run-signing:
 	fi
 
 run: require-run-signing build
-	-pkill -f "DreaMail Debug" 2>/dev/null || true
+	-pkill -f "$(DEBUG_APP)/" 2>/dev/null || true
 	open -n "$(DEBUG_APP)" --env DREAMAIL_DEMO=$(DEMO) --env DREAMAIL_PERF=$(PERF)
 
 # Explicit alias for the screenshot/demo verb.
 demo: build
-	-pkill -f "DreaMail Debug" 2>/dev/null || true
+	-pkill -f "$(DEBUG_APP)/" 2>/dev/null || true
 	open -n "$(DEBUG_APP)" --env DREAMAIL_DEMO=1
 
 # Build Release and install it as your real /Applications app — the "ship it to

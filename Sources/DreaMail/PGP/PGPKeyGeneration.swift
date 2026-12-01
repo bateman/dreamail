@@ -62,6 +62,48 @@ enum PGPIdentityTable {
             """, arguments: [accountId, normalized(address), key.fingerprint])
     }
 
+    /// Makes `key` the account's key for `address` only when the address
+    /// has none, or its key is one of `replacing` (a key that can no longer
+    /// sign), and only when `key`'s secret half is listed. A usable binding
+    /// is never replaced.
+    static func bindIfFree(_ db: Database, accountId: String, address: String, key: PGPKeyReference,
+                           replacing: [String] = []) throws {
+        let onConflict = replacing.isEmpty
+            ? "DO NOTHING"
+            : "DO UPDATE SET fingerprint = excluded.fingerprint WHERE pgpIdentity.fingerprint IN ("
+                + Array(repeating: "?", count: replacing.count).joined(separator: ", ") + ")"
+        try db.execute(sql: """
+            INSERT INTO pgpIdentity (accountId, address, fingerprint)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM pgpKey
+                                         WHERE accountId = ? AND fingerprint = ? AND hasSecretKey = 1)
+            ON CONFLICT(accountId, address) \(onConflict)
+            """, arguments: StatementArguments(
+                [accountId, normalized(address), key.fingerprint, accountId, key.fingerprint] + replacing))
+    }
+
+    /// The account's sending addresses, normalized, in order; the account's
+    /// own address when none are known yet.
+    static func sendingAddresses(_ identities: [SendIdentity], accountId: String) -> [String] {
+        var seen: Set<String> = []
+        let list = identities.filter { $0.accountId == accountId }
+            .map { normalized($0.email) }.filter { seen.insert($0).inserted }
+        return list.isEmpty ? [normalized(accountId)] : list
+    }
+
+    /// Whether `key` can sign outgoing mail: valid, with a subkey the
+    /// library signs with under its outbound policy.
+    static func canSign(_ key: PGPKeySummary) -> Bool {
+        key.validity == .valid && key.canSignOutbound
+    }
+
+    /// The addresses of `sending` that an imported secret key that can sign
+    /// names in its user IDs: those it can become the key for.
+    static func bindableAddresses(_ key: PGPKeySummary, sending: [String]) -> [String] {
+        guard canSign(key) else { return [] }
+        let own = Set(PGPSecurityRules.signerAddresses(key).map(normalized))
+        return sending.map(normalized).filter(own.contains)
+    }
+
     /// Also cascades with the account row and the key row; deleted by name
     /// so a removal does not depend on the foreign keys alone.
     static func forget(_ db: Database, accountId: String) throws {
@@ -112,13 +154,32 @@ enum PGPKeyGeneration {
 
     /// File names the save panels suggest.
     static func backupFileName(address: String, _ part: PGPKeyBackup.Part) -> String {
-        let safe = String(PGPIdentityTable.normalized(address).map {
-            $0.isLetter || $0.isNumber || "@.-_".contains($0) ? $0 : "_"
-        })
         switch part {
-        case .secretKey: return "\(safe) OpenPGP secret key.asc"
-        case .revocation: return "\(safe) OpenPGP revocation certificate.asc"
+        case .secretKey: return "\(safeFileName(address)) OpenPGP secret key.asc"
+        case .revocation: return "\(safeFileName(address)) OpenPGP revocation certificate.asc"
         }
+    }
+
+    /// "Export public key…": the address of the row (a sending address
+    /// that uses the key, else its first user ID's), or the fingerprint
+    /// when none leaves a letter or digit once cleaned. A correspondent's
+    /// key states its own user IDs, hence the cleaning (`safeFileName`).
+    static func publicKeyFileName(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> String {
+        let addresses = identities.filter { $0.value == key.key }.keys.sorted()
+            + key.userIDs.map { MessageParser.emailAddress($0) }
+        let name = addresses.lazy.map(safeFileName).first { $0.contains { $0.isLetter || $0.isNumber } }
+            ?? safeFileName(key.key.fingerprint)
+        return "\(name) OpenPGP public key.asc"
+    }
+
+    /// ASCII letters, digits and `@.-_` only (anything else becomes `_`),
+    /// at most 100 bytes, no leading dot (the file would be hidden).
+    private static func safeFileName(_ address: String) -> String {
+        let kept = PGPIdentityTable.normalized(address).unicodeScalars.prefix(100).map { scalar -> Character in
+            let c = Character(scalar)
+            return scalar.isASCII && (c.isLetter || c.isNumber || "@.-_".contains(c)) ? c : "_"
+        }
+        return String(kept.drop { $0 == "." })
     }
 }
 

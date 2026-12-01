@@ -892,30 +892,20 @@ struct ContentView: View {
         }
     }
 
-    /// Detail column is mounted and idle — floating compose can claim it as
-    /// a primary writing surface (pane fill). Pure rule lives in
-    /// `ComposePlacement.readingPaneIsEmpty` (three-pane only).
-    private var readingPaneIsEmpty: Bool {
-        ComposePlacement.readingPaneIsEmpty(
-            layoutMode: layoutMode,
-            openedThreadId: store.openedThreadId)
-    }
-
-    /// Floating card vs inline vs pane-fill vs split. One ComposeView identity
+    /// Floating card vs inline vs split. One ComposeView identity
     /// so pop-out / promote keep the typed body.
     @ViewBuilder
     private func composeChrome(_ request: MailStore.ComposeRequest) -> some View {
         let minimized = store.composeMinimized
-        let presentation = ComposePlacement.resolvedPresentation(
+        let resolved = ComposePlacement.resolvedPresentation(
             request.presentation,
-            paneHeight: readingPaneFrame.height,
-            readingPaneEmpty: readingPaneIsEmpty,
-            paneWidth: readingPaneFrame.width)
+            paneHeight: readingPaneFrame.height)
+        // Full screen is a floating card as tall as the host.
+        let fullScreen = store.composeFullScreen && !minimized && resolved == .floating
+        let presentation: ComposePresentation = fullScreen ? .floating : resolved
         // Minimized always docks like floating regardless of presentation.
         let chromePresentation: ComposePresentation = minimized ? .floating : presentation
         let inline = presentation == .inline && !minimized
-        let pane = presentation == .pane && !minimized
-        let pinToPane = inline || pane
         let split = presentation == .split && !minimized
         let chrome = ComposePlacement.cardChrome(
             presentation: chromePresentation,
@@ -926,21 +916,20 @@ struct ContentView: View {
         let splitPad = ComposePlacement.splitPadding
         let inlineHeight = ComposePlacement.effectiveInlineCardHeight(
             paneHeight: readingPaneFrame.height)
-        let paneHeight = ComposePlacement.effectivePaneCardHeight(
-            paneHeight: readingPaneFrame.height)
         let cardHeight: CGFloat = minimized ? 40
+            : fullScreen ? ComposePlacement.fullScreenCardHeight(
+                hostHeight: composeHostFrame.height)
             : split ? max(composeHostFrame.height - splitPad * 2, 400)
-            : pane ? paneHeight
             : (inline ? inlineHeight
                : ComposePlacement.effectiveFloatingCardHeight(
                     hostHeight: composeHostFrame.height))
         // Pin-to-pane uses a full-host-width HStack so trailing-anchored
         // placement agrees with chrome.leading (leading + width + trailing
-        // == host). Leading gutter spans sidebar + list under pane-fill —
+        // == host). Leading gutter spans sidebar + list —
         // force hit-through so mailbox clicks still land (defensive even if
         // plain Spacer often ignores hits).
         HStack(spacing: 0) {
-            if pinToPane {
+            if inline {
                 Spacer()
                     .frame(width: chrome.leading)
                     .allowsHitTesting(false)
@@ -954,16 +943,12 @@ struct ContentView: View {
                 .clipShape(RoundedRectangle(cornerRadius: minimized ? PMRadius.md : PMRadius.lg))
                 .pmCardElevation(cornerRadius: minimized ? PMRadius.md : PMRadius.lg,
                                  intense: true)
-            if pinToPane {
+            if inline {
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)
             }
         }
-        .padding(pane
-                 ? EdgeInsets(top: 0, leading: 0,
-                              bottom: ComposePlacement.paneBottomPadding,
-                              trailing: chrome.trailingPadding)
-                 : inline
+        .padding(inline
                  ? EdgeInsets(top: 0, leading: 0,
                               bottom: ComposePlacement.inlineBottomPadding,
                               trailing: chrome.trailingPadding)
@@ -973,15 +958,13 @@ struct ContentView: View {
                  : EdgeInsets(top: 0, leading: 0,
                               bottom: ComposePlacement.floatingBottomPadding,
                               trailing: chrome.trailingPadding))
-        // Pane fill is derived (not stored on the request); animate size when
-        // the empty-pane condition flips (e.g. open/close a conversation).
+        // Animate size when inline demotes to floating (a short pane).
         .animation(.spring(response: 0.3, dampingFraction: 0.85),
                    value: presentation)
     }
 
     /// True when expanded inline compose is open for the selected thread —
     /// detail pane reserves bottom safe area so the scroll doesn't hide under it.
-    /// Pane fill sits in an empty column and must not reserve thread scroll space.
     private var reservesInlineComposeSpace: Bool {
         // `composeBoundToSelection` is `boundThreadId == selectedThreadId`,
         // maintained by ListFocusObserver so this body never reads focus.
@@ -990,9 +973,7 @@ struct ContentView: View {
               focusFacts.composeBoundToSelection else { return false }
         return ComposePlacement.resolvedPresentation(
                 req.presentation,
-                paneHeight: readingPaneFrame.height,
-                readingPaneEmpty: readingPaneIsEmpty,
-                paneWidth: readingPaneFrame.width
+                paneHeight: readingPaneFrame.height
             ) == .inline
     }
 

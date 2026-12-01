@@ -298,105 +298,13 @@ final class ComposePlacementTests: XCTestCase {
             .floating)
     }
 
-    // MARK: Empty-pane autoexpand (.pane)
+    // MARK: Gmail: every floating card is 500 pt
 
-    func testEmptyPanePromotesFloatingToPaneFill() {
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .floating, paneHeight: 800, readingPaneEmpty: true, paneWidth: 480),
-            .pane)
-    }
-
-    func testOccupiedPaneKeepsFloatingCard() {
-        // Conversation open in the reading pane — Gmail-style dock, not fill.
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .floating, paneHeight: 800, readingPaneEmpty: false, paneWidth: 480),
-            .floating)
-    }
-
-    func testReplyInlineNeverBecomesPaneFillEvenWhenEmptyFlagSet() {
-        // Safety: empty-pane expand is only for floating preferred. Replies
-        // stay docked under the thread (or demote to floating if too short).
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .inline, paneHeight: 800, readingPaneEmpty: true, paneWidth: 480),
-            .inline)
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .inline, paneHeight: 100, readingPaneEmpty: true, paneWidth: 480),
-            .floating)
-    }
-
-    func testSplitIgnoresEmptyPaneAutoexpand() {
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .split, paneHeight: 800, readingPaneEmpty: true, paneWidth: 480),
-            .split)
-    }
-
-    func testTinyEmptyPaneStaysFloating() {
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .floating, paneHeight: 200, readingPaneEmpty: true, paneWidth: 480),
-            .floating)
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .floating, paneHeight: 800, readingPaneEmpty: true, paneWidth: 200),
-            .floating)
-    }
-
-    func testReadingPaneIsEmptyOnlyInThreePaneWithoutOpenThread() {
-        XCTAssertTrue(ComposePlacement.readingPaneIsEmpty(
-            layoutMode: .threePane, openedThreadId: nil))
-        XCTAssertFalse(ComposePlacement.readingPaneIsEmpty(
-            layoutMode: .threePane, openedThreadId: "a:t1"))
-        // List / focus / compact have no idle detail column to claim.
-        XCTAssertFalse(ComposePlacement.readingPaneIsEmpty(
-            layoutMode: .list, openedThreadId: nil))
-        XCTAssertFalse(ComposePlacement.readingPaneIsEmpty(
-            layoutMode: .threadFocus, openedThreadId: nil))
-        XCTAssertFalse(ComposePlacement.readingPaneIsEmpty(
-            layoutMode: .compactDetail, openedThreadId: nil))
-    }
-
-    func testStoredPaneDemotesWhenPaneNoLongerEmpty() {
-        // Defensive: if .pane were ever persisted, opening a conversation
-        // must still collapse back to the floating dock.
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .pane, paneHeight: 800, readingPaneEmpty: false, paneWidth: 480),
-            .floating)
-        XCTAssertEqual(
-            ComposePlacement.resolvedPresentation(
-                .pane, paneHeight: 800, readingPaneEmpty: true, paneWidth: 480),
-            .pane)
-    }
-
-    func testShouldPaneFillThresholds() {
-        XCTAssertTrue(ComposePlacement.shouldPaneFill(
-            paneHeight: ComposePlacement.minPaneFillHeight,
-            paneWidth: ComposePlacement.minPaneFillWidth))
-        XCTAssertFalse(ComposePlacement.shouldPaneFill(
-            paneHeight: ComposePlacement.minPaneFillHeight - 1,
-            paneWidth: ComposePlacement.minPaneFillWidth))
-        XCTAssertFalse(ComposePlacement.shouldPaneFill(
-            paneHeight: ComposePlacement.minPaneFillHeight,
-            paneWidth: ComposePlacement.minPaneFillWidth - 1))
-        // Floor matches split draft column so pane-fill never undershoots
-        // the side-by-side measure.
-        XCTAssertEqual(ComposePlacement.minPaneFillWidth,
-                       ComposePlacement.minSplitComposeWidth)
-    }
-
-    func testPaneCardHeightUsesPaneMinusGutters() {
-        let pane: CGFloat = 700
-        let height = ComposePlacement.effectivePaneCardHeight(paneHeight: pane)
-        XCTAssertEqual(
-            height,
-            pane - ComposePlacement.paneTopPadding
-                - ComposePlacement.paneBottomPadding,
-            accuracy: 0.001)
+    /// The owner's report: a new message (or a reopened draft) over an
+    /// empty reading pane filled it. Floating and split stay as asked.
+    func testFloatingAndSplitAreNeverResized() {
+        XCTAssertEqual(ComposePlacement.resolvedPresentation(.floating, paneHeight: 800), .floating)
+        XCTAssertEqual(ComposePlacement.resolvedPresentation(.split, paneHeight: 100), .split)
     }
 
     // MARK: Floating card height clamp (short-window footer)
@@ -429,29 +337,29 @@ final class ComposePlacementTests: XCTestCase {
             ComposePlacement.preferredFloatingCardHeight)
     }
 
+    // MARK: Full screen new message
+
+    func testFullScreenCardFillsHostLessGutters() {
+        XCTAssertEqual(
+            ComposePlacement.fullScreenCardHeight(hostHeight: 900),
+            900 - ComposePlacement.floatingBottomPadding - ComposePlacement.floatingTopGutter,
+            accuracy: 0.001)
+    }
+
+    func testFullScreenCardKeepsFloorAndUnmeasuredDefault() {
+        XCTAssertEqual(ComposePlacement.fullScreenCardHeight(hostHeight: 100),
+                       ComposePlacement.minFloatingCardHeight)
+        XCTAssertEqual(ComposePlacement.fullScreenCardHeight(hostHeight: 0),
+                       ComposePlacement.preferredFloatingCardHeight)
+    }
+
     func testFloatingCardHeightNeverBelowFloor() {
         // Pathologically short host: still at least minFloatingCardHeight.
         let h = ComposePlacement.effectiveFloatingCardHeight(hostHeight: 100)
         XCTAssertEqual(h, ComposePlacement.minFloatingCardHeight, accuracy: 0.001)
     }
 
-    func testPaneChromePinsToReadingColumnLikeInline() {
-        let host = CGRect(x: 0, y: 0, width: 1_200, height: 800)
-        let pane = CGRect(x: 800, y: 0, width: 400, height: 800)
-        let chrome = ComposePlacement.cardChrome(
-            presentation: .pane, minimized: false,
-            host: host, pane: pane, layoutMode: .threePane)
-        let side = ComposePlacement.paneSidePadding
-        let cardMinX = host.minX + chrome.leading
-        let cardMaxX = cardMinX + chrome.width
-        XCTAssertEqual(cardMinX - pane.minX, side, accuracy: 0.001)
-        XCTAssertEqual(pane.maxX - cardMaxX, side, accuracy: 0.001)
-        // Elevated card — not full-bleed into the list.
-        XCTAssertGreaterThan(chrome.leading, 0)
-    }
-
     func testNewComposePreferredIsStillFloating() {
-        // preferred() does not decide pane fill — layout-time resolution does.
         XCTAssertEqual(
             ComposePlacement.preferred(
                 replyTo: nil, forward: false,

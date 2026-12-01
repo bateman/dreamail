@@ -55,4 +55,16 @@ final class CIDImageInlinerTests: XCTestCase {
         XCTAssertTrue(CIDImageInliner.containsCIDReferences(#"<img src="cid:x">"#))
         XCTAssertFalse(CIDImageInliner.containsCIDReferences(#"<img src="https://x">"#))
     }
+
+    /// Each reference gets its own copy: one image referenced many times is
+    /// counted that many times, and over the budget nothing is built.
+    func testOutputBudgetCountsEveryReference() {
+        let parts = ["a": (mimeType: "image/png", data: Data(repeating: 1, count: 3000))]
+        let html = String(repeating: "<img src=\"cid:a\">", count: 100)
+        XCTAssertNil(CIDImageInliner.inlined(html, parts: parts, maxOutputBytes: 100_000))
+        XCTAssertEqual(CIDImageInliner.rewrite(html, parts: parts, maxOutputBytes: 100_000), html,
+                       "over budget: left as it was")
+        let one = CIDImageInliner.inlined("<img src=\"cid:a\">", parts: parts, maxOutputBytes: 100_000)
+        XCTAssertEqual(one?.contains("data:image/png;base64,"), true)
+    }
 }

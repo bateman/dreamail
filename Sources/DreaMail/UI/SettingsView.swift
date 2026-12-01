@@ -1150,7 +1150,7 @@ struct GeneralSettings: View {
     /// Debug builds use a separate bundle id + sandbox; claiming mailto: only
     /// affects this build (not the installed Release app in /Applications).
     private var isDebugBundle: Bool {
-        Bundle.main.bundleIdentifier?.hasSuffix(".debug") == true
+        UITestIdentity.isDevelopmentBundle(Bundle.main.bundleIdentifier)
     }
 
     private var defaultMailFooter: String {

@@ -352,7 +352,8 @@ before a hosted chat.
 ## Where things live
 
 This fork's bundle identifier is `io.github.bateman.DreaMail` (Debug:
-`io.github.bateman.DreaMail.debug`), so it has its own sandbox container,
+`io.github.bateman.DreaMail.debug`; the app built by `make ui-test`:
+`io.github.bateman.DreaMail.uitest`), so it has its own sandbox container,
 defaults domain and Keychain items:
 
 - Mail cache (SQLCipher-encrypted): `~/Library/Containers/io.github.bateman.DreaMail/Data/Library/Application Support/DreaMail/mail.sqlite`

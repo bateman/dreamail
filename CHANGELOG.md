@@ -12,6 +12,141 @@ minor versions may still change behavior.
   Xcode 27.2 (the `xcode-27` image); the separate advisory Xcode 27 build
   is gone.
 
+- **A seal marks signed messages in the list.** A conversation whose
+  latest message has a valid OpenPGP signature from its sender shows a small
+  seal next to it, like the padlock of encrypted mail; its tooltip and
+  VoiceOver say "Latest message body signed by" and the address. It
+  appears once the message has been checked, that is after you open it,
+  and goes when the screen locks, the Mac sleeps or keys change, until the
+  message is checked again. An unknown key, a bad or expired signature, a
+  signature by someone other than the sender, or a sender name that holds
+  another address gives no seal; an encrypted message keeps only the
+  padlock.
+
+- **OpenPGP: a default for new messages, per account.** Settings →
+  OpenPGP keys has "Default for new messages": None (as before), Sign, or
+  Sign and encrypt. A new message, reply, reply all or forward opens with
+  Sign and Encrypt set from the From account's default, once its address's
+  key is known; changing From applies the new account's default, unless
+  Sign or Encrypt was already turned on or off by hand in that window. A
+  default never turns Encrypt off: once on, only the user turns it off. An
+  address without a key gets nothing from the default, so no "Can't sign"
+  appears because of it, and nothing already on is turned off. With Sign
+  and encrypt, nothing is saved to Gmail or the Outbox, sent, or given to
+  suggested replies until the key lookup has decided whether Encrypt comes
+  on. Reopened drafts, undone sends and scheduled or
+  Outbox messages keep the state they were saved with, and a reply to
+  encrypted mail stays encrypted. With Sign and encrypt, a recipient
+  without a key still blocks sending until Encrypt is turned off for that
+  message. The setting is forgotten when the account is removed.
+
+- **OpenPGP messages read like any other.** The parts that make a message
+  signed or encrypted (`signature.asc`, `encrypted.asc`) are no longer
+  shown, counted or marked with a paperclip as attachments, whatever the
+  check found (Gmail never shows S/MIME's `smime.p7s`); a key or a
+  signature attached on its own still is. Messages synced earlier lose them
+  at the next sync. A signed or decrypted message now shows its HTML, as
+  Gmail does, through the same renderer as other mail; remote images never
+  load in an encrypted message or under a valid signature (the signature
+  does not cover them), and replies quote the text only. A message
+  waiting for your passphrase shows a grey "Encrypted — enter your
+  passphrase to read it" lock instead of the red "could not be decrypted".
+
+- **Sent mail's plain-text part is written as Gmail writes it.** Links are
+  `label <url>` (the URL alone when the label is the URL), bold and italic
+  are `*text*`, and the other Markdown markers (headings, strikethrough,
+  inline code) are gone. A quoted or forwarded original is left as it was.
+  Drafts keep their formatting.
+
+- **Attachments wrap onto new lines.** Under a message, the attachment
+  tiles used to sit in one row that ran off the right edge, so with more than
+  a couple of files, or long names, some could not be seen, opened or
+  downloaded. As in Gmail on the web, the tiles now have a fixed width, never
+  wider than the pane, and wrap onto new lines: every attachment is visible
+  and clickable at any count and pane width. A line above them reads "N
+  attachments", with a download-all icon on its right (help "Download all";
+  it replaces the "Download all (N)" button). Long names are cut at the
+  end with an ellipsis; the full name is the tooltip and the accessibility
+  label. Preview and download appear on a tile on hover
+  and on keyboard focus; a click on the tile still opens the preview. The
+  attachments of a decrypted OpenPGP message wrap the same way.
+
+- **An imported secret key signs.** A secret key brought in with "Import
+  your secret key…" showed as "Your key" but was never made the key of its
+  address, so compose offered no Sign or Encrypt. The import now makes a
+  key that can sign the key of each of the account's sending addresses its
+  user IDs name, when that address has no key yet or its key can no longer
+  sign (expired, revoked, without its secret half, or a type DreaMail does
+  not sign with); an address whose key works keeps it. The import
+  confirmation says which addresses the key will sign mail from. Keys
+  imported before this fix are bound the same way when Settings → OpenPGP
+  keys opens or a message is composed from their address, with no need to
+  import them again.
+
+- **Compose always opens at the normal size.** Over an empty reading pane
+  (a draft opened from the list, or a new message with no conversation
+  open, as after switching account) the compose card filled the pane to
+  almost the window's height. As in Gmail, every new message and reopened
+  draft is now the 500 pt floating card; only Full screen makes it taller.
+
+- **A reopened draft shows its signature once.** A draft saved in Gmail
+  web or on the phone came back with its signature as text in the body,
+  with `*` around bold lines, and an earlier version could save a stored
+  text signature above the rendered one, so both showed. A reopened draft
+  now shows its Gmail signature once, rendered, when its HTML carries one
+  of the account's Gmail signatures unchanged; a stored signature left as
+  text above it goes. A signature of another account is recognised too, so
+  choosing or changing the sender replaces it instead of adding a second.
+  Text is cut only when it is that signature: anything else the draft
+  says after a `--` line stays.
+
+- **Export public key.** Settings → OpenPGP keys has an export button on
+  every key row, your own keys and your correspondents' alike. It saves the
+  key's public certificate, as stored (user IDs and self-signatures
+  included), to an ASCII-armored file named `<address> OpenPGP public
+  key.asc`, ready for "Import public key…" in another account or another
+  OpenPGP client. Only the stored public certificate is written, never the
+  secret key: DreaMail checks that the file is one ASCII-armored public key
+  block of that key alone, with nothing before or after it and no secret
+  part, and otherwise saves nothing.
+
+- **"Import your secret key…" imports the secret key again.** Settings →
+  OpenPGP keys read which import button was used only after the file panel
+  had closed, when it was already forgotten, so a secret-key backup went
+  through the public import: only its public half was kept, the key was not
+  "Your key", nothing reached the Keychain, and the message still said
+  "Imported 1 key". The button and the account are now fixed when the
+  panel opens, and the confirmation names the account the key goes into. A
+  file that holds a secret key is refused by "Import public key…", with a
+  pointer to the right button. An import reports success only when the
+  account's key list shows the key (as "Your key" for a secret key). A key
+  listed with a secret half that this Mac's Keychain no longer holds shows
+  "Secret key missing on this Mac"; importing the backup with "Import your
+  secret key…" restores it. The import status line clears when you delete
+  a key, switch account or start another import.
+
+- **Send stays on a new message with a tall signature; Full screen.** In
+  the floating compose card (500 pt high), a rendered Gmail signature with
+  many lines pushed the bottom bar (attach, formatting, Snippets, trash,
+  Send) below the card's edge, where it was cut off. The signature now
+  shares the room with the text, down to about three lines, and scrolls
+  inside; whatever does not fit between the header and the bar (Cc and Bcc,
+  panels, notices) is cut there instead of the bar. As in Gmail, a new message's
+  header now has Full screen between Minimize and Close: the card takes
+  the window's height, and the same button brings it back.
+
+- **UI tests and the demo can no longer wipe the Debug app's data.**
+  `make ui-test` (local and CI) builds the app under test as
+  `io.github.bateman.DreaMail.uitest`, with its own sandbox container, and
+  clears only that app's settings. Before, a local run shared the Debug
+  app's identity and reset its settings, OAuth client ID included, so the
+  Debug app could no longer refresh its tokens. A UI test run any other way
+  (Xcode's Cmd+U, a plain `xcodebuild test`) now quits the app at launch
+  instead. The demo inbox (`make demo`) and UI tests no longer run the
+  launch cleanup of removed accounts: over the fictional mailbox it could
+  delete the Debug app's OpenPGP secret keys, sign-ins and attachment
+  copies, and it rewrote the saved account order.
+
 - **Signed and encrypted mail arrives intact** (behind the build switch):
   Gmail's API rewrote OpenPGP messages before delivering them (the recipient
   got `multipart/mixed` with `signature.asc` as a plain attachment, and the

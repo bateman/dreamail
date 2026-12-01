@@ -142,29 +142,43 @@ struct PGPUncheckableIndicator: View {
 }
 
 /// What replaces the body of an OpenPGP message: the decrypted or signed
-/// text (plain text, never HTML), or a notice. A locked key asks for its
-/// passphrase here; it is kept in memory for this session only.
+/// content (its HTML part through the same renderer as any mail, else its
+/// text), or a notice. A locked key asks for its passphrase here; it is
+/// kept in memory for this session only.
 struct PGPBodyReplacement: View {
     @Environment(MailStore.self) private var store
     let display: PGPBodyDisplay
     let accountId: String
     let fontScale: Double
+    /// The web view's identity for an HTML body (`HTMLBodyView.contentID`).
+    var contentID: String = ""
+    /// The card's "Show plain text".
+    var showPlainText = false
     @State private var passphrase = ""
+    @State private var htmlHeight: CGFloat = 40
 
     var body: some View {
         switch display {
         case .original:
             EmptyView()
+        case .html(let html, let text):
+            if showPlainText {
+                plainText(text)
+            } else {
+                // Same renderer, CSP, script and link rules as any HTML mail;
+                // only the engine's output reaches it.
+                // Never remote content: an encrypted body (EFAIL) or one under
+                // a valid signature, which does not cover it.
+                HTMLBodyView(contentID: contentID, html: html,
+                             allowRemoteImages: false, fontScale: fontScale,
+                             height: $htmlHeight)
+                    .frame(height: htmlHeight)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("messageBody")
+            }
         case .text(let text):
-            // Plain on purpose: decrypted or signed text is not scanned for
-            // links, so nothing in it becomes something to click (or a
-            // request that could carry it out).
-            Text(text)
-                .font(.system(size: 14.5 * fontScale))
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("messageBody")
+            plainText(text)
         case .notice(let notice):
             VStack(alignment: .leading, spacing: 8) {
                 Label(notice.text, systemImage: "lock")
@@ -198,6 +212,19 @@ struct PGPBodyReplacement: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
         }
+    }
+
+    /// Plain on purpose: decrypted or signed text is not scanned for links,
+    /// so nothing in it becomes something to click (or a request that could
+    /// carry it out). Links are clickable only in the HTML part, as the
+    /// sender marked them up, under the app's link handling.
+    private func plainText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 14.5 * fontScale))
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("messageBody")
     }
 
     private func unlock() {
@@ -246,13 +273,11 @@ struct PGPDecryptedAttachmentsView: View {
             Label("Attachments in the encrypted message", systemImage: "lock")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(listing.shown) { attachment in
-                        chip(attachment)
-                    }
+            // Wraps onto new rows, so no chip runs off the pane.
+            AttachmentTileGrid {
+                ForEach(listing.shown) { attachment in
+                    chip(attachment)
                 }
-                .padding(.vertical, 2)
             }
             if listing.notShown > 0 {
                 Text("\(listing.notShown) more not shown")
@@ -276,15 +301,17 @@ struct PGPDecryptedAttachmentsView: View {
                     Text(attachment.filename)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                        // The extension stays in sight however long the name.
-                        .truncationMode(.middle)
+                        // Cut at the end, as Gmail does.
+                        .truncationMode(.tail)
                     Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
                 Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
                     .font(.system(size: 16))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }

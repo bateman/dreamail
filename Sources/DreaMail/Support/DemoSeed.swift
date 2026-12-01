@@ -35,10 +35,28 @@ enum DemoSeed {
 
     /// What the demo account's Gmail returns for its signature: imported at
     /// launch by the same code as a real account's (no network).
-    static let gmailSignatures: [String: String] = [
-        account: "<div dir=\"ltr\">Alex Rivera<br><b>Example Studio</b><br>"
-            + "<a href=\"https://example.com\">example.com</a></div>",
-    ]
+    /// With `DREAMAIL_UI_TEST=1`, `DREAMAIL_DEMO_SIGNATURE=long` adds lines
+    /// past the compose block's height limit, as a full postal signature.
+    static func gmailSignatures(environment: [String: String]) -> [String: String] {
+        var html = "<div dir=\"ltr\">Alex Rivera<br><b>Example Studio</b><br>"
+            + "<a href=\"https://example.com\">example.com</a>"
+        html += extraSignatureLines(environment: environment).map { "<br>\($0)" }.joined()
+        return [account: html + "</div>"]
+    }
+
+    /// The same signature as Gmail writes it in a text part it makes from
+    /// the HTML (a draft saved in Gmail web).
+    static func gmailSignatureText(environment: [String: String]) -> String {
+        (["Alex Rivera", "*Example Studio*", "example.com <https://example.com>"]
+            + extraSignatureLines(environment: environment)).joined(separator: "\n")
+    }
+
+    private static func extraSignatureLines(environment: [String: String]) -> [String] {
+        guard environment["DREAMAIL_UI_TEST"] == "1", environment["DREAMAIL_DEMO_SIGNATURE"] == "long" else {
+            return []
+        }
+        return (1...14).map { "Example line \($0)" }
+    }
     static let vipSenders: Set<String> = ["dana@brightloop.io", "priya@example.edu"]
 
     static func canActivate(accountIDs: [String]) -> Bool {
@@ -149,7 +167,7 @@ enum DemoSeed {
                     seedMessages += extra
                 }
                 for msg in seedMessages {
-                    pending.append(.init(message: msg, attachments: []))
+                    pending.append(.init(message: msg, attachments: attachments(for: msg)))
                     touched.insert(msg.threadId)
                 }
                 // Same body-split path as live sync (v24 message_body).
@@ -343,10 +361,11 @@ enum DemoSeed {
                  listUnsubscribe: String? = nil,
                  listUnsubscribePost: String? = nil,
                  to: String? = nil, cc: String = "", deliveredTo: String? = nil,
-                 html: String? = nil, sent: Bool = false, trashed: Bool = false) {
+                 html: String? = nil, sent: Bool = false, trashed: Bool = false,
+                 draft: Bool = false) {
             // The user's own reply is in Sent, not the Inbox; a deleted
-            // message is in the Trash only.
-            var labels = (trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
+            // message is in the Trash only; a draft in Drafts only.
+            var labels = (draft ? ["DRAFT"] : trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
             if starred { labels.append("STARRED") }
             if unread { labels.append("UNREAD") }
             out.append(Message(
@@ -481,7 +500,61 @@ enum DemoSeed {
             body: "Thanks everyone, the rota is settled.\n\nSee you at the plot on Saturday morning.\n\nSam",
             hoursAgo: 64, unread: false)
 
+        // A draft saved in Gmail web: Gmail wrote its text part from the
+        // HTML (`*bold*`, a link as `label <url>`), and its HTML carries the
+        // account's Gmail signature. Opened again it shows that signature
+        // once, rendered (UI test of the reopened draft).
+        let environment = ProcessInfo.processInfo.environment
+        let signature = gmailSignatures(environment: environment)[account] ?? ""
+        add("t12", from: "Alex Rivera <\(account)>",
+            subject: "Notes for Monday",
+            snippet: "Agenda: the inbox layout, then the dark mode compose window.",
+            body: "Agenda: the inbox layout, then the dark mode compose window.\n\n-- \n"
+                + gmailSignatureText(environment: environment) + "\n",
+            hoursAgo: 2, unread: false,
+            to: "Dana Okafor <dana@brightloop.io>",
+            html: "<div dir=\"ltr\">Agenda: the inbox layout, then the dark mode compose window.<br><br>"
+                + "<span class=\"gmail_signature_prefix\">-- </span><br>"
+                + "<div dir=\"ltr\" class=\"gmail_signature\" data-smartmail=\"gmail_signature\">"
+                + signature + "</div></div>",
+            draft: true)
+
+        // Many attachments with long names: the reading pane's wrapping tile
+        // strip. The oldest in the Inbox and read, so the rows above keep
+        // their places and the unread counts stay as they were.
+        add("t13", from: "Riley Moreno <riley@example.com>",
+            subject: "Documents for the quarterly review",
+            snippet: "All the documents for the review are attached: the deck, the budget, the signed amendment and the scans.",
+            body: "Hi Alex,\n\nAll the documents for the review are attached: the deck, the budget, the signed amendment and the scans.\n\nRiley",
+            hoursAgo: 90, unread: false, attachment: true)
+
         return out
+    }
+
+    /// Attachment rows of the demo thread t13 (file names long enough to
+    /// truncate, short ones, and enough of them to wrap). No bytes behind
+    /// them: the demo never downloads.
+    static let manyAttachmentFiles: [(name: String, mime: String, size: Int)] = [
+        ("PEOPLEWAREAI_Quarterly_Business_Review_Final_Version.pdf", "application/pdf", 2_457_600),
+        ("Q3 board deck - draft v7 (reviewed by finance and legal).pptx",
+         "application/vnd.openxmlformats-officedocument.presentationml.presentation", 8_912_345),
+        ("photo.png", "image/png", 184_320),
+        ("Budget 2027 - regional breakdown by cost centre and quarter.xlsx",
+         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 412_000),
+        ("notes.txt", "text/plain", 1_024),
+        ("contract_amendment_signed_scan_final_FINAL_v2.pdf", "application/pdf", 3_145_728),
+        ("a-very-long-name-without-any-spaces-that-goes-on-and-on-and-on-and-on.zip",
+         "application/zip", 52_428_800),
+        ("logo.png", "image/png", 22_016),
+    ]
+
+    private static func attachments(for message: Message) -> [AttachmentRow] {
+        guard message.threadId.hasPrefix("\(account):t13") else { return [] }
+        return manyAttachmentFiles.enumerated().map { index, file in
+            AttachmentRow(id: nil, messageId: message.id,
+                          gmailAttachmentId: "demo-att-\(index)",
+                          filename: file.name, mimeType: file.mime, size: file.size)
+        }
     }
 
     /// The demo inbox's one HTML message: a CI report taller than any

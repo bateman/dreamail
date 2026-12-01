@@ -49,6 +49,14 @@ enum PGPKeyTable {
             """)
     }
 
+    /// The keys of one account whose secret half the database says is
+    /// stored.
+    static func secretKeyReferences(_ db: Database, accountId: String) throws -> Set<PGPKeyReference> {
+        let rows = try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+            .fetchAll(db)
+        return Set(rows.map { PGPKeyReference(fingerprint: $0.fingerprint) })
+    }
+
     /// Every (account, key) whose secret half the database says is stored.
     static func secretKeyOwners(_ db: Database) throws -> Set<PGPSecretKeyOwner> {
         let rows = try PGPKeyRecord.filter(Column("hasSecretKey") == true).fetchAll(db)
@@ -225,6 +233,12 @@ struct DatabasePGPKeyStore: PGPKeyStore {
     let database: any DatabaseWriter
     let secrets: any PGPSecretKeyStorage
     let passphrases: PGPPassphrases
+    /// Addresses each secret key `addSecretKeys` stores becomes the key for,
+    /// where none is bound yet or the bound key is one of `replaceableKeys`
+    /// (`PGPIdentityTable.bindIfFree`).
+    var identityBindings: [PGPKeyReference: [String]] = [:]
+    /// Fingerprints of bound keys that can no longer sign.
+    var replaceableKeys: [String] = []
 
     private func owner(_ key: PGPKeyReference) -> PGPSecretKeyOwner {
         PGPSecretKeyOwner(accountId: accountId, key: key)
@@ -321,15 +335,20 @@ struct DatabasePGPKeyStore: PGPKeyStore {
             throw error
         }
         let account = accountId
+        let bindings = identityBindings, replaceable = replaceableKeys
         do {
             // One transaction: a key without its certificate row rolls back
-            // every flag of the batch.
+            // every flag and binding of the batch.
             try await database.write { db in
                 for key in keys {
                     try db.execute(sql: """
                         UPDATE pgpKey SET hasSecretKey = 1 WHERE accountId = ? AND fingerprint = ?
                         """, arguments: [account, key.key.fingerprint])
                     if db.changesCount == 0 { throw PGPEngineError.malformed }
+                    for address in bindings[key.key] ?? [] {
+                        try PGPIdentityTable.bindIfFree(db, accountId: account, address: address, key: key.key,
+                                                        replacing: replaceable)
+                    }
                 }
             }
         } catch {

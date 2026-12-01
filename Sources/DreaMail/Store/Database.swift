@@ -182,6 +182,12 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// the other late columns: earlier migrations read `Message` rows before
     /// the column exists, and nil (not recorded) reads as false.
     var isEncrypted: Bool? = nil
+    /// Has a PGP/MIME signed or encrypted entity, by MIME structure alone
+    /// (v79; `PGPStructure.structuralPaths`), whose structural parts are
+    /// not stored as attachments: it tells `PGPDisplay.isCandidate` the
+    /// message is worth checking without a `signature.asc` row. Nil = not
+    /// recorded (rows from before v79, or a build with OpenPGP off).
+    var isPGPMIME: Bool? = nil
     /// The snippet of an encrypted message (set by `MessageParser`).
     static let encryptedSnippet = "Encrypted message"
 }
@@ -813,7 +819,11 @@ final class AppDatabase: @unchecked Sendable {
         )
         // UI automation gets a dedicated, disposable database. A developer's
         // signed-in Debug mailbox is never inspected, seeded, or removed.
-        if isUITest, FileManager.default.fileExists(atPath: dir.path) {
+        // Wiped only in the UI-test build (its own container); the variable
+        // on any other build removes nothing.
+        if UITestIdentity.allowsStateReset(environment: environment,
+                                           bundleIdentifier: Bundle.main.bundleIdentifier),
+           FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1529,11 +1539,21 @@ final class AppDatabase: @unchecked Sendable {
         "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 
+    /// The launch opens a fictional mailbox (demo or UI test, the same
+    /// flags as `storageDirectory`), not the real one. Its rows list none of
+    /// the real accounts or keys, while the defaults domain, Keychain and
+    /// attachment folders may still be the real app's (`make demo` runs the
+    /// Debug app): nothing may be deleted or rewritten for being absent from
+    /// it. Pure and visible to the hostless test target.
+    static func isFixtureMailbox(environment: [String: String]) -> Bool {
+        environment["DREAMAIL_DEMO"] == "1"
+            || environment["DREAMAIL_UI_TEST"] == "1"
+    }
+
     /// True for disposable, non-secret databases that must not touch a
     /// developer's Keychain. Pure and visible to the hostless test target.
     static func usesFixtureDatabaseKey(environment: [String: String]) -> Bool {
-        environment["DREAMAIL_DEMO"] == "1"
-            || environment["DREAMAIL_UI_TEST"] == "1"
+        isFixtureMailbox(environment: environment)
     }
 
     /// Random 256-bit key, hex-encoded, generated once and kept in the Keychain.
@@ -3120,6 +3140,15 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v78") { db in
             try db.alter(table: "message") { t in
                 t.add(column: "precedence", .text)
+            }
+        }
+        // v79: PGP/MIME structural parts (`signature.asc`, `encrypted.asc`)
+        // are no longer attachments. `isPGPMIME` records the structure the
+        // parser saw; rows synced before keep their attachment rows until
+        // `SyncEngine.repairPGPStructuralAttachments` reads them again.
+        m.registerMigration("v79") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "isPGPMIME", .boolean)
             }
         }
         return m

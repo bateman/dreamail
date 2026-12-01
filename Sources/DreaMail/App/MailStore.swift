@@ -489,10 +489,14 @@ final class MailStore {
         didSet {
             guard oldValue?.id != composeRequest?.id else { return }
             composeMode = .expanded
+            composeFullScreen = false
             slashPickerVisible = false
             fromPickerOpen = false
         }
     }
+    /// The floating card fills the window's height (Gmail's Full screen);
+    /// off again for every new card.
+    var composeFullScreen = false
     enum ComposeMode { case expanded, minimized, finishing }
     var composeMode: ComposeMode = .expanded
     /// Compose card is collapsed to a title strip. Draft
@@ -3050,7 +3054,10 @@ struct ComposeRequest: Identifiable {
         let raw = snapshot.accounts
         let persisted = UserDefaults.standard.stringArray(forKey: Self.accountOrderDefaultsKey) ?? []
         let order = AccountOrder.reconciled(persisted: persisted, live: raw.map(\.id))
-        if order != persisted {
+        // Not over a fictional mailbox: its accounts would replace the real
+        // order in the Debug app's defaults (`make demo`).
+        if order != persisted,
+           !AppDatabase.isFixtureMailbox(environment: ProcessInfo.processInfo.environment) {
             // Reconciliation dropped a removed account or appended a newly
             // added one — persist the settled order so it's stable even if
             // the user never drags again.
@@ -4230,7 +4237,7 @@ struct ComposeRequest: Identifiable {
                                bccHeader, subject, date, snippet,
                                '' AS bodyText, NULL AS bodyHTML,
                                messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                               senderAuth, replyToHeader, isEncrypted
+                               senderAuth, replyToHeader, isEncrypted, isPGPMIME
                         FROM message
                         WHERE threadId = ?
                         ORDER BY date
@@ -5467,7 +5474,8 @@ struct ComposeRequest: Identifiable {
         localAttachmentCount: Int
     ) async -> AttachmentRecoveryResult? {
         let repaired = SyncEngine.attachmentRepairCompleted(accountId: message.accountId)
-        guard SyncEngine.shouldRecoverAttachments(
+        // PGP/MIME: Gmail counts `signature.asc`, not stored here (v79).
+        guard message.isPGPMIME != true, SyncEngine.shouldRecoverAttachments(
             hasAttachmentFlag: message.hasAttachment,
             localAttachmentCount: localAttachmentCount,
             accountRepairCompleted: repaired
@@ -5481,6 +5489,10 @@ struct ComposeRequest: Identifiable {
     /// from a full message fetch — they have no getAttachment handle.
     func downloadAttachment(_ attachment: AttachmentRow,
                             message: Message) async throws -> Data {
+        // The demo has no token: say so instead of calling Gmail.
+        if demoMode {
+            throw DemoAttachmentError()
+        }
         if AttachmentRow.isInlineCalendarId(attachment.gmailAttachmentId) {
             if let data = try await extractInlineCalendarData(message: message) {
                 return data
@@ -5726,4 +5738,9 @@ struct ComposeRequest: Identifiable {
         reloadSnippets()
         return (planned.count, items.count - planned.count, unknownAccountIds)
     }
+}
+
+/// Thrown by `MailStore.downloadAttachment` in the demo inbox.
+struct DemoAttachmentError: LocalizedError {
+    var errorDescription: String? { "Attachments aren't available in the demo" }
 }

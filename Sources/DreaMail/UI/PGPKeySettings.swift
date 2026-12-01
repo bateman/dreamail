@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 
 /// Settings → OpenPGP keys (step 4B, scope B): each account's keys. Import
 /// public keys (your correspondents') and your own secret keys from a file,
-/// see each key's fingerprint, user IDs and expiry, delete it. Scope C
-/// (DEC-097): generate a key for a sending address, kept only once its
-/// backup is saved. Shown only when the build turns OpenPGP on.
+/// see each key's fingerprint, user IDs and expiry, export its public key,
+/// delete it. Scope C (DEC-097): generate a key for a sending address, kept
+/// only once its backup is saved. Shown only when the build turns OpenPGP on.
 ///
 /// Public keys are kept in the encrypted database, secret keys in the
 /// Keychain on this Mac only. Deleting a key removes both, at once.
@@ -14,10 +14,16 @@ struct PGPKeySettings: View {
     @Environment(MailStore.self) private var store
     @AppStorage(PGPCenter.settingsAccountKey) private var accountId = ""
     @State private var keys: [PGPKeySummary] = []
+    /// The account `keys` and `identities` were loaded for: right after a
+    /// switch they are still the previous account's.
+    @State private var keysAccount = ""
     /// Per stored key: what DreaMail cannot do with it (empty when fine).
     @State private var outboundNotices: [PGPKeyReference: String] = [:]
+    /// Keys listed with a secret half that this Mac's Keychain lacks.
+    @State private var missingSecrets: Set<PGPKeyReference> = []
     @State private var loadError: String?
-    @State private var importing: ImportKind?
+    /// The file panel, with the kind and account fixed when it opened.
+    @State private var panel = PGPImportPanel()
     @State private var importResult: String?
     /// Sending address → its key (v73).
     @State private var identities: [String: PGPKeyReference] = [:]
@@ -30,6 +36,8 @@ struct PGPKeySettings: View {
     @State private var sendPermission = false
     @State private var askingSendPermission = false
     @State private var sendPermissionError: String?
+    /// Sign/Encrypt state of a new compose window for this account (DEC-106).
+    @State private var composeDefault: PGPComposeDefault = .off
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -46,12 +54,11 @@ struct PGPKeySettings: View {
         let claimedElsewhere: [PGPKeyReference: [String]]
         /// Keys DreaMail cannot sign with or encrypt to, with why.
         let outboundNotices: [PGPKeyReference: String]
+        /// The sending addresses each secret key will sign for.
+        var signsFrom: [PGPKeyReference: [String]] = [:]
     }
 
-    enum ImportKind: Identifiable {
-        case publicKeys, secretKeys
-        var id: Self { self }
-    }
+    typealias ImportKind = PGPKeyImportKind
 
     /// Signed and encrypted mail goes through Gmail's SMTP server, which
     /// needs its own Google permission, asked for this account only.
@@ -77,6 +84,33 @@ struct PGPKeySettings: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             if let sendPermissionError {
                 Text(sendPermissionError).font(.system(size: 11)).foregroundStyle(.red)
+            }
+        }
+    }
+
+    /// How a new message, reply or forward from this account starts.
+    private var composeDefaultRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Default for new messages", selection: Binding(
+                get: { composeDefault },
+                set: { value in
+                    composeDefault = value
+                    PGPComposeDefault.store(value, accountId: accountId)
+                })) {
+                ForEach(PGPComposeDefault.allCases) { value in
+                    Text(value.title).tag(value)
+                }
+            }
+            .frame(maxWidth: 360)
+            .disabled(accountId.isEmpty)
+            .accessibilityIdentifier("settings.openPGP.composeDefault")
+            Text("Applies when you write, reply or forward from this account and its address has a key. Drafts keep their own setting, and replies to encrypted mail stay encrypted.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            // No sending address has a key to sign with yet.
+            if keysAccount == accountId && identities.isEmpty {
+                Text("Applies once this account has a key you can sign with.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.openPGP.composeDefaultNoKey")
             }
         }
     }
@@ -120,14 +154,15 @@ struct PGPKeySettings: View {
                         HStack {
                             Button("Generate key…") { generating = true }
                                 .accessibilityIdentifier("settings.openPGP.generate")
-                            Button("Import public key…") { importing = .publicKeys }
+                            Button("Import public key…") { startImport(.publicKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importPublic")
-                            Button("Import your secret key…") { importing = .secretKeys }
+                            Button("Import your secret key…") { startImport(.secretKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importSecret")
                         }
                         Text("A secret key stays under its own passphrase. DreaMail asks for it when a message needs it and keeps it in memory only, until it quits, the screen locks or the Mac sleeps.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                         sendPermissionRow
+                        composeDefaultRow
                         if let importResult {
                             Text(importResult).font(.system(size: 11)).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("settings.openPGP.importResult")
@@ -145,15 +180,16 @@ struct PGPKeySettings: View {
         .onChange(of: store.accounts.map(\.id)) { validateAccount() }
         .task(id: "\(accountId)|\(store.openPGP.keysRevision)") { await reload() }
         .onChange(of: accountId, initial: true) {
+            importResult = nil
+            // A file read for another account is not imported here.
+            reviewing = nil
             sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
             sendPermissionError = nil
+            composeDefault = PGPComposeDefault.stored(accountId: accountId)
         }
-        .fileImporter(isPresented: Binding(get: { importing != nil },
-                                           set: { if !$0 { importing = nil } }),
-                      allowedContentTypes: [.data, .plainText]) { result in
-            let kind = importing ?? .publicKeys
-            importing = nil
-            if case .success(let url) = result { Task { await importFile(url, kind: kind) } }
+        .fileImporter(isPresented: $panel.isPresented, allowedContentTypes: [.data, .plainText]) { result in
+            guard let request = panel.request else { return }
+            if case .success(let url) = result { Task { await importFile(url, request) } }
         }
         .sheet(isPresented: $generating) {
             PGPKeyGenerationSheet(accountId: accountId,
@@ -237,6 +273,16 @@ struct PGPKeySettings: View {
                     .font(.system(size: 11))
                     .foregroundStyle(key.validity == .valid ? Color.secondary : Color.orange)
                 Button {
+                    Task { await export(key) }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Export public key…")
+                .accessibilityLabel("Export public key \(PGPDisplay.grouped(key.key.fingerprint))")
+                .accessibilityIdentifier("settings.openPGP.key.export")
+                Button {
                     deleting = key
                 } label: {
                     Image(systemName: "trash")
@@ -244,6 +290,13 @@ struct PGPKeySettings: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Delete key \(PGPDisplay.grouped(key.key.fingerprint))")
+            }
+            if !key.hasSecretKey, missingSecrets.contains(key.key) {
+                Label(Self.missingSecretText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .padding(.leading, 22)
+                    .accessibilityIdentifier("settings.openPGP.key.secretMissing")
             }
             if let notice = outboundNotices[key.key] {
                 Label(notice, systemImage: "info.circle")
@@ -279,6 +332,15 @@ struct PGPKeySettings: View {
         .padding(.vertical, 8)
     }
 
+    static let missingSecretText =
+        "Secret key missing on this Mac — use “Import your secret key…” with your backup to restore it."
+
+    private func startImport(_ kind: ImportKind) {
+        guard !accountId.isEmpty else { return }
+        importResult = nil
+        panel.open(kind, accountId: accountId)
+    }
+
     static func validityText(_ key: PGPKeySummary) -> String {
         switch key.validity {
         case .valid: return "Valid"
@@ -296,17 +358,36 @@ struct PGPKeySettings: View {
         } ?? store.accounts.first?.id ?? ""
     }
 
+    /// A reload the `.task(id:)` cancelled (the account or the keys
+    /// changed again) writes nothing: its results, or its cancellation
+    /// read as an error, would land over the newer reload's.
     private func reload() async {
-        guard !accountId.isEmpty else { keys = []; identities = [:]; outboundNotices = [:]; return }
+        let account = accountId
+        guard !account.isEmpty else {
+            keys = []; keysAccount = ""; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
+        }
         do {
-            keys = try await store.openPGP.keys(accountId: accountId)
-            identities = try await store.openPGP.identities(accountId: accountId)
-            outboundNotices = await store.openPGP.outboundNotices(stored: keys, accountId: accountId)
+            let listed = try await store.openPGP.keys(accountId: account)
+            await store.openPGP.bindImportedKeys(
+                accountId: account,
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
+            let missing = try await store.openPGP.missingSecretKeys(accountId: account, listed: listed)
+            let addresses = try await store.openPGP.identities(accountId: account)
+            let notices = await store.openPGP.outboundNotices(stored: listed, accountId: account)
+            guard !Task.isCancelled else { return }
+            keys = listed
+            keysAccount = account
+            missingSecrets = missing
+            identities = addresses
+            outboundNotices = notices
             loadError = nil
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             keys = []
+            keysAccount = ""
             identities = [:]
             outboundNotices = [:]
+            missingSecrets = []
             loadError = Self.message(error)
         }
     }
@@ -314,47 +395,66 @@ struct PGPKeySettings: View {
     /// Reads at most one byte more than the limit, whatever the file says
     /// its size is, then shows what it holds; nothing is stored until the
     /// user confirms.
-    private func importFile(_ url: URL, kind: ImportKind) async {
-        let account = accountId
+    private func importFile(_ url: URL, _ request: PGPImportPanel.Request) async {
+        let account = request.accountId, kind = request.kind
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            importResult = "That file can’t be read."
+            if account == accountId { importResult = "That file can’t be read." }
             return
         }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: PGPCenter.maxKeyFileBytes + 1), !data.isEmpty else {
-            importResult = "That file can’t be read."
+            if account == accountId { importResult = "That file can’t be read." }
             return
         }
         do {
             let keys = try await store.openPGP.inspect(data, accountId: account)
+            if kind == .publicKeys && PGPCenter.holdsSecretKeys(data, keys) {
+                throw PGPKeyImportError.secretKeyInPublicImport
+            }
             // Fails closed: without the stored keys the clash check cannot
             // run, so no sheet opens.
             let stored = try await store.openPGP.keys(accountId: account)
             let notices = await store.openPGP.outboundNotices(for: keys, accountId: account)
+            // The account changed while the file was read: the sheet would
+            // import into an account no longer on screen.
+            guard account == accountId else { return }
+            let plan = kind == .secretKeys
+                ? await store.openPGP.plannedBindings(
+                    for: keys, accountId: account,
+                    sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
+                : nil
+            guard account == accountId else { return }
             reviewing = PendingImport(accountId: account, data: data, kind: kind, keys: keys,
                                       claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored),
-                                      outboundNotices: notices)
+                                      outboundNotices: notices,
+                                      signsFrom: Dictionary((plan?.bindings ?? []).map { ($0.key, $0.addresses) },
+                                                            uniquingKeysWith: { first, _ in first }))
             importResult = nil
         } catch {
-            importResult = Self.message(error)
+            if account == accountId { importResult = Self.message(error) }
         }
     }
 
     private func confirmImport(_ pending: PendingImport) async {
         do {
-            let imported = try await store.openPGP.importKeys(pending.data, accountId: pending.accountId,
-                                                              secret: pending.kind == .secretKeys)
+            let imported = try await store.openPGP.importKeys(
+                pending.data, accountId: pending.accountId, secret: pending.kind == .secretKeys,
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: pending.accountId))
+            // The status belongs to the list on screen: another account's
+            // import says nothing about it.
+            guard pending.accountId == accountId else { return }
             let notValid = imported.filter { $0.validity == .revoked || $0.validity == .expired }.count
             importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
                 + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
         } catch {
-            importResult = Self.message(error)
+            if pending.accountId == accountId { importResult = Self.message(error) }
         }
     }
 
     private func delete(_ key: PGPKeySummary) async {
+        importResult = nil
         do {
             try await store.openPGP.delete(key.key, accountId: accountId)
             loadError = nil
@@ -363,7 +463,53 @@ struct PGPKeySettings: View {
         }
     }
 
+    /// "Export public key…": the stored certificate, checked public, to a
+    /// file the user picks. The key and the account are fixed here, at the
+    /// click; the save panel is modal, so no `isPresented` binding sits
+    /// between them and the write (the lesson of #171). A row still showing
+    /// the previous account's keys after a switch exports nothing.
+    private func export(_ key: PGPKeySummary) async {
+        let account = accountId
+        guard !account.isEmpty, account == keysAccount else { return }
+        importResult = nil
+        let data: Data
+        do {
+            data = try await store.openPGP.exportPublicKey(key.key, accountId: account)
+        } catch {
+            if account == accountId { importResult = Self.message(error) }
+            return
+        }
+        // The account changed while the key was read: the file would hold a
+        // key of an account no longer on screen.
+        guard account == accountId, account == keysAccount else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = PGPKeyGeneration.publicKeyFileName(key, identities: identities)
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try data.write(to: url, options: .atomic)
+            importResult = "Public key saved."
+        } catch {
+            importResult = "That file couldn’t be saved. Choose another place or name."
+        }
+    }
+
     static func message(_ error: Error) -> String {
+        switch error as? PGPKeyExportError {
+        case .notStored?: return "That key is no longer stored in this account."
+        case .notPublic?: return "That key can’t be exported: its stored copy isn’t a public key alone."
+        case nil: break
+        }
+        switch error as? PGPKeyImportError {
+        case .secretKeyInPublicImport?:
+            return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
+        case .notListed?:
+            return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
+        case nil: break
+        }
         switch error as? PGPEngineError {
         case .noSecretKey?: return "No usable secret key in that file (it may be expired, revoked or public only)."
         case .malformed?, .unsupported?: return "That file holds no key DreaMail can use."
@@ -388,6 +534,9 @@ private struct PGPImportReviewSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(pending.kind == .secretKeys ? "Import your secret key?" : "Import these keys?")
                 .font(.headline)
+            Text("Into \(pending.accountId)")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings.openPGP.review.account")
             Text("A key can name any address. Import it only if you got it from its owner, and compare the fingerprint with them.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             ScrollView {
@@ -415,6 +564,13 @@ private struct PGPImportReviewSheet: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                                     .accessibilityIdentifier("settings.openPGP.review.notice")
+                            }
+                            if let addresses = pending.signsFrom[key.key] {
+                                Label("Signs mail from: \(addresses.joined(separator: ", "))",
+                                      systemImage: "checkmark.seal")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("settings.openPGP.review.signsFrom")
                             }
                             if let clash = pending.claimedElsewhere[key.key] {
                                 Label("Another of your keys already claims \(clash.joined(separator: ", ")).",
@@ -474,9 +630,7 @@ private struct PGPKeyGenerationSheet: View {
     /// The account's sending addresses, primary first as Gmail lists them;
     /// the account's own address when none are known yet.
     private var addresses: [String] {
-        var seen: Set<String> = []
-        let list = identities.map { PGPIdentityTable.normalized($0.email) }.filter { seen.insert($0).inserted }
-        return list.isEmpty ? [PGPIdentityTable.normalized(accountId)] : list
+        PGPIdentityTable.sendingAddresses(identities, accountId: accountId)
     }
 
     private var problem: PGPKeyGeneration.PassphraseProblem? {

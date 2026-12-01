@@ -94,10 +94,12 @@ everyone." This doc is about `make release`.
    ```
    This runs, in order:
    - `make test` (gate — must pass)
-   - `make ui-test-ci` (gate — must pass): starts the CI workflow on GitHub
-     for the pushed commit, UI smoke tests included (two shards, as two
-     parallel jobs), and waits for the result: about fifteen minutes, plus
-     the time the macOS runners take to start. The UI tests do not run on pull requests.
+   - `make ui-test-ci` (gate — must pass): the CI workflow on GitHub for the
+     pushed commit, UI smoke tests included (two shards, as two parallel
+     jobs). A run that already passed in full on that commit counts, usually
+     the run of the push to `main`; otherwise it starts a manual run and waits
+     for the result: about fifteen minutes, plus the time the macOS runners
+     take to start.
    - `xcodebuild ... -configuration Release` into `build/ddship.noindex`
      (with Distribution entitlements, via `DREAMAIL_APP_ENTITLEMENTS`)
    - artifact checks, which stop the release before anything is published:

@@ -67,8 +67,20 @@ final class RPGPLinkedTests: XCTestCase {
         /// returns its fingerprint. GnuPG 2.4 marks its keys as taking its
         /// own OCB packet (type 20, not in RFC 9580) and then encrypts to
         /// them with it; unless `gnupgAEAD`, the preferences are reset so it
-        /// writes standard SEIPD v1, as other clients do.
-        func makeKey(_ userID: String, passphrase: String = "", gnupgAEAD: Bool = false) throws -> String {
+        /// writes standard SEIPD v1, as other clients do. A key whose secret
+        /// export the library refuses (rpgp#901) is deleted and made again
+        /// (`RPGPAcceptedKeys`).
+        func makeKey(_ userID: String, passphrase: String = "", gnupgAEAD: Bool = false) async throws -> String {
+            try await RPGPAcceptedKeys.make("GnuPG key \(userID)", {
+                () throws -> (key: String, secretKey: Data) in
+                let fingerprint = try newKey(userID, passphrase: passphrase, gnupgAEAD: gnupgAEAD)
+                return (fingerprint, try secretKey(fingerprint, passphrase: passphrase))
+            }, discard: { (fingerprint: String) in
+                _ = try run(["--yes", "--delete-secret-and-public-key", fingerprint])
+            })
+        }
+
+        private func newKey(_ userID: String, passphrase: String, gnupgAEAD: Bool) throws -> String {
             try run(unlock(passphrase) + ["--quick-gen-key", userID, "ed25519", "sign,cert", "never"])
             let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
             let fingerprint = try XCTUnwrap(listing.split(separator: "\n")
@@ -140,7 +152,7 @@ final class RPGPLinkedTests: XCTestCase {
     // MARK: - Tests
 
     func testSignaturesVerifyThroughTheLinkedLibrary() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
         let (engine, _, _, q) = try makeEngine()
         let signedPart = Data("Content-Type: text/plain; charset=utf-8\r\n\r\nHello Bob\r\n".utf8)
         let signature = try gnupg.detachedSignature(signedPart, by: alice)
@@ -192,7 +204,7 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testCleartextSignatureThroughTheLinkedLibrary() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         let signed = try gnupg.clearsign("Meet at noon.\n- dashes\n", by: alice)
@@ -207,8 +219,8 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testDecryptionWithAnImportedSecretKey() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>")
-        let bob = try gnupg.makeKey("Bob <bob@example.org>")
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>")
         let (engine, secrets, _, q) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         let message = try gnupg.encrypt(Data("Content-Type: text/plain\r\n\r\nThe plan\r\n".utf8),
@@ -248,7 +260,7 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     func testALockedKeyNeedsItsPassphrase() async throws {
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", passphrase: "correct horse")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", passphrase: "correct horse")
         let (engine, _, passphrases, _) = try makeEngine()
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob, passphrase: "correct horse"))
         let message = try gnupg.encrypt(Data("secret".utf8), to: bob, signedBy: nil)
@@ -275,7 +287,7 @@ final class RPGPLinkedTests: XCTestCase {
     /// Edited or truncated, it is an error, never plaintext, and reads like
     /// any other failed decryption.
     func testAGnuPGOCBMessage() async throws {
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob))
         let message = try gnupg.encrypt(Data("secret".utf8), to: bob, signedBy: nil)
@@ -315,7 +327,7 @@ final class RPGPLinkedTests: XCTestCase {
     /// RSA and legacy EdDSA keys do not qualify; a key the library makes does.
     func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
         let (engine, _, _, _) = try makeEngine()
-        let legacy = try gnupg.makeKey("Alice Example <alice@example.org>")
+        let legacy = try await gnupg.makeKey("Alice Example <alice@example.org>")
         try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "",
                        "--quick-gen-key", "Rita RSA <rita@example.org>", "rsa2048", "sign,cert", "never"])
         let listing = String(decoding: try gnupg.run(["--with-colons", "--list-keys", "rita@example.org"]),
@@ -339,8 +351,8 @@ final class RPGPLinkedTests: XCTestCase {
     /// The round trip above with both keys at GnuPG 2.4's default
     /// preferences, so GnuPG writes its OCB packet, signed inside.
     func testRoundTripWithGnuPGDefaultPreferences() async throws {
-        let alice = try gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
-        let bob = try gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>", gnupgAEAD: true)
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>", gnupgAEAD: true)
         let (engine, _, _, _) = try makeEngine()
         _ = try await engine.importKeys(try gnupg.publicKey(alice))
         _ = try await engine.importSecretKeys(try gnupg.secretKey(bob))
@@ -372,25 +384,14 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// A key made by the library and imported into `engine`'s store, as a
-    /// secret key from a file is. rPGP 0.21.1 refuses about one Ed25519
-    /// key in 256 when it reads one back (a seed starting with 0x00, which
-    /// the import reports as `.malformed`): only then is a new key made,
-    /// twice at most, so the defect does not make these tests fail. Every
-    /// other failure, of the generation or of the import, fails at once.
+    /// secret key from a file is. No retry: the library's v6 keys are not
+    /// hit by rpgp#901, so any failure here is real.
     private func generatedKey(_ userID: String, passphrase: Data,
                               into engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        for attempt in 1...3 {
-            let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
-            do {
-                let imported = try await engine.importSecretKeys(key.secretKey)
-                XCTAssertEqual(imported.map(\.key), [key.summary.key])
-                return key
-            } catch PGPEngineError.malformed where attempt < 3 {
-                // Nothing of the refused key stays behind.
-                try? await engine.deleteKey(key.summary.key)
-            }
-        }
-        preconditionFailure("the last attempt returns or throws")
+        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
+        let imported = try await engine.importSecretKeys(key.secretKey)
+        XCTAssertEqual(imported.map(\.key), [key.summary.key])
+        return key
     }
 
     /// The backup's revocation file is neutralized as GnuPG does it:
@@ -723,7 +724,10 @@ final class RPGPLinkedTests: XCTestCase {
         let verified = try XCTUnwrap(center.readings[inboxCopy.id])
         XCTAssertEqual(verified.indicator.tone, .positive)
         XCTAssertEqual(verified.indicator.reason, .signed(address: aliceAccount))
-        guard case .text(let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        // DreaMail signs multipart/alternative: the HTML of the signed part
+        // is shown, as Gmail does, with its text for plain view and replies.
+        guard case .html(let html, let shown) = verified.body else { return XCTFail("\(verified.body)") }
+        XCTAssertTrue(html.contains("Hello Bob"), html)
         XCTAssertTrue(shown.hasPrefix("Hello Bob"), shown)
     }
 
@@ -782,7 +786,7 @@ final class RPGPLinkedTests: XCTestCase {
 
         // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is outside the
         // outbound policy. Its public half only: no GnuPG secret key is read.
-        let carol = try gnupg.makeKey("Carol <carol@example.org>")
+        let carol = try await gnupg.makeKey("Carol <carol@example.org>")
         _ = try await engine.importKeys(try gnupg.publicKey(carol))
         let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: carol)])
         await assertOutbound(.policyViolation) { _ = try await engine.planEncryption(toCarol) }
@@ -797,6 +801,260 @@ final class RPGPLinkedTests: XCTestCase {
         await assertOutbound(.keyRevoked) { _ = try await engine.signDetached(body, signer: alice.summary.key) }
         await assertOutbound(.keyRevoked) { _ = try await engine.encrypt(body, toSelf) }
         await assertOutbound(.keyRevoked) { _ = try await engine.signEncrypt(body, toSelf) }
+    }
+
+    /// The owner's report end to end: a key made and kept as the
+    /// generation flow does, its backup file as `PGPKeyBackup` writes it,
+    /// everything deleted, then the backup imported through the path of
+    /// "Import your secret key…": the key is listed as the user's own and
+    /// its secret half is in the secret store. The same file through
+    /// "Import public key…" is refused (it kept only the public half). A
+    /// row whose Keychain item went is reported, and the import restores it.
+    @MainActor
+    func testTheGenerationBackupImportsAsYourKey() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        let from = "alice@example.org"
+        let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
+                                                 passphrase: alicePassphrase)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var backup = PGPKeyBackup()
+        let secretFile = dir.appendingPathComponent(PGPKeyGeneration.backupFileName(address: from, .secretKey))
+        try backup.save(.secretKey, of: alice, to: secretFile)
+        try backup.save(.revocation, of: alice,
+                        to: dir.appendingPathComponent(PGPKeyGeneration.backupFileName(address: from, .revocation)))
+        try await center.keep(alice, backup: backup, accountId: account, address: from)
+        let file = try Data(contentsOf: secretFile)
+        XCTAssertEqual(file, PGPKeyBackup.contents(.secretKey, of: alice))
+        let owner = PGPSecretKeyOwner(accountId: account, key: alice.summary.key)
+
+        func assertYourKey(line: UInt = #line) async throws {
+            let listed = try await center.keys(accountId: account)
+            XCTAssertEqual(listed.map(\.key), [alice.summary.key], line: line)
+            XCTAssertEqual(listed.map(\.hasSecretKey), [true], line: line)
+            XCTAssertNotNil(secrets.stored[owner], line: line)
+            let missing = try await center.missingSecretKeys(accountId: account, listed: listed)
+            XCTAssertEqual(missing, [], line: line)
+        }
+        try await assertYourKey()
+
+        // Deleted: nothing left, in the list or the secret store.
+        try await center.delete(alice.summary.key, accountId: account)
+        let emptied = try await center.keys(accountId: account)
+        XCTAssertEqual(emptied, [])
+        XCTAssertEqual(secrets.stored, [:])
+
+        // The backup through "Import public key…" is refused.
+        do {
+            _ = try await center.importKeys(file, accountId: account, secret: false)
+            XCTFail("a secret-key file must not be imported as a public key")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyInPublicImport)
+        }
+        let stillEmpty = try await center.keys(accountId: account)
+        XCTAssertEqual(stillEmpty, [])
+
+        // Through "Import your secret key…": your key again.
+        let inspected = try await center.inspect(file, accountId: account)
+        XCTAssertEqual(inspected.map(\.key), [alice.summary.key])
+        let imported = try await center.importKeys(file, accountId: account, secret: true)
+        XCTAssertEqual(imported.map(\.key), [alice.summary.key])
+        try await assertYourKey()
+
+        // The Keychain item goes (the sweep of #168): the row is reported,
+        // and importing the backup again restores it.
+        try secrets.deleteSecretKey(of: owner)
+        let withoutSecret = try await center.keys(accountId: account)
+        XCTAssertEqual(withoutSecret.map(\.hasSecretKey), [false])
+        let missing = try await center.missingSecretKeys(accountId: account, listed: withoutSecret)
+        XCTAssertEqual(missing, [alice.summary.key])
+        _ = try await center.importKeys(file, accountId: account, secret: true)
+        try await assertYourKey()
+    }
+
+    /// A secret key imported (not generated here) signs from the account's
+    /// own address: the import binds it to that address, so compose offers
+    /// Sign and Encrypt. An address that has a key keeps it, an address that
+    /// is not a sending address is not bound, and a key imported before
+    /// imports bound (an earlier build) is bound by the backfill.
+    @MainActor
+    func testAnImportedSecretKeySignsFromItsAddress() async throws {
+        let me = "alice@example.org", other = "carol@example.org", fresh = "dave@example.org"
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            for id in [me, other, fresh] {
+                try Account(id: id, displayName: id, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            }
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        func backup(_ address: String) async throws -> PGPGeneratedKey {
+            try await center.generateKey(accountId: me, name: "Alice", address: address,
+                                         passphrase: alicePassphrase)
+        }
+
+        // Imported: bound to the account's address, and it signs.
+        let imported = try await backup(me)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: imported), accountId: me,
+                                        secret: true, sendingAddresses: [me])
+        let signer = await center.signingKey(accountId: me, address: me)
+        XCTAssertEqual(signer, imported.summary.key)
+        let envelope = MIMEBuilder.Envelope(from: "Alice <\(me)>", to: "Bob <bob@example.org>",
+                                            subject: "Signed", messageId: "<i1@example.org>")
+        let sent = try await center.signedMessage(envelope, MIMEBuilder.Content(bodyText: "Hi\n", bodyHTML: nil),
+                                                  accountId: me, address: me, passphrase: alicePassphrase)
+        XCTAssertTrue(String(decoding: sent, as: UTF8.self).contains("multipart/signed"))
+
+        // A second key for the same address: the first stays its key.
+        let second = try await backup(me)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: second), accountId: me,
+                                        secret: true, sendingAddresses: [me])
+        let kept = await center.signingKey(accountId: me, address: me)
+        XCTAssertEqual(kept, imported.summary.key)
+
+        // A key for an address that is not a sending address of the account.
+        let foreign = try await backup("someone@example.net")
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: foreign), accountId: other,
+                                        secret: true, sendingAddresses: [other])
+        let none = try await center.identities(accountId: other)
+        XCTAssertEqual(none, [:])
+
+        // Imported as an earlier build did (no binding), then backfilled;
+        // never over a fictional mailbox, and idempotent.
+        let earlier = try await backup(fresh)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: earlier), accountId: fresh,
+                                        secret: true)
+        let unbound = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertNil(unbound)
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh],
+                                      environment: ["DREAMAIL_UI_TEST": "1"])
+        let stillUnbound = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertNil(stillUnbound)
+        let revision = center.keysRevision
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh], environment: [:])
+        let backfilled = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertEqual(backfilled, earlier.summary.key)
+        XCTAssertEqual(center.keysRevision, revision + 1)
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh], environment: [:])
+        XCTAssertEqual(center.keysRevision, revision + 1, "nothing left to bind")
+    }
+
+    /// "Export public key…" of "Your key": the file is the certificate as
+    /// stored at generation (user IDs and self-signatures included), one
+    /// armored public block with no secret key packet. "Import public
+    /// key…" takes it into another account as a correspondent's key; that
+    /// account encrypts to it and the first account reads the message.
+    @MainActor
+    func testTheExportedPublicKeyImportsIntoAnotherAccountAndTakesMail() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let other = "b@x.com"
+        try await q.write { db in
+            for id in [self.account, other] {
+                try Account(id: id, displayName: id, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            }
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        func kept(_ name: String, _ address: String, in accountId: String,
+                  passphrase: Data) async throws -> PGPGeneratedKey {
+            let key = try await center.generateKey(accountId: accountId, name: name, address: address,
+                                                   passphrase: passphrase)
+            try await DatabasePGPKeyStore(accountId: accountId, database: q, secrets: secrets,
+                                          passphrases: PGPPassphrases())
+                .addGeneratedKey(key, address: address)
+            return key
+        }
+        let alice = try await kept("Alice Example", "alice@example.org", in: account, passphrase: alicePassphrase)
+        let bob = try await kept("Bob", "bob@example.org", in: other, passphrase: bobPassphrase)
+
+        let exported = try await center.exportPublicKey(alice.summary.key, accountId: account)
+        XCTAssertEqual(exported, alice.publicKey, "the certificate as stored")
+        XCTAssertTrue(String(decoding: exported, as: UTF8.self).hasPrefix("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+        let tags = try Self.packetTags(gnupg.dearmor(exported))
+        XCTAssertFalse(tags.contains(5) || tags.contains(7), "no secret key or secret subkey packet: \(tags)")
+        XCTAssertEqual(tags.first, 6, "a public key")
+        XCTAssertTrue(tags.contains(13) && tags.contains(2), "user ID and its self-signature: \(tags)")
+        let read = try await center.inspect(exported, accountId: other)
+        XCTAssertEqual(read.map(\.key), [alice.summary.key])
+        XCTAssertEqual(read.map(\.userIDs), [alice.summary.userIDs])
+        XCTAssertEqual(read.map(\.hasSecretKey), [false])
+
+        // Into the other account: a correspondent's key, not "Your key".
+        let imported = try await center.importKeys(exported, accountId: other, secret: false)
+        XCTAssertEqual(imported.map(\.key), [alice.summary.key])
+        let listed = try await center.keys(accountId: other)
+        let row = try XCTUnwrap(listed.first { $0.key == alice.summary.key })
+        XCTAssertFalse(row.hasSecretKey)
+        XCTAssertEqual(row.userIDs, alice.summary.userIDs)
+        XCTAssertEqual(row.validity, .valid)
+
+        // That account encrypts to it; the key's own account reads it.
+        let request = PGPEncryptionRequest(sender: bob.summary.key, recipients: [alice.summary.key])
+        let body = Data("Content-Type: text/plain\r\n\r\nExported\r\n".utf8)
+        let message = try await center.engine(accountId: other).encrypt(body, request)
+        XCTAssertTrue(message.plan.recipients.map(\.key).contains(alice.summary.key))
+        center.unlock(accountId: account, passphrase: String(decoding: alicePassphrase, as: UTF8.self))
+        let opened = try await center.engine(accountId: account).decrypt(message.armored)
+        XCTAssertEqual(opened.plaintext, body)
+    }
+
+    /// The tag of each OpenPGP packet in `binary` (RFC 9580 §4.2, both
+    /// header formats); throws on anything it cannot walk to the end.
+    private static func packetTags(_ binary: Data) throws -> [UInt8] {
+        let bytes = [UInt8](binary)
+        struct Malformed: Error {}
+        func byte(_ i: Int) throws -> Int {
+            guard i < bytes.count else { throw Malformed() }
+            return Int(bytes[i])
+        }
+        func number(_ i: Int, _ count: Int) throws -> Int {
+            try (0..<count).reduce(0) { try $0 << 8 | byte(i + $1) }
+        }
+        var tags: [UInt8] = [], i = 0
+        while i < bytes.count {
+            let header = try byte(i)
+            guard header & 0x80 != 0 else { throw Malformed() }
+            let length: Int
+            if header & 0x40 != 0 {
+                tags.append(UInt8(header & 0x3F))
+                let first = try byte(i + 1)
+                switch first {
+                case ..<192: length = first; i += 2
+                case ..<224:
+                    let second = try byte(i + 2)
+                    length = (first - 192) << 8 + second + 192; i += 3
+                case 255: length = try number(i + 2, 4); i += 6
+                default: throw Malformed() // partial lengths: not in a key
+                }
+            } else {
+                tags.append(UInt8((header >> 2) & 0x0F))
+                switch header & 0x03 {
+                case 0: length = try byte(i + 1); i += 2
+                case 1: length = try number(i + 1, 2); i += 3
+                case 2: length = try number(i + 1, 4); i += 5
+                default: throw Malformed()
+                }
+            }
+            i += length
+        }
+        guard i == bytes.count else { throw Malformed() }
+        return tags
     }
 
     func testTheLibraryRefusesJunk() async throws {

@@ -27,6 +27,9 @@ final class PGPCenter {
         /// The attachments inside a message decrypted whole, names and sizes
         /// only (`PGPAttachments`): saved one at a time, on request.
         let attachments: PGPAttachmentListing
+        /// Where the list shows this message's seal (`listSeals`), set only
+        /// when the indicator earns it (`PGPDisplay.listSealSigner`).
+        var listSeal: ListSeal?
 
         init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
              signatures: [PGPSignatureLine], attachments: PGPAttachmentListing = .empty) {
@@ -62,6 +65,62 @@ final class PGPCenter {
         }
     }
 
+    /// What the list row shows of a message: conversation, date (in
+    /// milliseconds, as Gmail gives it, so a value read back from the
+    /// database compares equal), sender address and snippet. The row gets
+    /// the seal only when all match the conversation's newest message, so a
+    /// message received in the same millisecond with another sender or text
+    /// never shows next to someone else's seal.
+    struct ListSealKey: Hashable, Sendable {
+        let threadId: String
+        let millis: Int64
+        let fromEmail: String
+        let snippet: String
+
+        init(threadId: String, date: Date, fromHeader: String, snippet: String) {
+            self.threadId = threadId
+            millis = Self.millis(date)
+            fromEmail = MessageParser.emailAddress(fromHeader).lowercased()
+            self.snippet = snippet
+        }
+
+        /// The row's side: the thread's newest message as the list has it.
+        init(thread: MailThread) {
+            threadId = thread.id
+            millis = Self.millis(thread.lastDate)
+            fromEmail = thread.fromEmail
+            snippet = thread.snippet
+        }
+
+        static func millis(_ date: Date) -> Int64 {
+            Int64((date.timeIntervalSince1970 * 1000).rounded())
+        }
+    }
+
+    /// A message's seal: where the row shows it, and the address the
+    /// signature is bound to, for the tooltip and VoiceOver.
+    struct ListSeal: Equatable, Sendable {
+        let key: ListSealKey
+        let signer: String
+    }
+
+    /// The messages whose reading earns the list's seal → the signer's
+    /// address. Derived from `readings` alone (`refreshListSeals`, after
+    /// every change to them), so it empties wherever they do (lock, sleep,
+    /// keys, passphrase, account, eviction). Stored and reassigned only when
+    /// it changes, so the list does not lay out again for readings that
+    /// carry no seal. Only messages already checked: nothing is verified
+    /// for the list.
+    private(set) var listSeals: [ListSealKey: String] = [:]
+
+    private func refreshListSeals() {
+        var seals: [ListSealKey: String] = [:]
+        if enabled {
+            for case let seal? in readings.values.map(\.listSeal) { seals[seal.key] = seal.signer }
+        }
+        if seals != listSeals { listSeals = seals }
+    }
+
     /// Settings → OpenPGP keys remembers the account it shows here.
     nonisolated static let settingsAccountKey = "settings.openPGP.account"
     /// A key file above this is refused before it is read in full.
@@ -84,6 +143,8 @@ final class PGPCenter {
     private(set) var generation = 0
     /// Bumped whenever an account's keys change, so Settings reloads.
     private(set) var keysRevision = 0
+    /// Accounts and addresses `bindImportedKeys` looked at for a keys revision.
+    @ObservationIgnored private var bindingsChecked: Set<String> = []
     /// The last passphrase tried for an account was wrong.
     private(set) var wrongPassphrase: Set<String> = []
 
@@ -153,6 +214,7 @@ final class PGPCenter {
         wrongPassphrase = []
         readings = [:]
         order = []
+        refreshListSeals()
         generation &+= 1
     }
 
@@ -160,10 +222,12 @@ final class PGPCenter {
     /// scanned once per message and body. False with the switch off.
     func isCandidate(_ message: Message, attachments: [AttachmentRow]) -> Bool {
         guard enabled else { return false }
-        let key = "\(message.id)|\(message.bodyText.utf8.count)|\(attachments.count)"
+        let pgpMIME = message.isPGPMIME == true
+        let key = "\(message.id)|\(message.bodyText.utf8.count)|\(attachments.count)|\(pgpMIME)"
         if let known = candidates[key] { return known }
         if candidates.count > 4096 { candidates = [:] }
-        let found = PGPDisplay.isCandidate(bodyText: message.bodyText, attachments: attachments, enabled: true)
+        let found = PGPDisplay.isCandidate(bodyText: message.bodyText, attachments: attachments,
+                                           pgpMIME: pgpMIME, enabled: true)
         candidates[key] = found
         return found
     }
@@ -215,9 +279,15 @@ final class PGPCenter {
                 return
             }
             let displayedFrom = message.fromHeader
-            let reading = await Task.detached(priority: .userInitiated) {
+            var reading = await Task.detached(priority: .userInitiated) {
                 Reading.build(security, displayedFrom: displayedFrom)
             }.value
+            if let signer = PGPDisplay.listSealSigner(reading.indicator, fromHeader: message.fromHeader) {
+                reading.listSeal = ListSeal(
+                    key: ListSealKey(threadId: message.threadId, date: message.date,
+                                     fromHeader: message.fromHeader, snippet: message.snippet),
+                    signer: signer)
+            }
             guard generation == started else { continue }
             uncheckable.remove(message.id)
             store(reading, for: message.id)
@@ -289,6 +359,7 @@ final class PGPCenter {
         while order.count > Self.maxReadings {
             readings[order.removeFirst()] = nil
         }
+        refreshListSeals()
     }
 
     /// The passphrase for `accountId`'s secret keys, for this session. The
@@ -319,13 +390,114 @@ final class PGPCenter {
     /// Public keys from a file; with `secret`, secret keys (each still under
     /// its own passphrase) and their public halves. Only after the user
     /// confirmed what `inspect` showed; the same limits apply.
-    func importKeys(_ data: Data, accountId: String, secret: Bool) async throws -> [PGPKeySummary] {
-        _ = try await inspect(data, accountId: accountId)
-        let engine = engine(accountId: accountId)
-        let imported = secret ? try await engine.importSecretKeys(data)
-                              : try await engine.importKeys(data)
-        keysChanged(accountId: accountId)
+    ///
+    /// A file that holds a secret key is refused as a public import (it
+    /// would keep only the public half, and the key would not be "Your
+    /// key"). A secret import counts only once every key's secret half reads
+    /// back from the secret store; otherwise it fails, never "Imported".
+    ///
+    /// A secret key that can sign becomes the key of each of
+    /// `sendingAddresses` its user IDs name (`plannedBindings`), so it can
+    /// sign as a generated key does; an address's usable key is kept.
+    func importKeys(_ data: Data, accountId: String, secret: Bool,
+                    sendingAddresses: [String] = []) async throws -> [PGPKeySummary] {
+        let inspected = try await inspect(data, accountId: accountId)
+        if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
+        var store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        if secret, let plan = await plannedBindings(for: inspected, accountId: accountId,
+                                                    sendingAddresses: sendingAddresses) {
+            store.identityBindings = Dictionary(plan.bindings.map { ($0.key, $0.addresses) },
+                                                uniquingKeysWith: { first, _ in first })
+            store.replaceableKeys = plan.replaceable
+        }
+        let engine = makeEngine(store)
+        // Also on a failure: a secret import stores certificates before the
+        // secret halves, so a Keychain that refuses still changed the keys.
+        defer { keysChanged(accountId: accountId) }
+        let imported: [PGPKeySummary]
+        do {
+            imported = secret ? try await engine.importSecretKeys(data) : try await engine.importKeys(data)
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
+        }
+        try await Self.checkListed(imported, secret: secret, by: engine)
         return imported
+    }
+
+    /// An import reports success only when the account's key list (what
+    /// Settings shows) lists every imported key, as the user's own for a
+    /// secret import.
+    private static func checkListed(_ imported: [PGPKeySummary], secret: Bool,
+                                    by engine: any OpenPGPEngine) async throws {
+        let listed: [PGPKeySummary]
+        do {
+            listed = try await engine.keys()
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
+        }
+        for key in imported {
+            guard let row = listed.first(where: { $0.key == key.key }), !secret || row.hasSecretKey else {
+                throw PGPKeyImportError.notListed
+            }
+        }
+    }
+
+    /// The file holds a secret key: the library says so, or it is armored
+    /// as one (the backup DreaMail writes at generation is).
+    nonisolated static func holdsSecretKeys(_ data: Data, _ keys: [PGPKeySummary]) -> Bool {
+        keys.contains(where: \.hasSecretKey)
+            || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
+    }
+
+    /// "Export public key…": the stored certificate of `key`, byte for byte
+    /// as the library re-serialized it when it was imported or generated
+    /// (self-signatures and user IDs included). It comes from the database,
+    /// which holds certificates only, never from the secret store; and it
+    /// leaves only once `isPublicExport` holds for it, as the library reads
+    /// it.
+    func exportPublicKey(_ key: PGPKeyReference, accountId: String) async throws -> Data {
+        guard enabled else { throw PGPEngineError.unavailable }
+        let store = publicStore(accountId: accountId)
+        guard let certificate = try await store.certificate(key) else { throw PGPKeyExportError.notStored }
+        let read = try await makeEngine(store).inspectKeys(certificate)
+        guard Self.isPublicExport(certificate, read, of: key) else { throw PGPKeyExportError.notPublic }
+        return certificate
+    }
+
+    /// Read as exactly `key`, with no secret part (`holdsSecretKeys`); and,
+    /// whitespace aside, one ASCII-armored public key block and nothing
+    /// else: no second block, no bytes before BEGIN or after END (the
+    /// library's armor reader skips those, so it would not see a secret
+    /// packet there).
+    nonisolated static func isPublicExport(_ data: Data, _ keys: [PGPKeySummary], of key: PGPKeyReference) -> Bool {
+        guard keys.map(\.key) == [key], !holdsSecretKeys(data, keys) else { return false }
+        let space: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        guard let start = data.firstIndex(where: { !space.contains($0) }),
+              let last = data.lastIndex(where: { !space.contains($0) }) else { return false }
+        let text = data[start...last]
+        func count(_ marker: String) -> Int {
+            let needle = Data(marker.utf8)
+            var found = 0, from = data.startIndex
+            while let range = data.range(of: needle, in: from..<data.endIndex) {
+                found += 1
+                from = range.upperBound
+            }
+            return found
+        }
+        return text.starts(with: Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8))
+            && text.reversed().starts(with: Data("-----END PGP PUBLIC KEY BLOCK-----".utf8).reversed())
+            && count("-----BEGIN PGP ") == 1 && count("-----END PGP ") == 1
+    }
+
+    /// Keys of `accountId` whose row says the secret half is stored but
+    /// which `listed` (what `keys` returned) does not show as the user's
+    /// own: their Keychain item is gone. Reads no secret data; a Keychain
+    /// that cannot be read already failed `keys`.
+    func missingSecretKeys(accountId: String, listed: [PGPKeySummary]) async throws -> Set<PGPKeyReference> {
+        guard enabled else { return [] }
+        let flagged = try await database.read { try PGPKeyTable.secretKeyReferences($0, accountId: accountId) }
+        return flagged.subtracting(listed.filter(\.hasSecretKey).map(\.key))
     }
 
     /// Notices for keys this app cannot sign with or encrypt to (DEC-097),
@@ -396,6 +568,87 @@ final class PGPCenter {
            !owners.contains(where: { $0.accountId == accountId }) {
             forgetSendPermission(accountId)
         }
+    }
+
+    /// What binding `candidates` (secret keys) would do: each that can sign
+    /// becomes the key of the `sendingAddresses` its user IDs name whose key
+    /// is missing or can no longer sign (gone, no secret half, expired,
+    /// revoked, or refused by the outbound policy); the first candidate
+    /// wins an address. `replaceable` are those unusable keys' fingerprints.
+    /// A bound key the library cannot read counts as usable. Nil when the
+    /// keys cannot be read.
+    func plannedBindings(for candidates: [PGPKeySummary], accountId: String, sendingAddresses: [String]) async
+        -> (bindings: [(key: PGPKeyReference, addresses: [String])], replaceable: [String])? {
+        guard enabled else { return nil }
+        guard let read = try? await database.read({ db in
+            (try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+                .fetchAll(db),
+             try PGPIdentityTable.identities(db, accountId: accountId))
+        }) else { return nil }
+        let (rows, bound) = read
+        let secretRows = Dictionary(rows.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
+        let engine = engine(accountId: accountId)
+        var replaceable: Set<String> = []
+        for fingerprint in Set(bound.values.map(\.fingerprint)) {
+            guard let row = secretRows[fingerprint] else { replaceable.insert(fingerprint); continue }
+            guard let listed = try? await engine.inspectKeys(row.certificate),
+                  let key = listed.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
+            if !PGPIdentityTable.canSign(key) { replaceable.insert(fingerprint) }
+        }
+        var free = sendingAddresses.map(PGPIdentityTable.normalized).filter { address in
+            bound[address].map { replaceable.contains($0.fingerprint) } ?? true
+        }
+        var bindings: [(key: PGPKeyReference, addresses: [String])] = []
+        for key in candidates where !free.isEmpty {
+            let addresses = PGPIdentityTable.bindableAddresses(key, sending: free)
+                .filter { bound[$0] != key.key }
+            guard !addresses.isEmpty else { continue }
+            bindings.append((key: key.key, addresses: addresses))
+            free.removeAll(where: addresses.contains)
+        }
+        return (bindings, replaceable.sorted())
+    }
+
+    /// Secret keys imported before an import bound them to an address: they
+    /// are bound as an import now binds (`plannedBindings`). Idempotent;
+    /// never replaces a usable binding; reads certificates only, no secret
+    /// key; nothing over a fictional mailbox (demo, UI test). Errors bind
+    /// nothing. With `oncePerRevision`, an account and set of addresses is
+    /// looked at once until its keys change.
+    func bindImportedKeys(accountId: String, sendingAddresses: [String], oncePerRevision: Bool = false,
+                          environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        guard enabled, !AppDatabase.isFixtureMailbox(environment: environment) else { return }
+        let checkKey = "\(accountId)|\(keysRevision)|" + sendingAddresses.sorted().joined(separator: ",")
+        if oncePerRevision {
+            guard !bindingsChecked.contains(checkKey) else { return }
+            if bindingsChecked.count > 256 { bindingsChecked = [] }
+            bindingsChecked.insert(checkKey)
+        }
+        guard let rows = try? await database.read({ db in
+            try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+                .order(Column("addedAt"), Column("fingerprint")).fetchAll(db)
+        }), !rows.isEmpty, !sendingAddresses.isEmpty else { return }
+        let engine = engine(accountId: accountId)
+        var candidates: [PGPKeySummary] = []
+        for row in rows {
+            guard let listed = try? await engine.inspectKeys(row.certificate) else { continue }
+            candidates += listed.filter { $0.key.fingerprint == row.fingerprint }
+        }
+        guard let plan = await plannedBindings(for: candidates, accountId: accountId,
+                                               sendingAddresses: sendingAddresses),
+              !plan.bindings.isEmpty else { return }
+        let changed = (try? await database.write { db -> Bool in
+            var changed = false
+            for binding in plan.bindings {
+                for address in binding.addresses {
+                    try PGPIdentityTable.bindIfFree(db, accountId: accountId, address: address,
+                                                    key: binding.key, replacing: plan.replaceable)
+                    changed = changed || db.changesCount > 0
+                }
+            }
+            return changed
+        }) ?? false
+        if changed { keysRevision &+= 1 }
     }
 
     /// The key each sending address of `accountId` uses.
@@ -556,8 +809,12 @@ final class PGPCenter {
     /// An engine whose store holds no passphrase: planning and encrypting
     /// read certificates only, never a secret key.
     private func publicEngine(accountId: String) -> any OpenPGPEngine {
-        makeEngine(DatabasePGPKeyStore(accountId: accountId, database: database,
-                                       secrets: secrets, passphrases: PGPPassphrases()))
+        makeEngine(publicStore(accountId: accountId))
+    }
+
+    private func publicStore(accountId: String) -> DatabasePGPKeyStore {
+        DatabasePGPKeyStore(accountId: accountId, database: database,
+                            secrets: secrets, passphrases: PGPPassphrases())
     }
 
     /// Who of `recipients` (and the sender, `address` of `accountId`) can
@@ -707,6 +964,7 @@ final class PGPCenter {
         plain.subtract(gone)
         uncheckable.subtract(gone)
         order.removeAll { gone.contains($0) }
+        refreshListSeals()
         generation &+= 1
     }
 
@@ -721,9 +979,13 @@ final class PGPCenter {
 
     /// At launch, whatever the switch says: secret keys in the Keychain that
     /// the database no longer lists (a removal or delete cut short) are
-    /// deleted. A database that cannot be read sweeps nothing.
-    nonisolated static func sweepSecretKeys(database: any DatabaseWriter,
-                                            secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys()) async {
+    /// deleted. A database that cannot be read sweeps nothing, and neither
+    /// does a fictional one (demo, UI test): it lists none of the real keys.
+    nonisolated static func sweepSecretKeys(
+        database: any DatabaseWriter,
+        secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys(),
+        environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        guard !AppDatabase.isFixtureMailbox(environment: environment) else { return }
         _ = try? await PGPSecretKeyLock.shared.run {
             let keep = try await database.read { try PGPKeyTable.secretKeyOwners($0) }
             try secrets.deleteAll(except: keep)

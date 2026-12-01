@@ -21,14 +21,17 @@ final class ForkIdentityTests: XCTestCase {
                        "project.yml still names the upstream bundle id")
         XCTAssertTrue(project.contains("bundleIdPrefix: io.github.bateman\n"))
 
+        // The Debug id goes through DREAMAIL_DEBUG_BUNDLE_ID (the UI tests
+        // build it as UITestIdentity.bundleID instead).
+        let keys = ["PRODUCT_BUNDLE_IDENTIFIER:", "DREAMAIL_DEBUG_BUNDLE_ID:"]
         let ids = project.split(separator: "\n").compactMap { line -> String? in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("PRODUCT_BUNDLE_IDENTIFIER:") else { return nil }
-            return trimmed.dropFirst("PRODUCT_BUNDLE_IDENTIFIER:".count)
-                .trimmingCharacters(in: .whitespaces)
+            guard let key = keys.first(where: { trimmed.hasPrefix($0) }) else { return nil }
+            return trimmed.dropFirst(key.count).trimmingCharacters(in: .whitespaces)
         }
         XCTAssertEqual(Set(ids), [
             "io.github.bateman.DreaMail",
+            "$(DREAMAIL_DEBUG_BUNDLE_ID)",
             "io.github.bateman.DreaMail.debug",
             "io.github.bateman.DreaMail.Relauncher",
         ])

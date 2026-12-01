@@ -46,6 +46,14 @@ final class SplitDividerUITests: XCTestCase {
         let window = app.windows.firstMatch
         let anchor = app.descendants(matching: .any).matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(anchor.waitForExistence(timeout: 10), "the sidebar is open")
+        // Room for the window resize at the end: a window as wide as the
+        // screen cannot grow. Whether it starts so depends on the frame an
+        // earlier test of the shard left; narrowing first (down to the app's
+        // minimum at most) makes the test independent of that order.
+        let rightEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        rightEdge.click(forDuration: 0.2, thenDragTo: rightEdge.withOffset(CGVector(dx: -50, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         var found = dividers(app)
         guard found.count == 2 else {
             XCTFail("expected the sidebar | list and list | pane dividers, found \(found.count) (window \(window.frame)): "
@@ -81,6 +89,18 @@ final class SplitDividerUITests: XCTestCase {
         // reading pane takes the change, as on main, and the sidebar and the
         // list keep their widths.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        // First make room to grow: the window can open at the screen's full
+        // visible width (as on some runners), where the edge drag below
+        // could not widen it. Narrowed to its minimum (900 + the rail),
+        // it has room to grow again on the runner screens seen so far.
+        let shrinkEdge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        shrinkEdge.click(forDuration: 0.2, thenDragTo: shrinkEdge.withOffset(CGVector(dx: -150, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        found = dividers(app)
+        report("after window shrink")
+        XCTAssertEqual(found.count, 2)
+        guard found.count == 2 else { return }
         let frameBefore = window.frame
         let sidebarAtResize = anchor.frame
         let dividersAtResize = found.map { $0.frame.minX }
