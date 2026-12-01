@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class SelectionAdvanceTests: XCTestCase {
@@ -431,5 +432,16 @@ final class SelectionAdvanceTests: XCTestCase {
             snoozeUntil: nil, participants: "F", messageCount: 1,
             hasAttachment: hasAttachment, reminderAt: nil,
             lastInboundDate: inboundDate)
+    }
+
+    func testListSelectionOpensOnlyOnAUserEvent() {
+        for event: NSEvent.EventType in [.leftMouseDown, .leftMouseUp, .rightMouseDown, .keyDown] {
+            XCTAssertEqual(ListSelectionSource.intent(for: event), .click, "\(event)")
+        }
+        // No event, or one that is not a click or key press: the list chose
+        // the row itself (the first row on focus, macOS 27).
+        for event: NSEvent.EventType? in [nil, .appKitDefined, .applicationDefined, .mouseMoved, .scrollWheel] {
+            XCTAssertEqual(ListSelectionSource.intent(for: event), .quiet, String(describing: event))
+        }
     }
 }

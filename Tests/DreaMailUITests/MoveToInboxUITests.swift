@@ -29,6 +29,16 @@ final class MoveToInboxUITests: XCTestCase {
             .matching(identifier: "threadRow.you@example.com:\(id)").firstMatch
     }
 
+    /// Hovers the row from outside it. On macOS 27 a hover that starts
+    /// where the pointer already is (after a menu closes, or after a click
+    /// on the row) sends no mouse-entered event, so the hover actions stay
+    /// hidden: leave the row first.
+    private func rehover(_ row: XCUIElement) {
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -row.frame.height * 2)).hover()
+        row.hover()
+    }
+
     private func button(_ row: XCUIElement, _ id: String) -> XCUIElement {
         row.descendants(matching: .button)
             .matching(identifier: "rowAction.\(id)").firstMatch
@@ -105,7 +115,7 @@ final class MoveToInboxUITests: XCTestCase {
             XCTAssertEqual(ys, ys.sorted(), "Gmail's order, top to bottom")
             XCTAssertFalse(app.menuItems.matching(identifier: "rowMenu.archive").firstMatch.exists)
             app.typeKey(.escape, modifierFlags: [])
-            allMailRow.hover()
+            rehover(allMailRow)
             let move = button(allMailRow, "moveToInbox")
             XCTAssertTrue(move.appears(timeout: 5),
                           "an archived conversation offers Move to Inbox in the archive slot")
@@ -113,7 +123,7 @@ final class MoveToInboxUITests: XCTestCase {
             move.click()
             // Gmail keeps it in All Mail; the slot turns back into Archive.
             XCTAssertTrue(allMailRow.appears(timeout: 5), "it stays in All Mail")
-            allMailRow.hover()
+            rehover(allMailRow)
             XCTAssertTrue(button(allMailRow, "archive").appears(timeout: 5),
                           "back in the Inbox, the row offers Archive again")
         }

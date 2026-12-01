@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -425,7 +426,11 @@ struct ThreadListView: View {
             ThreadSelectionList(
                 topMargin: 40 * fontScale,
                 bottomMargin: 12 * fontScale,
-                onSelect: { store.selectThread($0, intent: .click) }
+                // A selection the list makes on its own (macOS 27 picks the
+                // first row when the list takes focus with none) is a
+                // highlight, not a click: only a mouse or key event opens.
+                onSelect: { store.selectThread($0, intent: ListSelectionSource.intent(
+                    for: NSApp.currentEvent?.type)) }
             ) {
                 ThreadListSections(
                     grouped: grouped,
