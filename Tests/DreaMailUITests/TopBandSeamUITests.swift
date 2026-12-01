@@ -107,9 +107,23 @@ final class TopBandSeamUITests: XCTestCase {
         let cg = try XCTUnwrap(window.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil))
         let rep = NSBitmapImageRep(cgImage: cg)
         let scale = Double(cg.width) / Double(frame.width)
-        for x in [20, Int(frame.width / 2), Int(frame.width) - 40] {
+        // Everything with a frame that reaches into the top 60 pt.
+        if let snapshot = try? window.snapshot() {
+            var top: [String] = []
+            func walk(_ node: XCUIElementSnapshot, _ depth: Int) {
+                let f = node.frame
+                if f.minY < frame.minY + 60, f.width > 0, f.height > 0 {
+                    top.append("\(String(repeating: ">", count: depth))\(node.elementType.rawValue)|\(node.identifier)|\(node.label)|"
+                               + "\(Int(f.minX)),\(Int(f.minY - frame.minY)),\(Int(f.width)),\(Int(f.height))")
+                }
+                node.children.forEach { walk($0, depth + 1) }
+            }
+            walk(snapshot, 0)
+            print("TopBandSeam top elements: " + top.joined(separator: " ; "))
+        }
+        for x in [20, 80, 120, 300, Int(frame.width / 2), Int(frame.width) - 40] {
             var column: [String] = []
-            for y in 0...34 {
+            for y in stride(from: 0, through: 120, by: 4) {
                 guard let c = rep.colorAt(x: Int(Double(x) * scale), y: Int(Double(y) * scale))?
                     .usingColorSpace(.sRGB) else { continue }
                 column.append("\(y):\(String(Int(c.redComponent * 255), radix: 16))")
