@@ -7,6 +7,35 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **An imported secret key signs.** A secret key brought in with "Import
+  your secret key…" showed as "Your key" but was never made the key of its
+  address, so compose offered no Sign or Encrypt. The import now makes a
+  key that can sign the key of each of the account's sending addresses its
+  user IDs name, when that address has no key yet or its key can no longer
+  sign (expired, revoked, without its secret half, or a type DreaMail does
+  not sign with); an address whose key works keeps it. The import
+  confirmation says which addresses the key will sign mail from. Keys
+  imported before this fix are bound the same way when Settings → OpenPGP
+  keys opens or a message is composed from their address, with no need to
+  import them again.
+
+- **Compose always opens at the normal size.** Over an empty reading pane
+  (a draft opened from the list, or a new message with no conversation
+  open, as after switching account) the compose card filled the pane to
+  almost the window's height. As in Gmail, every new message and reopened
+  draft is now the 500 pt floating card; only Full screen makes it taller.
+
+- **A reopened draft shows its signature once.** A draft saved in Gmail
+  web or on the phone came back with its signature as text in the body,
+  with `*` around bold lines, and an earlier version could save a stored
+  text signature above the rendered one, so both showed. A reopened draft
+  now shows its Gmail signature once, rendered, when its HTML carries one
+  of the account's Gmail signatures unchanged; a stored signature left as
+  text above it goes. A signature of another account is recognised too, so
+  choosing or changing the sender replaces it instead of adding a second.
+  Text is cut only when it is that signature: anything else the draft
+  says after a `--` line stays.
+
 - **Export public key.** Settings → OpenPGP keys has an export button on
   every key row, your own keys and your correspondents' alike. It saves the
   key's public certificate, as stored (user IDs and self-signatures

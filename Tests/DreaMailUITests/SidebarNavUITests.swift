@@ -67,7 +67,7 @@ final class SidebarNavUITests: XCTestCase {
         }
 
         // Compose open must not block further sidebar navigation (gutter
-        // hit-testing under pin-to-pane / empty-pane fill when present).
+        // hit-testing under pin-to-pane when present).
         let compose = app.buttons.matching(identifier: "composeButton").firstMatch
         XCTAssertTrue(compose.appears(timeout: 5))
         compose.click()
