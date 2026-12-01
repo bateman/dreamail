@@ -230,7 +230,7 @@ actor SyncEngine {
         // `encrypted.asc` leave the chips, the count and the paperclip.
         let pgpKey = Self.pgpStructureRepairDefaultsKey(accountId: accountId)
         if PGPFeatures.isEnabled, !UserDefaults.standard.bool(forKey: pgpKey) {
-            let report = try await repairPGPStructuralAttachments()
+            let report = try await repairPGPStructuralAttachments(progress: progress)
             try await deriveThreads(for: report.touchedKeys)
             if report.completedCleanly {
                 UserDefaults.standard.set(true, forKey: pgpKey)
@@ -263,24 +263,43 @@ actor SyncEngine {
             """, arguments: [accountId])
     }
 
+    /// Messages the structure repair reads in one sync pass; the rest wait
+    /// for the next.
+    static let pgpStructureRepairPerPass = 500
+
+    /// This pass's share of `ids`, and whether it is the last one.
+    static func pgpStructureRepairPass(_ ids: [String],
+                                       limit: Int = pgpStructureRepairPerPass) -> (fetch: [String], isLast: Bool) {
+        (Array(ids.prefix(limit)), ids.count <= limit)
+    }
+
     /// Reads the messages `gmailIdsNeedingPGPStructureRepair` names again in
-    /// full and stores them as a fresh sync would.
-    private func repairPGPStructuralAttachments() async throws -> AttachmentRepairReport {
+    /// full, at most `pgpStructureRepairPerPass` a pass, and stores them as
+    /// a fresh sync would. Complete only when nothing is left and no fetch
+    /// ran out of retries (it stops at the first that does).
+    private func repairPGPStructuralAttachments(
+        progress: (@Sendable (String) -> Void)?
+    ) async throws -> AttachmentRepairReport {
         let ids = try await db.read { [accountId] db in
             try Self.gmailIdsNeedingPGPStructureRepair(db, accountId: accountId)
         }
+        let pass = Self.pgpStructureRepairPass(ids)
         var touchedKeys = Set<String>()
-        var completedCleanly = true
+        var completedCleanly = pass.isLast
         var writeBuffer: [PendingUpsert] = []
-        for chunk in Self.sqlChunks(ids) {
+        if !pass.fetch.isEmpty { progress?("Repairing OpenPGP messages…") }
+        for chunk in Self.sqlChunks(pass.fetch) {
             let report = try await client.getMessages(ids: Array(chunk), format: "full")
-            if report.hasRetryExhausted { completedCleanly = false }
             let parsed = await MessageParser.parseConcurrently(report.messages, accountId: accountId)
             for (message, attachments) in parsed {
                 writeBuffer.append(PendingUpsert(message: message, attachments: attachments))
                 if writeBuffer.count >= Self.writeChunkSize {
                     try await flushUpserts(&writeBuffer, into: &touchedKeys)
                 }
+            }
+            if report.hasRetryExhausted {
+                completedCleanly = false
+                break
             }
         }
         try await flushUpserts(&writeBuffer, into: &touchedKeys)

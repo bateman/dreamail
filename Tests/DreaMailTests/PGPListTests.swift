@@ -249,6 +249,18 @@ final class PGPListTests: XCTestCase {
         XCTAssertEqual(Set(ids), ["sig", "enc"])
     }
 
+    /// At most a pass's worth each sync; the flag waits for the last.
+    func testRepairPassIsCapped() {
+        let ids = (0..<7).map(String.init)
+        let first = SyncEngine.pgpStructureRepairPass(ids, limit: 5)
+        XCTAssertEqual(first.fetch, ["0", "1", "2", "3", "4"])
+        XCTAssertFalse(first.isLast)
+        let last = SyncEngine.pgpStructureRepairPass(Array(ids.suffix(2)), limit: 5)
+        XCTAssertEqual(last.fetch, ["5", "6"])
+        XCTAssertTrue(last.isLast)
+        XCTAssertTrue(SyncEngine.pgpStructureRepairPass([], limit: 5).isLast)
+    }
+
     func testSwitchOffChangesNothing() throws {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: false)

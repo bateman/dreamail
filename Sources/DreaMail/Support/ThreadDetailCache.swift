@@ -957,11 +957,11 @@ actor ThreadDetailRepository {
                   !parts.isEmpty else { continue }
             // Would exceed the in-memory cap once inlined: not worth building
             // only to discard (the pane resolves it from the cache on open).
-            let imageBytes = parts.values.reduce(0) { $0 + $1.data.count }
-            guard html.utf8.count + (imageBytes + 2) / 3 * 4
-                    <= CIDInlineCachePolicy.maximumBytes else { continue }
-            let inlined = CIDImageInliner.rewrite(
-                html, parts: parts.mapValues { (mimeType: $0.mimeType, data: $0.data) })
+            // Counted per reference (one image used many times multiplies):
+            // over the cap, nothing is built.
+            guard let inlined = CIDImageInliner.inlined(
+                html, parts: parts.mapValues { (mimeType: $0.mimeType, data: $0.data) },
+                maxOutputBytes: CIDInlineCachePolicy.maximumBytes) else { continue }
             let body = CIDInlinedBody(
                 html: inlined,
                 prep: MessageHTMLPrepBuilder.cidInlinedPrep(

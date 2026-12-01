@@ -174,8 +174,9 @@ enum PGPDisplay {
         case .badSignature: return ("Invalid signature", "xmark.seal.fill")
         case .keyNotValid: return ("Signed with an expired or revoked key", "exclamationmark.triangle.fill")
         case .unsupported, .notChecked: return ("Can’t verify the signature", "questionmark.circle")
-        case .decryptionUnavailable, .passphraseRequired: return ("Encrypted", "lock")
-        case .noSecretKey: return ("Encrypted (no secret key for it on this Mac)", "lock")
+        case .decryptionUnavailable: return ("Encrypted", "lock")
+        // Not the green "Encrypted" of a decrypted message.
+        case .passphraseRequired: return ("Encrypted — enter your passphrase to read it", "lock")
         case .decryptionFailed, .notIntegrityProtected: return ("This message could not be decrypted", "lock.slash")
         }
     }
@@ -306,13 +307,18 @@ enum PGPDisplay {
             return decode(body, contentType: part.header("content-type"))
         }
         if wantsHTML, let htmlPart {
-            guard var html = text(of: htmlPart) else { return .tooLong }
-            html = CIDImageInliner.rewrite(html, parts: inlineImages(root, in: data))
-            if let plainPart {
-                guard let plain = text(of: plainPart) else { return .tooLong }
-                return .html(html, text: plain)
+            guard let raw = text(of: htmlPart) else { return .tooLong }
+            // Images inlined within what is shown; above it (or one image
+            // referenced many times), the text alternative instead.
+            if let html = CIDImageInliner.inlined(raw, parts: inlineImages(root, in: data),
+                                                  maxOutputBytes: maxShownBytes),
+               html.utf8.count <= maxShownBytes {
+                if let plainPart {
+                    guard let plain = text(of: plainPart) else { return .tooLong }
+                    return .html(html, text: plain)
+                }
+                return .html(html, text: MessageParser.stripHTML(raw))
             }
-            return .html(html, text: MessageParser.stripHTML(html))
         }
         if let plainPart {
             guard let plain = text(of: plainPart) else { return .tooLong }
@@ -350,6 +356,8 @@ enum PGPDisplay {
             pending.append(contentsOf: part.children)
             guard part.children.isEmpty, part.contentType.mimeType.hasPrefix("image/"),
                   let rawID = part.header("content-id") else { continue }
+            // Encoded size first: a part far above the cap is not decoded.
+            guard part.bodyRange.count <= 2 * CIDImageInliner.maxPersistedBlobBytes else { continue }
             let id = CIDImageInliner.normalize(rawID)
             let bytes = RawMIME.decodedBody(part, in: data)
             guard !id.isEmpty, !bytes.isEmpty, bytes.count <= CIDImageInliner.maxPersistedBlobBytes else { continue }

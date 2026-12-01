@@ -251,6 +251,42 @@ final class PGPDisplayTests: XCTestCase {
         XCTAssertTrue(html.contains("data:image/png;base64,"))
     }
 
+    /// One image referenced many times would build a copy per reference:
+    /// over what is shown, the text alternative instead, never the build.
+    func testManyReferencesToOneImageFallBackToText() {
+        let png = Data(repeating: 0x41, count: 200 * 1024).base64EncodedString()
+        let refs = String(repeating: "<img src=\"cid:logo@x\">", count: 50)
+        let plaintext = Data("""
+            Content-Type: multipart/alternative; boundary="a"\r
+            \r
+            --a\r
+            Content-Type: text/plain\r
+            \r
+            the text\r
+            --a\r
+            Content-Type: multipart/related; boundary="r"\r
+            \r
+            --r\r
+            Content-Type: text/html\r
+            \r
+            <p>\(refs)</p>\r
+            --r\r
+            Content-Type: image/png\r
+            Content-ID: <logo@x>\r
+            Content-Transfer-Encoding: base64\r
+            \r
+            \(png)\r
+            --r--\r
+            --a--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(plaintext: plaintext, signatures: []),
+                                   coversWholeMessage: true),
+            signature: .unsigned, fromHeader: from)
+        XCTAssertEqual(display(security), .text("the text"))
+    }
+
     /// A part decrypted on request, apart from the rest, stays text only.
     func testAPartDecryptedOnRequestStaysText() {
         let security = PGPMessageSecurity(

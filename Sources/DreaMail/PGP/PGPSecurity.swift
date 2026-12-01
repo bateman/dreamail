@@ -109,11 +109,10 @@ struct PGPIndicator: Sendable, Equatable {
         /// Encrypted, but this build has no OpenPGP library.
         case decryptionUnavailable
         /// Encrypted, waiting for the passphrase of the user's key: not a
-        /// failure, the user has yet to unlock it.
+        /// failure, the user has yet to unlock it. (No secret key stays a
+        /// failure like any other, DEC-064: the key IDs a message names are
+        /// the sender's to write.)
         case passphraseRequired
-        /// Encrypted to keys this Mac has no secret half of: not a failure
-        /// of the message either.
-        case noSecretKey
         case decryptionFailed
         /// Decrypted without an integrity check: content withheld (EFAIL).
         case notIntegrityProtected
@@ -142,9 +141,8 @@ enum PGPSecurityRules {
             switch error {
             case .unavailable: (tone, reason) = (.neutral, .decryptionUnavailable)
             // Waiting for the user, not something wrong with the message:
-            // a neutral lock, as Gmail shows an encrypted message.
+            // a neutral lock.
             case .passphraseRequired: (tone, reason) = (.neutral, .passphraseRequired)
-            case .noSecretKey: (tone, reason) = (.neutral, .noSecretKey)
             case .notIntegrityProtected: (tone, reason) = (.error, .notIntegrityProtected)
             default: (tone, reason) = (.error, .decryptionFailed)
             }

@@ -518,7 +518,8 @@ enum Markdown {
     /// is the URL), bold and italic are `*text*`, and the other markers go
     /// (headings, strikethrough, underline tags, inline-code backticks,
     /// code fences). Lists, `>` quotes, math and bare URLs stay as typed.
-    /// A draft keeps the Markdown: it reopens from it.
+    /// A draft keeps the Markdown: it reopens from it. Callers pass the
+    /// authored text only (`sentPlainText`): a quoted original is verbatim.
     static func plainText(_ source: String) -> String {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
@@ -532,6 +533,14 @@ enum Markdown {
             out.append(inFence ? String(line) : inlinePlainText(stripHeadingPrefix(String(line))))
         }
         return out.joined(separator: "\n")
+    }
+
+    /// The text/plain part of an outgoing body: the authored head through
+    /// `plainText`, the quoted or forwarded original after it untouched, as
+    /// Gmail quotes it.
+    static func sentPlainText(_ body: String) -> String {
+        guard let quote = ComposeQuote.quoteStart(in: body) else { return plainText(body) }
+        return plainText(String(body[..<quote])) + String(body[quote...])
     }
 
     /// One line of `plainText`. Code, math and URLs are set aside first so
@@ -557,7 +566,10 @@ enum Markdown {
         }
         work = replaceAll(work, regex: TextDirection.bareURLRegex) { protect($0[0]) }
         work = replaceAll(work, regex: CompiledPattern.underline) { $0[2] }
-        work = replaceAll(work, regex: CompiledPattern.boldStar) { "*\($0[2])*" }
+        // Twice: `***x***` is bold around `*x*` and leaves `**x**` once.
+        for _ in 0..<2 {
+            work = replaceAll(work, regex: CompiledPattern.boldStar) { "*\($0[2])*" }
+        }
         work = replaceAll(work, regex: CompiledPattern.boldUnderscore) { "*\($0[2])*" }
         work = replaceAll(work, regex: CompiledPattern.strikethrough) { $0[1] }
         work = replaceAll(work, regex: CompiledPattern.italicUnderscore) { "*\($0[2])*" }
@@ -1125,7 +1137,8 @@ enum Markdown {
         static let inlineCode = compile(#"`([^`\n]+)`"#)
         static let displayMath = compile(#"\$\$([^$]+)\$\$"#)
         static let inlineMath = compile(Markdown.inlineMathPattern)
-        static let link = compile(#"\[([^\]]*)\]\(([^)\s]+)\)"#)
+        /// One level of balanced parentheses in the URL (`…/Foo_(bar)`).
+        static let link = compile(#"\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#)
         static let boldStar = compile(Markdown.boldStarPattern)
         static let boldUnderscore = compile(Markdown.boldUnderscorePattern)
         static let strikethrough = compile(#"~~([^~\n]+)~~"#)

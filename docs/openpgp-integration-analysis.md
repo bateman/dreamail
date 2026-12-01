@@ -140,8 +140,8 @@ an error.
   valid signature (not covered by it); encrypted parts inside a larger message
   decrypted only on request (EFAIL); every decryption failure with the same
   text ("This message could not be decrypted."), while a message waiting
-  for the passphrase or encrypted to a key this Mac lacks has a neutral
-  "Encrypted" lock; PGP/MIME structural parts (`signature.asc`,
+  for the passphrase has a neutral lock ("Encrypted — enter your passphrase
+  to read it"; no secret key stays the uniform failure, DEC-064); PGP/MIME structural parts (`signature.asc`,
   `encrypted.asc`) are never attachments; signed mark only when the
   signed address is the one shown as sender (`PGPDisplay.bound`).
 - **Outside the view**: decrypted text does not go to the search index, AI

@@ -752,7 +752,7 @@ extension MailStore {
         // text/plain as Gmail writes it (`label <url>`, `*bold*`, no other
         // markers); the HTML part keeps the formatting. Drafts keep the
         // Markdown (`saveDraft`): they reopen from it.
-        let content = MIMEBuilder.Content(bodyText: Markdown.plainText(body),
+        let content = MIMEBuilder.Content(bodyText: Markdown.sentPlainText(body),
                                           bodyHTML: bodyHTML, attachments: attachments)
         return (envelope, content, apiAccountId, identityEmail)
     }

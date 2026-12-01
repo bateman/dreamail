@@ -508,6 +508,29 @@ final class MarkdownTests: XCTestCase {
                        "let a_b_c = 1 **x**\nafter")
     }
 
+    func testSentPlainTextBoldItalicAndParenthesesInURLs() {
+        XCTAssertEqual(Markdown.plainText("***x*** here"), "*x* here")
+        XCTAssertEqual(Markdown.plainText("[Foo](https://en.wikipedia.org/wiki/Foo_(bar))"),
+                       "Foo <https://en.wikipedia.org/wiki/Foo_(bar)>")
+        XCTAssertTrue(Markdown.toHTML("[Foo](https://e.org/Foo_(bar))")
+            .contains("href=\"https://e.org/Foo_(bar)\""), "same rule in the HTML part")
+    }
+
+    /// A reply quotes the original as it is: only the authored text changes.
+    func testSentPlainTextLeavesAReplyQuoteVerbatim() {
+        let body = "See [docs](https://e.org)\n\nOn Mon, 1 Dec 2026 at 10:00, Ann <a@e.org> wrote:\n> run `make_all` and __x__\n> # not a heading"
+        XCTAssertEqual(Markdown.sentPlainText(body),
+                       "See docs <https://e.org>\n\nOn Mon, 1 Dec 2026 at 10:00, Ann <a@e.org> wrote:\n> run `make_all` and __x__\n> # not a heading")
+    }
+
+    /// A forwarded original likewise.
+    func testSentPlainTextLeavesAForwardVerbatim() {
+        let body = "**FYI**\n" + "\n" + ForwardComposer.marker + "\nFrom: Ann <a@e.org>\n\n[x](https://e.org) ```code```"
+        let sent = Markdown.sentPlainText(body)
+        XCTAssertTrue(sent.hasPrefix("*FYI*\n"), sent)
+        XCTAssertTrue(sent.hasSuffix("\n\n[x](https://e.org) ```code```"), sent)
+    }
+
     /// What is not formatting stays as typed.
     func testSentPlainTextKeepsWhatIsNotFormatting() {
         let kept = "- one\n- two\n1. a\n> quoted\nsnake_case 2 * 3 * 4 $E=mc^2$ https://x.org/a_b_"

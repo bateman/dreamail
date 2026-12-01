@@ -152,9 +152,6 @@ struct PGPBodyReplacement: View {
     let fontScale: Double
     /// The web view's identity for an HTML body (`HTMLBodyView.contentID`).
     var contentID: String = ""
-    /// The card's decision: always false for anything encrypted
-    /// (`PGPRenderPolicy.blocksRemoteContent`, EFAIL).
-    var allowRemoteImages = false
     /// The card's "Show plain text".
     var showPlainText = false
     @State private var passphrase = ""
@@ -170,8 +167,10 @@ struct PGPBodyReplacement: View {
             } else {
                 // Same renderer, CSP, script and link rules as any HTML mail;
                 // only the engine's output reaches it.
+                // Never remote content: an encrypted body (EFAIL) or one under
+                // a valid signature, which does not cover it.
                 HTMLBodyView(contentID: contentID, html: html,
-                             allowRemoteImages: allowRemoteImages, fontScale: fontScale,
+                             allowRemoteImages: false, fontScale: fontScale,
                              height: $htmlHeight)
                     .frame(height: htmlHeight)
                     .frame(maxWidth: .infinity, alignment: .top)

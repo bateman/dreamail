@@ -71,7 +71,9 @@ enum MessageParser {
                      attachments: &attachments, inlineBlobs: &inlineBlobs,
                      path: [], skipping: structural)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
-            bodyHTML = CIDImageInliner.rewrite(bodyHTML, parts: inlineBlobs)
+            // Persisted with the body: a smaller budget than on screen.
+            bodyHTML = CIDImageInliner.rewrite(bodyHTML, parts: inlineBlobs,
+                                               maxOutputBytes: CIDImageInliner.maxPersistedBodyBytes)
             html = bodyHTML
         }
         if text.isEmpty, let html { text = Self.stripHTML(html) }

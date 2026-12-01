@@ -16,14 +16,14 @@ minor versions may still change behavior.
   Gmail does, through the same renderer as other mail; remote images never
   load in an encrypted message or under a valid signature (the signature
   does not cover them), and replies quote the text only. A message
-  waiting for your passphrase, or encrypted to a key this Mac does not
-  have, shows a grey "Encrypted" lock instead of the red "could not be
-  decrypted".
+  waiting for your passphrase shows a grey "Encrypted — enter your
+  passphrase to read it" lock instead of the red "could not be decrypted".
 
 - **Sent mail's plain-text part is written as Gmail writes it.** Links are
   `label <url>` (the URL alone when the label is the URL), bold and italic
   are `*text*`, and the other Markdown markers (headings, strikethrough,
-  inline code) are gone. Drafts keep their formatting.
+  inline code) are gone. A quoted or forwarded original is left as it was.
+  Drafts keep their formatting.
 
 - **Attachments wrap onto new lines.** Under a message, the attachment
   tiles used to sit in one row that ran off the right edge, so with more than

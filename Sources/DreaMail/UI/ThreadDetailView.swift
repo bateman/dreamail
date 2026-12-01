@@ -2660,7 +2660,8 @@ struct MessageCard: View {
     }
 
     /// The OpenPGP body is the HTML part of the signed or decrypted entity:
-    /// "Show plain text" and "Load images" apply as for any HTML mail.
+    /// "Show plain text" applies as for any HTML mail (never "Load images":
+    /// such a body always blocks remote content).
     private var pgpShowsHTML: Bool {
         if case .html? = pgpBody { return true }
         return false
@@ -2696,7 +2697,7 @@ struct MessageCard: View {
                       ? "Render the HTML body again"
                       : "Show the multipart plain-text alternative (no remote images; useful when HTML is unreadable)")
             }
-            if (message.bodyHTML != nil && pgpBody == nil) || pgpShowsHTML, !allowRemoteImages, !showPlainText,
+            if message.bodyHTML != nil, pgpBody == nil, !allowRemoteImages, !showPlainText,
                !store.openPGP.blocksRemoteContent(message, candidate: pgpCandidate) {
                 // Click loads this message; chevron / long-press offers the thread.
                 Menu {
@@ -2847,7 +2848,7 @@ struct MessageCard: View {
             allow = remote.loadAllowsRemoteImages
         }
         // OpenPGP: the text shown in place of the body, or its notice; an
-        // HTML body prints like any other (remote content as on screen).
+        // HTML body prints like any other, never with remote content.
         var text = message.bodyText
         let replacement: String? = {
             switch pgpBody {
@@ -2859,7 +2860,7 @@ struct MessageCard: View {
         if case .html(let shownHTML, let shownText)? = pgpBody {
             html = shownHTML
             text = shownText
-            allow = allowRemoteImages
+            allow = false
         }
         let body = MessagePrint.body(replacement: replacement, showPlainText: showPlainText,
                                      html: html, text: text)
@@ -2986,8 +2987,7 @@ struct MessageCard: View {
         // so nested `>` history doesn't stay visible by default.
         if let pgpBody {
             PGPBodyReplacement(display: pgpBody, accountId: message.accountId, fontScale: fontScale,
-                               contentID: "pgp:\(message.id)", allowRemoteImages: allowRemoteImages,
-                               showPlainText: showPlainText)
+                               contentID: "pgp:\(message.id)", showPlainText: showPlainText)
         } else if hasQuotedTrail, let head = textHead, !showQuoted {
             PlainTextBody(text: head, fontScale: fontScale)
         } else if showPlainText, !message.bodyText.isEmpty {
