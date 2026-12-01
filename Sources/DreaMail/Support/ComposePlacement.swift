@@ -157,6 +157,14 @@ enum ComposePlacement {
                    max(minFloatingCardHeight, available))
     }
 
+    /// Full screen new message (Gmail's toggle): the host's height less the
+    /// floating gutters, never below the floating floor.
+    static func fullScreenCardHeight(hostHeight: CGFloat) -> CGFloat {
+        guard hostHeight > 1 else { return preferredFloatingCardHeight }
+        return max(minFloatingCardHeight,
+                   hostHeight - floatingBottomPadding - floatingTopGutter)
+    }
+
     /// Resize continuously with the pane instead of jumping between fixed
     /// height modes. A very short pane returns zero so the caller can float.
     static func effectiveInlineCardHeight(paneHeight: CGFloat) -> CGFloat {

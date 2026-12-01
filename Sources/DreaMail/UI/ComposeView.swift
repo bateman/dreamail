@@ -1257,6 +1257,25 @@ struct ComposeView: View {
                 .help("Minimize")
                 .pmHitTarget()
                 .accessibilityLabel("Minimize")
+                // Gmail's Full screen, between Minimize and Close.
+                if !isSplit {
+                    Button {
+                        store.composeFullScreen.toggle()
+                    } label: {
+                        Image(systemName: store.composeFullScreen
+                              ? "arrow.down.right.and.arrow.up.left"
+                              : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.composeFullScreen ? "Exit full screen" : "Full screen")
+                    .pmHitTarget()
+                    .accessibilityLabel(store.composeFullScreen ? "Exit full screen" : "Full screen")
+                    .accessibilityIdentifier("compose.fullScreen")
+                }
             }
             closeButton
         }
@@ -1342,6 +1361,9 @@ struct ComposeView: View {
 
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 0) {
+          // Everything between the header and the footer: when it does not
+          // fit, it is cut here, never the footer (Send).
+          VStack(alignment: .leading, spacing: 0) {
             // Reply/forward context. Forwards always start a new Gmail
             // conversation (as on gmail.com); say so so users don't
             // expect the Kearney-style source thread to absorb the send.
@@ -1571,7 +1593,9 @@ struct ComposeView: View {
             // picker's list height inside a fixed card; only fill when `/`
             // is idle.
             if !slashActive {
+                // Last to get room: the editor and the signature share it first.
                 Spacer(minLength: 0)
+                    .layoutPriority(-1)
             }
 
             if !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments {
@@ -1672,6 +1696,9 @@ struct ComposeView: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("compose.signStatus")
             }
+          }
+          .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+          .clipped()
 
             // Priority split: right cluster (draft status + trash + Send) is
             // fixedSize so it never clips under the card's topLeading frame;

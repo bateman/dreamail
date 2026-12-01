@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Send stays on a new message with a tall signature; Full screen.** In
+  the floating compose card (500 pt high), a rendered Gmail signature with
+  many lines pushed the bottom bar (attach, formatting, Snippets, trash,
+  Send) below the card's edge, where it was cut off. The signature now
+  shares the room with the text, down to about three lines, and scrolls
+  inside; whatever does not fit between the header and the bar (Cc and Bcc,
+  panels, notices) is cut there instead of the bar. As in Gmail, a new message's
+  header now has Full screen between Minimize and Close: the card takes
+  the window's height, and the same button brings it back.
+
 - **UI tests and the demo can no longer wipe the Debug app's data.**
   `make ui-test` (local and CI) builds the app under test as
   `io.github.bateman.DreaMail.uitest`, with its own sandbox container, and
