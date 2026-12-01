@@ -243,8 +243,6 @@ struct ComposeView: View {
 
     private var isInline: Bool { request.presentation == .inline }
     private var isSplit: Bool { request.presentation == .split }
-    /// Pane fill is layout-derived from floating (empty reading pane); the
-    /// request stays `.floating` so minimize / Gmail card chrome still apply.
 
     /// Draft id chain for replace / send / discard (autosave may have moved it).
     private var liveDraft: Message? { replacingDraft ?? (serverDraftGone ? nil : editingDraft) }
@@ -2453,9 +2451,12 @@ struct ComposeView: View {
             // from an earlier build or Gmail web.
             let style = request.restore?.signatureStyle
                 ?? ComposeSignature.markedStyle(in: editingDraft?.bodyHTML) ?? .legacy
+            // Every account's signatures: a draft moved to another sender
+            // keeps a signature DreaMail can still swap (one signature).
             let restored = ComposeSignatureState.restored(
-                head: signatureHead, among: senderSignatures,
-                accountId: fromAccountId.isEmpty ? nil : fromAccountId, style: style)
+                head: signatureHead, among: store.signatureBook.signatures,
+                accountId: fromAccountId.isEmpty ? nil : fromAccountId, style: style,
+                draftHTML: request.restore == nil ? editingDraft?.bodyHTML : nil)
             signatureState = restored.state
             writeSignatureHead(restored.head, state: restored.state)
         }

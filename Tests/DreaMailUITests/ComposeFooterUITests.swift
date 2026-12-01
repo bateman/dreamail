@@ -28,8 +28,8 @@ final class ComposeFooterUITests: XCTestCase {
         return app
     }
 
-    /// A conversation open first, so the new message is the floating card
-    /// (an empty reading pane would be filled by it instead).
+    /// A conversation open first: the new message is the floating card
+    /// over it.
     private func openNewMessage(_ app: XCUIApplication) -> XCUIElement {
         let thread = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:t1").firstMatch
@@ -109,6 +109,47 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
                       "leaving full screen gives the floating card back: \(card.frame)")
         assertFooterInside(card, "back to floating")
+    }
+
+    /// A draft opened again from Drafts (draft-only: the reading pane stays
+    /// empty) is the same 500 pt floating card, and its Gmail signature
+    /// (`DemoSeed` t12, saved in Gmail web) is shown once, rendered, with
+    /// no copy of it as text in the editor.
+    func testAReopenedDraftIsTheFloatingCardWithItsSignatureOnce() {
+        let app = launchDemo()
+        let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
+        let signature = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'compose.richSignature' OR label == 'Signature'"))
+        // The Gmail signature arrives in the background at launch: a new
+        // message shows it rendered once it is there; then it closes.
+        let thread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(thread.appears(timeout: 10))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(card.appears(timeout: 5))
+        XCTAssertTrue(signature.firstMatch.appears(timeout: 15), "the Gmail signature has arrived")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { !card.exists }, "the untouched message closes")
+
+        let drafts = app.descendants(matching: .any).matching(identifier: "sidebar.drafts").firstMatch
+        XCTAssertTrue(drafts.appears(timeout: 5))
+        drafts.click()
+        let row = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t12").firstMatch
+        XCTAssertTrue(row.appears(timeout: 10), "the demo draft is in Drafts")
+        row.click()
+        XCTAssertTrue(card.appears(timeout: 5), "the draft opens in the floating card")
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
+                      "a reopened draft is \(floatingHeight) pt high, not \(card.frame.height)")
+        XCTAssertTrue(signature.firstMatch.appears(timeout: 5), "its signature is shown rendered")
+        XCTAssertEqual(signature.count, 1, "the signature once")
+        let editor = app.textViews.matching(identifier: "compose.body").firstMatch
+        XCTAssertTrue(editor.appears(timeout: 5))
+        let text = editor.value as? String ?? ""
+        XCTAssertTrue(text.contains("Agenda"), "the draft's text is in the editor: \(text)")
+        XCTAssertFalse(text.contains("-- "), "no signature as text in the editor: \(text)")
+        XCTAssertFalse(text.contains("*Example Studio*"), "no Markdown markers: \(text)")
+        assertFooterInside(card, "reopened draft")
     }
 
     func testCcBccAndTallSignatureKeepFooter() {

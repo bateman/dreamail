@@ -11,12 +11,6 @@ enum ComposePresentation: String, Equatable {
     /// column, the draft the right. Entered from a thread-bound compose
     /// (reply / forward / reopened reply draft) via ⇧⌘↩ or the header button.
     case split
-    /// Reading-pane fill: elevated compose card that claims an empty detail
-    /// column (Superhuman-style primary surface, Gmail card chrome). Derived
-    /// at layout time from floating when the pane has no conversation — never
-    /// stored on `ComposeRequest` and never the preferred placement for an
-    /// in-thread reply.
-    case pane
 }
 
 /// Pure placement rules for compose — kept free of MailStore so tests can
@@ -54,76 +48,22 @@ enum ComposePlacement {
     ///
     /// - Inline demotes to floating when the pane is too short for a usable
     ///   dock + thread strip.
-    /// - Floating promotes to pane fill when the reading pane is empty and
-    ///   large enough to host a real writing surface (empty-pane autoexpand).
-    /// - Replies stay `.inline` and never become `.pane` — the thread remains
-    ///   the primary surface.
+    /// - Floating stays the 500 pt card, also over an empty reading pane,
+    ///   as in Gmail: only Full screen makes it bigger.
     /// - Split is never demoted by pane metrics (it owns the window).
-    /// - A reopened draft stays the floating card: Gmail reopens a draft at
-    ///   its normal size. Opening a draft-only row clears the selection, so
-    ///   the pane is always empty then and would otherwise be filled.
     static func resolvedPresentation(
         _ preferred: ComposePresentation,
-        paneHeight: CGFloat,
-        readingPaneEmpty: Bool = false,
-        paneWidth: CGFloat = 0,
-        reopensDraft: Bool = false
+        paneHeight: CGFloat
     ) -> ComposePresentation {
         switch preferred {
-        case .split:
+        case .split, .floating:
             return preferred
         case .inline:
             guard paneHeight > 1 else { return preferred }
             return effectiveInlineCardHeight(paneHeight: paneHeight) > 0
                 ? preferred
                 : .floating
-        case .floating, .pane:
-            // `.pane` is derived-only (never stored on ComposeRequest). If a
-            // caller ever persisted it, demote when the pane is no longer empty.
-            guard readingPaneEmpty, !reopensDraft,
-                  shouldPaneFill(paneHeight: paneHeight, paneWidth: paneWidth)
-            else { return .floating }
-            return .pane
         }
-    }
-
-    /// Whether the detail column is mounted and idle (no open conversation).
-    ///
-    /// Pane fill only makes sense in three-pane layout: `.list` /
-    /// `.threadFocus` have no detail column, and `.compactDetail` always has
-    /// an open conversation. Do not rely on PreferenceKey frames alone —
-    /// stale frames can linger after the detail column unmounts.
-    static func readingPaneIsEmpty(
-        layoutMode: MailLayoutMode,
-        openedThreadId: String?
-    ) -> Bool {
-        layoutMode == .threePane && openedThreadId == nil
-    }
-
-    /// Whether an empty reading pane is large enough for pane-fill compose.
-    static func shouldPaneFill(paneHeight: CGFloat, paneWidth: CGFloat) -> Bool {
-        paneHeight >= minPaneFillHeight && paneWidth >= minPaneFillWidth
-    }
-
-    /// Smallest empty pane that still feels like a primary writing surface.
-    static let minPaneFillHeight: CGFloat = 360
-    /// Narrowest empty pane that keeps From/To/Subject usable (matches the
-    /// split draft-column floor so the card is never thinner than side-by-side).
-    static let minPaneFillWidth: CGFloat = minSplitComposeWidth
-    /// Inset of the pane-fill card from the reading-pane edges — keeps the
-    /// elevated card readable as compose chrome, not a full-bleed document.
-    ///
-    /// Top is applied by shortening card height (bottom-trailing overlay); the
-    /// bottom EdgeInsets pad is `paneBottomPadding`. Host and pane bottoms
-    /// must align for the top gutter to equal `paneTopPadding`.
-    static let paneTopPadding: CGFloat = 12
-    static let paneBottomPadding: CGFloat = 12
-    static var paneSidePadding: CGFloat { inlineSidePadding }
-
-    /// Card height when filling an empty reading pane (pane − top/bottom pad).
-    static func effectivePaneCardHeight(paneHeight: CGFloat) -> CGFloat {
-        guard paneHeight > 1 else { return preferredFloatingCardHeight }
-        return max(0, paneHeight - paneTopPadding - paneBottomPadding)
     }
 
     /// Historical floating card body height (ContentView chrome default).
@@ -251,8 +191,7 @@ enum ComposePlacement {
         /// Leading inset from the host's leading edge (0 for floating/split).
         /// Used only as a pin-to-pane layout gutter — ContentView must mark
         /// that spacer `.allowsHitTesting(false)` so sidebar/list clicks pass
-        /// through (pane-fill is nearly full height and would otherwise block
-        /// the whole left columns).
+        /// through.
         var leading: CGFloat
         /// Card width (already clamped to fit the host when measured).
         var width: CGFloat
@@ -288,11 +227,8 @@ enum ComposePlacement {
                                    maxAllowed: hostMeasured ? hostW - trail : nil)
             return CardChrome(leading: 0, width: width, trailingPadding: trail)
 
-        case .inline, .pane:
-            // Pane fill reuses the inline pin (reading-column gutters) so the
-            // card reads as compose chrome inside the detail column, not a
-            // full-bleed sheet.
-            let side = presentation == .pane ? paneSidePadding : inlineSidePadding
+        case .inline:
+            let side = inlineSidePadding
             let measured = inlineMetrics(host: host, pane: pane, sidePadding: side)
             var leading = measured?.leading
                 ?? fallbackLeadingInset(layoutMode: layoutMode)

@@ -16,10 +16,20 @@ minor versions may still change behavior.
   OpenPGP keys opens or a message is composed from their address, with no
   need to import them again.
 
-- **A reopened draft opens at the normal size.** Opening a draft from the
-  list empties the reading pane, and the compose card filled the empty pane
-  to almost the window's height. As in Gmail, a reopened draft now opens as
-  the 500 pt floating card; Full screen still makes it taller.
+- **Compose always opens at the normal size.** Over an empty reading pane
+  (a draft opened from the list, or a new message with no conversation
+  open, as after switching account) the compose card filled the pane to
+  almost the window's height. As in Gmail, every new message and reopened
+  draft is now the 500 pt floating card; only Full screen makes it taller.
+
+- **A reopened draft shows its signature once.** A draft saved in Gmail
+  web or on the phone came back with its signature as text in the body,
+  with `*` around bold lines, and an earlier version could save a stored
+  text signature above the rendered one, so both showed. A reopened draft
+  now shows its Gmail signature once, rendered, when its HTML carries one
+  of the account's Gmail signatures unchanged; a stored signature left as
+  text above it goes. A signature of another account is recognised too, so
+  choosing or changing the sender replaces it instead of adding a second.
 
 - **"Import your secret key…" imports the secret key again.** Settings →
   OpenPGP keys read which import button was used only after the file panel

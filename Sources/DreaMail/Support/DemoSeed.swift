@@ -349,10 +349,11 @@ enum DemoSeed {
                  listUnsubscribe: String? = nil,
                  listUnsubscribePost: String? = nil,
                  to: String? = nil, cc: String = "", deliveredTo: String? = nil,
-                 html: String? = nil, sent: Bool = false, trashed: Bool = false) {
+                 html: String? = nil, sent: Bool = false, trashed: Bool = false,
+                 draft: Bool = false) {
             // The user's own reply is in Sent, not the Inbox; a deleted
-            // message is in the Trash only.
-            var labels = (trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
+            // message is in the Trash only; a draft in Drafts only.
+            var labels = (draft ? ["DRAFT"] : trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
             if starred { labels.append("STARRED") }
             if unread { labels.append("UNREAD") }
             out.append(Message(
@@ -486,6 +487,24 @@ enum DemoSeed {
             snippet: "Thanks everyone, the rota is settled. See you at the plot on Saturday morning.",
             body: "Thanks everyone, the rota is settled.\n\nSee you at the plot on Saturday morning.\n\nSam",
             hoursAgo: 64, unread: false)
+
+        // A draft saved in Gmail web: Gmail wrote its text part from the
+        // HTML (`*bold*`, a link as `label <url>`), and its HTML carries the
+        // account's Gmail signature. Opened again it shows that signature
+        // once, rendered (UI test of the reopened draft).
+        let signature = gmailSignatures(environment: ProcessInfo.processInfo.environment)[account] ?? ""
+        add("t12", from: "Alex Rivera <\(account)>",
+            subject: "Notes for Monday",
+            snippet: "Agenda: the inbox layout, then the dark mode compose window.",
+            body: "Agenda: the inbox layout, then the dark mode compose window.\n\n-- \n"
+                + "Alex Rivera\n*Example Studio*\nexample.com <https://example.com>\n",
+            hoursAgo: 2, unread: false,
+            to: "Dana Okafor <dana@brightloop.io>",
+            html: "<div dir=\"ltr\">Agenda: the inbox layout, then the dark mode compose window.<br><br>"
+                + "<span class=\"gmail_signature_prefix\">-- </span><br>"
+                + "<div dir=\"ltr\" class=\"gmail_signature\" data-smartmail=\"gmail_signature\">"
+                + signature + "</div></div>",
+            draft: true)
 
         return out
     }
