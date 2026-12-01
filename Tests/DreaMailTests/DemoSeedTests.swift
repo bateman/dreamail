@@ -97,6 +97,29 @@ final class DemoSeedTests: XCTestCase {
         XCTAssertFalse(UserDefaults.standard.bool(forKey: "demoModeEnabled"))
     }
 
+    /// t13 feeds the attachment strip's UI tests: many files, long names. It
+    /// is added without moving the earlier messages' ids.
+    func testDemoHasAThreadWithManyLongNamedAttachments() throws {
+        let (pool, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        XCTAssertTrue(DemoSeed.activate(pool))
+        let (names, firstId, unread) = try pool.read { db in
+            (try String.fetchAll(db, sql: """
+                SELECT a.filename FROM attachment a JOIN message m ON m.id = a.messageId
+                WHERE m.threadId = ? ORDER BY a.id
+                """, arguments: ["\(DemoSeed.account):t13"]),
+             try String.fetchOne(db, sql: "SELECT id FROM message WHERE threadId = ?",
+                                 arguments: ["\(DemoSeed.account):t1"]),
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message WHERE threadId = ? AND isUnread = 1",
+                              arguments: ["\(DemoSeed.account):t13"]) ?? -1)
+        }
+        XCTAssertEqual(names, DemoSeed.manyAttachmentFiles.map(\.name))
+        XCTAssertGreaterThanOrEqual(names.count, 8)
+        XCTAssertTrue(names.contains { $0.count > 50 }, "long names to truncate")
+        XCTAssertEqual(firstId, "\(DemoSeed.account):m_t1_0", "existing message ids are unchanged")
+        XCTAssertEqual(unread, 0, "the new thread adds no unread count")
+    }
+
     func testDatabaseReadFailureNeverActivatesDemo() throws {
         let (pool, path) = try makeDatabase()
         defer { try? FileManager.default.removeItem(atPath: path) }
