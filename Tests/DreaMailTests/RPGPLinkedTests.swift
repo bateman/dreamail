@@ -878,6 +878,76 @@ final class RPGPLinkedTests: XCTestCase {
         try await assertYourKey()
     }
 
+    /// A secret key imported (not generated here) signs from the account's
+    /// own address: the import binds it to that address, so compose offers
+    /// Sign and Encrypt. An address that has a key keeps it, an address that
+    /// is not a sending address is not bound, and a key imported before
+    /// imports bound (an earlier build) is bound by the backfill.
+    @MainActor
+    func testAnImportedSecretKeySignsFromItsAddress() async throws {
+        let me = "alice@example.org", other = "carol@example.org", fresh = "dave@example.org"
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            for id in [me, other, fresh] {
+                try Account(id: id, displayName: id, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            }
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        func backup(_ address: String) async throws -> PGPGeneratedKey {
+            try await center.generateKey(accountId: me, name: "Alice", address: address,
+                                         passphrase: alicePassphrase)
+        }
+
+        // Imported: bound to the account's address, and it signs.
+        let imported = try await backup(me)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: imported), accountId: me,
+                                        secret: true, sendingAddresses: [me])
+        let signer = await center.signingKey(accountId: me, address: me)
+        XCTAssertEqual(signer, imported.summary.key)
+        let envelope = MIMEBuilder.Envelope(from: "Alice <\(me)>", to: "Bob <bob@example.org>",
+                                            subject: "Signed", messageId: "<i1@example.org>")
+        let sent = try await center.signedMessage(envelope, MIMEBuilder.Content(bodyText: "Hi\n", bodyHTML: nil),
+                                                  accountId: me, address: me, passphrase: alicePassphrase)
+        XCTAssertTrue(String(decoding: sent, as: UTF8.self).contains("multipart/signed"))
+
+        // A second key for the same address: the first stays its key.
+        let second = try await backup(me)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: second), accountId: me,
+                                        secret: true, sendingAddresses: [me])
+        let kept = await center.signingKey(accountId: me, address: me)
+        XCTAssertEqual(kept, imported.summary.key)
+
+        // A key for an address that is not a sending address of the account.
+        let foreign = try await backup("someone@example.net")
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: foreign), accountId: other,
+                                        secret: true, sendingAddresses: [other])
+        let none = try await center.identities(accountId: other)
+        XCTAssertEqual(none, [:])
+
+        // Imported as an earlier build did (no binding), then backfilled;
+        // never over a fictional mailbox, and idempotent.
+        let earlier = try await backup(fresh)
+        _ = try await center.importKeys(PGPKeyBackup.contents(.secretKey, of: earlier), accountId: fresh,
+                                        secret: true)
+        let unbound = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertNil(unbound)
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh],
+                                      environment: ["DREAMAIL_UI_TEST": "1"])
+        let stillUnbound = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertNil(stillUnbound)
+        let revision = center.keysRevision
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh], environment: [:])
+        let backfilled = await center.signingKey(accountId: fresh, address: fresh)
+        XCTAssertEqual(backfilled, earlier.summary.key)
+        XCTAssertEqual(center.keysRevision, revision + 1)
+        await center.bindImportedKeys(accountId: fresh, sendingAddresses: [fresh], environment: [:])
+        XCTAssertEqual(center.keysRevision, revision + 1, "nothing left to bind")
+    }
+
     /// "Export public key…" of "Your key": the file is the certificate as
     /// stored at generation (user IDs and self-signatures included), one
     /// armored public block with no secret key packet. "Import public

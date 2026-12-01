@@ -84,6 +84,8 @@ final class PGPCenter {
     private(set) var generation = 0
     /// Bumped whenever an account's keys change, so Settings reloads.
     private(set) var keysRevision = 0
+    /// Accounts and addresses `bindImportedKeys` looked at for a keys revision.
+    @ObservationIgnored private var bindingsChecked: Set<String> = []
     /// The last passphrase tried for an account was wrong.
     private(set) var wrongPassphrase: Set<String> = []
 
@@ -324,10 +326,23 @@ final class PGPCenter {
     /// would keep only the public half, and the key would not be "Your
     /// key"). A secret import counts only once every key's secret half reads
     /// back from the secret store; otherwise it fails, never "Imported".
-    func importKeys(_ data: Data, accountId: String, secret: Bool) async throws -> [PGPKeySummary] {
+    ///
+    /// A secret key that can sign becomes the key of each of
+    /// `sendingAddresses` its user IDs name (`plannedBindings`), so it can
+    /// sign as a generated key does; an address's usable key is kept.
+    func importKeys(_ data: Data, accountId: String, secret: Bool,
+                    sendingAddresses: [String] = []) async throws -> [PGPKeySummary] {
         let inspected = try await inspect(data, accountId: accountId)
         if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
-        let engine = engine(accountId: accountId)
+        var store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        if secret, let plan = await plannedBindings(for: inspected, accountId: accountId,
+                                                    sendingAddresses: sendingAddresses) {
+            store.identityBindings = Dictionary(plan.bindings.map { ($0.key, $0.addresses) },
+                                                uniquingKeysWith: { first, _ in first })
+            store.replaceableKeys = plan.replaceable
+        }
+        let engine = makeEngine(store)
         // Also on a failure: a secret import stores certificates before the
         // secret halves, so a Keychain that refuses still changed the keys.
         defer { keysChanged(accountId: accountId) }
@@ -484,6 +499,87 @@ final class PGPCenter {
            !owners.contains(where: { $0.accountId == accountId }) {
             forgetSendPermission(accountId)
         }
+    }
+
+    /// What binding `candidates` (secret keys) would do: each that can sign
+    /// becomes the key of the `sendingAddresses` its user IDs name whose key
+    /// is missing or can no longer sign (gone, no secret half, expired,
+    /// revoked, or refused by the outbound policy); the first candidate
+    /// wins an address. `replaceable` are those unusable keys' fingerprints.
+    /// A bound key the library cannot read counts as usable. Nil when the
+    /// keys cannot be read.
+    func plannedBindings(for candidates: [PGPKeySummary], accountId: String, sendingAddresses: [String]) async
+        -> (bindings: [(key: PGPKeyReference, addresses: [String])], replaceable: [String])? {
+        guard enabled else { return nil }
+        guard let read = try? await database.read({ db in
+            (try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+                .fetchAll(db),
+             try PGPIdentityTable.identities(db, accountId: accountId))
+        }) else { return nil }
+        let (rows, bound) = read
+        let secretRows = Dictionary(rows.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
+        let engine = engine(accountId: accountId)
+        var replaceable: Set<String> = []
+        for fingerprint in Set(bound.values.map(\.fingerprint)) {
+            guard let row = secretRows[fingerprint] else { replaceable.insert(fingerprint); continue }
+            guard let listed = try? await engine.inspectKeys(row.certificate),
+                  let key = listed.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
+            if !PGPIdentityTable.canSign(key) { replaceable.insert(fingerprint) }
+        }
+        var free = sendingAddresses.map(PGPIdentityTable.normalized).filter { address in
+            bound[address].map { replaceable.contains($0.fingerprint) } ?? true
+        }
+        var bindings: [(key: PGPKeyReference, addresses: [String])] = []
+        for key in candidates where !free.isEmpty {
+            let addresses = PGPIdentityTable.bindableAddresses(key, sending: free)
+                .filter { bound[$0] != key.key }
+            guard !addresses.isEmpty else { continue }
+            bindings.append((key: key.key, addresses: addresses))
+            free.removeAll(where: addresses.contains)
+        }
+        return (bindings, replaceable.sorted())
+    }
+
+    /// Secret keys imported before an import bound them to an address: they
+    /// are bound as an import now binds (`plannedBindings`). Idempotent;
+    /// never replaces a usable binding; reads certificates only, no secret
+    /// key; nothing over a fictional mailbox (demo, UI test). Errors bind
+    /// nothing. With `oncePerRevision`, an account and set of addresses is
+    /// looked at once until its keys change.
+    func bindImportedKeys(accountId: String, sendingAddresses: [String], oncePerRevision: Bool = false,
+                          environment: [String: String] = ProcessInfo.processInfo.environment) async {
+        guard enabled, !AppDatabase.isFixtureMailbox(environment: environment) else { return }
+        let checkKey = "\(accountId)|\(keysRevision)|" + sendingAddresses.sorted().joined(separator: ",")
+        if oncePerRevision {
+            guard !bindingsChecked.contains(checkKey) else { return }
+            if bindingsChecked.count > 256 { bindingsChecked = [] }
+            bindingsChecked.insert(checkKey)
+        }
+        guard let rows = try? await database.read({ db in
+            try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+                .order(Column("addedAt"), Column("fingerprint")).fetchAll(db)
+        }), !rows.isEmpty, !sendingAddresses.isEmpty else { return }
+        let engine = engine(accountId: accountId)
+        var candidates: [PGPKeySummary] = []
+        for row in rows {
+            guard let listed = try? await engine.inspectKeys(row.certificate) else { continue }
+            candidates += listed.filter { $0.key.fingerprint == row.fingerprint }
+        }
+        guard let plan = await plannedBindings(for: candidates, accountId: accountId,
+                                               sendingAddresses: sendingAddresses),
+              !plan.bindings.isEmpty else { return }
+        let changed = (try? await database.write { db -> Bool in
+            var changed = false
+            for binding in plan.bindings {
+                for address in binding.addresses {
+                    try PGPIdentityTable.bindIfFree(db, accountId: accountId, address: address,
+                                                    key: binding.key, replacing: plan.replaceable)
+                    changed = changed || db.changesCount > 0
+                }
+            }
+            return changed
+        }) ?? false
+        if changed { keysRevision &+= 1 }
     }
 
     /// The key each sending address of `accountId` uses.
