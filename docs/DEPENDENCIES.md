@@ -65,8 +65,8 @@ checksum `441e553914f89dc6565fddc1abd5bf643ec172d5115733914959400e3f78dd3b`;
 
 To move to a new release, run the **Integrate dreamail-openpgp** workflow
 (Actions, manual only; empty version: the newest release). It first needs
-the whole CI, UI shards included, green on `main` (a manual run there,
-reused if one already passed). `.github/scripts/integrate-openpgp.py` then
+the whole CI, UI shards included, green on `main` (the push run of
+that commit, or a manual run, reused if it passed with the UI shards run). `.github/scripts/integrate-openpgp.py` then
 checks that the release's tag commit lies between the current pin and the
 new one on the library's `main`, and that `Package.swift` at the new commit,
 the release's `.sha256` asset and the downloaded zip agree. The workflow

@@ -3,8 +3,8 @@ name: Integrate dreamail-openpgp
 # Manual only: integrates a dreamail-openpgp release (the newest, or the
 # version given) and checks that it introduces no regression.
 #
-#   1. The whole CI (a manual run, UI shards included) must be green on
-#      main's head, reused if one already passed there, so that a failure
+#   1. The whole CI (UI shards included) must be green on main's head; a
+#      push or manual run that already passed there is reused, so that a failure
 #      on the branch can only come from the new pin.
 #   2. .github/scripts/integrate-openpgp.py picks the release, checks that
 #      its tag commit lies between the current and the new pin, and that
@@ -78,8 +78,9 @@ jobs:
           persist-credentials: false
 
       # The baseline: the same whole CI (UI shards included) green on main's
-      # head, so that a red branch can only come from the new pin. A manual
-      # run that already passed on that commit counts; otherwise one runs.
+      # head, so that a red branch can only come from the new pin. A push or
+      # manual run that passed on that commit with the UI shards counts;
+      # otherwise one runs.
       - name: Run CI on main as the baseline
         env:
           GH_TOKEN: ${{ github.token }}
