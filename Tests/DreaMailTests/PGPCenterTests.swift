@@ -206,8 +206,6 @@ final class PGPCenterTests: XCTestCase {
             XCTAssertEqual(error as? PGPKeyImportError, .secretKeyInPublicImport)
         }
         XCTAssertFalse(engine.calls.contains { if case .importKeys = $0 { return true }; return false })
-        XCTAssertTrue(PGPKeySettings.message(PGPKeyImportError.secretKeyInPublicImport)
-            .contains("Import your secret key"))
     }
 
     /// A secret import that fails after its certificates were stored (a

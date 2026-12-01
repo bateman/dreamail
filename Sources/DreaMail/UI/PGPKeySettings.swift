@@ -51,9 +51,7 @@ struct PGPKeySettings: View {
         let outboundNotices: [PGPKeyReference: String]
     }
 
-    enum ImportKind {
-        case publicKeys, secretKeys
-    }
+    typealias ImportKind = PGPKeyImportKind
 
     /// Signed and encrypted mail goes through Gmail's SMTP server, which
     /// needs its own Google permission, asked for this account only.
@@ -422,26 +420,6 @@ struct PGPKeySettings: View {
         case .keysUnavailable?: return "Your keys can’t be read right now. Unlock your Mac and try again."
         case nil: return error.localizedDescription
         }
-    }
-}
-
-/// The file panel of Settings → OpenPGP keys. What to import, and into
-/// which account, is fixed when the panel opens and kept apart from
-/// `isPresented`: SwiftUI sets that to false before it calls the panel's
-/// completion, so a kind derived from it read as "public" there and a secret
-/// key was imported as its public half only.
-struct PGPImportPanel: Equatable {
-    struct Request: Equatable {
-        let kind: PGPKeySettings.ImportKind
-        let accountId: String
-    }
-
-    var isPresented = false
-    private(set) var request: Request?
-
-    mutating func open(_ kind: PGPKeySettings.ImportKind, accountId: String) {
-        request = Request(kind: kind, accountId: accountId)
-        isPresented = true
     }
 }
 
