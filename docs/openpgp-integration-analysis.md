@@ -133,10 +133,15 @@ an error.
 - **Reading** (`PGP/PGPInspection.swift`, `PGPSecurity.swift`,
   `PGPDisplay.swift`, `UI/PGPMessageViews.swift`, `ThreadDetailView.swift:2549`):
   indicator next to the sender (`PGPIndicatorButton`) with a details
-  popover; decrypted or signed text shown as plain text only; remote images
-  blocked for the whole message; encrypted parts inside a larger message
+  popover; a decrypted or signed message renders like any other (its HTML
+  part, only from the decrypted or signed entity, through the same
+  renderer, CSP and link handling; its text part for "Show plain text" and
+  for replies); remote images blocked for the whole of an encrypted message; encrypted parts inside a larger message
   decrypted only on request (EFAIL); every decryption failure with the same
-  text ("This message could not be decrypted."); signed mark only when the
+  text ("This message could not be decrypted."), while a message waiting
+  for the passphrase or encrypted to a key this Mac lacks has a neutral
+  "Encrypted" lock; PGP/MIME structural parts (`signature.asc`,
+  `encrypted.asc`) are never attachments; signed mark only when the
   signed address is the one shown as sender (`PGPDisplay.bound`).
 - **Outside the view**: decrypted text does not go to the search index, AI
   context, notifications or server drafts (`PGPRenderPolicy`).
@@ -423,8 +428,8 @@ Small proposed changes:
 
 | Risk | State today | What is needed |
 |---|---|---|
-| **EFAIL** (direct exfiltration through HTML, CBC/CFB gadgets) | [V] Handled in reading: integrity required (MDC/AEAD), plain text only, remote content blocked, encrypted parts inside mixed messages only on request | Outbound: SEIPD v2 AEAD only [V]. In replies: never quote decrypted HTML |
-| **Remote content in decrypted mail** | [V] `blocksRemoteContent` for the whole message | Unchanged; showing decrypted content as text only is the main defence. If decrypted HTML is ever shown: a CSP with no network and no "load images" |
+| **EFAIL** (direct exfiltration through HTML, CBC/CFB gadgets) | [V] Handled in reading: integrity required (MDC/AEAD), only the decrypted entity rendered (never joined with the rest of the message), remote content blocked, encrypted parts inside mixed messages only on request and as text | Outbound: SEIPD v2 AEAD only [V]. In replies: never quote decrypted HTML |
+| **Remote content in decrypted mail** | [V] `blocksRemoteContent` for the whole message | Decrypted HTML is shown (as Gmail does, owner's request, 01/12/2026) with the blocked CSP (`img-src data: cid:`, no other source), no scripts, no "Load images", and replies quote only its text part |
 | **Trust model** | [V] Manual fingerprint confirmation; no web of trust; mark only if `From` matches a user ID | Outbound: encrypt only to confirmed keys; never bind a key to an address automatically (also for Autocrypt and WKD, scope D) |
 | **Downgrade to cleartext** | — | Forbidden by the library [V]; in the client: no "send unencrypted" as a recovery action, and a test that proves it |
 | **Bcc disclosure** | — | Separate copy or refusal (5.2) |

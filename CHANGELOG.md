@@ -7,6 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **OpenPGP messages read like any other.** The parts that make a message
+  signed or encrypted (`signature.asc`, `encrypted.asc`) are no longer
+  shown, counted or marked with a paperclip as attachments, whatever the
+  check found (Gmail never shows S/MIME's `smime.p7s`); a key or a
+  signature attached on its own still is. Messages synced earlier lose them
+  at the next sync. A signed or decrypted message now shows its HTML, as
+  Gmail does, through the same renderer as other mail; an encrypted one
+  never loads remote images, and replies quote its text only. A message
+  waiting for your passphrase, or encrypted to a key this Mac does not
+  have, shows a grey "Encrypted" lock instead of the red "could not be
+  decrypted".
+
+- **Sent mail's plain-text part is written as Gmail writes it.** Links are
+  `label <url>` (the URL alone when the label is the URL), bold and italic
+  are `*text*`, and the other Markdown markers (headings, strikethrough,
+  inline code) are gone. Drafts keep their formatting.
+
 - **Attachments wrap onto new lines.** Under a message, the attachment
   tiles used to sit in one row that ran off the right edge, so with more than
   a couple of files, or long names, some could not be seen, opened or
