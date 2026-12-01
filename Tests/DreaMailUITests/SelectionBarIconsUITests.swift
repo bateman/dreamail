@@ -32,6 +32,13 @@ final class SelectionBarIconsUITests: XCTestCase {
             .matching(identifier: "threadRow.you@example.com:\(id)").firstMatch
     }
 
+    private func attachHierarchy(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(string: app.debugDescription)
+        attachment.name = "Hierarchy: \(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func bar(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         // The count and the hint are texts: an `.any` match can resolve to a
         // wrapper with an empty label.
@@ -165,6 +172,8 @@ final class SelectionBarIconsUITests: XCTestCase {
         // unread, the click marks read. (Under More, the item says the same.)
         for (id, label) in expected where bar(app, id).exists {
             XCTAssertEqual(bar(app, id).label, label, id)
+            // Evidence for the macOS 27 run: the hierarchy around the bar.
+            if bar(app, id).label != label { attachHierarchy(app, "selection bar, \(id)") }
         }
     }
 

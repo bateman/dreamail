@@ -129,6 +129,19 @@ final class SidebarSingleSelectionUITests: XCTestCase {
                        "\(context): the band is not centred on the row \(id)")
         XCTAssertEqual(run.bottom - run.top, pitch, accuracy: 2,
                        "\(context): the band should fill the row's pitch \(pitch)")
+        if abs(run.bottom - run.top - pitch) > 2 {
+            // Evidence for the macOS 27 run: the rows measured, the window's
+            // hierarchy and the screenshot the runs were read from.
+            let rowsText = rows.map { "\($0.id) \($0.frame)" }.joined(separator: "\n")
+            let attachment = XCTAttachment(string: "run \(run)\nrows:\n\(rowsText)\n\n\(window.debugDescription)")
+            attachment.name = "Hierarchy: \(context)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            let shot = XCTAttachment(screenshot: window.screenshot())
+            shot.name = "Window: \(context)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
     }
 
     /// The vertical runs of accent in the sidebar column, read from one

@@ -438,6 +438,10 @@ final class SelectionAdvanceTests: XCTestCase {
         for event: NSEvent.EventType in [.leftMouseDown, .leftMouseUp, .rightMouseDown, .keyDown] {
             XCTAssertEqual(ListSelectionSource.intent(for: event), .click, "\(event)")
         }
+        // Keyboard navigation in the list (arrow keys) arrives as key events
+        // and keeps the intent it had before: the same as a click.
+        XCTAssertEqual(ListSelectionSource.intent(for: .keyDown), .click)
+        XCTAssertEqual(ListSelectionSource.intent(for: .keyUp), .click)
         // No event, or one that is not a click or key press: the list chose
         // the row itself (the first row on focus, macOS 27).
         for event: NSEvent.EventType? in [nil, .appKitDefined, .applicationDefined, .mouseMoved, .scrollWheel] {
