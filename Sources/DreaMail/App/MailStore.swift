@@ -3050,7 +3050,10 @@ struct ComposeRequest: Identifiable {
         let raw = snapshot.accounts
         let persisted = UserDefaults.standard.stringArray(forKey: Self.accountOrderDefaultsKey) ?? []
         let order = AccountOrder.reconciled(persisted: persisted, live: raw.map(\.id))
-        if order != persisted {
+        // Not over a fictional mailbox: its accounts would replace the real
+        // order in the Debug app's defaults (`make demo`).
+        if order != persisted,
+           !AppDatabase.isFixtureMailbox(environment: ProcessInfo.processInfo.environment) {
             // Reconciliation dropped a removed account or appended a newly
             // added one — persist the settled order so it's stable even if
             // the user never drags again.
