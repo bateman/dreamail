@@ -10,7 +10,8 @@ minor versions may still change behavior.
 - **Requires macOS 27 or later.** The deployment target moves from macOS
   14.0 to 27.0, and CI builds and tests every commit on macOS 27 with
   Xcode 27.2 (the `xcode-27` image); the separate advisory Xcode 27 build
-  is gone.
+  is gone. The in-app updater no longer installs an update that needs a
+  newer macOS than the Mac runs: it opens the release page instead.
 
 - **A seal marks signed messages in the list.** A conversation whose
   latest message has a valid OpenPGP signature from its sender shows a small

@@ -95,8 +95,8 @@ struct ThreadDetailToolbar: ViewModifier {
                 .toolbarRole(.editor)
                 .toolbar {
                 // Left cluster: close the pane, prev/next thread.
-                // Separate ToolbarItems (not a group) + hidden shared glass on
-                // macOS 26 so they don't merge into one capsule that lights up
+                // Separate ToolbarItems (not a group) + hidden shared glass so
+                // they don't merge into one capsule that lights up
                 // when the thread scrolls. Spacers keep the trio off the title.
                 if !readingPane {
                     ToolbarSpacer(.fixed, placement: .principal)

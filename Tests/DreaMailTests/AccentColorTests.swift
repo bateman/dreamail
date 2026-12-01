@@ -369,8 +369,6 @@ final class AccentColorTests: XCTestCase {
         // emphasized selection (AppKit's own).
         XCTAssertFalse(MailAccent.default.paintsSelection)
         XCTAssertTrue(red.paintsSelection)
-        XCTAssertTrue(red.keepsSelectionColor)
-        XCTAssertTrue(MailAccent.default.keepsSelectionColor)
         // A selected row keeps the rule's ink in every state: focused
         // (emphasized), unfocused and in an inactive window (standard).
         for prominence in [BackgroundProminence.increased, .standard] {

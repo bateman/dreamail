@@ -2180,7 +2180,7 @@ struct Sidebar: View {
         }
         .listItemTint(.monochrome)
         .modifier(SidebarCount(count: badge ?? 0, selected: selected,
-                               painted: accent.paintsSelection || (selected && accent.keepsSelectionColor)))
+                               painted: accent.paintsSelection || selected))
         .environment(\.sidebarRowSelected, selected)
         .accessibilityIdentifier(sidebarAccessibilityID(for: view))
         // The selection band in the custom accent (`AccentSelectionBackground`).

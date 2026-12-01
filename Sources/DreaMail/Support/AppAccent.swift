@@ -262,13 +262,6 @@ struct MailAccent: Equatable, Sendable {
     /// selections keep the system highlight and ink.
     var paintsSelection: Bool { isCustom }
 
-    /// Whether a selected row keeps its accent colour (custom, or the
-    /// system's emphasized selection colour) when its list is not focused
-    /// or the window is inactive, as Gmail's open conversation and current
-    /// mailbox do: the colour means "this is open", not "this list has
-    /// focus". Same mechanism as `paintsSelection`.
-    var keepsSelectionColor: Bool { true }
-
     func nsColor(_ role: KeyPath<AccentPalette, LabelRGB>) -> NSColor {
         Self.adaptive(light[keyPath: role], dark[keyPath: role])
     }
@@ -408,13 +401,13 @@ struct AccentSelectionBackground: View {
     /// Sidebar rows (main window and Settings): nil unless the app paints
     /// this row, so the system draws everything else exactly as before.
     static func sidebar(selected: Bool, accent: MailAccent) -> AccentSelectionBackground? {
-        accent.paintsSelection || (selected && accent.keepsSelectionColor)
+        accent.paintsSelection || selected
             ? AccentSelectionBackground(selected: selected, accent: accent)
             : nil
     }
 
     var body: some View {
-        if selected, accent.keepsSelectionColor {
+        if selected {
             Rectangle()
                 .fill(accent.isCustom ? accent.fill : Color(nsColor: .selectedContentBackgroundColor))
                 .overlay {
@@ -439,7 +432,7 @@ struct AccentSelectionBackground: View {
 enum SelectionInk {
     static func color(selected: Bool, prominence: BackgroundProminence,
                       accent: MailAccent) -> Color? {
-        guard selected, accent.keepsSelectionColor else { return nil }
+        guard selected else { return nil }
         return accent.isCustom ? accent.onFill : Color.mailOnEmphasizedSelection
     }
 }

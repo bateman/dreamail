@@ -29,6 +29,13 @@ everyone." This doc is about `make release`.
 ## Prerequisites (one-time)
 
 - **macOS 27 and Xcode 27+**: the app's deployment target is macOS 27.0.
+  A copy already shipped with an update channel, built for an older
+  macOS, only learns about the change if it has the minimum-OS check
+  (`UpdateChecker`: an update whose `LSMinimumSystemVersion` is newer than
+  the running macOS is not installed; the release page opens instead). Any
+  such copy without that check would need a bridge release, built on the
+  old target, that adds it first. None exists today: this fork's channel is
+  empty and it has published no releases.
 - **`gh` CLI authenticated** with push access to the release repository
   (upstream: `ronboger/mishmail`), the same `OWNER/REPO` the shipped build's
   `DREAMAIL_UPDATE_CHANNEL` names:
