@@ -152,6 +152,7 @@ struct PGPKeySettings: View {
         .onChange(of: store.accounts.map(\.id)) { validateAccount() }
         .task(id: "\(accountId)|\(store.openPGP.keysRevision)") { await reload() }
         .onChange(of: accountId, initial: true) {
+            importResult = nil
             sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
             sendPermissionError = nil
         }
@@ -294,6 +295,7 @@ struct PGPKeySettings: View {
         "Secret key missing on this Mac — use “Import your secret key…” with your backup to restore it."
 
     private func startImport(_ kind: ImportKind) {
+        importResult = nil
         importKind = kind
         importing = true
     }
@@ -372,15 +374,19 @@ struct PGPKeySettings: View {
         do {
             let imported = try await store.openPGP.importKeys(pending.data, accountId: pending.accountId,
                                                               secret: pending.kind == .secretKeys)
+            // The status belongs to the list on screen: another account's
+            // import says nothing about it.
+            guard pending.accountId == accountId else { return }
             let notValid = imported.filter { $0.validity == .revoked || $0.validity == .expired }.count
             importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
                 + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
         } catch {
-            importResult = Self.message(error)
+            if pending.accountId == accountId { importResult = Self.message(error) }
         }
     }
 
     private func delete(_ key: PGPKeySummary) async {
+        importResult = nil
         do {
             try await store.openPGP.delete(key.key, accountId: accountId)
             loadError = nil
@@ -395,6 +401,8 @@ struct PGPKeySettings: View {
             return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
         case .secretKeyNotStored?:
             return "The secret key couldn’t be saved in the Keychain on this Mac, so it isn’t your key here yet. Unlock your Mac and import it again."
+        case .notListed?:
+            return "The key was read but doesn’t show in this account’s list, so it wasn’t imported as expected. Try again."
         case nil: break
         }
         switch error as? PGPEngineError {

@@ -331,6 +331,7 @@ final class PGPCenter {
         guard secret else {
             let imported = try await engine.importKeys(data)
             keysChanged(accountId: accountId)
+            try await Self.checkListed(imported, secret: false, by: engine)
             return imported
         }
         let imported = try await engine.importSecretKeys(data)
@@ -344,7 +345,21 @@ final class PGPCenter {
             do { stored = try await store.secretKey(key.key) } catch { throw PGPEngineError.keysUnavailable }
             guard stored != nil else { throw PGPKeyImportError.secretKeyNotStored }
         }
+        try await Self.checkListed(imported, secret: true, by: engine)
         return imported
+    }
+
+    /// An import reports success only when the account's key list (what
+    /// Settings shows) lists every imported key, as the user's own for a
+    /// secret import.
+    private static func checkListed(_ imported: [PGPKeySummary], secret: Bool,
+                                    by engine: any OpenPGPEngine) async throws {
+        let listed = try await engine.keys()
+        for key in imported {
+            guard let row = listed.first(where: { $0.key == key.key }), !secret || row.hasSecretKey else {
+                throw PGPKeyImportError.notListed
+            }
+        }
     }
 
     /// The file holds a secret key: the library says so, or it is armored

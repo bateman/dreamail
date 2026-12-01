@@ -224,6 +224,26 @@ final class PGPCenterTests: XCTestCase {
         }
     }
 
+    /// The owner's report: "Imported 1 key" above "No keys for this
+    /// account yet". An import whose key the account's list does not show
+    /// fails instead.
+    func testAnImportThatIsNotListedFails() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.importable = [FakeOpenPGPEngine.alice]
+        engine.listsImports = false
+        let center = try makeCenter(enabled: true, engine: engine)
+        do {
+            _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .notListed)
+        }
+        engine.listsImports = true
+        let imported = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
+        let listed = try await center.keys(accountId: "a@x.com")
+        XCTAssertEqual(imported, listed)
+    }
+
     /// R5: the removed account leaves Settings' memory too.
     func testForgettingAnAccountClearsTheSettingsChoice() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PGPCenterTests-\(UUID().uuidString)"))

@@ -18,7 +18,9 @@ minor versions may still change behavior.
   Keychain fails with a clear message instead of "Imported". A key listed
   with a secret half that this Mac's Keychain no longer holds shows "Secret
   key missing on this Mac"; importing the backup with "Import your secret
-  key…" restores it.
+  key…" restores it. An import reports success only when the account's
+  key list shows the key, and the import status line clears when you
+  delete a key, switch account or start another import.
 
 - **Send stays on a new message with a tall signature; Full screen.** In
   the floating compose card (500 pt high), a rendered Gmail signature with

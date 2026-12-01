@@ -206,6 +206,8 @@ enum PGPKeyImportError: Error, Equatable {
     case secretKeyInPublicImport
     /// The secret half did not read back from the Keychain after the import.
     case secretKeyNotStored
+    /// The import ran but the account's key list does not show the key.
+    case notListed
 }
 
 extension OpenPGPEngine {
