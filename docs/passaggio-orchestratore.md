@@ -33,7 +33,7 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
 
 - Scrive in italiano: rispondere sempre in italiano, in modo conciso.
 - Prova con `git pull` e `make run` sul suo Mac (macOS 27, più monitor; la CI
-  gira su macOS 26, un monitor, inglese). Spesso scrive dal telefono.
+  gira su macOS 27, immagine `xcode-27` con Xcode 27.2, un monitor, inglese). Spesso scrive dal telefono.
 - Vuole le istruzioni di processo seguite alla lettera e nessuna imprecisione:
   dire sempre che cosa è verificato e che cosa no, e non dichiarare risolto ciò
   che non lo è.

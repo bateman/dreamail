@@ -60,8 +60,8 @@ the guided setup is below. You can evaluate the entire interface first.
 
 ## Requirements
 
-- **macOS 14.0+**
-- **Xcode 15.3+** (Swift 5.10) to build
+- **macOS 27.0+**
+- **Xcode 27+** (Swift 5.10 language mode) to build; CI uses Xcode 27.2
 - **[xcodegen](https://github.com/yonaskolb/XcodeGen)** — `brew install xcodegen`
 - A **free Google account** and a personal OAuth client (see below)
 - *(optional)* **Ollama** for on-device AI, or a hosted provider in Settings → AI

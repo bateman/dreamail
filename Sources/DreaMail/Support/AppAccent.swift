@@ -257,25 +257,17 @@ struct MailAccent: Equatable, Sendable {
     }
 
     /// Whether the app paints list selections in the accent
-    /// (`AccentSelectionBackground`). Only with a custom accent, and only
-    /// where the mechanism is verified (macOS 26: a row background drawn
-    /// over AppKit's highlight). Elsewhere selections keep the system
-    /// highlight and ink; the accent still applies everywhere else.
-    var paintsSelection: Bool {
-        guard isCustom else { return false }
-        if #available(macOS 26, *) { return true }
-        return false
-    }
+    /// (`AccentSelectionBackground`): only with a custom accent (a row
+    /// background drawn over AppKit's highlight). With the default accent
+    /// selections keep the system highlight and ink.
+    var paintsSelection: Bool { isCustom }
 
     /// Whether a selected row keeps its accent colour (custom, or the
     /// system's emphasized selection colour) when its list is not focused
     /// or the window is inactive, as Gmail's open conversation and current
     /// mailbox do: the colour means "this is open", not "this list has
-    /// focus". Same macOS 26 mechanism as `paintsSelection`.
-    var keepsSelectionColor: Bool {
-        if #available(macOS 26, *) { return true }
-        return false
-    }
+    /// focus". Same mechanism as `paintsSelection`.
+    var keepsSelectionColor: Bool { true }
 
     func nsColor(_ role: KeyPath<AccentPalette, LabelRGB>) -> NSColor {
         Self.adaptive(light[keyPath: role], dark[keyPath: role])

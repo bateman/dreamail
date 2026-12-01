@@ -2,7 +2,7 @@ name: DreaMail
 options:
   bundleIdPrefix: io.github.bateman
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "27.0"
 # Compiler warnings fail the CI build of DreaMail's own targets: app,
 # relauncher, unit tests and UI tests (CI passes the flag to `make build`,
 # `make test` and `make ui-test`). Routed through a variable that only CI

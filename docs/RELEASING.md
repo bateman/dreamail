@@ -28,6 +28,7 @@ everyone." This doc is about `make release`.
 
 ## Prerequisites (one-time)
 
+- **macOS 27 and Xcode 27+**: the app's deployment target is macOS 27.0.
 - **`gh` CLI authenticated** with push access to the release repository
   (upstream: `ronboger/mishmail`), the same `OWNER/REPO` the shipped build's
   `DREAMAIL_UPDATE_CHANNEL` names:

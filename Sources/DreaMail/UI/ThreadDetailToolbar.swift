@@ -98,7 +98,7 @@ struct ThreadDetailToolbar: ViewModifier {
                 // Separate ToolbarItems (not a group) + hidden shared glass on
                 // macOS 26 so they don't merge into one capsule that lights up
                 // when the thread scrolls. Spacers keep the trio off the title.
-                if #available(macOS 26.0, *), !readingPane {
+                if !readingPane {
                     ToolbarSpacer(.fixed, placement: .principal)
                 }
                 // Nothing here in the three-pane reading pane: the window's
@@ -157,7 +157,7 @@ struct ThreadDetailToolbar: ViewModifier {
                     }
                     .pmHideSharedBackground()
                 }
-                if #available(macOS 26.0, *), !readingPane {
+                if !readingPane {
                     ToolbarSpacer(.fixed, placement: .principal)
                 }
                 ToolbarItemGroup {

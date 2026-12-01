@@ -4,9 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-/// Disarms auto-pin on trackpad scroll. Offset observation (macOS 15+) is
-/// preferred; scroll-wheel monitor covers macOS 14 and single-message threads
-/// where `scrollPosition` id never changes.
+/// Disarms auto-pin on trackpad scroll. Offset observation is preferred; the
+/// scroll-wheel monitor covers single-message threads, where the
+/// `scrollPosition` id never changes.
 private final class InlineScrollDisarmGate {
     var onUserScroll: (() -> Void)?
     private var wheelMonitor: Any?
@@ -651,14 +651,10 @@ struct ThreadDetailView: View {
         let onOffset: (CGFloat, CGFloat) -> Void
 
         func body(content: Content) -> some View {
-            if #available(macOS 15.0, *) {
-                content.onScrollGeometryChange(for: CGFloat?.self) { geo in
-                    armed ? geo.contentOffset.y : nil
-                } action: { oldY, newY in
-                    if let oldY, let newY { onOffset(oldY, newY) }
-                }
-            } else {
-                content
+            content.onScrollGeometryChange(for: CGFloat?.self) { geo in
+                armed ? geo.contentOffset.y : nil
+            } action: { oldY, newY in
+                if let oldY, let newY { onOffset(oldY, newY) }
             }
         }
     }

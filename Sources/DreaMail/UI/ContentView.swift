@@ -791,7 +791,7 @@ struct ContentView: View {
                         // macOS 27. With no centred item in this column
                         // (`ThreadDetailToolbar.readingPane`).
                         ToolbarItemGroup { paneButtons }
-                        if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
+                        ToolbarSpacer(.flexible)
                     }
             }
         case .threadFocus:

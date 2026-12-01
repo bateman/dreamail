@@ -33,7 +33,7 @@ final class SplitDividerUITests: XCTestCase {
 
     private func drag(_ divider: XCUIElement, by dx: CGFloat) {
         let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.2,
+        start.click(forDuration: 0.2,
                     thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
     }
 
@@ -85,7 +85,7 @@ final class SplitDividerUITests: XCTestCase {
         let sidebarAtResize = anchor.frame
         let dividersAtResize = found.map { $0.frame.minX }
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
-        edge.press(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 50, dy: 0)))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 50, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         found = dividers(app)
         report("after window resize")

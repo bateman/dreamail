@@ -7,6 +7,11 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Requires macOS 27 or later.** The deployment target moves from macOS
+  14.0 to 27.0, and CI builds and tests every commit on macOS 27 with
+  Xcode 27.2 (the `xcode-27` image); the separate advisory Xcode 27 build
+  is gone.
+
 - **Signed and encrypted mail arrives intact** (behind the build switch):
   Gmail's API rewrote OpenPGP messages before delivering them (the recipient
   got `multipart/mixed` with `signature.asc` as a plain attachment, and the

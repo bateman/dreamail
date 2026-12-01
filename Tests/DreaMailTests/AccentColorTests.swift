@@ -365,34 +365,24 @@ final class AccentColorTests: XCTestCase {
 
     func testSelectionPaintingStates() {
         let red = MailAccent(custom: LabelRGB(hex: 0xD0201A))
-        // Painted only with a custom accent, and only on macOS 26 and later
-        // (where the mechanism is verified); the default never paints the
+        // Painted only with a custom accent; the default never paints the
         // emphasized selection (AppKit's own).
         XCTAssertFalse(MailAccent.default.paintsSelection)
-        if #available(macOS 26, *) {
-            XCTAssertTrue(red.paintsSelection)
-            XCTAssertTrue(red.keepsSelectionColor)
-            XCTAssertTrue(MailAccent.default.keepsSelectionColor)
-            // A selected row keeps the rule's ink in every state: focused
-            // (emphasized), unfocused and in an inactive window (standard).
-            for prominence in [BackgroundProminence.increased, .standard] {
-                XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: red),
-                               red.onFill)
-            }
-            // Default: the emphasized selection ink in both states, so the
-            // row (star, draft tag, category pill) does not change look
-            // when the focus leaves.
-            for prominence in [BackgroundProminence.increased, .standard] {
-                XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: .default),
-                               Color.mailOnEmphasizedSelection)
-            }
-        } else {
-            XCTAssertFalse(red.paintsSelection)
-            XCTAssertFalse(red.keepsSelectionColor)
-            for prominence in [BackgroundProminence.increased, .standard] {
-                XCTAssertNil(SelectionInk.color(selected: true, prominence: prominence, accent: red))
-                XCTAssertNil(SelectionInk.color(selected: true, prominence: prominence, accent: .default))
-            }
+        XCTAssertTrue(red.paintsSelection)
+        XCTAssertTrue(red.keepsSelectionColor)
+        XCTAssertTrue(MailAccent.default.keepsSelectionColor)
+        // A selected row keeps the rule's ink in every state: focused
+        // (emphasized), unfocused and in an inactive window (standard).
+        for prominence in [BackgroundProminence.increased, .standard] {
+            XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: red),
+                           red.onFill)
+        }
+        // Default: the emphasized selection ink in both states, so the
+        // row (star, draft tag, category pill) does not change look
+        // when the focus leaves.
+        for prominence in [BackgroundProminence.increased, .standard] {
+            XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: .default),
+                           Color.mailOnEmphasizedSelection)
         }
         // An unselected row never takes the selection ink.
         for accent in [red, MailAccent.default] {

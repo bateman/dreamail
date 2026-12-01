@@ -94,16 +94,10 @@ extension View {
 }
 
 extension ToolbarContent {
-    /// Hide the macOS 26 liquid-glass shared capsule on a toolbar item so
-    /// adjacent controls don't merge into one pill that lights up on scroll.
-    /// No-op on earlier OSes (deployment target is 14).
-    @ToolbarContentBuilder
+    /// Hide the liquid-glass shared capsule on a toolbar item so adjacent
+    /// controls don't merge into one pill that lights up on scroll.
     func pmHideSharedBackground() -> some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            self.sharedBackgroundVisibility(.hidden)
-        } else {
-            self
-        }
+        sharedBackgroundVisibility(.hidden)
     }
 }
 
