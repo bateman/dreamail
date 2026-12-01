@@ -24,6 +24,17 @@ minor versions may still change behavior.
   over SMTP the Bcc line would reach everyone. Your own Google Cloud project
   must list the new scope (README). DEC-104.
 
+- **OpenPGP badge next to the sender** (behind the build switch): the
+  signed, "can't verify", warning and error badges sit right after the
+  sender's name, as Gmail's verified-sender check, in a fixed square, so the
+  date and the header buttons keep their place; shown on collapsed and open
+  messages. With a badge the sender's address is always shown next to the
+  name (the signature vouches for the address, not the name), and check,
+  seal or padlock symbols at the end of a sender's name are dropped from
+  the message header. A
+  two-part `multipart/signed` message with an OpenPGP signature part but no
+  usable `protocol` parameter now says "Can't verify the signature" instead
+  of showing only `signature.asc`.
 - **Meeting link kept on imported invitations.** "Add to Calendar", and
   the import after an e-mail answer, now carry the invitation's
   description (meeting ID, passcode, dial-in) and its online-meeting link

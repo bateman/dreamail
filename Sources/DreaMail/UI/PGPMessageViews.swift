@@ -11,30 +11,49 @@ struct PGPIndicatorButton: View {
     let accountId: String
     /// The user asks to decrypt an encrypted part of a larger message.
     let onDecryptPart: () -> Void
+    /// The symbol's point size: the message header scales it with the text.
+    var symbolSize: CGFloat = 12
+    /// False on a collapsed row: a plain symbol, with no popover.
+    var opensDetails = true
     @State private var showingDetails = false
 
     var body: some View {
         if let summary = PGPDisplay.summary(reading.indicator) {
-            Button {
-                showingDetails.toggle()
-            } label: {
-                Label(summary.title, systemImage: summary.symbol)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 12))
+            if opensDetails {
+                button(summary)
+            } else {
+                // A collapsed row: the symbol only, nothing to open from the
+                // keyboard or VoiceOver.
+                Image(systemName: summary.symbol)
+                    .font(.system(size: symbolSize))
                     .foregroundStyle(Self.color(reading.indicator.tone))
+                    .help(summary.title)
+                    .accessibilityLabel(summary.title)
+                    .accessibilityIdentifier("messagePGPIndicator")
             }
-            .buttonStyle(.plain)
-            .help(summary.title)
-            .accessibilityLabel(summary.title)
-            .accessibilityIdentifier("messagePGPIndicator")
-            .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
-                PGPDetailsView(reading: reading, title: summary.title, symbol: summary.symbol,
-                               accountId: accountId,
-                               onDecryptPart: {
-                                   showingDetails = false
-                                   onDecryptPart()
-                               })
-            }
+        }
+    }
+
+    private func button(_ summary: (title: String, symbol: String)) -> some View {
+        Button {
+            showingDetails.toggle()
+        } label: {
+            Label(summary.title, systemImage: summary.symbol)
+                .labelStyle(.iconOnly)
+                .font(.system(size: symbolSize))
+                .foregroundStyle(Self.color(reading.indicator.tone))
+        }
+        .buttonStyle(.plain)
+        .help(summary.title)
+        .accessibilityLabel(summary.title)
+        .accessibilityIdentifier("messagePGPIndicator")
+        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
+            PGPDetailsView(reading: reading, title: summary.title, symbol: summary.symbol,
+                           accountId: accountId,
+                           onDecryptPart: {
+                               showingDetails = false
+                               onDecryptPart()
+                           })
         }
     }
 
@@ -109,10 +128,12 @@ private struct PGPDetailsView: View {
 /// A message that may be OpenPGP but could not be checked just now (no raw
 /// message, unreadable keys): neutral, and remote content stays blocked.
 struct PGPUncheckableIndicator: View {
+    var symbolSize: CGFloat = 12
+
     var body: some View {
         let text = PGPBodyNotice.cannotCheckNow.text
         Image(systemName: "questionmark.circle")
-            .font(.system(size: 12))
+            .font(.system(size: symbolSize))
             .foregroundStyle(.secondary)
             .help(text)
             .accessibilityLabel(text)
