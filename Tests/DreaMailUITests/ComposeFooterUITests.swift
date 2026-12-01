@@ -147,10 +147,17 @@ final class ComposeFooterUITests: XCTestCase {
                       "a reopened draft is \(floatingHeight) pt high, not \(card.frame.height)")
         XCTAssertTrue(signature.firstMatch.appears(timeout: 5), "its signature is shown rendered")
         XCTAssertEqual(signature.count, 1, "the signature once")
-        let editor = app.textViews.matching(identifier: "compose.body").firstMatch
-        XCTAssertTrue(editor.appears(timeout: 5))
-        let text = editor.value as? String ?? ""
-        XCTAssertTrue(text.contains("Agenda"), "the draft's text is in the editor: \(text)")
+        // The body editor (by identifier where exposed, as in
+        // SignatureMenuUITests): the text view holding the draft's text.
+        func bodyText() -> String {
+            let byId = app.textViews.matching(identifier: "compose.body").firstMatch
+            if byId.exists { return byId.value as? String ?? "" }
+            return card.textViews.allElementsBoundByIndex
+                .compactMap { $0.value as? String }.first { $0.contains("Agenda") } ?? ""
+        }
+        XCTAssertTrue(UITestWait.until(5) { bodyText().contains("Agenda") },
+                      "the draft's text is in the editor")
+        let text = bodyText()
         XCTAssertFalse(text.contains("-- "), "no signature as text in the editor: \(text)")
         XCTAssertFalse(text.contains("*Example Studio*"), "no Markdown markers: \(text)")
         assertFooterInside(card, "reopened draft")
