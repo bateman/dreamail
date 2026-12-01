@@ -22,8 +22,9 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
     private static let fine = 0.5
     /// `AccountRailMetrics.width`: the sidebar column starts where the rail ends.
     private static let railWidth = 64.0
-    /// The sidebar column's own inset from the rail on macOS 26 (CI: 72 - 64).
-    private static let systemInset = 8.0
+    /// The sidebar column's own inset from the rail: none on macOS 27 (CI:
+    /// the column and its content both start at x 64; macOS 26 had 8 pt).
+    private static let systemInset = 0.0
 
     func testBandGeometryIsStableWithTheDefaultAccent() throws {
         try check(accent: nil)
@@ -131,9 +132,9 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
         for (name, m) in [("focused list", focused), ("focus in the thread list", unfocused),
                           ("inactive window", inactive)] {
             // The band spans the sidebar's content area (the band layer's
-            // frame, the list's scroll view). The 8 pt between the rail and
-            // that area are the sidebar column's own inset on macOS 26,
-            // outside the Sidebar view: they stay sidebar background.
+            // frame, the list's scroll view). On macOS 27 that area starts at
+            // the rail (`systemInset`); an inset there would be the sidebar
+            // column's own, outside the Sidebar view, and stay background.
             XCTAssertEqual(m.left, m.sidebarMin, accuracy: Self.fine,
                            "\(name): the band should start at the sidebar content's leading edge, \(m.description)")
             XCTAssertEqual(m.right, m.sidebarMax, accuracy: Self.fine,
@@ -159,14 +160,15 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
             XCTAssertEqual(m.bottom, focused.bottom, accuracy: Self.fine,
                            "\(name): the band's bottom moved, \(m.description)")
         }
-        // The row content stays where it was before the band reached the edges
-        // (CI, macOS 26.7.2: icon 100 / title 124 Compact, 102 / 128 Comfortable).
-        let baseline = density == "compact" ? (100.0, 124.0) : (102.0, 128.0)
+        // The row content stays where it was before the band reached the
+        // edges, measured from the sidebar content's leading edge (CI, macOS
+        // 26.7.2 and 27: icon 28 / title 52 Compact, 30 / 56 Comfortable).
+        let baseline = density == "compact" ? (28.0, 52.0) : (30.0, 56.0)
         for (name, m) in [("focused list", focused), ("focus in the thread list", unfocused),
                           ("inactive window", inactive)] {
-            XCTAssertEqual(m.iconX, baseline.0, accuracy: Self.tolerance,
+            XCTAssertEqual(m.iconX - m.sidebarMin, baseline.0, accuracy: Self.tolerance,
                            "\(name): the icon moved from \(baseline.0), \(m.description)")
-            XCTAssertEqual(m.titleX, baseline.1, accuracy: Self.tolerance,
+            XCTAssertEqual(m.titleX - m.sidebarMin, baseline.1, accuracy: Self.tolerance,
                            "\(name): the title moved from \(baseline.1), \(m.description)")
         }
         for (name, m) in [("focus in the thread list", unfocused), ("inactive window", inactive)] {

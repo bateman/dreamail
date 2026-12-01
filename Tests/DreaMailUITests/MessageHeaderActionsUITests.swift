@@ -327,11 +327,16 @@ final class MessageHeaderActionsUITests: XCTestCase {
         XCTAssertTrue(expand.appears(timeout: 5))
         expand.click()
         let restore = element(app, "messageActionRestore")
+        // The open deleted card can end below the pane, where macOS 27 does
+        // not list its buttons yet: scroll down to it before looking.
+        let pane = readingPane(app)
+        for attempt in 0..<10 where !restore.waitForExistence(timeout: 0.5) && pane.exists {
+            pane.scroll(byDeltaX: 0, deltaY: attempt < 5 ? -150 : 300)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        }
         XCTAssertTrue(restore.appears(timeout: 5), "the open deleted message offers Restore")
         XCTAssertLessThanOrEqual(frames("messageHeaderMore", in: app).count, moreBefore,
                                  "the deleted message adds no header controls")
-        // The open deleted card can end below the pane: scroll down to it.
-        let pane = readingPane(app)
         for attempt in 0..<10 where !restore.isHittable && pane.exists {
             pane.scroll(byDeltaX: 0, deltaY: attempt < 5 ? -150 : 300)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))

@@ -717,7 +717,12 @@ private struct ThreadSelectionList<Content: View>: View {
     }
 
     var body: some View {
-        List(selection: Binding(get: { listFocus.id }, set: onSelect)) {
+        // Only a real change selects. macOS 27 also writes back the
+        // selection the list already has (the quietly pre-highlighted top
+        // row at launch), which read as a click and opened it; a click on the
+        // selected row opens it through `requestOpenSelected` instead.
+        List(selection: Binding(get: { listFocus.id },
+                                set: { if $0 != listFocus.id { onSelect($0) } })) {
             content
         }
         .listStyle(.plain)

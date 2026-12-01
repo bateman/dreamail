@@ -45,7 +45,9 @@ final class GoToMailboxUITests: XCTestCase {
         // single-key shortcut down.
         let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
         XCTAssertTrue(subject.appears(timeout: 5))
-        subject.click()
+        // By coordinate: on macOS 27 the subject element holds a child text
+        // of the same frame, and XCTest finds no unoccluded point to click.
+        subject.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         return (demoThread, exitFocus)
     }
 
@@ -126,7 +128,9 @@ final class GoToMailboxUITests: XCTestCase {
         XCTAssertTrue(subject.appears(timeout: 5))
         let firstSubject = text(of: subject)
         XCTAssertFalse(firstSubject.isEmpty, "the subject text must be readable")
-        subject.click()
+        // By coordinate: on macOS 27 the subject element holds a child text
+        // of the same frame, and XCTest finds no unoccluded point to click.
+        subject.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
 
         app.typeKey("u", modifierFlags: [])
         app.typeKey("j", modifierFlags: [])
