@@ -1555,9 +1555,8 @@ private struct VIPManager: View {
         var handled = false
         for provider in providers where provider.hasItemConformingToTypeIdentifier("public.file-url") {
             handled = true
-            provider.loadItem(forTypeIdentifier: "public.file-url") { item, _ in
-                guard let data = item as? Data,
-                      let url = URL(dataRepresentation: data, relativeTo: nil),
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.isFileURL,
                       let text = (try? String(contentsOf: url, encoding: .utf8))
                                  ?? (try? String(contentsOf: url, encoding: .isoLatin1))
                 else { return }

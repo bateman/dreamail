@@ -93,6 +93,16 @@ extension View {
     }
 }
 
+extension Text {
+    /// The parts as one `Text`, each keeping its own style: what `Text + Text`
+    /// did before macOS 26 deprecated it in favour of interpolation.
+    static func concat(_ parts: Text...) -> Text { concat(parts) }
+
+    static func concat(_ parts: [Text]) -> Text {
+        parts.reduce(Text(verbatim: "")) { Text("\($0)\($1)") }
+    }
+}
+
 extension ToolbarContent {
     /// Hide the liquid-glass shared capsule on a toolbar item so adjacent
     /// controls don't merge into one pill that lights up on scroll.

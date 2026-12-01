@@ -1598,9 +1598,10 @@ struct FilterBar: View {
                         } label: {
                             HStack(spacing: 6) {
                                 FaviconView(email: contact.email)
-                                (Text(contact.name.isEmpty ? contact.email : contact.name)
-                                 + Text(contact.name.isEmpty ? "" : "  \(contact.email)")
-                                    .foregroundColor(.secondary))
+                                Text.concat(
+                                    Text(contact.name.isEmpty ? contact.email : contact.name),
+                                    Text(contact.name.isEmpty ? "" : "  \(contact.email)")
+                                        .foregroundColor(.secondary))
                                     .font(.system(size: 12)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -2222,12 +2223,13 @@ struct ThreadRow: View, Equatable {
                 }
                 .frame(width: 168 * fontScale, alignment: .leading)
 
-                (Text(model.display.subject)
-                    .fontWeight(thread.isUnread ? .semibold : .medium)
-                    .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9))
-                 + Text("  \(model.display.snippet)")
-                    .italic(model.display.snippetIsEncrypted)
-                    .foregroundColor(inked(.secondary, emphasis: 0.8)))
+                Text.concat(
+                    Text(model.display.subject)
+                        .fontWeight(thread.isUnread ? .semibold : .medium)
+                        .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9)),
+                    Text("  \(model.display.snippet)")
+                        .italic(model.display.snippetIsEncrypted)
+                        .foregroundColor(inked(.secondary, emphasis: 0.8)))
                     .font(.system(size: 14 * fontScale))
                     .lineLimit(1)
 
@@ -2381,7 +2383,7 @@ struct ThreadRow: View, Equatable {
         guard style != .none else { return names }
         let marker = Text("Draft").fontWeight(.medium).foregroundColor(inked(.orange))
         if style == .draftOnly { return marker }
-        return marker + Text(", ").foregroundColor(inked(.secondary, emphasis: 0.8)) + names
+        return Text.concat(marker, Text(", ").foregroundColor(inked(.secondary, emphasis: 0.8)), names)
     }
 
     /// Label chip in the label's Gmail color, solid, with the label's own text color.
