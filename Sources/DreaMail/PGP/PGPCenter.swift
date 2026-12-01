@@ -366,6 +366,34 @@ final class PGPCenter {
             || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
     }
 
+    /// "Export public key…": the stored certificate of `key`, byte for byte
+    /// as the library re-serialized it when it was imported or generated
+    /// (self-signatures and user IDs included). It comes from the database,
+    /// which holds certificates only, never from the secret store; and it
+    /// leaves only once `isPublicExport` holds for it, as the library reads
+    /// it.
+    func exportPublicKey(_ key: PGPKeyReference, accountId: String) async throws -> Data {
+        guard enabled else { throw PGPEngineError.unavailable }
+        let store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: PGPPassphrases())
+        guard let certificate = try await store.certificate(key) else { throw PGPKeyExportError.notStored }
+        // A copy the library cannot read is not checked, so not exported.
+        guard let read = try? await publicEngine(accountId: accountId).inspectKeys(certificate),
+              Self.isPublicExport(certificate, read, of: key) else { throw PGPKeyExportError.notPublic }
+        return certificate
+    }
+
+    /// One ASCII-armored public key block, read as exactly `key`, with no
+    /// secret part (`holdsSecretKeys`).
+    nonisolated static func isPublicExport(_ data: Data, _ keys: [PGPKeySummary], of key: PGPKeyReference) -> Bool {
+        let begin = Data("-----BEGIN PGP ".utf8)
+        let header = Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8)
+        let text = data.drop { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        guard keys.map(\.key) == [key], !holdsSecretKeys(data, keys), text.starts(with: header),
+              let first = data.range(of: begin) else { return false }
+        return data.range(of: begin, in: first.upperBound..<data.endIndex) == nil
+    }
+
     /// Keys of `accountId` whose row says the secret half is stored but
     /// which `listed` (what `keys` returned) does not show as the user's
     /// own: their Keychain item is gone. Reads no secret data; a Keychain

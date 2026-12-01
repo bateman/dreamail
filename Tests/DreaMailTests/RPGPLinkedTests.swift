@@ -878,6 +878,111 @@ final class RPGPLinkedTests: XCTestCase {
         try await assertYourKey()
     }
 
+    /// "Export public key…" of "Your key": the file is the certificate as
+    /// stored at generation (user IDs and self-signatures included), one
+    /// armored public block with no secret key packet. "Import public
+    /// key…" takes it into another account as a correspondent's key; that
+    /// account encrypts to it and the first account reads the message.
+    @MainActor
+    func testTheExportedPublicKeyImportsIntoAnotherAccountAndTakesMail() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let other = "b@x.com"
+        try await q.write { db in
+            for id in [self.account, other] {
+                try Account(id: id, displayName: id, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            }
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        func kept(_ name: String, _ address: String, in accountId: String,
+                  passphrase: Data) async throws -> PGPGeneratedKey {
+            let key = try await center.generateKey(accountId: accountId, name: name, address: address,
+                                                   passphrase: passphrase)
+            try await DatabasePGPKeyStore(accountId: accountId, database: q, secrets: secrets,
+                                          passphrases: PGPPassphrases())
+                .addGeneratedKey(key, address: address)
+            return key
+        }
+        let alice = try await kept("Alice Example", "alice@example.org", in: account, passphrase: alicePassphrase)
+        let bob = try await kept("Bob", "bob@example.org", in: other, passphrase: bobPassphrase)
+
+        let exported = try await center.exportPublicKey(alice.summary.key, accountId: account)
+        XCTAssertEqual(exported, alice.publicKey, "the certificate as stored")
+        XCTAssertTrue(String(decoding: exported, as: UTF8.self).hasPrefix("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+        let tags = try Self.packetTags(gnupg.dearmor(exported))
+        XCTAssertFalse(tags.contains(5) || tags.contains(7), "no secret key or secret subkey packet: \(tags)")
+        XCTAssertEqual(tags.first, 6, "a public key")
+        XCTAssertTrue(tags.contains(13) && tags.contains(2), "user ID and its self-signature: \(tags)")
+        let read = try await center.inspect(exported, accountId: other)
+        XCTAssertEqual(read.map(\.key), [alice.summary.key])
+        XCTAssertEqual(read.map(\.userIDs), [alice.summary.userIDs])
+        XCTAssertEqual(read.map(\.hasSecretKey), [false])
+
+        // Into the other account: a correspondent's key, not "Your key".
+        let imported = try await center.importKeys(exported, accountId: other, secret: false)
+        XCTAssertEqual(imported.map(\.key), [alice.summary.key])
+        let listed = try await center.keys(accountId: other)
+        let row = try XCTUnwrap(listed.first { $0.key == alice.summary.key })
+        XCTAssertFalse(row.hasSecretKey)
+        XCTAssertEqual(row.userIDs, alice.summary.userIDs)
+        XCTAssertEqual(row.validity, .valid)
+
+        // That account encrypts to it; the key's own account reads it.
+        let request = PGPEncryptionRequest(sender: bob.summary.key, recipients: [alice.summary.key])
+        let body = Data("Content-Type: text/plain\r\n\r\nExported\r\n".utf8)
+        let message = try await center.engine(accountId: other).encrypt(body, request)
+        XCTAssertTrue(message.plan.recipients.map(\.key).contains(alice.summary.key))
+        center.unlock(accountId: account, passphrase: String(decoding: alicePassphrase, as: UTF8.self))
+        let opened = try await center.engine(accountId: account).decrypt(message.armored)
+        XCTAssertEqual(opened.plaintext, body)
+    }
+
+    /// The tag of each OpenPGP packet in `binary` (RFC 9580 §4.2, both
+    /// header formats); throws on anything it cannot walk to the end.
+    private static func packetTags(_ binary: Data) throws -> [UInt8] {
+        let bytes = [UInt8](binary)
+        struct Malformed: Error {}
+        func byte(_ i: Int) throws -> Int {
+            guard i < bytes.count else { throw Malformed() }
+            return Int(bytes[i])
+        }
+        func number(_ i: Int, _ count: Int) throws -> Int {
+            try (0..<count).reduce(0) { try $0 << 8 | byte(i + $1) }
+        }
+        var tags: [UInt8] = [], i = 0
+        while i < bytes.count {
+            let header = try byte(i)
+            guard header & 0x80 != 0 else { throw Malformed() }
+            let length: Int
+            if header & 0x40 != 0 {
+                tags.append(UInt8(header & 0x3F))
+                let first = try byte(i + 1)
+                switch first {
+                case ..<192: length = first; i += 2
+                case ..<224:
+                    let second = try byte(i + 2)
+                    length = (first - 192) << 8 + second + 192; i += 3
+                case 255: length = try number(i + 2, 4); i += 6
+                default: throw Malformed() // partial lengths: not in a key
+                }
+            } else {
+                tags.append(UInt8((header >> 2) & 0x0F))
+                switch header & 0x03 {
+                case 0: length = try byte(i + 1); i += 2
+                case 1: length = try number(i + 1, 2); i += 3
+                case 2: length = try number(i + 1, 4); i += 5
+                default: throw Malformed()
+                }
+            }
+            i += length
+        }
+        guard i == bytes.count else { throw Malformed() }
+        return tags
+    }
+
     func testTheLibraryRefusesJunk() async throws {
         let (engine, _, _, q) = try makeEngine()
         await assertThrows(.malformed) { _ = try await engine.importKeys(Data("not a key".utf8)) }

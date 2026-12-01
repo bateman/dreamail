@@ -208,6 +208,15 @@ enum PGPKeyImportError: Error, Equatable {
     case notListed
 }
 
+/// "Export public key…" refused to write anything.
+enum PGPKeyExportError: Error, Equatable {
+    /// The account no longer stores the key.
+    case notStored
+    /// The stored certificate is not one armored public key of that key
+    /// alone: it may hold secret material, so nothing is written.
+    case notPublic
+}
+
 extension OpenPGPEngine {
     /// Engines that never read a key just made (test stand-ins) refuse.
     func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {

@@ -112,13 +112,29 @@ enum PGPKeyGeneration {
 
     /// File names the save panels suggest.
     static func backupFileName(address: String, _ part: PGPKeyBackup.Part) -> String {
-        let safe = String(PGPIdentityTable.normalized(address).map {
-            $0.isLetter || $0.isNumber || "@.-_".contains($0) ? $0 : "_"
-        })
         switch part {
-        case .secretKey: return "\(safe) OpenPGP secret key.asc"
-        case .revocation: return "\(safe) OpenPGP revocation certificate.asc"
+        case .secretKey: return "\(safeFileName(address)) OpenPGP secret key.asc"
+        case .revocation: return "\(safeFileName(address)) OpenPGP revocation certificate.asc"
         }
+    }
+
+    /// "Export public key…": the address of the row (a sending address
+    /// that uses the key, else its first user ID's), or the fingerprint
+    /// for a key without one. A correspondent's key states its own user
+    /// IDs, so the name keeps letters, digits and `@.-_` only, at most
+    /// 100 of them.
+    static func publicKeyFileName(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> String {
+        let address = identities.filter { $0.value == key.key }.keys.sorted().first
+            ?? key.userIDs.lazy.map { MessageParser.emailAddress($0) }.first { !$0.isEmpty }
+            ?? key.key.fingerprint
+        return "\(safeFileName(address)) OpenPGP public key.asc"
+    }
+
+    private static func safeFileName(_ address: String) -> String {
+        // No leading dot: the file would be hidden.
+        String(PGPIdentityTable.normalized(address).prefix(100).map {
+            $0.isLetter || $0.isNumber || "@.-_".contains($0) ? $0 : "_"
+        }.drop { $0 == "." })
     }
 }
 

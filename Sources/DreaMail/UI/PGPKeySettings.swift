@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 
 /// Settings → OpenPGP keys (step 4B, scope B): each account's keys. Import
 /// public keys (your correspondents') and your own secret keys from a file,
-/// see each key's fingerprint, user IDs and expiry, delete it. Scope C
-/// (DEC-097): generate a key for a sending address, kept only once its
-/// backup is saved. Shown only when the build turns OpenPGP on.
+/// see each key's fingerprint, user IDs and expiry, export its public key,
+/// delete it. Scope C (DEC-097): generate a key for a sending address, kept
+/// only once its backup is saved. Shown only when the build turns OpenPGP on.
 ///
 /// Public keys are kept in the encrypted database, secret keys in the
 /// Keychain on this Mac only. Deleting a key removes both, at once.
@@ -237,6 +237,16 @@ struct PGPKeySettings: View {
                     .font(.system(size: 11))
                     .foregroundStyle(key.validity == .valid ? Color.secondary : Color.orange)
                 Button {
+                    Task { await export(key) }
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Export public key…")
+                .accessibilityLabel("Export public key \(PGPDisplay.grouped(key.key.fingerprint))")
+                .accessibilityIdentifier("settings.openPGP.key.export")
+                Button {
                     deleting = key
                 } label: {
                     Image(systemName: "trash")
@@ -403,7 +413,45 @@ struct PGPKeySettings: View {
         }
     }
 
+    /// "Export public key…": the stored certificate, checked public, to a
+    /// file the user picks. The key and the account are fixed here, at the
+    /// click; the save panel is modal, so no `isPresented` binding sits
+    /// between them and the write (the lesson of #171).
+    private func export(_ key: PGPKeySummary) async {
+        let account = accountId
+        guard !account.isEmpty else { return }
+        importResult = nil
+        let data: Data
+        do {
+            data = try await store.openPGP.exportPublicKey(key.key, accountId: account)
+        } catch {
+            if account == accountId { importResult = Self.message(error) }
+            return
+        }
+        // The account changed while the key was read: the file would hold a
+        // key of an account no longer on screen.
+        guard account == accountId else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = PGPKeyGeneration.publicKeyFileName(key, identities: identities)
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try data.write(to: url, options: .atomic)
+            importResult = "Public key saved."
+        } catch {
+            importResult = "That file couldn’t be saved. Choose another place or name."
+        }
+    }
+
     static func message(_ error: Error) -> String {
+        switch error as? PGPKeyExportError {
+        case .notStored?: return "That key is no longer stored in this account."
+        case .notPublic?: return "That key can’t be exported: its stored copy isn’t a public key alone."
+        case nil: break
+        }
         switch error as? PGPKeyImportError {
         case .secretKeyInPublicImport?:
             return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
