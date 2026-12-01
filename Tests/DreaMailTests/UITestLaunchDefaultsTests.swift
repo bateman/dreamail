@@ -105,5 +105,9 @@ final class UITestLaunchDefaultsTests: XCTestCase {
         XCTAssertEqual(UITestLaunchDefaults.keysToReset(
             ["sidebarHidden", "NSSplitView Subview Frames x", "AppleInterfaceStyle", "readingPaneHidden"]),
             ["readingPaneHidden", "sidebarHidden"])
+        XCTAssertEqual(UITestLaunchDefaults.keysToReset(
+            ["sidebarHidden", "NSSplitView Subview Frames x", "NSWindow Frame main", "AppleInterfaceStyle"],
+            splits: true),
+            ["NSSplitView Subview Frames x", "sidebarHidden"])
     }
 }

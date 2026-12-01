@@ -685,6 +685,10 @@ class CIWorkflowShapeTests(unittest.TestCase):
                 body = self.job(name)
                 self.assertIn("    needs: changes\n", body)
                 self.assertIn(f"    if: {condition}\n", body)
+        # The Calendar UI job runs on macOS 27 (owner's decision).
+        calendar = self.job("ui-test-calendar")
+        self.assertIn("    runs-on: xcode-27\n", calendar)
+        self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer", calendar)
         xcode = self.job("build-xcode-27")
         self.assertIn("    needs: changes\n", xcode)
         self.assertIn("    if: ${{ !cancelled() && github.event_name != 'pull_request' && "

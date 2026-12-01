@@ -70,8 +70,16 @@ and the unit tests run. It never fails the run, so read its result yourself.
 
 ### UI tests on macOS 27
 
+The Calendar side panel's UI job (*UI tests with Google Calendar on*,
+`make ui-test UI_CALENDAR=1`) runs on the `xcode-27` image, macOS 27 with
+Xcode 27.2, on every event: the panel's layout targets macOS 27 and later
+(owner's decision, 1 December 2026). It handles both behaviours below:
+drags go through `XCUICoordinate.drag(to:)` (`UITestWait.swift`), and a
+launch with `DREAMAIL_UI_TEST_RESET_SPLITS=1` starts from the default
+column widths.
+
 Two behaviours seen in local runs on macOS 27 (Xcode 27.2), not yet handled
-by the suite:
+by the rest of the suite:
 
 - `XCUIElement.press(forDuration:thenDragTo:)` does not drag;
   `click(forDuration:thenDragTo:)` does.

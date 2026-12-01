@@ -340,42 +340,34 @@ jobs:
   # SplitDividerUITests, so the three-pane divider rules (C-100) are checked
   # with the panel's code in the app. On every event and skipped exactly as
   # `ui-test` (same condition), so a pull request run is the whole CI.
+  # On macOS 27 with Xcode 27.2 (owner's decision, 1 December 2026): the
+  # panel's layout targets macOS 27 and later. A cold build: no cache is
+  # kept for this Xcode.
   ui-test-calendar:
     name: UI tests with Google Calendar on
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
-    runs-on: macos-26
-    # A different build setting: most of the app recompiles over the
-    # restored cache.
-    timeout-minutes: 30
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      # As build-xcode-27: 27.2 is what the owner builds with.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+          sw_vers
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Install xcodegen
         run: bash .github/scripts/install-xcodegen.sh
-
-      - name: Prepare the build cache
-        id: cache-key
-        run: |
-          python3 scripts/ci-restore-mtimes.py
-          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
-          echo "xcode=$(xcodebuild -version | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      # Restore only, as `ui-test`: the packages and whatever the switch does
-      # not touch still come from it.
-      - name: Restore the build cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/dd.noindex
-          key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
-          restore-keys: |
-            dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-
-
-      - name: Drop cached Swift packages
-        run: rm -rf build/dd.noindex/SourcePackages
 
       - name: Run the Calendar UI tests
         run: |
