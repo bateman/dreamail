@@ -177,6 +177,17 @@ enum PGPDisplay {
         return others.isEmpty ? address : nil
     }
 
+    /// The seal's text for a list row, or nil for no seal: only when the
+    /// row's newest message (date, sender, snippet) has a verified reading
+    /// that earns it (`PGPCenter.listSeals`), and never for an encrypted
+    /// conversation, which has the padlock. The switch is enforced by
+    /// `listSeals`, empty with the center off.
+    static func listSealText(for thread: MailThread, seals: [PGPCenter.ListSealKey: String]) -> String? {
+        guard !thread.isEncrypted, !seals.isEmpty,
+              let signer = seals[PGPCenter.ListSealKey(thread: thread)] else { return nil }
+        return listSealText(signer: signer)
+    }
+
     /// The tooltip and VoiceOver text of the list's seal: what it vouches
     /// for, and no more (the body of the latest message, not its headers
     /// or the rest of the conversation).

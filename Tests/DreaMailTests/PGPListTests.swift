@@ -406,7 +406,7 @@ final class PGPListTests: XCTestCase {
         let other = try derive([listMessage("m2", account: "b@example.com", date: newest,
                                             subject: "Re: Plan", snippet: "Latest")], account: "b@example.com")
         XCTAssertNotEqual(PGPCenter.ListSealKey(thread: other), seal(m2).keys.first)
-        XCTAssertFalse(ThreadRowDisplay(thread: other, labels: [], seals: seal(m2)).isSigned)
+        XCTAssertNil(PGPDisplay.listSealText(for: other, seals: seal(m2)))
     }
 
     /// The row: the seal only for the newest message's verified reading,
@@ -416,16 +416,13 @@ final class PGPListTests: XCTestCase {
         let m2 = listMessage("m2", date: newest, from: "Bob <b@example.com>", snippet: "Reply")
         let m1 = listMessage("m1", date: newest.addingTimeInterval(-60))
         let thread = try derive([m2, m1])
-        let plain = ThreadRowDisplay(thread: thread, labels: [])
-        XCTAssertFalse(plain.isSigned)
-        XCTAssertFalse(plain.accessibilityLabel.contains("signed by"))
+        XCTAssertNil(PGPDisplay.listSealText(for: thread, seals: [:]))
         // An older signed message, a newer unsigned reply: no seal.
-        XCTAssertFalse(ThreadRowDisplay(thread: thread, labels: [], seals: seal(m1)).isSigned)
-        let signed = ThreadRowDisplay(thread: thread, labels: [], seals: seal(m2))
-        XCTAssertEqual(signed.signedText, "Latest message body signed by alice@example.org")
-        XCTAssertTrue(signed.accessibilityLabel.contains("Latest message body signed by alice@example.org"))
+        XCTAssertNil(PGPDisplay.listSealText(for: thread, seals: seal(m1)))
+        XCTAssertEqual(PGPDisplay.listSealText(for: thread, seals: seal(m2)),
+                       "Latest message body signed by alice@example.org")
         var encrypted = thread
         encrypted.isEncrypted = true
-        XCTAssertNil(ThreadRowDisplay(thread: encrypted, labels: [], seals: seal(m2)).signedText, "padlock only")
+        XCTAssertNil(PGPDisplay.listSealText(for: encrypted, seals: seal(m2)), "padlock only")
     }
 }

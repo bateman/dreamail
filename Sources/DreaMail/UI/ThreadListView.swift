@@ -2071,14 +2071,12 @@ struct ThreadRowDisplay: Equatable {
 
     /// `seals`: the messages whose verified reading earns the seal
     /// (`PGPCenter.listSeals`); the row takes it only for its newest one.
-    /// The switch is enforced by `listSeals`, empty with the center off.
     init(thread: MailThread, labels: [ThreadRowLabelChip], seals: [PGPCenter.ListSealKey: String] = [:]) {
         subject = thread.subject.isEmpty ? "(no subject)" : thread.subject.decodingHTMLEntities()
         snippet = thread.snippet.decodingHTMLEntities()
         isEncrypted = PGPFeatures.isEnabled && thread.isEncrypted
         snippetIsEncrypted = isEncrypted && thread.snippet == Message.encryptedSnippet
-        signedText = thread.isEncrypted || seals.isEmpty ? nil
-            : seals[PGPCenter.ListSealKey(thread: thread)].map(PGPDisplay.listSealText(signer:))
+        signedText = PGPDisplay.listSealText(for: thread, seals: seals)
         self.labels = labels
         let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
         var parts = [thread.isUnread ? "Unread" : "Read", participants,
