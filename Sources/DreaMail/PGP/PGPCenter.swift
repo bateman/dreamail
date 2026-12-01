@@ -328,9 +328,13 @@ final class PGPCenter {
         let inspected = try await inspect(data, accountId: accountId)
         if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
         let engine = engine(accountId: accountId)
-        defer { keysChanged(accountId: accountId) }
-        guard secret else { return try await engine.importKeys(data) }
+        guard secret else {
+            let imported = try await engine.importKeys(data)
+            keysChanged(accountId: accountId)
+            return imported
+        }
         let imported = try await engine.importSecretKeys(data)
+        keysChanged(accountId: accountId)
         let store = DatabasePGPKeyStore(accountId: accountId, database: database,
                                         secrets: secrets, passphrases: passphrases)
         for key in imported {
