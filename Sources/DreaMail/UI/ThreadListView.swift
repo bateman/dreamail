@@ -193,7 +193,7 @@ struct ThreadListView: View {
         // labelSections orders its sections by the accounts list.
         var accounts: [Account]
         // The list's OpenPGP seal, from readings already made.
-        var pgpListSeals: [String: Set<Int64>]
+        var pgpListSeals: Set<PGPCenter.ListSealKey>
     }
 
     private var layoutInputs: LayoutInputs {
@@ -231,10 +231,7 @@ struct ThreadListView: View {
                 let rowChips = thread.labels
                     .compactMap { store.labelChip($0, account: thread.accountId) }
                     .sorted { $0.name < $1.name }
-                let signedNewest = seals[thread.id]?
-                    .contains(PGPCenter.ListSealKey.millis(thread.lastDate)) == true
-                display[thread.id] = ThreadRowDisplay(thread: thread, labels: rowChips,
-                                                      signedNewest: signedNewest)
+                display[thread.id] = ThreadRowDisplay(thread: thread, labels: rowChips, seals: seals)
             }
             rowDisplay = display
             let mode = PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
@@ -2062,20 +2059,20 @@ struct ThreadRowDisplay: Equatable {
     /// The snippet is the "Encrypted message" stand-in: shown in italics.
     let snippetIsEncrypted: Bool
     /// The seal: the newest message's verified reading is the green "Body
-    /// signed by …" (`PGPDisplay.listMark`). Never with the padlock.
+    /// signed by …" (`PGPCenter.listSeals`). Never with the padlock.
     let isSigned: Bool
     let accessibilityLabel: String
     let labels: [ThreadRowLabelChip]
 
-    /// `signedNewest`: the conversation's newest message has a verified
-    /// reading that earns the seal (`PGPCenter.listSeals`).
-    init(thread: MailThread, labels: [ThreadRowLabelChip], signedNewest: Bool = false) {
+    /// `seals`: the messages whose verified reading earns the seal
+    /// (`PGPCenter.listSeals`); the row takes it only for its newest one.
+    init(thread: MailThread, labels: [ThreadRowLabelChip], seals: Set<PGPCenter.ListSealKey> = []) {
         subject = thread.subject.isEmpty ? "(no subject)" : thread.subject.decodingHTMLEntities()
         snippet = thread.snippet.decodingHTMLEntities()
         isEncrypted = PGPFeatures.isEnabled && thread.isEncrypted
         snippetIsEncrypted = isEncrypted && thread.snippet == Message.encryptedSnippet
-        isSigned = PGPFeatures.isEnabled
-            && PGPDisplay.listMark(encrypted: isEncrypted, signedNewest: signedNewest) == .seal
+        isSigned = PGPFeatures.isEnabled && !isEncrypted && !seals.isEmpty
+            && seals.contains(PGPCenter.ListSealKey(thread: thread))
         self.labels = labels
         let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
         var parts = [thread.isUnread ? "Unread" : "Read", participants,

@@ -65,17 +65,31 @@ final class PGPCenter {
         }
     }
 
-    /// A message's conversation and date: the list matches the date with
-    /// the conversation's newest message, the one whose snippet it shows.
-    /// Milliseconds, as Gmail gives the date, so a value read back from the
-    /// database compares equal.
-    struct ListSealKey: Equatable, Sendable {
+    /// What the list row shows of a message: conversation, date (in
+    /// milliseconds, as Gmail gives it, so a value read back from the
+    /// database compares equal), sender address and snippet. The row gets
+    /// the seal only when all match the conversation's newest message, so a
+    /// message received in the same millisecond with another sender or text
+    /// never shows next to someone else's seal.
+    struct ListSealKey: Hashable, Sendable {
         let threadId: String
         let millis: Int64
+        let fromEmail: String
+        let snippet: String
 
-        init(threadId: String, date: Date) {
+        init(threadId: String, date: Date, fromHeader: String, snippet: String) {
             self.threadId = threadId
             millis = Self.millis(date)
+            fromEmail = MessageParser.emailAddress(fromHeader).lowercased()
+            self.snippet = snippet
+        }
+
+        /// The row's side: the thread's newest message as the list has it.
+        init(thread: MailThread) {
+            threadId = thread.id
+            millis = Self.millis(thread.lastDate)
+            fromEmail = thread.fromEmail
+            snippet = thread.snippet
         }
 
         static func millis(_ date: Date) -> Int64 {
@@ -83,17 +97,13 @@ final class PGPCenter {
         }
     }
 
-    /// Conversation id → dates (`ListSealKey.millis`) of its messages whose
-    /// reading earns the list's seal. Derived from `readings` alone, so it
-    /// empties wherever they do (lock, sleep, keys, passphrase, account).
-    /// Only messages already checked: nothing is verified for the list.
-    var listSeals: [String: Set<Int64>] {
-        guard enabled else { return [:] }
-        var out: [String: Set<Int64>] = [:]
-        for case let key? in readings.values.map(\.listSeal) {
-            out[key.threadId, default: []].insert(key.millis)
-        }
-        return out
+    /// The messages whose reading earns the list's seal. Derived from
+    /// `readings` alone, so it empties wherever they do (lock, sleep, keys,
+    /// passphrase, account). Only messages already checked: nothing is
+    /// verified for the list.
+    var listSeals: Set<ListSealKey> {
+        guard enabled else { return [] }
+        return Set(readings.values.compactMap(\.listSeal))
     }
 
     /// Settings → OpenPGP keys remembers the account it shows here.
@@ -257,7 +267,8 @@ final class PGPCenter {
                 Reading.build(security, displayedFrom: displayedFrom)
             }.value
             if PGPDisplay.showsListSeal(reading.indicator) {
-                reading.listSeal = ListSealKey(threadId: message.threadId, date: message.date)
+                reading.listSeal = ListSealKey(threadId: message.threadId, date: message.date,
+                                               fromHeader: message.fromHeader, snippet: message.snippet)
             }
             guard generation == started else { continue }
             uncheckable.remove(message.id)

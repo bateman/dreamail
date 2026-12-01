@@ -353,31 +353,32 @@ final class PGPListTests: XCTestCase {
         }
     }
 
-    /// Encrypted wins: the padlock only, never both.
-    func testThePadlockWinsOverTheSeal() {
-        XCTAssertEqual(PGPDisplay.listMark(encrypted: true, signedNewest: true), .padlock)
-        XCTAssertEqual(PGPDisplay.listMark(encrypted: true, signedNewest: false), .padlock)
-        XCTAssertEqual(PGPDisplay.listMark(encrypted: false, signedNewest: true), .seal)
-        XCTAssertEqual(PGPDisplay.listMark(encrypted: false, signedNewest: false), .none)
-    }
-
     /// The row: the seal only for the newest message's verified reading,
     /// "Signed" for VoiceOver, and never with the padlock.
-    func testTheRowShowsTheSealOnlyWhenTold() throws {
-        let thread = MailThread(id: "a@example.com:t1", accountId: "a@example.com", gmailThreadId: "t1",
-                                subject: "S", snippet: "Hi", fromDisplay: "B", lastDate: Date(),
+    func testTheRowShowsTheSealOnlyForTheNewestMessage() throws {
+        let newest = Date(timeIntervalSince1970: 1_800_000_000)
+        var thread = MailThread(id: "a@example.com:t1", accountId: "a@example.com", gmailThreadId: "t1",
+                                subject: "S", snippet: "Hi", fromDisplay: "B", lastDate: newest,
                                 isUnread: false, isStarred: false, inInbox: true, inTrash: false,
                                 labelIds: "INBOX", snoozeUntil: nil, participants: "B",
-                                messageCount: 1, hasAttachment: false, reminderAt: nil)
+                                messageCount: 2, hasAttachment: false, reminderAt: nil)
+        thread.fromEmail = "b@example.com"
+        func key(_ date: Date) -> PGPCenter.ListSealKey {
+            PGPCenter.ListSealKey(threadId: thread.id, date: date, fromHeader: "B <b@example.com>", snippet: "Hi")
+        }
         let plain = ThreadRowDisplay(thread: thread, labels: [])
         XCTAssertFalse(plain.isSigned)
         XCTAssertFalse(plain.accessibilityLabel.contains("Signed"))
-        let signed = ThreadRowDisplay(thread: thread, labels: [], signedNewest: true)
+        // An older signed message, a newer unsigned reply: no seal.
+        XCTAssertFalse(ThreadRowDisplay(thread: thread, labels: [],
+                                        seals: [key(newest.addingTimeInterval(-60))]).isSigned)
+        let signed = ThreadRowDisplay(thread: thread, labels: [], seals: [key(newest)])
         XCTAssertEqual(signed.isSigned, PGPFeatures.isEnabled, "behind the switch")
         XCTAssertEqual(signed.accessibilityLabel.contains("Signed"), PGPFeatures.isEnabled)
         var encrypted = thread
         encrypted.isEncrypted = true
-        let both = ThreadRowDisplay(thread: encrypted, labels: [], signedNewest: true)
+        let both = ThreadRowDisplay(thread: encrypted, labels: [], seals: [key(newest)])
         XCTAssertFalse(both.isSigned, "padlock only")
+        XCTAssertEqual(both.isEncrypted, PGPFeatures.isEnabled)
     }
 }
