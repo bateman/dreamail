@@ -476,17 +476,6 @@ struct ContentView: View {
         }
     }
 
-    /// With the list only: the pane buttons, then the Calendar toggle, last
-    /// at the window's trailing end. Under the centre peek's card (the pane
-    /// buttons are root items there): the toggle alone.
-    @ViewBuilder
-    private var listTrailingButtons: some View {
-        if layoutMode == .list { paneButtons }
-        if CalendarFeatures.isEnabled { CalendarPanelButton() }
-    }
-
-    /// The centre peek's card is open over the list layout.
-    private var peekShown: Bool { centerPeekThreads && layoutMode == .threadFocus }
 
     var body: some View {
         // The account rail sits outside the mailbox layout, so it stays
@@ -507,6 +496,11 @@ struct ContentView: View {
                     }
             }
             calendarLayer
+        }
+        // The Calendar toggle: the window's top-right corner, outside every
+        // column's toolbar (DEC-111).
+        .background {
+            if CalendarFeatures.isEnabled { CalendarTitlebarButton().accessibilityHidden(true) }
         }
         .environment(sidebarDisclosure)
         // "Deleted means gone" (DEC-019): a removed account's disclosure
@@ -853,9 +847,7 @@ struct ContentView: View {
                 Color.black.opacity(CenterPeekLayout.backdropOpacity)
                     .contentShape(Rectangle())
                     .onTapGesture { store.threadFocusMode = false }
-                // The Calendar toggle stays on the list's toolbar, under
-                // the card.
-                detailPane(compact: false, calendarButton: false)
+                detailPane(compact: false)
                     .frame(width: card.width, height: card.height)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
@@ -1041,14 +1033,13 @@ struct ContentView: View {
 
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
-            trailingButtons: layoutMode == .list || (peekShown && CalendarFeatures.isEnabled)
-                ? listTrailingButtons : nil,
+            trailingButtons: layoutMode == .list ? paneButtons : nil,
             fillsColumn: layoutMode == .threePane))
             .background(ToolbarSeparatorHider().accessibilityHidden(true))
     }
 
     @ViewBuilder
-    private func detailPane(compact: Bool, calendarButton: Bool = true) -> some View {
+    private func detailPane(compact: Bool) -> some View {
         // Equatable host: ContentView re-renders for many reasons (compose,
         // toasts, layout) but must not rebuild ThreadDetailView until
         // openedThreadId actually changes.
@@ -1059,7 +1050,6 @@ struct ContentView: View {
             },
             compact: compact,
             focusMode: store.threadFocusMode,
-            calendarButton: calendarButton,
             paneHidden: effectivePaneHidden,
             inlineReserve: inlineComposeReserveHeight,
             // Read here because DetailPaneHost is deliberately store-free.
@@ -1134,9 +1124,6 @@ private struct DetailPaneHost: View, Equatable {
     let thread: MailThread?
     let compact: Bool
     let focusMode: Bool
-    /// The Calendar toggle in this pane's toolbar (not in the centre peek's
-    /// card: the list's toolbar has it).
-    let calendarButton: Bool
     let paneHidden: Bool
     let inlineReserve: CGFloat
     /// The open thread is shown from its trashed messages only
@@ -1162,7 +1149,6 @@ private struct DetailPaneHost: View, Equatable {
             && lhs.thread == rhs.thread
             && lhs.compact == rhs.compact
             && lhs.focusMode == rhs.focusMode
-            && lhs.calendarButton == rhs.calendarButton
             && lhs.paneHidden == rhs.paneHidden
             && lhs.inlineReserve == rhs.inlineReserve
             && lhs.trashReader == rhs.trashReader
@@ -1192,7 +1178,6 @@ private struct DetailPaneHost: View, Equatable {
                     thread: thread,
                     compactMode: compact,
                     focusMode: focusMode,
-                    calendarButton: calendarButton,
                     model: toolbarModel,
                     initialMessages: initialPayload?.messages,
                     onBack: onBack,
@@ -1201,14 +1186,6 @@ private struct DetailPaneHost: View, Equatable {
                 Text("Select a conversation")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .foregroundStyle(.secondary)
-                    // With no conversation the Calendar toggle is still the
-                    // column's last item (an open one's comes with its
-                    // actions, `ThreadDetailToolbar`).
-                    .toolbar {
-                        if CalendarFeatures.isEnabled, calendarButton {
-                            ToolbarItem { CalendarPanelButton() }
-                        }
-                    }
             }
         }
         .background(Color.mailContent)
@@ -3022,9 +2999,12 @@ private extension ContentView {
         guard splitColumns.listGave != 0, calendarShownLayout == .threePane, !splitComposeActive,
               let widths = splitColumns.widths() else { return }
         let gets: CGFloat
-        if case .pushed(let width)? = calendarPlacement {
+        if case .pushed(let width)? = calendarPlacement,
+           abs(widths.list - (splitColumns.listAfterMove ?? widths.list)) >= 1 {
+            // The user dragged meanwhile: in the proportion they left.
             gets = CalendarPanelLayout.share(width, list: widths.list, pane: widths.column - width)
         } else {
+            // Nobody dragged (or an overlay): exactly what the list gave.
             gets = splitColumns.listGave
         }
         settleCalendarColumns()

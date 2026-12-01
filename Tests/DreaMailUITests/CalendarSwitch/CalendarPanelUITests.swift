@@ -48,9 +48,10 @@ final class CalendarPanelUITests: XCTestCase {
 
     private func panel(_ app: XCUIApplication) -> XCUIElement { element(app, "calendarPanel") }
 
-    /// "pushed" or "overlay" (the panel's accessibility value).
+    /// "pushed" or "overlay" (the panel's placement element).
     private func placement(_ app: XCUIApplication) -> String {
-        panel(app).value as? String ?? ""
+        let element = element(app, "calendarPanelPlacement")
+        return element.exists ? element.label : ""
     }
 
     private func quitAndWait(_ app: XCUIApplication) {
@@ -223,11 +224,15 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertLessThan(open.divider1, before.divider1 - 20, "the list gave nothing: \(before) -> \(open)")
         XCTAssertGreaterThanOrEqual(open.list, 420 - 1, "the list went below its minimum")
         // In proportion: the conversation beside the panel and the list keep
-        // their ratio.
+        // their ratio, unless one of them reached its minimum (420 pt, or
+        // 100 pt here), where the other gives the rest. The CI window's width
+        // decides which; the rule itself is in CalendarPanelLayoutTests.
         let conversation = panelFrame.minX - open.columnMinX
-        XCTAssertGreaterThan(conversation, 0)
-        XCTAssertEqual(open.list / conversation, before.list / before.pane, accuracy: 0.03,
-                       "list and conversation lost their proportion: \(before), \(open), panel \(panelFrame)")
+        XCTAssertGreaterThanOrEqual(conversation, 100 - 2, "the conversation went below its minimum")
+        if open.list > 421, conversation > 102 {
+            XCTAssertEqual(open.list / conversation, before.list / before.pane, accuracy: 0.03,
+                           "list and conversation lost their proportion: \(before), \(open), panel \(panelFrame)")
+        }
         XCTAssertEqual(button(app).frame.minX, buttonBefore.minX, accuracy: 1, "the button moved")
         // Closing gives each its width back.
         toggle(app, open: false, byKey: true)

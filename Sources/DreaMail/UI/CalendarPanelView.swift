@@ -38,7 +38,15 @@ struct CalendarPanelView: View {
         .background(Color.mailContent)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarPanel")
-        .accessibilityValue(pushed ? "pushed" : "overlay")
+        // Beside the content or over it, as its own element: a container's
+        // value is not read out (UI tests, VoiceOver).
+        .overlay(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(pushed ? "pushed" : "overlay")
+                .accessibilityIdentifier("calendarPanelPlacement")
+        }
         .task(id: dayStart) {
             let shown = day
             let loaded = await CalendarPanelSource.events(on: shown, demo: demo)
@@ -274,8 +282,9 @@ struct CalendarPanelResizeHandle: View {
     }
 }
 
-/// The toggle, last in the last column's toolbar: the window's top-right
-/// corner in every layout (DEC-111). ⌥⌘K. Only with `DREAMAIL_CALENDAR`.
+/// The toggle at the window's top-right corner (DEC-111). Only with
+/// `DREAMAIL_CALENDAR`; ⌥⌘K is the View menu's "Show Calendar"
+/// (`DreaMailApp`), so the shortcut works wherever the focus is.
 struct CalendarPanelButton: View {
     @AppStorage(CalendarPanelLayout.shownKey) private var shown = false
 
@@ -284,10 +293,44 @@ struct CalendarPanelButton: View {
             shown.toggle()
         } label: {
             Label(shown ? "Hide Calendar" : "Show Calendar", systemImage: "calendar")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 15))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
-        .keyboardShortcut("k", modifiers: [.command, .option])
+        .buttonStyle(.borderless)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
         .accessibilityIdentifier("calendarPanelButton")
         .help(shown ? "Hide Calendar (⌥⌘K)" : "Show Calendar (⌥⌘K)")
+    }
+}
+
+/// Puts `CalendarPanelButton` in the window's title bar, at its trailing end:
+/// after every toolbar item of every column, so it never moves with the
+/// layout, the dividers or the panel, never goes into a toolbar's overflow
+/// menu when a column is narrow, and adds nothing to a column's toolbar
+/// (whose items count towards the column's minimum width).
+struct CalendarTitlebarButton: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { InstallerView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class InstallerView: NSView {
+        static let identifier = NSUserInterfaceItemIdentifier("calendarPanelAccessory")
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window,
+                  !window.titlebarAccessoryViewControllers.contains(where: {
+                      $0.identifier == Self.identifier }) else { return }
+            let host = NSHostingView(rootView: CalendarPanelButton().padding(.horizontal, 8))
+            host.frame.size = host.fittingSize
+            let accessory = NSTitlebarAccessoryViewController()
+            accessory.identifier = Self.identifier
+            accessory.view = host
+            accessory.layoutAttribute = .trailing
+            window.addTitlebarAccessoryViewController(accessory)
+        }
     }
 }

@@ -366,6 +366,12 @@ panel's window only (proposed DEC-110).
   `accessibilityIdentifier("calendarPanelButton")`. Absent with the switch
   off. With the switch on but no account connected, the button is there and
   the panel says "Connect Google Calendar in Settings".
+- As built (PR 1): the button is not a toolbar item but a title-bar
+  accessory at the window's trailing end (`CalendarTitlebarButton`), after
+  every column's toolbar items. In a column's toolbar it went into the
+  overflow menu when the reading pane was narrow (CI, 210 pt), and the
+  extra item raised the column's minimum width, which squeezed the sidebar
+  to its minimum at launch. ⌥⌘K is the View menu's "Show Calendar".
 - **Panel**: inside that column, **below the toolbar**, on its trailing
   side (an `HStack` in the column's content: conversation | divider |
   panel). Because the column's own frame does not change, the button does

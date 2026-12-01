@@ -25,6 +25,10 @@ final class SplitColumns {
     /// window closed), so the next three-pane layout does not start with a
     /// narrower list.
     var listGave: CGFloat = 0
+    /// The list's width right after the panel last moved divider 1: if it
+    /// is still that on close, nobody dragged, and the list gets back
+    /// exactly `listGave`.
+    var listAfterMove: CGFloat?
 
     /// The current widths, or nil when the three-pane split is not on
     /// screen.
@@ -39,10 +43,12 @@ final class SplitColumns {
     /// The sidebar keeps its width by construction.
     @MainActor
     func moveListDivider(by listGives: CGFloat) {
-        guard listGives != 0, let split, split.window != nil,
-              split.arrangedSubviews.count == 3 else { return }
-        let position = split.arrangedSubviews[1].frame.maxX - listGives
-        split.setPosition(position.rounded(), ofDividerAt: 1)
+        guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return }
+        if listGives != 0 {
+            let position = split.arrangedSubviews[1].frame.maxX - listGives
+            split.setPosition(position.rounded(), ofDividerAt: 1)
+        }
+        listAfterMove = split.arrangedSubviews[1].frame.width
     }
 
     /// The split view is leaving its window with the panel still pushed.

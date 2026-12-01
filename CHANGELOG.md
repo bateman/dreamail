@@ -8,9 +8,9 @@ minor versions may still change behavior.
 ## [Unreleased]
 
 - **Calendar side panel, first part (behind the Calendar build switch).**
-  In a build with `DREAMAIL_CALENDAR = YES`, a Calendar button sits last in
-  the toolbar, at the window's top-right corner, and never moves; ⌥⌘K does
-  the same. It opens a day view inside the last column, under the toolbar:
+  In a build with `DREAMAIL_CALENDAR = YES`, a Calendar button sits at the
+  window's top-right corner, after the toolbar, and never moves; ⌥⌘K (View
+  › Show Calendar) does the same. It opens a day view inside the last column, under the toolbar:
   Today, previous and next day, the date, the all-day events, the hours
   with a red line at the current time, the time zone (for example
   "GMT+01"), and overlapping events side by side. It opens on today,

@@ -65,12 +65,13 @@ final class CalendarPanelDemoTests: XCTestCase {
     /// shortcut: every place that shows them is behind the switch.
     func testPanelIsReachedOnlyBehindTheSwitch() throws {
         let gated = ["Sources/DreaMail/UI/ContentView.swift",
-                     "Sources/DreaMail/UI/ThreadDetailToolbar.swift"]
+                     "Sources/DreaMail/App/DreaMailApp.swift"]
         for path in gated {
             let lines = try ForkIdentityTests.repoFile(path).components(separatedBy: "\n")
             for (index, line) in lines.enumerated()
             where line.contains("CalendarPanelButton()") || line.contains("CalendarPanelView(")
-                || line.contains("SplitColumnsLocator(") {
+                || line.contains("SplitColumnsLocator(")
+                || line.contains("CalendarTitlebarButton(") {
                 // The gate, or the gated `calendarColumn` that calls the
                 // panel's builder, sits just above.
                 let context = lines[max(0, index - 60)...index].joined(separator: "\n")
