@@ -203,7 +203,11 @@ Nessuna sessione di lavoro è attiva: tutte archiviate. Nessuna corsa in coda.
   (seme che comincia per 0x00) e rende instabili l'1,2 % delle corse di
   `RPGPLinkedTests`. Correggerlo richiede il repository
   `bateman/dreamail-openpgp` con permesso di scrittura; segnalarlo a rPGP è
-  un'azione pubblica e serve il sì del proprietario.
+  un'azione pubblica e serve il sì del proprietario. Upstream c'è già
+  https://github.com/rpgp/rpgp/issues/901 (aperta il 21/11/2026, nessuna
+  correzione): stesso sintomo su chiavi esportate da GnuPG, causa probabile
+  gli zeri iniziali tolti dagli MPI; non verificato che sia lo stesso
+  percorso dei nostri test.
 - CI: compilare i test UI nella corsa della PR; capire quali avvisi sono
   errori; altri test con la lettura al bordo dell'area visibile
   (`SidebarLabelTreeUITests`, `SidebarLabelMenuUITests`,
