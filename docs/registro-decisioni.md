@@ -125,6 +125,7 @@ Sviluppare un client e-mail desktop per macOS, dedicato esclusivamente agli acco
 | DEC-111 | **Calendar side panel: placement and width** | Button last in the last column's toolbar (window's top-right), never moves; panel inside that column under the toolbar; exclusive with Ask AI; width 260–480 (default 300), persisted. Opening never changes the layout mode and never the sidebar's width: the width comes from the list and the reading pane in proportion (divider 1 only); if they cannot give it above their minimums the panel opens at its widest that fits, at 260 pt at least, else it overlays, as below 900 pt; closing gives the width back in the current proportion. ⌥⌘K toggles, ⌥⌘. / ⌥⌘, move focus Dettagli: `docs/calendar-side-panel-analysis.md` §17. Decisione del proprietario del 01/12/2026. |
 | DEC-112 | **Calendar side panel: no new scope** | Calendars shown chosen locally from Google's `selected`, never written back, separate from DEC-046's conflict choice; display zone = the Mac's; default length 60 minutes. No `calendar.calendarlist` or `calendar.settings.readonly` Dettagli: `docs/calendar-side-panel-analysis.md` §17. Decisione del proprietario del 01/12/2026. |
 | DEC-113 | **Calendar side panel: data stays out of AI and MCP** | Event data never reaches AI context, MCP tools, search index, notifications or logs. Dettagli: `docs/calendar-side-panel-analysis.md` §17. Decisione del proprietario del 01/12/2026. |
+| DEC-114 | **macOS 27 come requisito minimo; CI su macOS 27** | DreaMail richiede macOS 27 o successivo (deployment target da 14.0 a 27.0); i rami `#available` per versioni precedenti vengono tolti. Conta il comportamento su macOS 27 e successivi: la geometria dell'interfaccia (per esempio il pannello del calendario, DEC-111) si progetta su macOS 27, senza aggiustamenti per macOS 26. Tutti i job macOS della CI (build, test unitari, test dell'interfaccia) girano sull'immagine GitHub `xcode-27` con Xcode 27.2. Decisione del proprietario del 01/12/2026. |
 
 ## 3. Stack (verificato nel fork al commit `18294fa`, salvo dove indicato)
 
@@ -563,6 +564,7 @@ Fonte canonica: questo documento unifica piano e risultati essenziali dell'audit
 | 2026-12-01 | **0.57** | Precisata DEC-106 (Encrypt mai spento da un predefinito; blocco finché la chiave non è nota); aggiunta DEC-107 (lettura in HTML dei messaggi OpenPGP, contenuto remoto sempre bloccato). |
 | 2026-12-01 | **0.58** | Aggiunta DEC-108 (sigillo dei messaggi firmati nell'elenco; anteprima dei cifrati invariata). |
 | 2026-12-01 | **0.59** | Aggiunte DEC-109–DEC-113 (pannello laterale del calendario; analisi in `docs/calendar-side-panel-analysis.md`, PR #178). |
+| 2026-12-01 | **0.60** | Aggiunta DEC-114 (macOS 27 minimo, CI su macOS 27). |
 
 ---
 
