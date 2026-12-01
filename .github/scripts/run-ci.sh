@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Runs the whole CI workflow (a manual run: build, unit tests and all the UI
 # shards) on REF, whose head is SHA, waits for it, and prints the run id on
-# stdout. With --reuse, a manual run that already passed on SHA counts and
-# nothing is started. Used by the Integrate dreamail-openpgp workflow for
-# main (the baseline) and for its branch. Needs gh with GH_TOKEN and GH_REPO.
+# stdout. With --reuse, a pull request, push or manual run that already
+# passed on SHA counts and nothing is started, if its unit tests and every UI shard ran
+# and passed (a docs-only push run skips them and is green all the same).
+# Used by the Integrate dreamail-openpgp workflow for main (the baseline)
+# and for its branch, and by `make ui-test-ci` (and so `make release`).
+# Needs gh, logged in or with GH_TOKEN; GH_REPO outside a checkout.
 #
 # Usage: .github/scripts/run-ci.sh [--reuse] REF SHA
 # Exit status: 0 CI passed, 1 CI failed, 2 the run could not be started,
@@ -24,12 +27,19 @@ runs() {
 }
 
 if [ "$reuse" = true ]; then
-  passed=$(runs '[.[] | select(.status == "completed" and .conclusion == "success")][0].databaseId // empty')
-  if [ -n "$passed" ]; then
-    echo "A manual CI run already passed on $ref ($sha): run $passed." >&2
-    echo "$passed"
-    exit 0
-  fi
+  candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
+    --json databaseId,event,status,conclusion \
+    --jq '.[] | select((.event == "pull_request" or .event == "push" or .event == "workflow_dispatch")
+                       and .status == "completed" and .conclusion == "success") | .databaseId')
+  for id in $candidates; do
+    if [ "$(gh run view "$id" --json jobs --jq '[.jobs[]
+          | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests (")))
+          | .conclusion] | (length >= 2 and all(. == "success"))')" = true ]; then
+      echo "A CI run with the UI shards already passed on $ref ($sha): run $id." >&2
+      echo "$id"
+      exit 0
+    fi
+  done
 fi
 
 # The dispatch returns no run id: the new run is the one that was not there
