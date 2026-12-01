@@ -17,6 +17,7 @@ final class SplitDividerUITests: XCTestCase {
                                 // The sidebar is collapsed by default; the drags
                                 // need it open (a launch argument freezes it).
                                 "-sidebarHidden", "NO"]
+        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }

@@ -23,6 +23,7 @@ final class SettingsWindowUITests: XCTestCase {
                                 "-sidebar.more.expanded", "NO",
                                 "-sidebar.labels.expanded.\(account)", "()",
                                 "-sidebar.labels.more.\(account)", "NO"] + extra
+        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -135,7 +136,11 @@ final class SettingsWindowUITests: XCTestCase {
     /// then nil), so a first non-nil read proves nothing.
     private func addViewHeight(_ app: XCUIApplication) -> CGFloat? {
         let sidebar = app.outlines.firstMatch
-        for _ in 0..<4 { sidebar.scroll(byDeltaX: 0, deltaY: -300) }
+        // One long scroll, not several short ones: every synthesized scroll
+        // event is one more chance for the app to stall under it (CI runs
+        // 46141037576, 46174646797, 46504377816: the app froze for 7 s on
+        // such an event and quit). The scroll clamps at the end.
+        sidebar.scroll(byDeltaX: 0, deltaY: -1200)
         // The same height on three reads in a row.
         var last: CGFloat?, same = 0, reads = 0
         let started = Date()
@@ -159,7 +164,7 @@ final class SettingsWindowUITests: XCTestCase {
                 XCTFail("Inbox not back in view after \(tries) scrolls up")
                 break
             }
-            sidebar.scroll(byDeltaX: 0, deltaY: 300)
+            sidebar.scroll(byDeltaX: 0, deltaY: tries == 0 ? 1200 : 300)
             tries += 1
         }
         return height
