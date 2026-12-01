@@ -274,8 +274,8 @@ struct PGPDecryptedAttachmentsView: View {
                     Text(attachment.filename)
                         .font(.system(size: 12.5, weight: .medium))
                         .lineLimit(1)
-                        // The extension stays in sight however long the name.
-                        .truncationMode(.middle)
+                        // Cut at the end, as Gmail does.
+                        .truncationMode(.tail)
                     Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
                 Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
