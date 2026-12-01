@@ -246,13 +246,11 @@ struct PGPDecryptedAttachmentsView: View {
             Label("Attachments in the encrypted message", systemImage: "lock")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(listing.shown) { attachment in
-                        chip(attachment)
-                    }
+            // Wraps onto new rows, so no chip runs off the pane.
+            AttachmentTileGrid {
+                ForEach(listing.shown) { attachment in
+                    chip(attachment)
                 }
-                .padding(.vertical, 2)
             }
             if listing.notShown > 0 {
                 Text("\(listing.notShown) more not shown")

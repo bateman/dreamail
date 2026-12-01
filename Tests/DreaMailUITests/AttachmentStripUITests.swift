@@ -1,0 +1,114 @@
+import XCTest
+
+/// The attachment strip under a message wraps its tiles onto new rows, so
+/// every attachment stays visible and clickable at any pane width (Gmail on
+/// the web). Demo t12 has eight attachments, most with very long names.
+final class AttachmentStripUITests: XCTestCase {
+    private let account = "you@example.com"
+    private let fileCount = 8
+
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-accentColor", "",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-readingPaneHidden", "NO",
+                                "-threadOpenStyle", "readingPane"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+        return app
+    }
+
+    private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func tiles(_ app: XCUIApplication) -> [XCUIElement] {
+        app.descendants(matching: .any).matching(identifier: "attachmentTile")
+            .allElementsBoundByIndex
+    }
+
+    /// t12 is the oldest Inbox conversation: scroll the list down to it, open it.
+    private func openT12(_ app: XCUIApplication) {
+        let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
+        if back.exists { back.click() }
+        let anchor = element("threadRow.\(account):t1", in: app)
+        XCTAssertTrue(anchor.appears(timeout: 10))
+        let row = element("threadRow.\(account):t12", in: app)
+        var tries = 0
+        while !(row.exists && row.isHittable), tries < 20 {
+            let target = row.exists ? row : anchor
+            if target.exists { target.scroll(byDeltaX: 0, deltaY: -300) }
+            tries += 1
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "the t12 row is on screen")
+        row.click()
+        XCTAssertTrue(element("attachmentsHeader", in: app).appears(timeout: 10),
+                      "t12 shows the attachments header")
+    }
+
+    /// Every tile is inside the pane horizontally and can be reached (the
+    /// pane scrolls vertically) and hit.
+    private func assertAllTilesReachable(_ app: XCUIApplication, _ when: String) {
+        let window = app.windows.firstMatch
+        let header = element("attachmentsHeader", in: app)
+        XCTAssertTrue(header.exists, "[\(when)] header")
+        XCTAssertTrue(UITestWait.until(5) { tiles(app).count == fileCount },
+                      "[\(when)] \(fileCount) tiles, found \(tiles(app).count)")
+        for (index, tile) in tiles(app).enumerated() {
+            var tries = 0
+            while !tile.isHittable, tries < 10 {
+                tile.scroll(byDeltaX: 0, deltaY: -200)
+                tries += 1
+            }
+            XCTAssertTrue(tile.isHittable, "[\(when)] tile \(index) is hittable")
+            let frame = tile.frame
+            XCTAssertGreaterThanOrEqual(frame.minX, header.frame.minX - 1,
+                                        "[\(when)] tile \(index) starts inside the pane")
+            XCTAssertLessThanOrEqual(frame.maxX, window.frame.maxX + 1,
+                                     "[\(when)] tile \(index) ends inside the window: \(frame)")
+        }
+        let download = element("attachmentsDownloadAll", in: app)
+        XCTAssertTrue(download.exists, "[\(when)] download-all exists")
+        XCTAssertEqual(download.label, "Download all (\(fileCount))")
+    }
+
+    func testEveryAttachmentStaysVisibleAtDefaultAndNarrowPane() {
+        let app = launch()
+        openT12(app)
+        assertAllTilesReachable(app, "default window")
+
+        // Narrow the reading pane: drag the list | pane divider to the right.
+        let window = app.windows.firstMatch
+        let dividers = window.splitters.allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.width < 20 }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        if dividers.count == 2 {
+            let start = dividers[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 600, dy: 0)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+            assertAllTilesReachable(app, "narrow pane")
+        }
+    }
+
+    /// Hover shows the preview and download buttons of a tile; a long name
+    /// keeps its extension (middle ellipsis) and the tile exposes the full one.
+    func testTileOffersHoverActionsAndTheFullName() {
+        let app = launch()
+        openT12(app)
+        let tile = tiles(app).first
+        XCTAssertNotNil(tile)
+        guard let tile else { return }
+        XCTAssertTrue(tile.label.contains("PEOPLEWAREAI_Quarterly_Business_Review_Final_Version.pdf"),
+                      "the accessibility label carries the full name: \(tile.label)")
+        tile.hover()
+        XCTAssertTrue(element("attachmentPreview", in: app).appears(timeout: 3))
+        XCTAssertTrue(element("attachmentDownload", in: app).appears(timeout: 3))
+    }
+}

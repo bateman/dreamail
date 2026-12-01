@@ -7,6 +7,19 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Attachments wrap onto new lines.** Under a message, the attachment
+  tiles used to sit in one row that ran off the right edge, so with more than
+  a couple of files, or long names, some could not be seen, opened or
+  downloaded. As in Gmail on the web, the tiles now have a fixed width, never
+  wider than the pane, and wrap onto new lines: every attachment is visible
+  and clickable at any count and pane width. A line above them reads "N
+  attachments", with a download-all icon on its right (help "Download all";
+  it replaces the "Download all (N)" button). Long names are cut in the
+  middle, so the extension stays visible; the full name is the tooltip and
+  the accessibility label. Preview and download appear on a tile on hover
+  and on keyboard focus; a click on the tile still opens the preview. The
+  attachments of a decrypted OpenPGP message wrap the same way.
+
 - **Export public key.** Settings → OpenPGP keys has an export button on
   every key row, your own keys and your correspondents' alike. It saves the
   key's public certificate, as stored (user IDs and self-signatures
