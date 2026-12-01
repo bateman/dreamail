@@ -225,6 +225,25 @@ final class CalendarPanelDataTests: XCTestCase {
         XCTAssertTrue(try events(h).allSatisfy(\.busyOnly), "no title or details left")
     }
 
+    func testOneUnreadableCalendarDoesNotStopTheOthers() async throws {
+        let h = try harness()
+        h.replies.calendarList = PanelFixture.calendarList("""
+            {"id":"gone@example.com","summary":"Gone","accessRole":"reader","selected":true},
+            {"id":"a@example.com","summary":"Me","primary":true,"accessRole":"owner","selected":true}
+            """)
+        h.replies.setEvents(["{}", PanelFixture.events([PanelFixture.event("mine")])], statuses: [404, 200])
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        XCTAssertEqual(try events(h).map(\.eventId), ["mine"])
+        XCTAssertNotNil(h.integration.panelFailures[account], "the tooltip says one could not be read")
+    }
+
+    func testWithoutTheCalendarListTheAccountsPrimaryIsItsOwn() async throws {
+        let h = try harness(scopes: [CalendarScope.events, CalendarScope.eventsFreeBusy])
+        await h.integration.panelRefresh(accountId: account, window: window, zone: .current)
+        let calendars = await h.integration.panelCalendars(accountIds: [account])
+        XCTAssertEqual(calendars.map(\.calendarId), [account], "never the shared alias \"primary\"")
+    }
+
     func testCalendarNoLongerListedGoesWithItsEvents() async throws {
         let h = try harness()
         h.replies.setEvents([PanelFixture.events([PanelFixture.event("one")])])
@@ -308,6 +327,47 @@ final class CalendarPanelDataTests: XCTestCase {
                                    accessRole: "owner", selected: true)], palette: nil)
         }
         XCTAssertEqual(try count(h, "calendarPanelCalendar"), 0)
+    }
+
+    /// A disconnect while the window is being read: nothing is written back.
+    func testDisconnectDuringARefreshWritesNothing() async throws {
+        final class Box: @unchecked Sendable { var integration: CalendarIntegration? }
+        let box = Box()
+        let db = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(db)
+        let account = self.account
+        try db.write { db in
+            try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+            try CalendarStore.saveGrant(db, accountId: account,
+                                        scopes: CalendarScope.recommended.joined(separator: " "), at: Date())
+        }
+        let transport = CalendarTransport { request in
+            let path = PanelFixture.path(request)
+            var body = "{}"
+            if path.hasSuffix("/users/me/calendarList") { body = PanelFixture.twoCalendars }
+            if path.hasSuffix("/events") {
+                // The user disconnects while Google answers.
+                if let integration = box.integration { try await integration.disconnect(accountId: account) }
+                body = PanelFixture.events([PanelFixture.event("late")])
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+                                           headerFields: nil)!
+            return (Data(body.utf8), response)
+        }
+        let deps = CalendarIntegration.Dependencies(
+            enabled: true, database: { db }, steps: CalendarStubSteps().steps, transport: transport,
+            readRefreshToken: CalendarStubKeychain().reader, refresh: { _ in ("t", 3600) },
+            deleteRefreshToken: { _ in errSecSuccess })
+        let integration = CalendarIntegration(dependencies: deps)
+        box.integration = integration
+        await integration.panelRefresh(accountId: account, window: window, zone: .current)
+        let rows = try db.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelEvent") ?? -1,
+             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar") ?? -1)
+        }
+        XCTAssertEqual(rows.0, 0)
+        XCTAssertEqual(rows.1, 0)
     }
 
     // MARK: - Errors
@@ -578,6 +638,7 @@ final class CalendarPanelDataTests: XCTestCase {
     /// panel's views name the cache.
     func testOnlyThePanelReadsTheEventCache() throws {
         let allowed: Set<String> = [
+            "Sources/DreaMail/Calendar/CalendarClient.swift",
             "Sources/DreaMail/Calendar/CalendarPanelStore.swift",
             "Sources/DreaMail/Calendar/CalendarPanelSync.swift",
             "Sources/DreaMail/Calendar/CalendarDayLayout.swift",

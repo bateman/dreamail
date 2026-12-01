@@ -253,6 +253,9 @@ final class CalendarIntegration {
     @ObservationIgnored var panelRateLimits: [String: Int] = [:]
     /// Accounts whose panel refresh is under way: one at a time each.
     @ObservationIgnored var panelRefreshing: Set<String> = []
+    /// Accounts asked to refresh while one ran (a calendar just ticked):
+    /// read once more when it ends.
+    @ObservationIgnored var panelRefreshAgain: Set<String> = []
     /// The last refresh failure by account, as one sentence for the
     /// panel's tooltip; nil after a success.
     var panelFailures: [String: String] = [:]
@@ -357,6 +360,8 @@ final class CalendarIntegration {
         }
         needingConsent.remove(accountId)
         pausedUntil[accountId] = nil
+        panelRateLimits[accountId] = nil
+        panelFailures[accountId] = nil
         forgetLocated(accountId)
         await load(accountId: accountId)
         if let apiNotEnabled { throw apiNotEnabled }

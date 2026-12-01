@@ -71,23 +71,36 @@ extension CalendarIntegration {
         }
     }
 
+    /// One refresh per account at a time; one asked meanwhile (the picker
+    /// just showed a calendar) runs once the current one ends.
     func panelRefresh(accountId: String, window: DateInterval, zone: TimeZone) async {
+        guard !panelRefreshing.contains(accountId) else {
+            panelRefreshAgain.insert(accountId)
+            return
+        }
+        panelRefreshing.insert(accountId)
+        repeat {
+            panelRefreshAgain.remove(accountId)
+            await panelRefreshOnce(accountId: accountId, window: window, zone: zone)
+        } while panelRefreshAgain.contains(accountId)
+        panelRefreshing.remove(accountId)
+    }
+
+    private func panelRefreshOnce(accountId: String, window: DateInterval, zone: TimeZone) async {
         guard deps.enabled else { return }
         if !loaded.contains(accountId) { await load(accountId: accountId) }
-        guard case .connected(let grant) = status(for: accountId), !isPaused(accountId),
-              !panelRefreshing.contains(accountId) else { return }
-        panelRefreshing.insert(accountId)
-        defer { panelRefreshing.remove(accountId) }
+        guard case .connected(let grant) = status(for: accountId), !isPaused(accountId) else { return }
         let started = generation[accountId, default: 0]
         func isCurrent() -> Bool { generation[accountId, default: 0] == started }
         let client = self.client(accountId, grant)
         let db = deps.database()
         do {
-            // Without the calendar list, "primary" stands for the user's
-            // own calendar, as for the conflicts (`CalendarStore`).
+            // Without the calendar list, the account's own address is its
+            // primary calendar's id (never the shared alias "primary", which
+            // two accounts would both have and the unified view would merge).
             let entries = grant.canListCalendars
                 ? try await client.calendars()
-                : [GCalendarListEntry(id: "primary", summary: accountId, timeZone: nil, primary: true,
+                : [GCalendarListEntry(id: accountId, summary: accountId, timeZone: nil, primary: true,
                                       accessRole: "owner", selected: true)]
             if panelPalettes[accountId] == nil, grant.canListCalendars || grant.canReadAvailability {
                 // Optional: without it, events take their calendar's colour.
@@ -106,11 +119,20 @@ extension CalendarIntegration {
             }
             panelRevision += 1
             var busy: [CalendarPanelCalendarRecord] = []
+            var unreadable: String?
             for calendar in shown {
                 if grant.canReadEvents, !calendar.isBusyOnly {
-                    let records = try await panelWindow(client, accountId: accountId, calendar: calendar,
+                    let records: [CalendarPanelEventRecord]
+                    do {
+                        records = try await panelWindow(client, accountId: accountId, calendar: calendar,
                                                         window: window, zone: zone, palette: palette,
                                                         clearOnGone: true)
+                    } catch let error as CalendarError where Self.skipsOneCalendar(error) {
+                        // That calendar only (deleted by its owner, access
+                        // withdrawn): its cache stays, the others refresh.
+                        unreadable = Self.message(for: error)
+                        continue
+                    }
                     guard isCurrent() else { return }
                     let at = now()
                     try await db.write {
@@ -134,7 +156,7 @@ extension CalendarIntegration {
                 }
             }
             panelRateLimits[accountId] = nil
-            panelFailures[accountId] = nil
+            panelFailures[accountId] = unreadable
         } catch {
             if isCurrent() { notePanelFailure(error, accountId: accountId) }
         }
@@ -150,6 +172,7 @@ extension CalendarIntegration {
         var read = false
         for (accountId, list) in Dictionary(grouping: calendars, by: \.accountId) {
             guard case .connected(let grant) = status(for: accountId), !isPaused(accountId) else { continue }
+            let started = generation[accountId, default: 0]
             let client = self.client(accountId, grant)
             let palette = panelPalettes[accountId]
             do {
@@ -169,7 +192,9 @@ extension CalendarIntegration {
                 }
                 read = true
             } catch {
-                notePanelFailure(error, accountId: accountId)
+                if generation[accountId, default: 0] == started {
+                    notePanelFailure(error, accountId: accountId)
+                }
             }
         }
         // Disconnected meanwhile: its events are not shown.
@@ -220,6 +245,13 @@ extension CalendarIntegration {
             }
         }
         return blocks
+    }
+
+    /// A 403 or 404 on one calendar's events (not the API switched off,
+    /// not a rate limit or a refused grant, which `classify` maps apart).
+    static func skipsOneCalendar(_ error: CalendarError) -> Bool {
+        if case .http(let code, _) = error, code == 403 || code == 404 { return !error.isAPINotEnabled }
+        return false
     }
 
     /// A rate limit pauses the account (backoff); Google refusing the grant
