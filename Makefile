@@ -12,7 +12,7 @@
 #   make test      is the gate: run it before every commit (the pre-commit
 #                  hook from `make hooks` does it).
 #   make ui-test   is CI-only locally: XCUITest hijacks the desktop. GitHub
-#                  runs it for a release only (`make ui-test-ci` starts it).
+#                  runs it in every CI run (`make ui-test-ci` starts one).
 #                  Locally it refuses unless UI_TEST_LOCAL=1.
 #   make build     just compile the test (Debug) app; don't launch it.
 #   make checks    the Linux CI checks: workflow/package pins, the Python
@@ -259,8 +259,9 @@ test: gen
 
 # Run the CI workflow, UI smoke tests included, on GitHub for the pushed HEAD
 # and wait for the result. The branch must be pushed. Requires the gh CLI.
-# A manual run is the only event besides a published release that runs the
-# UI job (see .github/workflows/ci.yml).
+# A pull request and a push to main already run the whole CI: this is for a
+# branch without a pull request, or a pull request whose run cannot start
+# (a merge conflict). It cancels a run in progress on the same branch.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
 	start=$$(date -u +%Y-%m-%dT%H:%M:%SZ); \
@@ -281,12 +282,11 @@ ui-test-ci:
 #
 # CI-ONLY locally: XCUITest cannot run headless on macOS — it launches the app,
 # takes focus, and injects keyboard/mouse events into the live desktop, so a
-# local run hijacks the machine for its duration. GitHub Actions runs unit
-# tests + build on every pull_request and push to main. The UI suite takes
-# about 20 minutes of tests (two parallel CI jobs, each on a restored
-# build cache), so it runs only for a release: `make release` starts it
-# on GitHub and waits (`make ui-test-ci`), and it runs again when the release
-# is published. Locally the gate is `make test`. To run the UI suite here
+# local run hijacks the machine for its duration. GitHub Actions runs it,
+# with the unit tests and the build, on every pull request, push to main,
+# release and manual run, in two parallel jobs on a restored build cache
+# (about 20 minutes of tests); `make release` starts a run on main and waits
+# (`make ui-test-ci`). Locally the gate is `make test`. To run the UI suite here
 # anyway (and surrender the desktop while it runs):
 # UI_TEST_LOCAL=1 make ui-test
 #

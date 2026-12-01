@@ -33,10 +33,13 @@ files that neither the build nor a test reads: `docs/`, `reviews/`,
 So judge a commit on `main` by its own run (`gh run list --commit <sha>`):
 a docs-only commit after a red one has a green run.
 `make ui-test` is a separate CI job for launch, demo navigation, compose, and
-Settings. It runs as two parallel jobs of about eleven minutes each, so it
-runs only for a release:
-`make release` starts it and waits, and `make ui-test-ci` starts it by hand
-for a pushed branch. Run it for a change to the UI structure. The app it
+Settings. It runs as two parallel jobs of about eleven minutes each, in every
+CI run that builds: pull requests, pushes to `main`, releases and manual runs.
+`make release` starts a run on `main` and waits; `make ui-test-ci` starts one
+by hand for a pushed branch without a pull request (or one whose pull request
+has a merge conflict, which starts no run). A newer push to the same branch
+cancels the run it replaces; runs on `main` and for a release are never
+cancelled. The app it
 tests is built as `io.github.bateman.DreaMail.uitest`, with its own sandbox
 container (locally under `build/dduitest.noindex`), and clears only its own
 settings and database: a local run never touches the Debug app you use with
@@ -53,8 +56,9 @@ code in those folders. Longer term this set becomes a Swift package both
 targets import. When you touch parser/DB/search/sync-derivation logic, add or
 update a test.
 
-CI builds with Xcode 26 (`macos-26`). A release and a manual run (`make
-ui-test-ci`) also run *Build with Xcode 27 (advisory)*: the app and both test
+CI builds with Xcode 26 (`macos-26`). A push to `main`, a release and a
+manual run (`make ui-test-ci`) also run *Build with Xcode 27 (advisory)*, a
+pull request does not: the app and both test
 targets built with Xcode 27.2 on the `xcode-27` image, warnings as errors,
 and the unit tests run. It never fails the run, so read its result yourself.
 

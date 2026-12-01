@@ -52,9 +52,22 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
 - Una sessione per lavoro, creata con `create_session` sul repository
   `https://github.com/bateman/dreamail`, con ramo d'uscita descrittivo.
   Le sessioni girano su Linux e non compilano Swift: aprono una PR in bozza e
-  usano la CI macOS (`ci.yml`). I test UI partono solo con `workflow_dispatch`
-  sul ramo, dopo che la run della PR è verde (stesso gruppo di concorrenza: una
-  run può annullare l'altra; se la dispatch risulta annullata va rilanciata).
+  usano la CI macOS (`ci.yml`). La run della PR (`pull_request`) è la CI
+  completa: workflow hardening, build e test unitari, i due shard dei test UI.
+  **Non lanciare più `workflow_dispatch` su un ramo con la PR aperta**: rifà lo
+  stesso lavoro e annulla la run della PR (stesso gruppo di concorrenza, uno
+  per ramo). Si unisce solo con la run `pull_request` dell'ultimo head verde.
+  - Un push nuovo sul ramo annulla la run dell'head precedente: è normale, conta
+    solo la run dell'ultimo head.
+  - Una PR con conflitti di merge non avvia nessuna run (regola di GitHub):
+    riallineare il ramo a `main`. Solo un ramo senza PR si prova con
+    `gh workflow run ci.yml --ref RAMO` (o `make ui-test-ci`).
+  - Un job annullato con 0 step e l'annotazione "The job was not acquired by
+    Runner of type hosted even after multiple attempts" non è un test rosso:
+    GitHub non ha trovato un runner macOS. Rilanciare solo i job falliti
+    (`gh api -X POST repos/bateman/dreamail/actions/runs/RUN/rerun-failed-jobs`).
+  - Il job "Build with Xcode 27 (advisory)" non gira sulle PR: gira a ogni
+    push su `main`, su release e dispatch. Non blocca mai l'unione.
 - Livelli (tabella in `CLAUDE.md`): Semplice (Sonnet, nessuna review, unione
   diretta), Basso rischio (Sonnet `claude-sonnet-5-5`, una review
   `ponytail-review` in modalità `full`), Standard (Opus `claude-opus-5-5`,
@@ -69,7 +82,9 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
 - Triage in REQUIRED / SHOULD / ACCEPTED, invio alla sessione, **al più due
   giri**. Poi: controllo personale del diff finale, PR da bozza a pronta,
   squash-merge con `expectedHeadSha` di 40 caratteri, messaggio di chiusura,
-  archiviazione della sessione, `workflow_dispatch` di `ci.yml` su `main`,
+  archiviazione della sessione (niente `workflow_dispatch` su `main`: il push
+  del merge avvia già la CI completa, test UI e Xcode 27 compresi; va solo
+  controllata, e se è rossa si corregge subito),
   documenti, avviso alle sessioni che toccano gli stessi file perché
   riallineino a `main`.
 - I documenti li tiene l'orchestratore, non le sessioni: `CHANGELOG.md`
@@ -91,7 +106,7 @@ contare solo sui messaggi: tenere un controllo in sottofondo (comando Bash con
 `run_in_background`) che interroga GitHub ogni 90-120 secondi e termina al
 primo esito di CI nuovo; il termine richiama l'orchestratore. Esempio di cosa
 interrogare: `gh api repos/bateman/dreamail/pulls/N --jq .head.sha` e
-`gh api "repos/bateman/dreamail/actions/runs?head_sha=SHA&event=workflow_dispatch"`.
+`gh api "repos/bateman/dreamail/actions/runs?head_sha=SHA&event=pull_request"`.
 I rapporti delle sessioni si leggono anche dalla trascrizione:
 `list_events` con `kinds: ["result"]`.
 

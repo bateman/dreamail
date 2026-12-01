@@ -534,6 +534,43 @@ class UIShardsTests(TempFiles):
         self.assertIn("ui-shards.py check", body)
 
 
+class CIWorkflowShapeTests(unittest.TestCase):
+    """The parts of ci.yml that decide which runs exist and which get cancelled."""
+
+    TEXT = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+
+    def job(self, name: str) -> str:
+        job = re.search(rf"^  {name}:\n(?P<body>(?:^(?: {{4}}.*|\s*)\n)+)", self.TEXT, re.M)
+        self.assertIsNotNone(job, f"no {name} job in ci.yml")
+        return job["body"]
+
+    def test_main_and_release_runs_are_never_cancelled(self):
+        # A run on main or a tag gets a group of its own (its run id); every
+        # other run shares its branch's group, a fork's branch kept apart.
+        group = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$",
+                          self.TEXT, re.M)
+        self.assertIsNotNone(group, "ci.yml lost its top-level concurrency block")
+        self.assertIn("(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))"
+                      " && github.run_id ||", group[1])
+        self.assertIn("github.event.pull_request.head.repo.full_name || github.repository",
+                      group[1])
+        self.assertIn("github.head_ref || github.ref_name", group[1])
+
+    def test_a_pull_request_run_is_the_whole_ci(self):
+        # The UI shards run on every event, skipped only with the unit tests
+        # for a docs-only change; the advisory Xcode 27 job skips pull requests.
+        condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
+        for name in ("test", "ui-test"):
+            with self.subTest(job=name):
+                body = self.job(name)
+                self.assertIn("    needs: changes\n", body)
+                self.assertIn(f"    if: {condition}\n", body)
+        xcode = self.job("build-xcode-27")
+        self.assertIn("    needs: changes\n", xcode)
+        self.assertIn("github.event_name != 'pull_request'", xcode)
+        self.assertIn("needs.changes.outputs.build != 'false'", xcode)
+
+
 class IntegrateOpenPGPTests(unittest.TestCase):
     """The edits of integrate-openpgp.py, on the repository's own files."""
 

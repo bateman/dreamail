@@ -96,7 +96,8 @@ everyone." This doc is about `make release`.
    - `make ui-test-ci` (gate — must pass): starts the CI workflow on GitHub
      for the pushed commit, UI smoke tests included (two shards, as two
      parallel jobs), and waits for the result: about fifteen minutes, plus
-     the time the macOS runners take to start. The UI tests do not run on pull requests.
+     the time the macOS runners take to start. It does not reuse the run that
+     the push to `main` started for the same commit.
    - `xcodebuild ... -configuration Release` into `build/ddship.noindex`
      (with Distribution entitlements, via `DREAMAIL_APP_ENTITLEMENTS`)
    - artifact checks, which stop the release before anything is published:
