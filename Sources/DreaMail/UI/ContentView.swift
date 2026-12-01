@@ -85,6 +85,8 @@ struct ContentView: View {
     /// settle: no switch to overlay from a half-updated measurement.
     @State private var calendarSettling = false
     @State private var calendarSettleGeneration = 0
+    /// UI tests only: the numbers the last opening decided from.
+    @State private var calendarProbe = ""
     /// A switch to overlay waits for the mouse to come up.
     @State private var calendarOverlayCheckPending = false
     @State private var splitColumns = SplitColumns()
@@ -2829,16 +2831,13 @@ private extension ContentView {
     func calendarColumn<Content: View>(_ content: Content) -> some View {
         if CalendarFeatures.isEnabled {
             // One panel view in both placements, so switching between them
-            // keeps its state (the day shown); pushed, the content leaves it
-            // its width.
-            HStack(spacing: 0) {
+            // keeps its state (the day shown); pushed, the content is laid
+            // out narrower by the panel's width. The panel never counts
+            // towards the column's minimum (`CalendarColumnLayout`): a fixed
+            // reserve did, and a window shrink then took the sidebar's width.
+            CalendarColumnLayout(panelWidth: calendarPushedWidth) {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if case .pushed(let width)? = calendarPlacement {
-                    Color.clear
-                        .frame(width: calendarDrag?.width ?? width)
-                        .allowsHitTesting(false)
-                }
             }
             .overlay(alignment: .trailing) {
                 if let placement = calendarPlacement {
@@ -2868,6 +2867,15 @@ private extension ContentView {
             CalendarPanelView(demo: store.demoMode, pushed: pushed,
                               onClose: { calendarShown = false })
         }
+        .overlay(alignment: .bottomLeading) {
+            if UITestCalendarProbe.isOn {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel(calendarProbe)
+                    .accessibilityIdentifier("calendarPanelProbe")
+            }
+        }
         .frame(width: width)
         .frame(maxHeight: .infinity)
         .overlay(alignment: .leading) {
@@ -2881,6 +2889,12 @@ private extension ContentView {
                 },
                 onEnded: { calendarResizeEnded() })
         }
+    }
+
+    /// What the column's content leaves the panel: its width when pushed.
+    var calendarPushedWidth: CGFloat {
+        guard case .pushed(let width)? = calendarPlacement else { return 0 }
+        return calendarDrag?.width ?? width
     }
 
     /// The panel's width while it is open (0 closed): the panel always sits
@@ -2968,9 +2982,9 @@ private extension ContentView {
                 return
             }
             opening = CalendarPanelLayout.opening(
-                list: widths.list, pane: widths.column, stored: stored,
+                list: widths.list, pane: calendarColumnWidth, stored: stored,
                 listMin: CalendarPanelLayout.listMinWidth, paneMin: CalendarPanelLayout.paneMinWidth,
-                column: widths.column, hostWidth: calendarHostWidth)
+                column: calendarColumnWidth, hostWidth: calendarHostWidth)
             settleCalendarColumns()
             splitColumns.moveListDivider(by: opening.listGives)
             splitColumns.listGave = opening.listGives
@@ -2982,6 +2996,11 @@ private extension ContentView {
                 column: calendarColumnWidth, hostWidth: calendarHostWidth)
         }
         calendarPlacement = opening.placement
+        if UITestCalendarProbe.isOn {
+            calendarProbe = "list \(splitColumns.widths()?.list ?? -1) column \(calendarColumnWidth) "
+                + "host \(calendarHostWidth) paneMin \(CalendarPanelLayout.paneMinWidth) "
+                + "layout \(calendarShownLayout) gives \(opening.listGives) -> \(opening.placement)"
+        }
     }
 
     func closeCalendarPanel() {
@@ -3002,7 +3021,7 @@ private extension ContentView {
         if case .pushed(let width)? = calendarPlacement,
            abs(widths.list - (splitColumns.listAfterMove ?? widths.list)) >= 1 {
             // The user dragged meanwhile: in the proportion they left.
-            gets = CalendarPanelLayout.share(width, list: widths.list, pane: widths.column - width)
+            gets = CalendarPanelLayout.share(width, list: widths.list, pane: calendarColumnWidth - width)
         } else {
             // Nobody dragged (or an overlay): exactly what the list gave.
             gets = splitColumns.listGave
@@ -3071,7 +3090,7 @@ private extension ContentView {
                let widths = splitColumns.widths() {
                 // The conversation took the change during the drag.
                 let gives = CalendarPanelLayout.share(
-                    delta, list: widths.list, pane: widths.column - drag.start,
+                    delta, list: widths.list, pane: calendarColumnWidth - drag.start,
                     listRoom: max(0, widths.list - CalendarPanelLayout.listMinWidth))
                 settleCalendarColumns()
                 // After the mouse-up's own pass, never during the drag.

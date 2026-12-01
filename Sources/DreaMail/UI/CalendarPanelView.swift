@@ -334,3 +334,31 @@ struct CalendarTitlebarButton: NSViewRepresentable {
         }
     }
 }
+
+/// The panel's column: the content is laid out narrower by `panelWidth`
+/// (the pushed panel, drawn over the freed trailing side), but the column
+/// reports the content's own size, so the panel never raises the column's
+/// minimum width. With a fixed-width reserve beside the content, the split
+/// view could not shrink the column below content plus panel, and a window
+/// shrink took the width from the sidebar instead (CI run 46740342918).
+struct CalendarColumnLayout: Layout {
+    var panelWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(proposal) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews,
+                       cache: inout ()) {
+        guard let content = subviews.first else { return }
+        let width = max(bounds.width - min(panelWidth, bounds.width), 0)
+        content.place(at: bounds.origin, anchor: .topLeading,
+                      proposal: ProposedViewSize(width: width, height: bounds.height))
+    }
+}
+
+/// UI tests only (`DREAMAIL_UI_TEST=1`): the panel shows, as an accessibility
+/// label, the widths its last opening decided from. Never event data.
+enum UITestCalendarProbe {
+    static let isOn = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+}

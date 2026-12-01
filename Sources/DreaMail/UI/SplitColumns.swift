@@ -15,8 +15,6 @@ import AppKit
 final class SplitColumns {
     struct Widths {
         var list: CGFloat
-        /// The reading pane's column, panel included.
-        var column: CGFloat
     }
 
     fileprivate weak var split: NSSplitView?
@@ -36,7 +34,7 @@ final class SplitColumns {
     func widths() -> Widths? {
         guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return nil }
         let views = split.arrangedSubviews
-        return Widths(list: views[1].frame.width, column: views[2].frame.width)
+        return Widths(list: views[1].frame.width)
     }
 
     /// Moves divider 1 left by `listGives` points (right when negative).

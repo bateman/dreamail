@@ -83,6 +83,10 @@ final class CalendarPanelUITests: XCTestCase {
         }
         if open {
             XCTAssertTrue(panel(app).appears(timeout: 5), "the panel opened")
+            // What the app decided from (UI tests only), for the CI log.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            let probe = element(app, "calendarPanelProbe")
+            print("CalendarPanel probe: \(probe.exists ? probe.label : "none")")
         } else {
             XCTAssertTrue(UITestWait.until(5) { !self.panel(app).exists }, "the panel closed")
         }
