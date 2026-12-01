@@ -27,6 +27,9 @@ final class PGPCenter {
         /// The attachments inside a message decrypted whole, names and sizes
         /// only (`PGPAttachments`): saved one at a time, on request.
         let attachments: PGPAttachmentListing
+        /// Where the list shows this message's seal (`listSeals`), set only
+        /// when the indicator earns it (`PGPDisplay.listSealSigner`).
+        var listSeal: ListSeal?
 
         init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
              signatures: [PGPSignatureLine], attachments: PGPAttachmentListing = .empty) {
@@ -60,6 +63,62 @@ final class PGPCenter {
                   indicator.render.decryptedContent == .inline else { return .empty }
             return PGPAttachments.list(inEntity: result.plaintext)
         }
+    }
+
+    /// What the list row shows of a message: conversation, date (in
+    /// milliseconds, as Gmail gives it, so a value read back from the
+    /// database compares equal), sender address and snippet. The row gets
+    /// the seal only when all match the conversation's newest message, so a
+    /// message received in the same millisecond with another sender or text
+    /// never shows next to someone else's seal.
+    struct ListSealKey: Hashable, Sendable {
+        let threadId: String
+        let millis: Int64
+        let fromEmail: String
+        let snippet: String
+
+        init(threadId: String, date: Date, fromHeader: String, snippet: String) {
+            self.threadId = threadId
+            millis = Self.millis(date)
+            fromEmail = MessageParser.emailAddress(fromHeader).lowercased()
+            self.snippet = snippet
+        }
+
+        /// The row's side: the thread's newest message as the list has it.
+        init(thread: MailThread) {
+            threadId = thread.id
+            millis = Self.millis(thread.lastDate)
+            fromEmail = thread.fromEmail
+            snippet = thread.snippet
+        }
+
+        static func millis(_ date: Date) -> Int64 {
+            Int64((date.timeIntervalSince1970 * 1000).rounded())
+        }
+    }
+
+    /// A message's seal: where the row shows it, and the address the
+    /// signature is bound to, for the tooltip and VoiceOver.
+    struct ListSeal: Equatable, Sendable {
+        let key: ListSealKey
+        let signer: String
+    }
+
+    /// The messages whose reading earns the list's seal → the signer's
+    /// address. Derived from `readings` alone (`refreshListSeals`, after
+    /// every change to them), so it empties wherever they do (lock, sleep,
+    /// keys, passphrase, account, eviction). Stored and reassigned only when
+    /// it changes, so the list does not lay out again for readings that
+    /// carry no seal. Only messages already checked: nothing is verified
+    /// for the list.
+    private(set) var listSeals: [ListSealKey: String] = [:]
+
+    private func refreshListSeals() {
+        var seals: [ListSealKey: String] = [:]
+        if enabled {
+            for case let seal? in readings.values.map(\.listSeal) { seals[seal.key] = seal.signer }
+        }
+        if seals != listSeals { listSeals = seals }
     }
 
     /// Settings → OpenPGP keys remembers the account it shows here.
@@ -155,6 +214,7 @@ final class PGPCenter {
         wrongPassphrase = []
         readings = [:]
         order = []
+        refreshListSeals()
         generation &+= 1
     }
 
@@ -219,9 +279,15 @@ final class PGPCenter {
                 return
             }
             let displayedFrom = message.fromHeader
-            let reading = await Task.detached(priority: .userInitiated) {
+            var reading = await Task.detached(priority: .userInitiated) {
                 Reading.build(security, displayedFrom: displayedFrom)
             }.value
+            if let signer = PGPDisplay.listSealSigner(reading.indicator, fromHeader: message.fromHeader) {
+                reading.listSeal = ListSeal(
+                    key: ListSealKey(threadId: message.threadId, date: message.date,
+                                     fromHeader: message.fromHeader, snippet: message.snippet),
+                    signer: signer)
+            }
             guard generation == started else { continue }
             uncheckable.remove(message.id)
             store(reading, for: message.id)
@@ -293,6 +359,7 @@ final class PGPCenter {
         while order.count > Self.maxReadings {
             readings[order.removeFirst()] = nil
         }
+        refreshListSeals()
     }
 
     /// The passphrase for `accountId`'s secret keys, for this session. The
@@ -897,6 +964,7 @@ final class PGPCenter {
         plain.subtract(gone)
         uncheckable.subtract(gone)
         order.removeAll { gone.contains($0) }
+        refreshListSeals()
         generation &+= 1
     }
 

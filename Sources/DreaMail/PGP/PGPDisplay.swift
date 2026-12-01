@@ -157,6 +157,44 @@ enum PGPDisplay {
         }
     }
 
+    /// The list's seal: only what the reading pane shows as the green
+    /// "Body signed by …", a good signature over the whole body by a key
+    /// bound to the sender. Never from the MIME structure (anyone can make a
+    /// message look signed), and never for an unknown key, a bad, expired or
+    /// revoked key, part of a message, or a signer who is not the sender.
+    /// An encrypted conversation has the padlock instead (`ThreadRowDisplay`).
+    ///
+    /// Returns the address the signature is bound to, or nil for no seal.
+    /// Also nil when the From's display name holds an address other than
+    /// that one (`"ceo@company.com" <mallory@…>`): the row shows the name,
+    /// and a seal next to it would vouch for the wrong address.
+    static func listSealSigner(_ indicator: PGPIndicator, fromHeader: String) -> String? {
+        guard indicator.tone == .positive, indicator.showsSignedMark, !indicator.showsLock,
+              case .signed(let address) = indicator.reason else { return nil }
+        let name = MessageParser.displayName(fromHeader: fromHeader).lowercased()
+        let others = name.split(whereSeparator: { " \t<>\"'(),;:[]".contains($0) })
+            .filter { $0.contains("@") && $0.lowercased() != address.lowercased() }
+        return others.isEmpty ? address : nil
+    }
+
+    /// The seal's text for a list row, or nil for no seal: only when the
+    /// row's newest message (date, sender, snippet) has a verified reading
+    /// that earns it (`PGPCenter.listSeals`), and never for an encrypted
+    /// conversation, which has the padlock. The switch is enforced by
+    /// `listSeals`, empty with the center off.
+    static func listSealText(for thread: MailThread, seals: [PGPCenter.ListSealKey: String]) -> String? {
+        guard !thread.isEncrypted, !seals.isEmpty,
+              let signer = seals[PGPCenter.ListSealKey(thread: thread)] else { return nil }
+        return listSealText(signer: signer)
+    }
+
+    /// The tooltip and VoiceOver text of the list's seal: what it vouches
+    /// for, and no more (the body of the latest message, not its headers
+    /// or the rest of the conversation).
+    static func listSealText(signer: String) -> String {
+        "Latest message body signed by \(signer)"
+    }
+
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.
     /// Nil when there is nothing to show.
     static func summary(_ indicator: PGPIndicator) -> (title: String, symbol: String)? {

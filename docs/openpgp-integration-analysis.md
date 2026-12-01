@@ -419,9 +419,17 @@ Small proposed changes:
   `lock.fill` next to the date for conversations with at least one encrypted
   PGP/MIME message, decided **from structure only** (MIME type
   `multipart/encrypted` or armor in the body, i.e. `PGPDisplay.isCandidate`),
-  without decrypting and without a signature verdict. No signature icon in
-  the list: a signature verdict needs the raw message and the keys, and a
-  "green" mark in the list without a check could be forged.
+  without decrypting and without a signature verdict.
+- Signed messages (DEC-108): a small grey `checkmark.seal.fill` in the same
+  place, with no text (tooltip and VoiceOver: "Latest message body signed
+  by <address>"), only when the newest message
+  of the conversation has a **verified reading** equal to the reading pane's
+  green "Body signed by …" (good signature over the whole body, bound to the
+  sender shown). Never from the MIME structure, which anyone can forge. The
+  readings are those already in memory (`PGPCenter.listSeals`, from messages
+  opened): nothing is verified for the list, so the seal appears after the
+  first open and clears with the readings (lock, sleep, keys, account).
+  Encrypted and signed: the padlock only.
 - The snippet of an encrypted message: Gmail shows the armor; replace it
   with "Encrypted message" in grey italics.
 
@@ -460,7 +468,7 @@ removed only afterwards (see below).
 | 7 | `feature/openpgp-compose-encrypt` | "Encrypt" button, padlock and popover, per-recipient plan, Bcc refused, no downgrade | Standard | Recipient without key blocks "Send"; Bcc; no path sends in cleartext; subject warning text |
 | 8 | `feature/openpgp-local-drafts` | Local-only drafts with "Encrypt", deletion of the server draft | Standard (storage, deletion) | No `drafts.create/update` call with "Encrypt"; server draft deleted; account removed = drafts gone |
 | 9 | `feature/openpgp-reply-forward` | Quote from the decrypted text, "Encrypt" inherited, AI off | Standard | Quote stays out of FTS and AI; confirmation to turn "Encrypt" off |
-| 10 | `ux/openpgp-list-and-details` | Padlock in the list, "Encrypted message" snippet, "Import key…" and notes in the popover | Low risk | Icon from structure only; no signature verdict in the list |
+| 10 | `ux/openpgp-list-and-details` | Padlock in the list, "Encrypted message" snippet, "Import key…" and notes in the popover | Low risk | Padlock from structure only; the seal of signed mail only from verified readings (DEC-108) |
 | 11 | `feature/openpgp-attachments-in-encrypted` | Listing and saving attachments inside an encrypted message | Standard | No disk write without an action; no automatic preview |
 
 Then, separately: a per-account preference in place of the build switch
