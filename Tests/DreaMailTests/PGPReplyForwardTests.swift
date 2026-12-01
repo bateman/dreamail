@@ -75,7 +75,8 @@ final class PGPReplyForwardTests: XCTestCase {
         engine.decryption = .success(PGPDecryptionResult(plaintext: Self.decrypted, signatures: []))
         let center = PGPCenter(database: database, enabled: enabled, secrets: MemorySecretKeys(),
                                defaults: UserDefaults(suiteName: "PGPReplyForwardTests-\(UUID().uuidString)")!,
-                               makeEngine: { _ in engine })
+                               makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
         return Setup(center: center, engine: engine, database: database,
                      source: RawSource(PGPCorpus.crlf(PGPCorpus.encrypted)))
     }

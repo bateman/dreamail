@@ -565,7 +565,8 @@ final class RPGPLinkedTests: XCTestCase {
         }
         let secrets = MemorySecretKeys()
         let center = PGPCenter(database: q, enabled: true, secrets: secrets,
-                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) })
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                  forgetSendPermission: { _ in })
         let from = "alice@example.org"
         let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
                                                  passphrase: alicePassphrase)
@@ -660,7 +661,8 @@ final class RPGPLinkedTests: XCTestCase {
         }
         let secrets = MemorySecretKeys()
         let center = PGPCenter(database: q, enabled: true, secrets: secrets,
-                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) })
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                  forgetSendPermission: { _ in })
         var publicKeys: [String: Data] = [:]
         for (account, name, passphrase) in [(aliceAccount, "Alice Example", alicePassphrase),
                                             (bobAccount, "Bob", bobPassphrase)] {

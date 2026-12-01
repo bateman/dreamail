@@ -332,6 +332,7 @@ extension MailStore {
     private static func removeOutsideDatabase(accountId id: String) async {
         Keychain.delete("refreshToken.\(id)")
         Keychain.delete(CalendarAuthorization.keychainKey(accountId: id))
+        Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: id))
         // DEC-019: its OpenPGP secret keys (the certificates went with the
         // database purge).
         PGPCenter.removeSecretKeys(accountId: id)

@@ -7,6 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Signed and encrypted mail arrives intact** (behind the build switch):
+  Gmail's API rewrote OpenPGP messages before delivering them (the recipient
+  got `multipart/mixed` with `signature.asc` as a plain attachment, and the
+  signature no longer verified), while the Sent copy stayed intact. Messages
+  with Sign or Encrypt on now go through Gmail's SMTP server (TLS on port
+  465, OAuth), which delivers the bytes as they are, on every path: immediate,
+  Undo send, scheduled and offline. Every other message still uses the API.
+  SMTP needs Google's full-mail permission (`https://mail.google.com/`),
+  asked for separately and only for an account that sends OpenPGP mail: at
+  its first signed or encrypted send, or from Settings → OpenPGP keys
+  (Allow… / Remove). Without it nothing is signed or sent, and the window
+  says why. A temporary refusal from Gmail, or a connection that breaks
+  while the message is handed over, keeps it in Scheduled; it is sent again
+  only once Sent shows it did not arrive. Sign with Bcc recipients is now refused like Encrypt:
+  over SMTP the Bcc line would reach everyone. Your own Google Cloud project
+  must list the new scope (README). DEC-104.
+
 - **OpenPGP badge next to the sender** (behind the build switch): the
   signed, "can't verify", warning and error badges sit right after the
   sender's name, as Gmail's verified-sender check, in a fixed square, so the

@@ -26,6 +26,10 @@ struct PGPKeySettings: View {
     @State private var expanded: Set<PGPKeyReference> = []
     /// A file read and inspected, waiting for the user to confirm.
     @State private var reviewing: PendingImport?
+    /// Google's permission to send OpenPGP mail over SMTP (DEC-104).
+    @State private var sendPermission = false
+    @State private var askingSendPermission = false
+    @State private var sendPermissionError: String?
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -47,6 +51,51 @@ struct PGPKeySettings: View {
     enum ImportKind: Identifiable {
         case publicKeys, secretKeys
         var id: Self { self }
+    }
+
+    /// Signed and encrypted mail goes through Gmail's SMTP server, which
+    /// needs its own Google permission, asked for this account only.
+    private var sendPermissionRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(sendPermission ? "Sending signed or encrypted mail: allowed"
+                                    : "Sending signed or encrypted mail: not allowed yet")
+                if sendPermission {
+                    Button("Remove") {
+                        store.removeOpenPGPSendPermission(accountId: accountId)
+                        sendPermission = false
+                    }
+                    .accessibilityIdentifier("settings.openPGP.removeSendPermission")
+                } else {
+                    Button("Allow…") { allowSending() }
+                        .disabled(askingSendPermission || accountId.isEmpty)
+                        .accessibilityIdentifier("settings.openPGP.allowSendPermission")
+                }
+            }
+            Text(sendPermission ? SMTPSendAuthorization.removeNote
+                                : SMTPSendAuthorization.explanation(accountId: accountId))
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            if let sendPermissionError {
+                Text(sendPermissionError).font(.system(size: 11)).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func allowSending() {
+        let account = accountId
+        askingSendPermission = true
+        sendPermissionError = nil
+        Task { @MainActor in
+            defer { askingSendPermission = false }
+            do {
+                try await store.allowOpenPGPSending(accountId: account)
+            } catch {
+                if account == accountId { sendPermissionError = error.localizedDescription }
+            }
+            if account == accountId {
+                sendPermission = store.hasOpenPGPSendPermission(accountId: account)
+            }
+        }
     }
 
     var body: some View {
@@ -78,6 +127,7 @@ struct PGPKeySettings: View {
                         }
                         Text("A secret key stays under its own passphrase. DreaMail asks for it when a message needs it and keeps it in memory only, until it quits, the screen locks or the Mac sleeps.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
+                        sendPermissionRow
                         if let importResult {
                             Text(importResult).font(.system(size: 11)).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("settings.openPGP.importResult")
@@ -94,6 +144,10 @@ struct PGPKeySettings: View {
         .onAppear(perform: validateAccount)
         .onChange(of: store.accounts.map(\.id)) { validateAccount() }
         .task(id: "\(accountId)|\(store.openPGP.keysRevision)") { await reload() }
+        .onChange(of: accountId, initial: true) {
+            sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
+            sendPermissionError = nil
+        }
         .fileImporter(isPresented: Binding(get: { importing != nil },
                                            set: { if !$0 { importing = nil } }),
                       allowedContentTypes: [.data, .plainText]) { result in

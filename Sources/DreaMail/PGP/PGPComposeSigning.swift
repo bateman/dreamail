@@ -137,6 +137,11 @@ enum PGPComposeSigning {
         }
     }
 
+    /// Shown when Sign is on and there are Bcc recipients: a signed message
+    /// goes over SMTP as it is, Bcc header included (DEC-104).
+    static let bccRefused = "Bcc can't be used with a signed message: everyone would see who got a copy. "
+        + "Move them to To or Cc, or remove them."
+
     /// The text for a failed signing (analysis 6.4).
     static func message(for error: Error) -> String {
         let notSent = "The message was not sent."
@@ -146,7 +151,9 @@ enum PGPComposeSigning {
             case .entityNotTransportSafe:
                 return "DreaMail can’t sign this message as it is: an attachment’s name or type "
                     + "can’t be carried unchanged in a signed message. \(notSent)"
-            case .notArmored, .boundaryInContent, .bccNotAllowed:
+            case .bccNotAllowed:
+                return bccRefused
+            case .notArmored, .boundaryInContent:
                 return "DreaMail couldn’t sign this message. \(notSent)"
             }
         }

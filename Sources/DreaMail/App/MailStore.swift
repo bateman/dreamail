@@ -5152,6 +5152,11 @@ struct ComposeRequest: Identifiable {
     /// Row the due-sweep is sending right now.
     @ObservationIgnored
     var scheduledSendInFlightRowId: Int64?
+    /// Message-ID → when an OpenPGP message last went to Gmail's SMTP
+    /// server (DEC-104). Gmail files it in Sent a little later, so a Sent
+    /// check right after can miss it (`ScheduledSendPolicy.waitsForSentCopy`).
+    @ObservationIgnored
+    var smtpAttemptAt: [String: Date] = [:]
 
 
     // MARK: - Calendar invite RSVP

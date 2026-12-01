@@ -100,6 +100,8 @@ final class PGPCenter {
     private let makeEngine: (any PGPKeyStore) -> any OpenPGPEngine
     private let defaults: UserDefaults
     private let observers = ObserverTokens()
+    /// Drops an account's OpenPGP sending permission (DEC-104).
+    private let forgetSendPermission: (String) -> Void
 
     /// At most this many readings are kept; the oldest go first. Each
     /// holds at most `PGPDisplay.maxShownBytes` of text.
@@ -115,8 +117,12 @@ final class PGPCenter {
          secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys(),
          defaults: UserDefaults = .standard,
          signingPassphrases: PGPSigningPassphrases = PGPSigningPassphrases(),
-         makeEngine: @escaping (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:)) {
+         makeEngine: @escaping (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:),
+         forgetSendPermission: @escaping (String) -> Void = {
+             Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: $0))
+         }) {
         self.database = database
+        self.forgetSendPermission = forgetSendPermission
         self.signingPassphrases = signingPassphrases
         self.enabled = enabled
         self.secrets = secrets
@@ -383,6 +389,13 @@ final class PGPCenter {
         guard enabled else { throw PGPEngineError.unavailable }
         defer { keysChanged(accountId: accountId) }
         try await engine(accountId: accountId).deleteKey(key)
+        // No secret key left: the account can no longer sign, so the
+        // full-mail permission for OpenPGP sending (DEC-104) goes too.
+        // A database that cannot be read keeps it.
+        if let owners = try? await database.read({ try PGPKeyTable.secretKeyOwners($0) }),
+           !owners.contains(where: { $0.accountId == accountId }) {
+            forgetSendPermission(accountId)
+        }
     }
 
     /// The key each sending address of `accountId` uses.
@@ -482,6 +495,11 @@ final class PGPCenter {
     func signedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
                        accountId: String, address: String, passphrase: Data?) async throws -> Data {
         guard enabled else { throw PGPOutboundError.unavailable }
+        // Sent over SMTP (DEC-104), the Bcc header would reach every
+        // recipient: refused, like for an encrypted message.
+        guard envelope.bcc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw PGPMIMEBuilder.BuildError.bccNotAllowed
+        }
         guard let key = await signingKey(accountId: accountId, address: address) else {
             throw PGPOutboundError.noSecretKey
         }

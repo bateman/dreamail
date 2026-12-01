@@ -13,7 +13,8 @@ final class PGPCenterTests: XCTestCase {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)
         return PGPCenter(database: q, enabled: enabled, secrets: MemorySecretKeys(), defaults: defaults,
-                         makeEngine: { _ in engine })
+                         makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
     }
 
     private func message(_ gmailId: String = "m1", body: String = "") -> Message {
@@ -290,7 +291,8 @@ final class PGPCenterTests: XCTestCase {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)
         let center = PGPCenter(database: q, enabled: true, secrets: MemorySecretKeys(),
-                               makeEngine: { _ in LockedKeysEngine() })
+                               makeEngine: { _ in LockedKeysEngine() },
+                  forgetSendPermission: { _ in })
         let encrypted = [AttachmentRow(id: nil, messageId: "a@x.com:m1", gmailAttachmentId: "x",
                                        filename: "encrypted.asc", mimeType: "application/octet-stream",
                                        size: 1)]
@@ -392,7 +394,8 @@ final class PGPCenterTests: XCTestCase {
         try AppDatabase.migrator.migrate(q)
         let engine = SuspendingEngine()
         let center = PGPCenter(database: q, enabled: true, secrets: MemorySecretKeys(),
-                               makeEngine: { _ in engine })
+                               makeEngine: { _ in engine },
+                  forgetSendPermission: { _ in })
         let encrypted = [AttachmentRow(id: nil, messageId: "a@x.com:m1", gmailAttachmentId: "x",
                                        filename: "encrypted.asc", mimeType: "application/octet-stream",
                                        size: 1)]
