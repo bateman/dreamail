@@ -799,6 +799,85 @@ final class RPGPLinkedTests: XCTestCase {
         await assertOutbound(.keyRevoked) { _ = try await engine.signEncrypt(body, toSelf) }
     }
 
+    /// The owner's report end to end: a key made and kept as the
+    /// generation flow does, its backup file as `PGPKeyBackup` writes it,
+    /// everything deleted, then the backup imported through the path of
+    /// "Import your secret key…": the key is listed as the user's own and
+    /// its secret half is in the secret store. The same file through
+    /// "Import public key…" is refused (it kept only the public half). A
+    /// row whose Keychain item went is reported, and the import restores it.
+    @MainActor
+    func testTheGenerationBackupImportsAsYourKey() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+        }
+        let secrets = MemorySecretKeys()
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        let from = "alice@example.org"
+        let alice = try await center.generateKey(accountId: account, name: "Alice Example", address: from,
+                                                 passphrase: alicePassphrase)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var backup = PGPKeyBackup()
+        let secretFile = dir.appendingPathComponent(PGPKeyGeneration.backupFileName(address: from, .secretKey))
+        try backup.save(.secretKey, of: alice, to: secretFile)
+        try backup.save(.revocation, of: alice,
+                        to: dir.appendingPathComponent(PGPKeyGeneration.backupFileName(address: from, .revocation)))
+        try await center.keep(alice, backup: backup, accountId: account, address: from)
+        let file = try Data(contentsOf: secretFile)
+        XCTAssertEqual(file, PGPKeyBackup.contents(.secretKey, of: alice))
+        let owner = PGPSecretKeyOwner(accountId: account, key: alice.summary.key)
+
+        func assertYourKey(line: UInt = #line) async throws {
+            let listed = try await center.keys(accountId: account)
+            XCTAssertEqual(listed.map(\.key), [alice.summary.key], line: line)
+            XCTAssertEqual(listed.map(\.hasSecretKey), [true], line: line)
+            XCTAssertNotNil(secrets.stored[owner], line: line)
+            let missing = try await center.missingSecretKeys(accountId: account)
+            XCTAssertEqual(missing, [], line: line)
+        }
+        try await assertYourKey()
+
+        // Deleted: nothing left, in the list or the secret store.
+        try await center.delete(alice.summary.key, accountId: account)
+        let emptied = try await center.keys(accountId: account)
+        XCTAssertEqual(emptied, [])
+        XCTAssertEqual(secrets.stored, [:])
+
+        // The backup through "Import public key…" is refused.
+        do {
+            _ = try await center.importKeys(file, accountId: account, secret: false)
+            XCTFail("a secret-key file must not be imported as a public key")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyInPublicImport)
+        }
+        let stillEmpty = try await center.keys(accountId: account)
+        XCTAssertEqual(stillEmpty, [])
+
+        // Through "Import your secret key…": your key again.
+        let inspected = try await center.inspect(file, accountId: account)
+        XCTAssertEqual(inspected.map(\.key), [alice.summary.key])
+        let imported = try await center.importKeys(file, accountId: account, secret: true)
+        XCTAssertEqual(imported.map(\.key), [alice.summary.key])
+        try await assertYourKey()
+
+        // The Keychain item goes (the sweep of #168): the row is reported,
+        // and importing the backup again restores it.
+        try secrets.deleteSecretKey(of: owner)
+        let missing = try await center.missingSecretKeys(accountId: account)
+        XCTAssertEqual(missing, [alice.summary.key])
+        let withoutSecret = try await center.keys(accountId: account)
+        XCTAssertEqual(withoutSecret.map(\.hasSecretKey), [false])
+        _ = try await center.importKeys(file, accountId: account, secret: true)
+        try await assertYourKey()
+    }
+
     func testTheLibraryRefusesJunk() async throws {
         let (engine, _, _, q) = try makeEngine()
         await assertThrows(.malformed) { _ = try await engine.importKeys(Data("not a key".utf8)) }

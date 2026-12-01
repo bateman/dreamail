@@ -319,13 +319,39 @@ final class PGPCenter {
     /// Public keys from a file; with `secret`, secret keys (each still under
     /// its own passphrase) and their public halves. Only after the user
     /// confirmed what `inspect` showed; the same limits apply.
+    ///
+    /// A file that holds a secret key is refused as a public import (it
+    /// would keep only the public half, and the key would not be "Your
+    /// key"). A secret import counts only once every key's secret half reads
+    /// back from the secret store; otherwise it fails, never "Imported".
     func importKeys(_ data: Data, accountId: String, secret: Bool) async throws -> [PGPKeySummary] {
-        _ = try await inspect(data, accountId: accountId)
+        let inspected = try await inspect(data, accountId: accountId)
+        if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
         let engine = engine(accountId: accountId)
-        let imported = secret ? try await engine.importSecretKeys(data)
-                              : try await engine.importKeys(data)
-        keysChanged(accountId: accountId)
+        defer { keysChanged(accountId: accountId) }
+        guard secret else { return try await engine.importKeys(data) }
+        let imported = try await engine.importSecretKeys(data)
+        let store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                        secrets: secrets, passphrases: passphrases)
+        for key in imported {
+            guard (try? await store.secretKey(key.key)) != nil else { throw PGPKeyImportError.secretKeyNotStored }
+        }
         return imported
+    }
+
+    /// The file holds a secret key: the library says so, or it is armored
+    /// as one (the backup DreaMail writes at generation is).
+    nonisolated static func holdsSecretKeys(_ data: Data, _ keys: [PGPKeySummary]) -> Bool {
+        keys.contains(where: \.hasSecretKey)
+            || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
+    }
+
+    /// Keys of `accountId` whose secret half the database lists but this
+    /// Mac's Keychain does not hold (or cannot read): shown with a warning.
+    func missingSecretKeys(accountId: String) async throws -> Set<PGPKeyReference> {
+        guard enabled else { return [] }
+        return try await DatabasePGPKeyStore(accountId: accountId, database: database,
+                                             secrets: secrets, passphrases: passphrases).missingSecretKeys()
     }
 
     /// Notices for keys this app cannot sign with or encrypt to (DEC-097),

@@ -16,8 +16,15 @@ struct PGPKeySettings: View {
     @State private var keys: [PGPKeySummary] = []
     /// Per stored key: what DreaMail cannot do with it (empty when fine).
     @State private var outboundNotices: [PGPKeyReference: String] = [:]
+    /// Keys listed with a secret half that this Mac's Keychain lacks.
+    @State private var missingSecrets: Set<PGPKeyReference> = []
     @State private var loadError: String?
-    @State private var importing: ImportKind?
+    /// The file panel is open. Apart from `importKind`: SwiftUI clears
+    /// this binding before it calls the panel's completion, so a kind kept
+    /// in it read as "public" there and a secret key was imported as its
+    /// public half only.
+    @State private var importing = false
+    @State private var importKind: ImportKind = .publicKeys
     @State private var importResult: String?
     /// Sending address → its key (v73).
     @State private var identities: [String: PGPKeyReference] = [:]
@@ -120,9 +127,9 @@ struct PGPKeySettings: View {
                         HStack {
                             Button("Generate key…") { generating = true }
                                 .accessibilityIdentifier("settings.openPGP.generate")
-                            Button("Import public key…") { importing = .publicKeys }
+                            Button("Import public key…") { startImport(.publicKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importPublic")
-                            Button("Import your secret key…") { importing = .secretKeys }
+                            Button("Import your secret key…") { startImport(.secretKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importSecret")
                         }
                         Text("A secret key stays under its own passphrase. DreaMail asks for it when a message needs it and keeps it in memory only, until it quits, the screen locks or the Mac sleeps.")
@@ -148,11 +155,8 @@ struct PGPKeySettings: View {
             sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
             sendPermissionError = nil
         }
-        .fileImporter(isPresented: Binding(get: { importing != nil },
-                                           set: { if !$0 { importing = nil } }),
-                      allowedContentTypes: [.data, .plainText]) { result in
-            let kind = importing ?? .publicKeys
-            importing = nil
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .plainText]) { result in
+            let kind = importKind
             if case .success(let url) = result { Task { await importFile(url, kind: kind) } }
         }
         .sheet(isPresented: $generating) {
@@ -245,6 +249,13 @@ struct PGPKeySettings: View {
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Delete key \(PGPDisplay.grouped(key.key.fingerprint))")
             }
+            if !key.hasSecretKey, missingSecrets.contains(key.key) {
+                Label(Self.missingSecretText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .padding(.leading, 22)
+                    .accessibilityIdentifier("settings.openPGP.key.secretMissing")
+            }
             if let notice = outboundNotices[key.key] {
                 Label(notice, systemImage: "info.circle")
                     .font(.system(size: 11))
@@ -279,6 +290,14 @@ struct PGPKeySettings: View {
         .padding(.vertical, 8)
     }
 
+    static let missingSecretText =
+        "Secret key missing on this Mac — use “Import your secret key…” with your backup to restore it."
+
+    private func startImport(_ kind: ImportKind) {
+        importKind = kind
+        importing = true
+    }
+
     static func validityText(_ key: PGPKeySummary) -> String {
         switch key.validity {
         case .valid: return "Valid"
@@ -297,9 +316,12 @@ struct PGPKeySettings: View {
     }
 
     private func reload() async {
-        guard !accountId.isEmpty else { keys = []; identities = [:]; outboundNotices = [:]; return }
+        guard !accountId.isEmpty else {
+            keys = []; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
+        }
         do {
             keys = try await store.openPGP.keys(accountId: accountId)
+            missingSecrets = try await store.openPGP.missingSecretKeys(accountId: accountId)
             identities = try await store.openPGP.identities(accountId: accountId)
             outboundNotices = await store.openPGP.outboundNotices(stored: keys, accountId: accountId)
             loadError = nil
@@ -307,6 +329,7 @@ struct PGPKeySettings: View {
             keys = []
             identities = [:]
             outboundNotices = [:]
+            missingSecrets = []
             loadError = Self.message(error)
         }
     }
@@ -329,6 +352,9 @@ struct PGPKeySettings: View {
         }
         do {
             let keys = try await store.openPGP.inspect(data, accountId: account)
+            if kind == .publicKeys && PGPCenter.holdsSecretKeys(data, keys) {
+                throw PGPKeyImportError.secretKeyInPublicImport
+            }
             // Fails closed: without the stored keys the clash check cannot
             // run, so no sheet opens.
             let stored = try await store.openPGP.keys(accountId: account)
@@ -364,6 +390,13 @@ struct PGPKeySettings: View {
     }
 
     static func message(_ error: Error) -> String {
+        switch error as? PGPKeyImportError {
+        case .secretKeyInPublicImport?:
+            return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
+        case .secretKeyNotStored?:
+            return "The secret key couldn’t be saved in the Keychain on this Mac, so it isn’t your key here yet. Unlock your Mac and import it again."
+        case nil: break
+        }
         switch error as? PGPEngineError {
         case .noSecretKey?: return "No usable secret key in that file (it may be expired, revoked or public only)."
         case .malformed?, .unsupported?: return "That file holds no key DreaMail can use."

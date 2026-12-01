@@ -251,6 +251,20 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         return out
     }
 
+    /// Keys whose row says the secret half is stored but whose Keychain
+    /// item is missing or cannot be read: they cannot sign or decrypt, and
+    /// importing the secret key again restores them.
+    func missingSecretKeys() async throws -> Set<PGPKeyReference> {
+        let account = accountId
+        let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
+        var missing: Set<PGPKeyReference> = []
+        for row in rows where row.hasSecretKey {
+            let key = PGPKeyReference(fingerprint: row.fingerprint)
+            if (try? secrets.secretKey(of: owner(key))) == nil { missing.insert(key) }
+        }
+        return missing
+    }
+
     /// Only a key the database lists with its secret half, as `secretKeys`.
     func secretKey(_ key: PGPKeyReference) async throws -> Data? {
         let account = accountId

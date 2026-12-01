@@ -179,6 +179,51 @@ final class PGPCenterTests: XCTestCase {
         XCTAssertFalse(engine.calls.contains { if case .importSecretKeys = $0 { return true }; return false })
     }
 
+    /// The owner's report: a secret-key backup that went through the public
+    /// import kept only the public half and said "Imported 1 key". A file
+    /// holding a secret key is refused as a public import, before anything
+    /// is stored.
+    func testASecretKeyFileIsRefusedAsAPublicImport() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.importable = [FakeOpenPGPEngine.alice]
+        let center = try makeCenter(enabled: true, engine: engine)
+        // An armor header only, no key material.
+        let backup = Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n\n=AAAA\n-----END PGP "
+                           + "PRIVATE KEY BLOCK-----\n").utf8)
+        do {
+            _ = try await center.importKeys(backup, accountId: "a@x.com", secret: false)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyInPublicImport)
+        }
+        var flagged = FakeOpenPGPEngine.alice
+        flagged.hasSecretKey = true
+        engine.importable = [flagged]
+        do {
+            _ = try await center.importKeys(Data("binary".utf8), accountId: "a@x.com", secret: false)
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyInPublicImport)
+        }
+        XCTAssertFalse(engine.calls.contains { if case .importKeys = $0 { return true }; return false })
+        XCTAssertTrue(PGPKeySettings.message(PGPKeyImportError.secretKeyInPublicImport)
+            .contains("Import your secret key"))
+    }
+
+    /// A secret import whose secret half does not read back from the
+    /// secret store fails: never "Imported 1 key".
+    func testASecretImportThatDoesNotReadBackFails() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.importable = [FakeOpenPGPEngine.alice]
+        let center = try makeCenter(enabled: true, engine: engine)
+        do {
+            _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: true)
+            XCTFail("the fake engine stores nothing: the import must fail")
+        } catch {
+            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyNotStored)
+        }
+    }
+
     /// R5: the removed account leaves Settings' memory too.
     func testForgettingAnAccountClearsTheSettingsChoice() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "PGPCenterTests-\(UUID().uuidString)"))

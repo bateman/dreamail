@@ -179,6 +179,32 @@ final class PGPKeyStoreTests: XCTestCase {
         XCTAssertEqual(flags, [true])
     }
 
+    /// A row that says the secret half is stored, with no Keychain item
+    /// (the owner's report: a sweep took it), is reported, and storing the
+    /// secret key again restores it.
+    func testASecretHalfMissingFromTheKeychainIsReportedAndRestored() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        let storeA = store(a, q, secrets)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                          PGPArmoredKey(key: k2, armored: cert("2"))])
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
+        let none = try await storeA.missingSecretKeys()
+        XCTAssertEqual(none, [], "k2 has no secret half to miss")
+
+        try secrets.deleteSecretKey(of: PGPSecretKeyOwner(accountId: a, key: k1))
+        let missing = try await storeA.missingSecretKeys()
+        XCTAssertEqual(missing, [k1])
+        let otherAccount = try await store(b, q, secrets).missingSecretKeys()
+        XCTAssertEqual(otherAccount, [])
+
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
+        let restored = try await storeA.missingSecretKeys()
+        XCTAssertEqual(restored, [])
+        let key = try await storeA.secretKey(k1)
+        XCTAssertEqual(key, secret("1"))
+    }
+
     func testForgettingAllPassphrases() {
         let passphrases = PGPPassphrases()
         passphrases.set(Data("one".utf8), accountId: a)
