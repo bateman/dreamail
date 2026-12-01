@@ -4237,7 +4237,7 @@ struct ComposeRequest: Identifiable {
                                bccHeader, subject, date, snippet,
                                '' AS bodyText, NULL AS bodyHTML,
                                messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                               senderAuth, replyToHeader, isEncrypted
+                               senderAuth, replyToHeader, isEncrypted, isPGPMIME
                         FROM message
                         WHERE threadId = ?
                         ORDER BY date
@@ -5474,7 +5474,8 @@ struct ComposeRequest: Identifiable {
         localAttachmentCount: Int
     ) async -> AttachmentRecoveryResult? {
         let repaired = SyncEngine.attachmentRepairCompleted(accountId: message.accountId)
-        guard SyncEngine.shouldRecoverAttachments(
+        // PGP/MIME: Gmail counts `signature.asc`, not stored here (v79).
+        guard message.isPGPMIME != true, SyncEngine.shouldRecoverAttachments(
             hasAttachmentFlag: message.hasAttachment,
             localAttachmentCount: localAttachmentCount,
             accountRepairCompleted: repaired

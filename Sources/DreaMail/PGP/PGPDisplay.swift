@@ -6,12 +6,29 @@ import Foundation
 enum PGPBodyDisplay: Sendable, Equatable {
     /// The body as for any message.
     case original
-    /// This text in place of the body, as plain text (never HTML): the
-    /// decrypted text, or the exact text a good signature covers.
+    /// This text in place of the body, as plain text: the decrypted text,
+    /// or the exact text a good signature covers, when it has no HTML part.
     case text(String)
+    /// The HTML part of the decrypted entity, or of the part a good
+    /// signature covers, in place of the body, as Gmail shows such a
+    /// message. Rendered like any HTML mail (`HTMLBodyView`: no scripts,
+    /// the CSP, the app's link handling), with remote content under
+    /// `PGPRenderPolicy.blocksRemoteContent`. `text` is the same entity's
+    /// plain-text alternative (or the HTML as text), for "Show plain text"
+    /// and printing. Both come only from the engine's output.
+    case html(String, text: String)
     /// A notice in place of the body. Armor is never shown as if it were
     /// the message.
     case notice(PGPBodyNotice)
+
+    /// The content as plain text: what a reply quotes and what is printed.
+    /// For `.html`, its text alternative: decrypted HTML is never quoted.
+    var shownText: String? {
+        switch self {
+        case .text(let text), .html(_, let text): return text
+        case .original, .notice: return nil
+        }
+    }
 }
 
 enum PGPBodyNotice: Sendable, Equatable {
@@ -108,13 +125,16 @@ enum PGPDisplay {
     }
 
     private enum Readable {
-        case text(String), tooLong, none
+        case text(String), html(String, text: String), tooLong, none
     }
 
-    /// Text in place of the body, or the notice that it is too long.
+    /// Text or HTML in place of the body, or the notice that it is too long.
     private static func shown(_ readable: Readable) -> PGPBodyDisplay? {
         switch readable {
         case .text(let text): return text.utf8.count > maxShownBytes ? .notice(.tooLongToShow) : .text(text)
+        case .html(let html, let text):
+            return html.utf8.count > maxShownBytes || text.utf8.count > maxShownBytes
+                ? .notice(.tooLongToShow) : .html(html, text: text)
         case .tooLong: return .notice(.tooLongToShow)
         case .none: return nil
         }
@@ -155,6 +175,8 @@ enum PGPDisplay {
         case .keyNotValid: return ("Signed with an expired or revoked key", "exclamationmark.triangle.fill")
         case .unsupported, .notChecked: return ("Can’t verify the signature", "questionmark.circle")
         case .decryptionUnavailable: return ("Encrypted", "lock")
+        // Not the green "Encrypted" of a decrypted message.
+        case .passphraseRequired: return ("Encrypted — enter your passphrase to read it", "lock")
         case .decryptionFailed, .notIntegrityProtected: return ("This message could not be decrypted", "lock.slash")
         }
     }
@@ -177,7 +199,7 @@ enum PGPDisplay {
             }
         case .decrypted(let result, let whole):
             guard whole, indicator.render.decryptedContent == .inline else { return .original }
-            return shown(readable(result.plaintext)) ?? .notice(.noReadableText)
+            return shown(readable(result.plaintext, html: true)) ?? .notice(.noReadableText)
         case .notDecrypted:
             return .original
         case .notEncrypted:
@@ -186,7 +208,7 @@ enum PGPDisplay {
                 guard text.count <= maxShownBytes else { return .notice(.tooLongToShow) }
                 return .text(decode(text, contentType: nil))
             }
-            if let content = security.signedContent, let display = shown(readable(content)) {
+            if let content = security.signedContent, let display = shown(readable(content, html: true)) {
                 return display
             }
             // Signed, but nothing readable in the signed part: the body as
@@ -199,7 +221,8 @@ enum PGPDisplay {
     /// decrypted on request: shown apart from the rest (`separateView`).
     static func separatePart(for security: PGPMessageSecurity) -> String? {
         guard case .decrypted(let result, false) = security.encryption else { return nil }
-        switch shown(readable(result.plaintext)) {
+        // Apart from the rest of a larger message: text only, as before.
+        switch shown(readable(result.plaintext, html: false)) {
         case .text(let text)?: return text
         case .notice(let notice)?: return notice.text
         default: return nil
@@ -256,25 +279,91 @@ enum PGPDisplay {
     /// first `text/plain` part that is not an attachment, else the first
     /// `text/html` part turned into text. Never HTML. Nil when there is none.
     static func readableText(ofEntity data: Data) -> String? {
-        if case .text(let text) = readable(data) { return text }
+        if case .text(let text) = readable(data, html: false) { return text }
         return nil
     }
 
-    private static func readable(_ data: Data) -> Readable {
+    /// With `html`, the HTML alternative of the body wins, as Gmail prefers
+    /// it: the `text/html` part in the same `multipart/alternative` as the
+    /// text, or, with no text part, the first `text/html` part that is not
+    /// an attachment and has no file name. Its `cid:` images are inlined
+    /// from the same entity. Every byte comes from `data` alone (the
+    /// engine's output), never from the rest of the message.
+    private static func readable(_ data: Data, html wantsHTML: Bool) -> Readable {
         let root = RawMIME.parse(data)
-        if let plain = firstLeaf(root, type: "text/plain") {
-            let body = RawMIME.decodedBody(plain, in: data)
-            guard body.count <= 4 * maxShownBytes else { return .tooLong }
-            return .text(decode(body, contentType: plain.header("content-type")))
+        let plainPart = firstLeaf(root, type: "text/plain")
+        let htmlPart: RawMIMEPart? = {
+            if let plainPart {
+                return alternative(containing: plainPart, in: root)
+                    .flatMap { firstLeaf($0, type: "text/html") }
+            }
+            return firstLeaf(root, type: "text/html").flatMap { isNamed($0) ? nil : $0 }
+        }()
+        // Decoding and regex stripping cost time: text far above what is
+        // shown is not processed at all.
+        func text(of part: RawMIMEPart) -> String? {
+            let body = RawMIME.decodedBody(part, in: data)
+            guard body.count <= 4 * maxShownBytes else { return nil }
+            return decode(body, contentType: part.header("content-type"))
         }
-        if let html = firstLeaf(root, type: "text/html") {
-            let body = RawMIME.decodedBody(html, in: data)
-            // Decoding and regex stripping cost time: text far above what is
-            // shown is not processed at all.
-            guard body.count <= 4 * maxShownBytes else { return .tooLong }
-            return .text(MessageParser.stripHTML(decode(body, contentType: html.header("content-type"))))
+        if wantsHTML, let htmlPart {
+            guard let raw = text(of: htmlPart) else { return .tooLong }
+            // Images inlined within what is shown; above it (or one image
+            // referenced many times), the text alternative instead.
+            if let html = CIDImageInliner.inlined(raw, parts: inlineImages(root, in: data),
+                                                  maxOutputBytes: maxShownBytes),
+               html.utf8.count <= maxShownBytes {
+                if let plainPart {
+                    guard let plain = text(of: plainPart) else { return .tooLong }
+                    return .html(html, text: plain)
+                }
+                return .html(html, text: MessageParser.stripHTML(raw))
+            }
+        }
+        if let plainPart {
+            guard let plain = text(of: plainPart) else { return .tooLong }
+            return .text(plain)
+        }
+        if let htmlPart = htmlPart ?? firstLeaf(root, type: "text/html") {
+            guard let html = text(of: htmlPart) else { return .tooLong }
+            return .text(MessageParser.stripHTML(html))
         }
         return .none
+    }
+
+    /// The innermost `multipart/alternative` holding `target`.
+    private static func alternative(containing target: RawMIMEPart, in part: RawMIMEPart) -> RawMIMEPart? {
+        guard part.range.contains(target.range.lowerBound) else { return nil }
+        for child in part.children {
+            if let found = alternative(containing: target, in: child) { return found }
+        }
+        return part.contentType.mimeType == "multipart/alternative" ? part : nil
+    }
+
+    /// A file name in `Content-Disposition` or `Content-Type`: a file, even
+    /// when marked `inline` (Apple Mail).
+    private static func isNamed(_ part: RawMIMEPart) -> Bool {
+        part.contentType.parameters["name"] != nil
+            || (part.header("content-disposition")?.lowercased().contains("filename") ?? false)
+    }
+
+    /// The entity's images with a Content-ID, for `cid:` references in its
+    /// HTML, each at most `CIDImageInliner.maxPersistedBlobBytes`.
+    private static func inlineImages(_ root: RawMIMEPart, in data: Data) -> [String: (mimeType: String, data: Data)] {
+        var out: [String: (mimeType: String, data: Data)] = [:]
+        var pending = [root]
+        while let part = pending.popLast() {
+            pending.append(contentsOf: part.children)
+            guard part.children.isEmpty, part.contentType.mimeType.hasPrefix("image/"),
+                  let rawID = part.header("content-id") else { continue }
+            // Encoded size first: a part far above the cap is not decoded.
+            guard part.bodyRange.count <= 2 * CIDImageInliner.maxPersistedBlobBytes else { continue }
+            let id = CIDImageInliner.normalize(rawID)
+            let bytes = RawMIME.decodedBody(part, in: data)
+            guard !id.isEmpty, !bytes.isEmpty, bytes.count <= CIDImageInliner.maxPersistedBlobBytes else { continue }
+            out[id] = (part.contentType.mimeType, bytes)
+        }
+        return out
     }
 
     /// The part `readableText` shows as the body: the first `text/plain`
@@ -300,10 +389,14 @@ enum PGPDisplay {
     }
 
     /// Whether a stored message may carry OpenPGP and is worth fetching in
-    /// raw form: an OpenPGP attachment by type or name, or an armor header
-    /// line in its text. A cheap first look only; `PGPInspection` decides.
-    static func isCandidate(bodyText: String, attachments: [AttachmentRow], enabled: Bool) -> Bool {
+    /// raw form: a PGP/MIME structure recorded at sync (`Message.isPGPMIME`,
+    /// whose structural parts are not attachments), an OpenPGP attachment
+    /// by type or name, or an armor header line in its text. A cheap first
+    /// look only; `PGPInspection` decides.
+    static func isCandidate(bodyText: String, attachments: [AttachmentRow], pgpMIME: Bool = false,
+                            enabled: Bool) -> Bool {
         guard enabled else { return false }
+        if pgpMIME { return true }
         if bodyText.contains("-----BEGIN PGP SIGNED MESSAGE-----")
             || bodyText.contains("-----BEGIN PGP MESSAGE-----") {
             return true

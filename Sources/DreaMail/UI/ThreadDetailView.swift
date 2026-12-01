@@ -1156,7 +1156,8 @@ struct ThreadDetailView: View {
         guard !attachmentRecoverAttempted.contains(id) else { return }
         guard let msg = messages.first(where: { $0.id == id }) else { return }
         let localCount = (attachmentsByMessageId[id] ?? []).count
-        guard SyncEngine.shouldRecoverAttachments(
+        // PGP/MIME: Gmail counts `signature.asc`, not stored here (v79).
+        guard msg.isPGPMIME != true, SyncEngine.shouldRecoverAttachments(
             hasAttachmentFlag: msg.hasAttachment,
             localAttachmentCount: localCount,
             accountRepairCompleted: SyncEngine.attachmentRepairCompleted(
@@ -2658,6 +2659,14 @@ struct MessageCard: View {
         return body
     }
 
+    /// The OpenPGP body is the HTML part of the signed or decrypted entity:
+    /// "Show plain text" applies as for any HTML mail (never "Load images":
+    /// such a body always blocks remote content).
+    private var pgpShowsHTML: Bool {
+        if case .html? = pgpBody { return true }
+        return false
+    }
+
     private func checkPGP(decryptPart: Bool = false) {
         guard pgpCandidate else { return }
         let client = store.client(for: message.accountId)
@@ -2674,7 +2683,7 @@ struct MessageCard: View {
     @ViewBuilder
     private var headerActions: some View {
         HStack(spacing: 10) {
-            if message.bodyHTML != nil, !message.bodyText.isEmpty, pgpBody == nil {
+            if (message.bodyHTML != nil && !message.bodyText.isEmpty && pgpBody == nil) || pgpShowsHTML {
                 Button {
                     showPlainText.toggle()
                 } label: {
@@ -2688,7 +2697,7 @@ struct MessageCard: View {
                       ? "Render the HTML body again"
                       : "Show the multipart plain-text alternative (no remote images; useful when HTML is unreadable)")
             }
-            if message.bodyHTML != nil, !allowRemoteImages, !showPlainText, pgpBody == nil,
+            if message.bodyHTML != nil, pgpBody == nil, !allowRemoteImages, !showPlainText,
                !store.openPGP.blocksRemoteContent(message, candidate: pgpCandidate) {
                 // Click loads this message; chevron / long-press offers the thread.
                 Menu {
@@ -2838,16 +2847,23 @@ struct MessageCard: View {
             html = remote.html
             allow = remote.loadAllowsRemoteImages
         }
-        // OpenPGP: the text shown in place of the body, or its notice.
+        // OpenPGP: the text shown in place of the body, or its notice; an
+        // HTML body prints like any other, never with remote content.
+        var text = message.bodyText
         let replacement: String? = {
             switch pgpBody {
             case .text(let shown): return shown
             case .notice(let notice): return notice.text
-            case .original, nil: return nil
+            case .html, .original, nil: return nil
             }
         }()
+        if case .html(let shownHTML, let shownText)? = pgpBody {
+            html = shownHTML
+            text = shownText
+            allow = false
+        }
         let body = MessagePrint.body(replacement: replacement, showPlainText: showPlainText,
-                                     html: html, text: message.bodyText)
+                                     html: html, text: text)
         let header = MessagePrint.headerHTML(
             subject: message.subject, from: message.fromHeader,
             to: message.toHeader, cc: message.ccHeader, date: message.date)
@@ -2970,7 +2986,8 @@ struct MessageCard: View {
         // show that head while collapsed — even if bodyHTML exists —
         // so nested `>` history doesn't stay visible by default.
         if let pgpBody {
-            PGPBodyReplacement(display: pgpBody, accountId: message.accountId, fontScale: fontScale)
+            PGPBodyReplacement(display: pgpBody, accountId: message.accountId, fontScale: fontScale,
+                               contentID: "pgp:\(message.id)", showPlainText: showPlainText)
         } else if hasQuotedTrail, let head = textHead, !showQuoted {
             PlainTextBody(text: head, fontScale: fontScale)
         } else if showPlainText, !message.bodyText.isEmpty {

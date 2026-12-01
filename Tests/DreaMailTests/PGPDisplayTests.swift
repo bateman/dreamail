@@ -101,14 +101,19 @@ final class PGPDisplayTests: XCTestCase {
         XCTAssertEqual(display(security), .text("Hello Bob, caf\u{e9}.\r\n"))
     }
 
-    /// Only the decrypted text is shown, as text: an HTML part becomes text
-    /// and nothing is concatenated with the surrounding message (EFAIL).
-    func testDecryptedHTMLIsShownAsTextOnly() {
+    /// A decrypted message renders like any other (Gmail): its HTML part,
+    /// from the decrypted entity only, with its text alternative for "Show
+    /// plain text"; remote content stays blocked for the whole message.
+    func testDecryptedHTMLIsShownFromTheEntityWithRemoteContentBlocked() {
         let plaintext = Data("""
             Content-Type: multipart/alternative; boundary="b"\r
             \r
             --b\r
-            Content-Type: text/html\r
+            Content-Type: text/plain; charset=utf-8\r
+            \r
+            Secret plan\r
+            --b\r
+            Content-Type: text/html; charset=utf-8\r
             \r
             <p>Secret <img src="https://evil.example/x?">plan</p>\r
             --b--\r
@@ -119,10 +124,180 @@ final class PGPDisplayTests: XCTestCase {
                                    coversWholeMessage: true),
             signature: .unsigned, fromHeader: from)
         let indicator = indicator(security)
-        XCTAssertTrue(indicator.render.blocksRemoteContent)
-        guard case .text(let text) = display(security) else { return XCTFail("not text") }
-        XCTAssertTrue(text.contains("Secret"))
-        XCTAssertFalse(text.contains("<img"), "no HTML reaches the view")
+        XCTAssertTrue(indicator.render.blocksRemoteContent, "EFAIL: never any remote content")
+        guard case .html(let html, let text) = display(security) else { return XCTFail("not HTML") }
+        XCTAssertEqual(html, "<p>Secret <img src=\"https://evil.example/x?\">plan</p>")
+        XCTAssertEqual(text, "Secret plan")
+        XCTAssertEqual(display(security).shownText, "Secret plan", "a reply quotes text, never HTML")
+    }
+
+    /// An HTML-only entity: its HTML is shown, its text is the HTML as text.
+    func testDecryptedHTMLOnlyHasItsTextForPlainView() {
+        let plaintext = Data("Content-Type: text/html\r\n\r\n<p>Hi <b>Bob</b></p>".utf8)
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(plaintext: plaintext, signatures: []),
+                                   coversWholeMessage: true),
+            signature: .unsigned, fromHeader: from)
+        guard case .html(let html, let text) = display(security) else { return XCTFail("not HTML") }
+        XCTAssertEqual(html, "<p>Hi <b>Bob</b></p>")
+        XCTAssertFalse(text.contains("<"))
+        XCTAssertTrue(text.contains("Bob"))
+    }
+
+    /// A good PGP/MIME signature over `multipart/alternative` (what DreaMail
+    /// sends): the HTML alternative of the signed part, never Gmail's tree.
+    func testAGoodSignatureOverAlternativeShowsTheSignedHTML() {
+        let signed = Data("""
+            Content-Type: multipart/alternative; boundary="a"\r
+            \r
+            --a\r
+            Content-Type: text/plain; charset=utf-8\r
+            \r
+            Ciao\r
+            -- \r
+            Fabio <https://example.org>\r
+            --a\r
+            Content-Type: text/html; charset=utf-8\r
+            \r
+            <div>Ciao</div><div><a href="https://example.org">Fabio</a></div>\r
+            --a--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .notEncrypted,
+            signature: .checked([.good(signer: FakeOpenPGPEngine.alice)], coversWholeMessage: true),
+            fromHeader: from, signedContent: signed)
+        XCTAssertTrue(indicator(security).render.blocksRemoteContent,
+                      "a remote image is not signed: none under the signed mark")
+        XCTAssertEqual(display(security),
+                       .html("<div>Ciao</div><div><a href=\"https://example.org\">Fabio</a></div>",
+                             text: "Ciao\r\n-- \r\nFabio <https://example.org>"))
+    }
+
+    /// An HTML attachment inside the signed part is not the body.
+    func testAnHTMLAttachmentIsNotTakenForTheBody() {
+        let signed = Data("""
+            Content-Type: multipart/mixed; boundary="m"\r
+            \r
+            --m\r
+            Content-Type: text/plain\r
+            \r
+            the message\r
+            --m\r
+            Content-Type: text/html\r
+            Content-Disposition: attachment; filename="page.html"\r
+            \r
+            <p>attached</p>\r
+            --m--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .notEncrypted,
+            signature: .checked([.good(signer: FakeOpenPGPEngine.alice)], coversWholeMessage: true),
+            fromHeader: from, signedContent: signed)
+        XCTAssertEqual(display(security), .text("the message"))
+    }
+
+    /// An HTML file marked `inline` with a name (Apple Mail) next to the
+    /// text is a file, not the body's HTML alternative.
+    func testAnInlineNamedHTMLFileIsNotTakenForTheBody() {
+        let signed = Data("""
+            Content-Type: multipart/mixed; boundary="m"\r
+            \r
+            --m\r
+            Content-Type: text/plain\r
+            \r
+            the message\r
+            --m\r
+            Content-Type: text/html; name="report.html"\r
+            Content-Disposition: inline; filename="report.html"\r
+            \r
+            <p>report</p>\r
+            --m--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .notEncrypted,
+            signature: .checked([.good(signer: FakeOpenPGPEngine.alice)], coversWholeMessage: true),
+            fromHeader: from, signedContent: signed)
+        XCTAssertEqual(display(security), .text("the message"))
+    }
+
+    /// `cid:` images of the HTML come from the same entity, inlined.
+    func testInlineImagesOfTheEntityAreInlined() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
+        let plaintext = Data("""
+            Content-Type: multipart/related; boundary="r"\r
+            \r
+            --r\r
+            Content-Type: text/html\r
+            \r
+            <p>Logo <img src="cid:logo@x"></p>\r
+            --r\r
+            Content-Type: image/png\r
+            Content-ID: <logo@x>\r
+            Content-Transfer-Encoding: base64\r
+            \r
+            \(png)\r
+            --r--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(plaintext: plaintext, signatures: []),
+                                   coversWholeMessage: true),
+            signature: .unsigned, fromHeader: from)
+        guard case .html(let html, _) = display(security) else { return XCTFail("not HTML") }
+        XCTAssertFalse(html.contains("cid:"))
+        XCTAssertTrue(html.contains("data:image/png;base64,"))
+    }
+
+    /// One image referenced many times would build a copy per reference:
+    /// over what is shown, the text alternative instead, never the build.
+    func testManyReferencesToOneImageFallBackToText() {
+        let png = Data(repeating: 0x41, count: 200 * 1024).base64EncodedString()
+        let refs = String(repeating: "<img src=\"cid:logo@x\">", count: 50)
+        let plaintext = Data("""
+            Content-Type: multipart/alternative; boundary="a"\r
+            \r
+            --a\r
+            Content-Type: text/plain\r
+            \r
+            the text\r
+            --a\r
+            Content-Type: multipart/related; boundary="r"\r
+            \r
+            --r\r
+            Content-Type: text/html\r
+            \r
+            <p>\(refs)</p>\r
+            --r\r
+            Content-Type: image/png\r
+            Content-ID: <logo@x>\r
+            Content-Transfer-Encoding: base64\r
+            \r
+            \(png)\r
+            --r--\r
+            --a--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(plaintext: plaintext, signatures: []),
+                                   coversWholeMessage: true),
+            signature: .unsigned, fromHeader: from)
+        XCTAssertEqual(display(security), .text("the text"))
+    }
+
+    /// A part decrypted on request, apart from the rest, stays text only.
+    func testAPartDecryptedOnRequestStaysText() {
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(
+                plaintext: Data("Content-Type: text/html\r\n\r\n<p>part</p>".utf8), signatures: []),
+                                   coversWholeMessage: false),
+            signature: .unsigned, fromHeader: from)
+        XCTAssertEqual(display(security), .original)
+        let part = PGPDisplay.separatePart(for: security) ?? ""
+        XCTAssertTrue(part.contains("part"))
+        XCTAssertFalse(part.contains("<"), "no HTML")
     }
 
     func testFailuresShowANoticeNeverArmor() {
