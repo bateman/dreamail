@@ -24,7 +24,6 @@ final class ListSearchFieldUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", openStyle]
         if let paneHidden { app.launchArguments += ["-readingPaneHidden", paneHidden ? "YES" : "NO"] }
-        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }

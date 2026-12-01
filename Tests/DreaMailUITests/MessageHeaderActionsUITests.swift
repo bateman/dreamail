@@ -19,7 +19,6 @@ final class MessageHeaderActionsUITests: XCTestCase {
                                 "-readingPaneHidden", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-fontScale", "1.0"]
-        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -180,13 +179,19 @@ final class MessageHeaderActionsUITests: XCTestCase {
         // The menu's frames are read once they are laid out: right after it
         // opens, items can report a minY of 0 (CI: two items at 0.0, then a
         // 24 pt step), so wait until every item has its own, strictly
-        // increasing position and two reads 0.3 s apart agree.
+        // increasing position and two reads agree. Each read is one snapshot
+        // of the menu (as `frames(_:in:)`), so the items are measured together.
         func readTops() -> [[CGFloat]] {
-            groups.map { $0.map { menu.menuItems[$0].exists ? menu.menuItems[$0].frame.minY : 0 } }
+            var minY: [String: CGFloat] = [:]
+            func walk(_ node: XCUIElementSnapshot) {
+                if node.elementType == .menuItem { minY[node.title] = node.frame.minY }
+                node.children.forEach(walk)
+            }
+            if let snapshot = try? menu.snapshot() { walk(snapshot) }
+            return groups.map { $0.map { minY[$0] ?? 0 } }
         }
         var tops = readTops()
         _ = waitUntil(15) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             let now = readTops()
             defer { tops = now }
             let flat = now.flatMap { $0 }

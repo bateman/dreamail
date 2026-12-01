@@ -23,7 +23,6 @@ final class SettingsWindowUITests: XCTestCase {
                                 "-sidebar.more.expanded", "NO",
                                 "-sidebar.labels.expanded.\(account)", "()",
                                 "-sidebar.labels.more.\(account)", "NO"] + extra
-        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }

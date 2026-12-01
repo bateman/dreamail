@@ -19,7 +19,6 @@ final class TopBandSeamUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO", "-threadOpenStyle", "readingPane",
                                 "-appTheme", dark ? "dark" : "light"]
-        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }

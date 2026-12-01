@@ -6,17 +6,25 @@ import Foundation
 /// hidden reading pane, a collapsed sidebar, a density) reached every test
 /// after it in the shard: with the pane left hidden a conversation opened
 /// full window, without the sidebar (CI run 46315530164).
-/// AppKit's own state (`NS…` and `Apple…` keys: window frames, split views,
-/// toolbars) stays as before: WindowFrameRestoreUITests relaunches to read
-/// the saved frame. A launch argument still sets a value for its launch.
+/// The window frame (`NSWindow Frame …`) and the split-view widths
+/// (`NSSplitView Subview Frames …`) go too: a test that narrowed the window
+/// or moved a divider left that layout to every class after it in the shard.
+/// The rest of AppKit's state (`NS…` and `Apple…` keys) stays as before.
+/// WindowFrameRestoreUITests relaunches to read the saved frame, so its
+/// second launch keeps everything (`DREAMAIL_UI_TEST_KEEP_DEFAULTS`).
+/// A launch argument still sets a value for its launch.
 /// A relaunch that checks a stored setting survived (UnifiedInboxUITests)
 /// sets `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch: nothing is cleared.
 /// Only in the UI-test build (`UITestIdentity`): the same variable on the
 /// Debug or Release app clears nothing.
 enum UITestLaunchDefaults {
-    /// The keys a UI test launch clears: the app's own, not AppKit's.
+    /// The keys a UI test launch clears: the app's own, and AppKit's window
+    /// frames and split-view widths; not the rest of AppKit's.
     static func keysToReset(_ keys: some Sequence<String>) -> [String] {
-        keys.filter { !$0.hasPrefix("NS") && !$0.hasPrefix("Apple") }.sorted()
+        keys.filter {
+            $0.hasPrefix("NSWindow Frame ") || $0.hasPrefix("NSSplitView Subview Frames")
+                || (!$0.hasPrefix("NS") && !$0.hasPrefix("Apple"))
+        }.sorted()
     }
 
     /// Before anything reads a setting (the store's initializer).

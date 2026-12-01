@@ -18,7 +18,6 @@ final class SidebarSingleSelectionUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-sidebar.more.expanded", "NO"]
-        app.pinWindowFrame()
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
