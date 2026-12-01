@@ -35,7 +35,7 @@ final class AttachmentStripUITests: XCTestCase {
     }
 
     /// t13 is the oldest Inbox conversation: scroll the list down to it, open it.
-    private func openT12(_ app: XCUIApplication) {
+    private func openT13(_ app: XCUIApplication) {
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
         let anchor = element("threadRow.\(account):t1", in: app)
@@ -56,9 +56,14 @@ final class AttachmentStripUITests: XCTestCase {
     /// Every tile is inside the pane horizontally and can be reached (the
     /// pane scrolls vertically) and hit.
     private func assertAllTilesReachable(_ app: XCUIApplication, _ when: String) {
-        let window = app.windows.firstMatch
         let header = element("attachmentsHeader", in: app)
         XCTAssertTrue(header.exists, "[\(when)] header")
+        // Download-all sits at the right edge of the same column as the
+        // tiles, so its right edge is the pane's content edge.
+        let download = element("attachmentsDownloadAll", in: app)
+        XCTAssertTrue(download.exists, "[\(when)] download-all exists")
+        XCTAssertEqual(download.label, "Download all (\(fileCount))")
+        let paneRight = download.frame.maxX
         XCTAssertTrue(UITestWait.until(5) { tiles(app).count == fileCount },
                       "[\(when)] \(fileCount) tiles, found \(tiles(app).count)")
         for (index, tile) in tiles(app).enumerated() {
@@ -71,17 +76,14 @@ final class AttachmentStripUITests: XCTestCase {
             let frame = tile.frame
             XCTAssertGreaterThanOrEqual(frame.minX, header.frame.minX - 1,
                                         "[\(when)] tile \(index) starts inside the pane")
-            XCTAssertLessThanOrEqual(frame.maxX, window.frame.maxX + 1,
-                                     "[\(when)] tile \(index) ends inside the window: \(frame)")
+            XCTAssertLessThanOrEqual(frame.maxX, paneRight + 1,
+                                     "[\(when)] tile \(index) ends inside the pane (\(paneRight)): \(frame)")
         }
-        let download = element("attachmentsDownloadAll", in: app)
-        XCTAssertTrue(download.exists, "[\(when)] download-all exists")
-        XCTAssertEqual(download.label, "Download all (\(fileCount))")
     }
 
-    func testEveryAttachmentStaysVisibleAtDefaultAndNarrowPane() {
+    func testEveryAttachmentStaysVisibleAtDefaultAndNarrowPane() throws {
         let app = launch()
-        openT12(app)
+        openT13(app)
         assertAllTilesReachable(app, "default window")
 
         // Narrow the reading pane: drag the list | pane divider to the right.
@@ -89,19 +91,20 @@ final class AttachmentStripUITests: XCTestCase {
         let dividers = window.splitters.allElementsBoundByIndex
             .filter { $0.exists && $0.frame.width < 20 }
             .sorted { $0.frame.minX < $1.frame.minX }
-        if dividers.count == 2 {
-            let start = dividers[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 600, dy: 0)))
-            RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-            assertAllTilesReachable(app, "narrow pane")
-        }
+        try XCTSkipUnless(dividers.count == 2,
+                          "compact layout: no list | pane divider to drag (found \(dividers.count))")
+        let start = dividers[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 600, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        assertAllTilesReachable(app, "narrow pane")
     }
 
-    /// is cut at the end and the tile exposes the full name.
-    /// keeps its extension (middle ellipsis) and the tile exposes the full one.
+    /// Hover shows the preview and download buttons of a tile; a long name
+    /// is cut at the end and the tile exposes the full name. Nothing is
+    /// clicked: the demo has no attachment bytes.
     func testTileOffersHoverActionsAndTheFullName() {
         let app = launch()
-        openT12(app)
+        openT13(app)
         let tile = tiles(app).first
         XCTAssertNotNil(tile)
         guard let tile else { return }

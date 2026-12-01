@@ -278,11 +278,13 @@ struct PGPDecryptedAttachmentsView: View {
                         .truncationMode(.tail)
                     Text(size).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
+                Spacer(minLength: 0)
                 Image(systemName: saving.contains(attachment.index) ? "hourglass" : "arrow.down.circle")
                     .font(.system(size: 16))
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             .contentShape(RoundedRectangle(cornerRadius: 8))
         }

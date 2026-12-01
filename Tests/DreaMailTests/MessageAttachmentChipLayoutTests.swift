@@ -62,19 +62,12 @@ final class MessageAttachmentChipLayoutTests: XCTestCase {
     }
 
     /// The tile's accessibility label (and tooltip) carry the full name, not
-    /// the middle-truncated one.
+    /// the truncated one.
     func testTileLabelHasTheFullName() {
         let name = "PEOPLEWAREAI_Quarterly_Business_Review_Final_Version.pdf"
         let label = Layout.tileAccessibilityLabel(filename: name, sizeText: "2.4 MB")
         XCTAssertTrue(label.hasPrefix(name))
         XCTAssertTrue(label.hasSuffix("2.4 MB"))
-    }
-
-    /// A click on the tile body still previews (never opens); eye and
-    /// download are the hover buttons.
-    func testPrimaryClickQuickLooksAndHoverOffersPreviewAndSave() {
-        XCTAssertEqual(Layout.tileAction, "quickLook")
-        XCTAssertEqual(Layout.hoverActions, ["quickLook", "save"])
     }
 
     func testCornerRadiusMatchesChipChrome() {

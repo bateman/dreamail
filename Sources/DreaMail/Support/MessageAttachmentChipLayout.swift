@@ -25,11 +25,6 @@ enum MessageAttachmentChipLayout {
     static let tileHeight: CGFloat = 52
     static let spacing: CGFloat = 8
 
-    /// What a click on the tile body does: Quick Look, as before (never Open).
-    static let tileAction = "quickLook"
-    /// The buttons that appear on hover or keyboard focus, leading → trailing.
-    static let hoverActions = ["quickLook", "save"]
-
     /// Tile width for a pane `available` points wide: the fixed width,
     /// capped at the pane.
     static func effectiveTileWidth(available: CGFloat) -> CGFloat {

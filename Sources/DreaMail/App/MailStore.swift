@@ -5488,6 +5488,10 @@ struct ComposeRequest: Identifiable {
     /// from a full message fetch — they have no getAttachment handle.
     func downloadAttachment(_ attachment: AttachmentRow,
                             message: Message) async throws -> Data {
+        // The demo has no token: say so instead of calling Gmail.
+        if demoMode {
+            throw DemoAttachmentError()
+        }
         if AttachmentRow.isInlineCalendarId(attachment.gmailAttachmentId) {
             if let data = try await extractInlineCalendarData(message: message) {
                 return data
@@ -5733,4 +5737,9 @@ struct ComposeRequest: Identifiable {
         reloadSnippets()
         return (planned.count, items.count - planned.count, unknownAccountIds)
     }
+}
+
+/// Thrown by `MailStore.downloadAttachment` in the demo inbox.
+struct DemoAttachmentError: LocalizedError {
+    var errorDescription: String? { "Attachments aren't available in the demo" }
 }

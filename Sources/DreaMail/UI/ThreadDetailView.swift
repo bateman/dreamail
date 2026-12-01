@@ -3738,6 +3738,10 @@ private struct MessageAttachmentChip: View {
             filename: filename, sizeText: sizeText))
         .accessibilityHint("Opens the preview")
         .accessibilityIdentifier("attachmentTile")
+        // The hover buttons below are hidden by opacity, so VoiceOver
+        // reaches the same actions here.
+        .accessibilityAction(named: "Quick Look", onQuickLook)
+        .accessibilityAction(named: "Download", onSave)
         .overlay(alignment: .trailing) {
             HStack(spacing: 0) {
                 hoverButton("eye", help: "Preview", label: "Preview \(filename)",
