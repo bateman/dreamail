@@ -40,10 +40,22 @@ enum DemoSeed {
     static func gmailSignatures(environment: [String: String]) -> [String: String] {
         var html = "<div dir=\"ltr\">Alex Rivera<br><b>Example Studio</b><br>"
             + "<a href=\"https://example.com\">example.com</a>"
-        if environment["DREAMAIL_UI_TEST"] == "1", environment["DREAMAIL_DEMO_SIGNATURE"] == "long" {
-            html += (1...14).map { "<br>Example line \($0)" }.joined()
-        }
+        html += extraSignatureLines(environment: environment).map { "<br>\($0)" }.joined()
         return [account: html + "</div>"]
+    }
+
+    /// The same signature as Gmail writes it in a text part it makes from
+    /// the HTML (a draft saved in Gmail web).
+    static func gmailSignatureText(environment: [String: String]) -> String {
+        (["Alex Rivera", "*Example Studio*", "example.com <https://example.com>"]
+            + extraSignatureLines(environment: environment)).joined(separator: "\n")
+    }
+
+    private static func extraSignatureLines(environment: [String: String]) -> [String] {
+        guard environment["DREAMAIL_UI_TEST"] == "1", environment["DREAMAIL_DEMO_SIGNATURE"] == "long" else {
+            return []
+        }
+        return (1...14).map { "Example line \($0)" }
     }
     static let vipSenders: Set<String> = ["dana@brightloop.io", "priya@example.edu"]
 
@@ -492,12 +504,13 @@ enum DemoSeed {
         // HTML (`*bold*`, a link as `label <url>`), and its HTML carries the
         // account's Gmail signature. Opened again it shows that signature
         // once, rendered (UI test of the reopened draft).
-        let signature = gmailSignatures(environment: ProcessInfo.processInfo.environment)[account] ?? ""
+        let environment = ProcessInfo.processInfo.environment
+        let signature = gmailSignatures(environment: environment)[account] ?? ""
         add("t12", from: "Alex Rivera <\(account)>",
             subject: "Notes for Monday",
             snippet: "Agenda: the inbox layout, then the dark mode compose window.",
             body: "Agenda: the inbox layout, then the dark mode compose window.\n\n-- \n"
-                + "Alex Rivera\n*Example Studio*\nexample.com <https://example.com>\n",
+                + gmailSignatureText(environment: environment) + "\n",
             hoursAgo: 2, unread: false,
             to: "Dana Okafor <dana@brightloop.io>",
             html: "<div dir=\"ltr\">Agenda: the inbox layout, then the dark mode compose window.<br><br>"

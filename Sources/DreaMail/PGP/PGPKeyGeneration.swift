@@ -63,15 +63,22 @@ enum PGPIdentityTable {
     }
 
     /// Makes `key` the account's key for `address` only when the address
-    /// has none and the key's secret half is listed: an existing binding is
-    /// never replaced.
-    static func bindIfFree(_ db: Database, accountId: String, address: String, key: PGPKeyReference) throws {
+    /// has none, or its key is one of `replacing` (a key that can no longer
+    /// sign), and only when `key`'s secret half is listed. A usable binding
+    /// is never replaced.
+    static func bindIfFree(_ db: Database, accountId: String, address: String, key: PGPKeyReference,
+                           replacing: [String] = []) throws {
+        let onConflict = replacing.isEmpty
+            ? "DO NOTHING"
+            : "DO UPDATE SET fingerprint = excluded.fingerprint WHERE pgpIdentity.fingerprint IN ("
+                + Array(repeating: "?", count: replacing.count).joined(separator: ", ") + ")"
         try db.execute(sql: """
             INSERT INTO pgpIdentity (accountId, address, fingerprint)
             SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM pgpKey
                                          WHERE accountId = ? AND fingerprint = ? AND hasSecretKey = 1)
-            ON CONFLICT(accountId, address) DO NOTHING
-            """, arguments: [accountId, normalized(address), key.fingerprint, accountId, key.fingerprint])
+            ON CONFLICT(accountId, address) \(onConflict)
+            """, arguments: StatementArguments(
+                [accountId, normalized(address), key.fingerprint, accountId, key.fingerprint] + replacing))
     }
 
     /// The account's sending addresses, normalized, in order; the account's
@@ -83,10 +90,16 @@ enum PGPIdentityTable {
         return list.isEmpty ? [normalized(accountId)] : list
     }
 
-    /// The addresses of `sending` that a valid imported secret key names in
-    /// its user IDs: those it can become the key for.
+    /// Whether `key` can sign outgoing mail: valid, with a subkey the
+    /// library signs with under its outbound policy.
+    static func canSign(_ key: PGPKeySummary) -> Bool {
+        key.validity == .valid && key.canSignOutbound
+    }
+
+    /// The addresses of `sending` that an imported secret key that can sign
+    /// names in its user IDs: those it can become the key for.
     static func bindableAddresses(_ key: PGPKeySummary, sending: [String]) -> [String] {
-        guard key.validity == .valid else { return [] }
+        guard canSign(key) else { return [] }
         let own = Set(PGPSecurityRules.signerAddresses(key).map(normalized))
         return sending.map(normalized).filter(own.contains)
     }

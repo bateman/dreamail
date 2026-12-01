@@ -1010,13 +1010,18 @@ struct ComposeView: View {
         }
         .task(id: "\(signingAccountId)|\(signingAddress)") {
             guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
+            var key = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
             // A secret key imported before imports bound it to its address.
             let from = PGPIdentityTable.normalized(signingAddress)
-            await store.openPGP.bindImportedKeys(
-                accountId: signingAccountId,
-                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: signingAccountId)
-                    .filter { $0 == from })
-            signKey = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            if key == nil,
+               PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: signingAccountId).contains(from) {
+                await store.openPGP.bindImportedKeys(accountId: signingAccountId, sendingAddresses: [from],
+                                                     oncePerRevision: true)
+                key = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            }
+            // A From change meanwhile: the old address's key is not shown.
+            guard !Task.isCancelled else { return }
+            signKey = key
             // A reply that started encrypted is signed too, as turning
             // Encrypt on does, once the key is known (analysis 5.1).
             if signFollowsInheritedEncrypt {

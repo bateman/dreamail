@@ -269,9 +269,15 @@ struct ComposeSignatureState: Equatable {
 
     /// The state of a body opened again (draft, undone send): a known
     /// signature at its end counts as inserted, anything else as the user's.
+    /// The sender's own signatures are tried first, so a text that is also
+    /// another account's signature belongs to the sender.
     static func restored(head: String, among signatures: [SignatureRecord],
                          accountId: String?) -> ComposeSignatureState {
-        guard let found = ComposeSignature.detect(in: head, among: signatures) else {
+        let own = signatures.filter { signature in
+            accountId.map { signature.accountId.caseInsensitiveCompare($0) == .orderedSame } ?? true
+        }
+        guard let found = ComposeSignature.detect(in: head, among: own)
+                ?? ComposeSignature.detect(in: head, among: signatures) else {
             return ComposeSignatureState(accountId: accountId)
         }
         return ComposeSignatureState(block: found.block, signatureId: found.signature.id,
@@ -319,7 +325,7 @@ struct ComposeSignatureState: Equatable {
            let html = draftHTML,
            let signature = ComposeSignature.savedSignature(inDraftHTML: html, among: own),
            let id = signature.id,
-           let range = ComposeSignature.lastBlockRange(in: head) {
+           let range = ComposeSignature.savedBlockRange(of: signature, in: head) {
             return rendered(signature, id: id, cut: range)
         }
         var state = restored(head: head, among: signatures, accountId: accountId)
@@ -617,17 +623,43 @@ extension ComposeSignature {
 
     // MARK: - A draft's signature as saved
 
-    /// The last signature block of `head` with its text, up to the last
-    /// non-blank character: what follows it (blank lines) is not in the
-    /// range. Nil without a delimiter or with nothing after it.
-    static func lastBlockRange(in head: String) -> Range<String.Index>? {
+    /// Where `head` ends with `signature` as Gmail writes it in a text part
+    /// it made from the HTML (`*bold*`, `label <url>`): the last block whose
+    /// text, letters and digits only and without URLs, is the signature's.
+    /// A delimiter line the signature itself starts with is taken with it.
+    /// Nil when the text there is anything else: nothing is cut then.
+    static func savedBlockRange(of signature: SignatureRecord, in head: String) -> Range<String.Index>? {
         guard let found = lastDelimiter(in: head) else { return nil }
         var end = head.endIndex
         while end > found.signatureStart, head[head.index(before: end)].isWhitespace {
             end = head.index(before: end)
         }
-        return end > found.signatureStart ? found.blockStart..<end : nil
+        guard end > found.signatureStart,
+              looseText(String(head[found.signatureStart..<end])) == looseText(signature.body),
+              !looseText(signature.body).isEmpty else { return nil }
+        var start = found.blockStart
+        // `-- ` then the signature's own `--` line: both go.
+        let before = String(head[..<start])
+        if let outer = lastDelimiter(in: before), before[outer.signatureStart...].allSatisfy(\.isWhitespace) {
+            start = outer.blockStart
+        }
+        return start..<end
     }
+
+    /// A signature's words for a loose comparison: no URLs, then letters and
+    /// digits only, lowercased. Markdown and Gmail's text rendering of the
+    /// same signature give the same words.
+    static func looseText(_ text: String) -> String {
+        let withoutURLs = urlRegex.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        return String(withoutURLs.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+
+    private static let urlRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>()\[\]]*"#,
+                                 options: .caseInsensitive)
+    }()
 
     /// `head` without a stored signature at its very end (one left as text
     /// above the rendered block): DreaMail cuts only a stored signature,
@@ -654,7 +686,13 @@ extension ComposeSignature {
     /// head, when nothing but markup and blanks follows it there. One pass
     /// over the head's `div` tags; a head over `maxDraftHeadLength` is not read.
     static func signatureBlockInnerHTML(_ html: String) -> String? {
-        let head = String(html[..<quoteStart(inHTML: html)])
+        // Gmail's quote, or another client's (`<blockquote>`): a signature
+        // inside quoted mail is never the draft's.
+        var cut = quoteStart(inHTML: html)
+        if let blockquote = html.range(of: "<blockquote", options: .caseInsensitive, range: html.startIndex..<cut) {
+            cut = blockquote.lowerBound
+        }
+        let head = String(html[..<cut])
         guard head.utf16.count <= maxDraftHeadLength else { return nil }
         let ns = head as NSString
         let tags = divTagRegex.matches(in: head, range: NSRange(location: 0, length: ns.length))

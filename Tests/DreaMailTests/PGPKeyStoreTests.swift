@@ -244,8 +244,10 @@ final class PGPKeyStoreTests: XCTestCase {
 
     func testBindableAddressesAreTheSendingAddressesAValidKeyNames() {
         func key(_ userIDs: [String], _ validity: PGPKeyValidity = .valid) -> PGPKeySummary {
-            PGPKeySummary(key: k1, userIDs: userIDs, hasSecretKey: true, created: nil, expires: nil,
-                          validity: validity)
+            var summary = PGPKeySummary(key: k1, userIDs: userIDs, hasSecretKey: true, created: nil,
+                                        expires: nil, validity: validity)
+            summary.canSignOutbound = true
+            return summary
         }
         let sending = ["me@x.com", "alias@x.com"]
         XCTAssertEqual(PGPIdentityTable.bindableAddresses(key(["Me <ME@x.com>", "<other@y.com>"]), sending: sending),

@@ -49,6 +49,8 @@ struct PGPKeySettings: View {
         let claimedElsewhere: [PGPKeyReference: [String]]
         /// Keys DreaMail cannot sign with or encrypt to, with why.
         let outboundNotices: [PGPKeyReference: String]
+        /// The sending addresses each secret key will sign for.
+        var signsFrom: [PGPKeyReference: [String]] = [:]
     }
 
     typealias ImportKind = PGPKeyImportKind
@@ -372,9 +374,17 @@ struct PGPKeySettings: View {
             // The account changed while the file was read: the sheet would
             // import into an account no longer on screen.
             guard account == accountId else { return }
+            let plan = kind == .secretKeys
+                ? await store.openPGP.plannedBindings(
+                    for: keys, accountId: account,
+                    sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
+                : nil
+            guard account == accountId else { return }
             reviewing = PendingImport(accountId: account, data: data, kind: kind, keys: keys,
                                       claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored),
-                                      outboundNotices: notices)
+                                      outboundNotices: notices,
+                                      signsFrom: Dictionary((plan?.bindings ?? []).map { ($0.key, $0.addresses) },
+                                                            uniquingKeysWith: { first, _ in first }))
             importResult = nil
         } catch {
             if account == accountId { importResult = Self.message(error) }
@@ -469,6 +479,13 @@ private struct PGPImportReviewSheet: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
                                     .accessibilityIdentifier("settings.openPGP.review.notice")
+                            }
+                            if let addresses = pending.signsFrom[key.key] {
+                                Label("Signs mail from: \(addresses.joined(separator: ", "))",
+                                      systemImage: "checkmark.seal")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("settings.openPGP.review.signsFrom")
                             }
                             if let clash = pending.claimedElsewhere[key.key] {
                                 Label("Another of your keys already claims \(clash.joined(separator: ", ")).",
