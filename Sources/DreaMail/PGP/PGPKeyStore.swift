@@ -49,6 +49,14 @@ enum PGPKeyTable {
             """)
     }
 
+    /// The keys of one account whose secret half the database says is
+    /// stored.
+    static func secretKeyReferences(_ db: Database, accountId: String) throws -> Set<PGPKeyReference> {
+        let rows = try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
+            .fetchAll(db)
+        return Set(rows.map { PGPKeyReference(fingerprint: $0.fingerprint) })
+    }
+
     /// Every (account, key) whose secret half the database says is stored.
     static func secretKeyOwners(_ db: Database) throws -> Set<PGPSecretKeyOwner> {
         let rows = try PGPKeyRecord.filter(Column("hasSecretKey") == true).fetchAll(db)
@@ -249,20 +257,6 @@ struct DatabasePGPKeyStore: PGPKeyStore {
             }
         }
         return out
-    }
-
-    /// Keys whose row says the secret half is stored but whose Keychain
-    /// item is missing or cannot be read: they cannot sign or decrypt, and
-    /// importing the secret key again restores them.
-    func missingSecretKeys() async throws -> Set<PGPKeyReference> {
-        let account = accountId
-        let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
-        var missing: Set<PGPKeyReference> = []
-        for row in rows where row.hasSecretKey {
-            let key = PGPKeyReference(fingerprint: row.fingerprint)
-            if (try? secrets.secretKey(of: owner(key))) == nil { missing.insert(key) }
-        }
-        return missing
     }
 
     /// Only a key the database lists with its secret half, as `secretKeys`.

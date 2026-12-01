@@ -19,12 +19,8 @@ struct PGPKeySettings: View {
     /// Keys listed with a secret half that this Mac's Keychain lacks.
     @State private var missingSecrets: Set<PGPKeyReference> = []
     @State private var loadError: String?
-    /// The file panel is open. Apart from `importKind`: SwiftUI clears
-    /// this binding before it calls the panel's completion, so a kind kept
-    /// in it read as "public" there and a secret key was imported as its
-    /// public half only.
-    @State private var importing = false
-    @State private var importKind: ImportKind = .publicKeys
+    /// The file panel, with the kind and account fixed when it opened.
+    @State private var panel = PGPImportPanel()
     @State private var importResult: String?
     /// Sending address → its key (v73).
     @State private var identities: [String: PGPKeyReference] = [:]
@@ -55,9 +51,8 @@ struct PGPKeySettings: View {
         let outboundNotices: [PGPKeyReference: String]
     }
 
-    enum ImportKind: Identifiable {
+    enum ImportKind {
         case publicKeys, secretKeys
-        var id: Self { self }
     }
 
     /// Signed and encrypted mail goes through Gmail's SMTP server, which
@@ -153,12 +148,14 @@ struct PGPKeySettings: View {
         .task(id: "\(accountId)|\(store.openPGP.keysRevision)") { await reload() }
         .onChange(of: accountId, initial: true) {
             importResult = nil
+            // A file read for another account is not imported here.
+            reviewing = nil
             sendPermission = !accountId.isEmpty && store.hasOpenPGPSendPermission(accountId: accountId)
             sendPermissionError = nil
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .plainText]) { result in
-            let kind = importKind
-            if case .success(let url) = result { Task { await importFile(url, kind: kind) } }
+        .fileImporter(isPresented: $panel.isPresented, allowedContentTypes: [.data, .plainText]) { result in
+            guard let request = panel.request else { return }
+            if case .success(let url) = result { Task { await importFile(url, request) } }
         }
         .sheet(isPresented: $generating) {
             PGPKeyGenerationSheet(accountId: accountId,
@@ -295,9 +292,9 @@ struct PGPKeySettings: View {
         "Secret key missing on this Mac — use “Import your secret key…” with your backup to restore it."
 
     private func startImport(_ kind: ImportKind) {
+        guard !accountId.isEmpty else { return }
         importResult = nil
-        importKind = kind
-        importing = true
+        panel.open(kind, accountId: accountId)
     }
 
     static func validityText(_ key: PGPKeySummary) -> String {
@@ -317,17 +314,27 @@ struct PGPKeySettings: View {
         } ?? store.accounts.first?.id ?? ""
     }
 
+    /// A reload the `.task(id:)` cancelled (the account or the keys
+    /// changed again) writes nothing: its results, or its cancellation
+    /// read as an error, would land over the newer reload's.
     private func reload() async {
-        guard !accountId.isEmpty else {
+        let account = accountId
+        guard !account.isEmpty else {
             keys = []; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
         }
         do {
-            keys = try await store.openPGP.keys(accountId: accountId)
-            missingSecrets = try await store.openPGP.missingSecretKeys(accountId: accountId)
-            identities = try await store.openPGP.identities(accountId: accountId)
-            outboundNotices = await store.openPGP.outboundNotices(stored: keys, accountId: accountId)
+            let listed = try await store.openPGP.keys(accountId: account)
+            let missing = try await store.openPGP.missingSecretKeys(accountId: account, listed: listed)
+            let addresses = try await store.openPGP.identities(accountId: account)
+            let notices = await store.openPGP.outboundNotices(stored: listed, accountId: account)
+            guard !Task.isCancelled else { return }
+            keys = listed
+            missingSecrets = missing
+            identities = addresses
+            outboundNotices = notices
             loadError = nil
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
             keys = []
             identities = [:]
             outboundNotices = [:]
@@ -339,17 +346,17 @@ struct PGPKeySettings: View {
     /// Reads at most one byte more than the limit, whatever the file says
     /// its size is, then shows what it holds; nothing is stored until the
     /// user confirms.
-    private func importFile(_ url: URL, kind: ImportKind) async {
-        let account = accountId
+    private func importFile(_ url: URL, _ request: PGPImportPanel.Request) async {
+        let account = request.accountId, kind = request.kind
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            importResult = "That file can’t be read."
+            if account == accountId { importResult = "That file can’t be read." }
             return
         }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: PGPCenter.maxKeyFileBytes + 1), !data.isEmpty else {
-            importResult = "That file can’t be read."
+            if account == accountId { importResult = "That file can’t be read." }
             return
         }
         do {
@@ -361,12 +368,15 @@ struct PGPKeySettings: View {
             // run, so no sheet opens.
             let stored = try await store.openPGP.keys(accountId: account)
             let notices = await store.openPGP.outboundNotices(for: keys, accountId: account)
+            // The account changed while the file was read: the sheet would
+            // import into an account no longer on screen.
+            guard account == accountId else { return }
             reviewing = PendingImport(accountId: account, data: data, kind: kind, keys: keys,
                                       claimedElsewhere: PGPDisplay.addressesClaimedElsewhere(keys, stored: stored),
                                       outboundNotices: notices)
             importResult = nil
         } catch {
-            importResult = Self.message(error)
+            if account == accountId { importResult = Self.message(error) }
         }
     }
 
@@ -399,10 +409,8 @@ struct PGPKeySettings: View {
         switch error as? PGPKeyImportError {
         case .secretKeyInPublicImport?:
             return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
-        case .secretKeyNotStored?:
-            return "The secret key couldn’t be saved in the Keychain on this Mac, so it isn’t your key here yet. Unlock your Mac and import it again."
         case .notListed?:
-            return "The key was read but doesn’t show in this account’s list, so it wasn’t imported as expected. Try again."
+            return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
         case nil: break
         }
         switch error as? PGPEngineError {
@@ -414,6 +422,26 @@ struct PGPKeySettings: View {
         case .keysUnavailable?: return "Your keys can’t be read right now. Unlock your Mac and try again."
         case nil: return error.localizedDescription
         }
+    }
+}
+
+/// The file panel of Settings → OpenPGP keys. What to import, and into
+/// which account, is fixed when the panel opens and kept apart from
+/// `isPresented`: SwiftUI sets that to false before it calls the panel's
+/// completion, so a kind derived from it read as "public" there and a secret
+/// key was imported as its public half only.
+struct PGPImportPanel: Equatable {
+    struct Request: Equatable {
+        let kind: PGPKeySettings.ImportKind
+        let accountId: String
+    }
+
+    var isPresented = false
+    private(set) var request: Request?
+
+    mutating func open(_ kind: PGPKeySettings.ImportKind, accountId: String) {
+        request = Request(kind: kind, accountId: accountId)
+        isPresented = true
     }
 }
 
@@ -429,6 +457,9 @@ private struct PGPImportReviewSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(pending.kind == .secretKeys ? "Import your secret key?" : "Import these keys?")
                 .font(.headline)
+            Text("Into \(pending.accountId)")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings.openPGP.review.account")
             Text("A key can name any address. Import it only if you got it from its owner, and compare the fingerprint with them.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             ScrollView {

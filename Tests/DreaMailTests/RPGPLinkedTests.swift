@@ -839,7 +839,7 @@ final class RPGPLinkedTests: XCTestCase {
             XCTAssertEqual(listed.map(\.key), [alice.summary.key], line: line)
             XCTAssertEqual(listed.map(\.hasSecretKey), [true], line: line)
             XCTAssertNotNil(secrets.stored[owner], line: line)
-            let missing = try await center.missingSecretKeys(accountId: account)
+            let missing = try await center.missingSecretKeys(accountId: account, listed: listed)
             XCTAssertEqual(missing, [], line: line)
         }
         try await assertYourKey()
@@ -870,10 +870,10 @@ final class RPGPLinkedTests: XCTestCase {
         // The Keychain item goes (the sweep of #168): the row is reported,
         // and importing the backup again restores it.
         try secrets.deleteSecretKey(of: owner)
-        let missing = try await center.missingSecretKeys(accountId: account)
-        XCTAssertEqual(missing, [alice.summary.key])
         let withoutSecret = try await center.keys(accountId: account)
         XCTAssertEqual(withoutSecret.map(\.hasSecretKey), [false])
+        let missing = try await center.missingSecretKeys(accountId: account, listed: withoutSecret)
+        XCTAssertEqual(missing, [alice.summary.key])
         _ = try await center.importKeys(file, accountId: account, secret: true)
         try await assertYourKey()
     }

@@ -35,8 +35,9 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     var cleartext: Result<PGPCleartextResult, PGPEngineError> = .failure(.malformed)
     /// What `importKeys` reads out of any data.
     var importable: [PGPKeySummary] = []
-    /// False: imports report their keys but `keys()` never lists them.
-    var listsImports = true
+    /// Thrown by `importSecretKeys` after it stored the keys' public
+    /// halves, as a Keychain that refuses the secret half does.
+    var secretImportError: PGPEngineError?
 
     // Outbound answers. Each fails until a test sets it, as a real engine
     // without keys would.
@@ -86,7 +87,6 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     func importKeys(_ data: Data) async throws -> [PGPKeySummary] {
         record(.importKeys(data))
         return locked {
-            guard listsImports else { return importable }
             stored += importable.filter { key in !stored.contains { $0.key == key.key } }
             return importable
         }
@@ -94,10 +94,12 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
 
     func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
         record(.importSecretKeys(data))
-        return locked {
+        let imported = locked {
             stored += importable.filter { key in !stored.contains { $0.key == key.key } }
             return importable
         }
+        if let secretImportError { throw secretImportError }
+        return imported
     }
 
     func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {

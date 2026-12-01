@@ -328,24 +328,16 @@ final class PGPCenter {
         let inspected = try await inspect(data, accountId: accountId)
         if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
         let engine = engine(accountId: accountId)
-        guard secret else {
-            let imported = try await engine.importKeys(data)
-            keysChanged(accountId: accountId)
-            try await Self.checkListed(imported, secret: false, by: engine)
-            return imported
+        // Also on a failure: a secret import stores certificates before the
+        // secret halves, so a Keychain that refuses still changed the keys.
+        defer { keysChanged(accountId: accountId) }
+        let imported: [PGPKeySummary]
+        do {
+            imported = secret ? try await engine.importSecretKeys(data) : try await engine.importKeys(data)
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
         }
-        let imported = try await engine.importSecretKeys(data)
-        keysChanged(accountId: accountId)
-        let store = DatabasePGPKeyStore(accountId: accountId, database: database,
-                                        secrets: secrets, passphrases: passphrases)
-        for key in imported {
-            // A Keychain that cannot be read now (screen locked) says
-            // nothing about whether the key was stored.
-            let stored: Data?
-            do { stored = try await store.secretKey(key.key) } catch { throw PGPEngineError.keysUnavailable }
-            guard stored != nil else { throw PGPKeyImportError.secretKeyNotStored }
-        }
-        try await Self.checkListed(imported, secret: true, by: engine)
+        try await Self.checkListed(imported, secret: secret, by: engine)
         return imported
     }
 
@@ -354,7 +346,12 @@ final class PGPCenter {
     /// secret import.
     private static func checkListed(_ imported: [PGPKeySummary], secret: Bool,
                                     by engine: any OpenPGPEngine) async throws {
-        let listed = try await engine.keys()
+        let listed: [PGPKeySummary]
+        do {
+            listed = try await engine.keys()
+        } catch is KeychainError {
+            throw PGPEngineError.keysUnavailable
+        }
         for key in imported {
             guard let row = listed.first(where: { $0.key == key.key }), !secret || row.hasSecretKey else {
                 throw PGPKeyImportError.notListed
@@ -369,12 +366,14 @@ final class PGPCenter {
             || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
     }
 
-    /// Keys of `accountId` whose secret half the database lists but this
-    /// Mac's Keychain does not hold (or cannot read): shown with a warning.
-    func missingSecretKeys(accountId: String) async throws -> Set<PGPKeyReference> {
+    /// Keys of `accountId` whose row says the secret half is stored but
+    /// which `listed` (what `keys` returned) does not show as the user's
+    /// own: their Keychain item is gone. Reads no secret data; a Keychain
+    /// that cannot be read already failed `keys`.
+    func missingSecretKeys(accountId: String, listed: [PGPKeySummary]) async throws -> Set<PGPKeyReference> {
         guard enabled else { return [] }
-        return try await DatabasePGPKeyStore(accountId: accountId, database: database,
-                                             secrets: secrets, passphrases: passphrases).missingSecretKeys()
+        let flagged = try await database.read { try PGPKeyTable.secretKeyReferences($0, accountId: accountId) }
+        return flagged.subtracting(listed.filter(\.hasSecretKey).map(\.key))
     }
 
     /// Notices for keys this app cannot sign with or encrypt to (DEC-097),

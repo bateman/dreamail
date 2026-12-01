@@ -210,38 +210,38 @@ final class PGPCenterTests: XCTestCase {
             .contains("Import your secret key"))
     }
 
-    /// A secret import whose secret half does not read back from the
-    /// secret store fails: never "Imported 1 key".
-    func testASecretImportThatDoesNotReadBackFails() async throws {
+    /// A secret import that fails after its certificates were stored (a
+    /// Keychain that refuses the secret half) still drops what was read
+    /// with the old keys.
+    func testAFailedSecretImportStillCountsAsAKeyChange() async throws {
         let engine = FakeOpenPGPEngine()
         engine.importable = [FakeOpenPGPEngine.alice]
+        engine.secretImportError = .keysUnavailable
         let center = try makeCenter(enabled: true, engine: engine)
+        let revision = center.keysRevision
         do {
             _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: true)
-            XCTFail("the fake engine stores nothing: the import must fail")
-        } catch {
-            XCTAssertEqual(error as? PGPKeyImportError, .secretKeyNotStored)
-        }
-    }
-
-    /// The owner's report: "Imported 1 key" above "No keys for this
-    /// account yet". An import whose key the account's list does not show
-    /// fails instead.
-    func testAnImportThatIsNotListedFails() async throws {
-        let engine = FakeOpenPGPEngine()
-        engine.importable = [FakeOpenPGPEngine.alice]
-        engine.listsImports = false
-        let center = try makeCenter(enabled: true, engine: engine)
-        do {
-            _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
             XCTFail("expected a failure")
         } catch {
-            XCTAssertEqual(error as? PGPKeyImportError, .notListed)
+            XCTAssertEqual(error as? PGPEngineError, .keysUnavailable)
         }
-        engine.listsImports = true
-        let imported = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
-        let listed = try await center.keys(accountId: "a@x.com")
-        XCTAssertEqual(imported, listed)
+        XCTAssertNotEqual(center.keysRevision, revision)
+    }
+
+    /// The owner's report: "Import your secret key…" imported only the
+    /// public half, because the kind was read from the panel's binding,
+    /// which SwiftUI clears before the completion runs. The kind and the
+    /// account fixed when the panel opened outlive its closing.
+    func testTheImportPanelKeepsItsKindAndAccountWhenItCloses() {
+        var panel = PGPImportPanel()
+        XCTAssertNil(panel.request)
+        panel.open(.secretKeys, accountId: "a@x.com")
+        XCTAssertTrue(panel.isPresented)
+        panel.isPresented = false
+        XCTAssertEqual(panel.request, PGPImportPanel.Request(kind: .secretKeys, accountId: "a@x.com"))
+        panel.open(.publicKeys, accountId: "b@x.com")
+        panel.isPresented = false
+        XCTAssertEqual(panel.request, PGPImportPanel.Request(kind: .publicKeys, accountId: "b@x.com"))
     }
 
     /// R5: the removed account leaves Settings' memory too.
