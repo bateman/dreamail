@@ -328,12 +328,16 @@ final class MessageHeaderActionsUITests: XCTestCase {
         // On macOS 27 the collapsed deleted card starts below the pane (CI:
         // y 759 in a window ending at 688), and a click there expands
         // nothing: scroll it into view first.
+        // isHittable is true while only its top edge shows (CI: y 681-761
+        // in a window ending at 688), so compare frames.
         let pane = readingPane(app)
-        for attempt in 0..<10 where !expand.isHittable && pane.exists {
-            pane.scroll(byDeltaX: 0, deltaY: attempt < 5 ? -150 : 300)
+        let windowBottom = app.windows.firstMatch.frame.maxY
+        for _ in 0..<10 where expand.frame.maxY > windowBottom - 4 && pane.exists {
+            pane.scroll(byDeltaX: 0, deltaY: -150)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
-        XCTAssertTrue(expand.isHittable, "the deleted message can be opened")
+        XCTAssertLessThanOrEqual(expand.frame.maxY, windowBottom,
+                                 "the deleted message is in view (\(expand.frame), window bottom \(windowBottom))")
         expand.click()
         let restore = element(app, "messageActionRestore")
         XCTAssertTrue(restore.appears(timeout: 5), "the open deleted message offers Restore")

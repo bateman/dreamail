@@ -428,9 +428,10 @@ struct ThreadListView: View {
                 bottomMargin: 12 * fontScale,
                 // A selection the list makes on its own (macOS 27 picks the
                 // first row when the list takes focus with none) is a
-                // highlight, not a click: only a mouse or key event opens.
+                // highlight, not a click: see `ListSelectionSource`.
                 onSelect: { store.selectThread($0, intent: ListSelectionSource.intent(
-                    for: NSApp.currentEvent?.type)) }
+                    for: NSApp.currentEvent?.type,
+                    hadSelection: store.selectedThreadId != nil)) }
             ) {
                 ThreadListSections(
                     grouped: grouped,
