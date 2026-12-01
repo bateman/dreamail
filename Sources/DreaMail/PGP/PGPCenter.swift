@@ -381,6 +381,46 @@ final class PGPCenter {
             || data.range(of: Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----").utf8)) != nil
     }
 
+    /// "Export public key…": the stored certificate of `key`, byte for byte
+    /// as the library re-serialized it when it was imported or generated
+    /// (self-signatures and user IDs included). It comes from the database,
+    /// which holds certificates only, never from the secret store; and it
+    /// leaves only once `isPublicExport` holds for it, as the library reads
+    /// it.
+    func exportPublicKey(_ key: PGPKeyReference, accountId: String) async throws -> Data {
+        guard enabled else { throw PGPEngineError.unavailable }
+        let store = publicStore(accountId: accountId)
+        guard let certificate = try await store.certificate(key) else { throw PGPKeyExportError.notStored }
+        let read = try await makeEngine(store).inspectKeys(certificate)
+        guard Self.isPublicExport(certificate, read, of: key) else { throw PGPKeyExportError.notPublic }
+        return certificate
+    }
+
+    /// Read as exactly `key`, with no secret part (`holdsSecretKeys`); and,
+    /// whitespace aside, one ASCII-armored public key block and nothing
+    /// else: no second block, no bytes before BEGIN or after END (the
+    /// library's armor reader skips those, so it would not see a secret
+    /// packet there).
+    nonisolated static func isPublicExport(_ data: Data, _ keys: [PGPKeySummary], of key: PGPKeyReference) -> Bool {
+        guard keys.map(\.key) == [key], !holdsSecretKeys(data, keys) else { return false }
+        let space: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        guard let start = data.firstIndex(where: { !space.contains($0) }),
+              let last = data.lastIndex(where: { !space.contains($0) }) else { return false }
+        let text = data[start...last]
+        func count(_ marker: String) -> Int {
+            let needle = Data(marker.utf8)
+            var found = 0, from = data.startIndex
+            while let range = data.range(of: needle, in: from..<data.endIndex) {
+                found += 1
+                from = range.upperBound
+            }
+            return found
+        }
+        return text.starts(with: Data("-----BEGIN PGP PUBLIC KEY BLOCK-----".utf8))
+            && text.reversed().starts(with: Data("-----END PGP PUBLIC KEY BLOCK-----".utf8).reversed())
+            && count("-----BEGIN PGP ") == 1 && count("-----END PGP ") == 1
+    }
+
     /// Keys of `accountId` whose row says the secret half is stored but
     /// which `listed` (what `keys` returned) does not show as the user's
     /// own: their Keychain item is gone. Reads no secret data; a Keychain
@@ -700,8 +740,12 @@ final class PGPCenter {
     /// An engine whose store holds no passphrase: planning and encrypting
     /// read certificates only, never a secret key.
     private func publicEngine(accountId: String) -> any OpenPGPEngine {
-        makeEngine(DatabasePGPKeyStore(accountId: accountId, database: database,
-                                       secrets: secrets, passphrases: PGPPassphrases()))
+        makeEngine(publicStore(accountId: accountId))
+    }
+
+    private func publicStore(accountId: String) -> DatabasePGPKeyStore {
+        DatabasePGPKeyStore(accountId: accountId, database: database,
+                            secrets: secrets, passphrases: PGPPassphrases())
     }
 
     /// Who of `recipients` (and the sender, `address` of `accountId`) can
