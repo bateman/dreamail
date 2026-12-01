@@ -2601,6 +2601,10 @@ struct ComposeView: View {
                 // A new signature measures afresh.
                 .id(block)
                 .padding(.bottom, 8)
+                // Before the Spacer below it: the block takes the room the
+                // other rows leave (never the footer's), down to its
+                // minimum when the card is short.
+                .layoutPriority(1)
         }
     }
 

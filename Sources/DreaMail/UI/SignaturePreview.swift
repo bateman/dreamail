@@ -99,17 +99,21 @@ struct SignaturePreviewBox: View {
 /// The signature in the compose window: shown once, as it is sent, with
 /// no label and only a hairline edge (its white page sets it off in dark
 /// mode). Read-only; sized to its content up to `maxHeight`, past which it
-/// scrolls inside.
+/// scrolls inside. In a card too short for it, it gives way down to
+/// `minHeight` (and scrolls inside), so the Send footer below stays on the
+/// card: a fixed height here pushed the footer out of the 500 pt floating
+/// card when the signature was tall.
 struct ComposeSignatureBlock: View {
     let html: String
     /// The signature's text, for VoiceOver: it is not in the editor.
     let text: String
     static let maxHeight: CGFloat = 240
+    static let minHeight: CGFloat = 40
     @State private var height: CGFloat = 40
 
     var body: some View {
         SignaturePreview(html: html, maxHeight: Self.maxHeight, height: $height)
-            .frame(height: height)
+            .frame(minHeight: min(height, Self.minHeight), maxHeight: height)
             .frame(maxWidth: 480, alignment: .leading)
             .background(Color.white)
             .overlay(Rectangle().strokeBorder(.separator, lineWidth: 0.5))

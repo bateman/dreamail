@@ -88,7 +88,8 @@ extension MailStore {
     func gmailSignatures(accountId: String) async throws -> [String: GmailSignature] {
         let rows: [(String, String?)]
         if demoMode {
-            rows = DemoSeed.gmailSignatures.filter {
+            let demo = DemoSeed.gmailSignatures(environment: ProcessInfo.processInfo.environment)
+            rows = demo.filter {
                 $0.key.caseInsensitiveCompare(accountId) == .orderedSame
             }.map { ($0.key, Optional($0.value)) }
         } else {
