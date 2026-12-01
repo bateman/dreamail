@@ -46,6 +46,7 @@ final class TopBandSeamUITests: XCTestCase {
         element(app, "threadRow.you@example.com:t3").click()
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let wide = try row(window, "collapsed, reading pane open", y: 5, xMax: Int(window.frame.width) - 16)
+        try describeTopEdge(app, window)
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 5), "expanded")
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
@@ -88,6 +89,32 @@ final class TopBandSeamUITests: XCTestCase {
             for c in left + right {
                 XCTAssertTrue(same(c, reference), "background \(c) differs from the rail band \(reference); \(desc)")
             }
+        }
+    }
+
+    /// What the top edge looks like after the thread opened, kept in the log
+    /// for the next failure: the layout in use (back button = compact detail,
+    /// no list row = detail only), the window and band frames, and the
+    /// colour going down at three x positions.
+    private func describeTopEdge(_ app: XCUIApplication, _ window: XCUIElement) throws {
+        let band = element(app, "accountRail.topBand").frame
+        let strip = element(app, "sidebarStrip").frame
+        print("TopBandSeam layout: window \(window.frame), band \(band), strip \(strip), "
+              + "compactBack \(element(app, "compactBackButton").exists), "
+              + "threadRow \(element(app, "threadRow.you@example.com:t3").exists), "
+              + "subject \(element(app, "threadSubject").exists)")
+        let frame = window.frame
+        let cg = try XCTUnwrap(window.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let scale = Double(cg.width) / Double(frame.width)
+        for x in [20, Int(frame.width / 2), Int(frame.width) - 40] {
+            var column: [String] = []
+            for y in 0...34 {
+                guard let c = rep.colorAt(x: Int(Double(x) * scale), y: Int(Double(y) * scale))?
+                    .usingColorSpace(.sRGB) else { continue }
+                column.append("\(y):\(String(Int(c.redComponent * 255), radix: 16))")
+            }
+            print("TopBandSeam column x=\(x): " + column.joined(separator: " "))
         }
     }
 
