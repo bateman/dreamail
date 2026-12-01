@@ -81,6 +81,11 @@ enum PGPBodyNotice: Sendable, Equatable {
     }
 }
 
+/// The OpenPGP mark of a row in the message list.
+enum PGPListMark: Sendable, Equatable {
+    case none, padlock, seal
+}
+
 /// One signature as the details popover lists it.
 struct PGPSignatureLine: Sendable, Equatable {
     enum Status: String, Sendable, Equatable {
@@ -155,6 +160,27 @@ enum PGPDisplay {
         findings.contains {
             ($0.finding == .mimeEncrypted || $0.finding == .inlineEncrypted) && $0.coversWholeMessage
         }
+    }
+
+    /// The list's seal: only what the reading pane shows as the green
+    /// "Body signed by …", a good signature over the whole body by a key
+    /// bound to the sender. Never from the MIME structure (anyone can make a
+    /// message look signed), and never for an unknown key, a bad, expired or
+    /// revoked key, part of a message, or a signer who is not the sender.
+    /// An encrypted message has the padlock instead (`listMark`).
+    static func showsListSeal(_ indicator: PGPIndicator) -> Bool {
+        guard indicator.tone == .positive, indicator.showsSignedMark, !indicator.showsLock,
+              case .signed = indicator.reason else { return false }
+        return true
+    }
+
+    /// The one OpenPGP mark a list row shows. `encrypted` is the padlock's
+    /// structural rule (`looksEncrypted`, any message of the conversation);
+    /// `signedNewest` is the seal of the message whose snippet the row
+    /// shows, from its verified reading (`showsListSeal`). The padlock wins.
+    static func listMark(encrypted: Bool, signedNewest: Bool) -> PGPListMark {
+        if encrypted { return .padlock }
+        return signedNewest ? .seal : .none
     }
 
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.

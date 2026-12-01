@@ -7,6 +7,15 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **A seal marks signed messages in the list.** A conversation whose
+  latest message has a valid OpenPGP signature from its sender shows a small
+  seal next to it, like the padlock of encrypted mail (VoiceOver reads
+  "Signed"). It appears once the message has been checked, that is after you
+  open it, and goes when the screen locks, the Mac sleeps or keys change,
+  until the message is checked again. An unknown key, a bad or expired
+  signature, or a signature by someone other than the sender gives no seal;
+  an encrypted message keeps only the padlock.
+
 - **OpenPGP messages read like any other.** The parts that make a message
   signed or encrypted (`signature.asc`, `encrypted.asc`) are no longer
   shown, counted or marked with a paperclip as attachments, whatever the

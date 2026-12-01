@@ -2,7 +2,8 @@ import GRDB
 import XCTest
 
 /// The message list's padlock and snippet (OpenPGP, plan item 10): decided
-/// from the MIME structure alone. Never a signature verdict in the list.
+/// from the MIME structure alone; and the seal of a signed message, only
+/// from a verified reading (`PGPCenter.listSeals`), never the structure.
 final class PGPListTests: XCTestCase {
     private func gmail(snippet: String, payload: String) throws -> GMessage {
         try JSONDecoder().decode(GMessage.self, from: Data("""
@@ -311,5 +312,72 @@ final class PGPListTests: XCTestCase {
         for status in [PGPSignatureLine.Status.valid, .invalid, .unknownKey, .revoked, .unsupported] {
             XCTAssertNil(PGPDisplay.note(for: status))
         }
+    }
+
+    // MARK: - Signed mark (seal)
+
+    private func indicator(_ tone: PGPIndicator.Tone, _ reason: PGPIndicator.Reason,
+                           signed: Bool = false, lock: Bool = false) -> PGPIndicator {
+        PGPIndicator(tone: tone, reason: reason, showsSignedMark: signed, showsLock: lock, render: .plain)
+    }
+
+    /// Only the reading pane's green "Body signed by …" earns the seal.
+    func testTheSealNeedsAValidSignatureBoundToTheSender() {
+        let signed = indicator(.positive, .signed(address: "alice@example.org"), signed: true)
+        XCTAssertTrue(PGPDisplay.showsListSeal(signed))
+        XCTAssertTrue(PGPDisplay.showsListSeal(PGPDisplay.bound(signed, displayedFrom: "Alice <alice@example.org>")))
+        // The same signature, but the card shows another sender.
+        XCTAssertFalse(PGPDisplay.showsListSeal(PGPDisplay.bound(signed, displayedFrom: "Boss <boss@corp.com>")))
+        let others: [PGPIndicator] = [
+            indicator(.none, .none),
+            indicator(.warning, .signerIsNotSender),
+            indicator(.neutral, .unknownKey(keyID: "0x1234")),
+            indicator(.error, .badSignature),
+            indicator(.warning, .keyNotValid),
+            indicator(.neutral, .unsupported),
+            indicator(.neutral, .notChecked),
+            indicator(.warning, .partlySigned),
+            indicator(.warning, .partlyEncrypted),
+            indicator(.positive, .encrypted, lock: true),
+            indicator(.positive, .encryptedAndSigned(address: "alice@example.org"), signed: true, lock: true),
+            indicator(.neutral, .decryptionUnavailable),
+            indicator(.neutral, .passphraseRequired),
+            indicator(.error, .decryptionFailed),
+            indicator(.error, .notIntegrityProtected),
+            // Defence in depth: a signed reason without the mark or the tone.
+            indicator(.positive, .signed(address: "alice@example.org")),
+            indicator(.warning, .signed(address: "alice@example.org"), signed: true),
+        ]
+        for other in others {
+            XCTAssertFalse(PGPDisplay.showsListSeal(other), "\(other.reason)")
+        }
+    }
+
+    /// Encrypted wins: the padlock only, never both.
+    func testThePadlockWinsOverTheSeal() {
+        XCTAssertEqual(PGPDisplay.listMark(encrypted: true, signedNewest: true), .padlock)
+        XCTAssertEqual(PGPDisplay.listMark(encrypted: true, signedNewest: false), .padlock)
+        XCTAssertEqual(PGPDisplay.listMark(encrypted: false, signedNewest: true), .seal)
+        XCTAssertEqual(PGPDisplay.listMark(encrypted: false, signedNewest: false), .none)
+    }
+
+    /// The row: the seal only for the newest message's verified reading,
+    /// "Signed" for VoiceOver, and never with the padlock.
+    func testTheRowShowsTheSealOnlyWhenTold() throws {
+        let thread = MailThread(id: "a@example.com:t1", accountId: "a@example.com", gmailThreadId: "t1",
+                                subject: "S", snippet: "Hi", fromDisplay: "B", lastDate: Date(),
+                                isUnread: false, isStarred: false, inInbox: true, inTrash: false,
+                                labelIds: "INBOX", snoozeUntil: nil, participants: "B",
+                                messageCount: 1, hasAttachment: false, reminderAt: nil)
+        let plain = ThreadRowDisplay(thread: thread, labels: [])
+        XCTAssertFalse(plain.isSigned)
+        XCTAssertFalse(plain.accessibilityLabel.contains("Signed"))
+        let signed = ThreadRowDisplay(thread: thread, labels: [], signedNewest: true)
+        XCTAssertEqual(signed.isSigned, PGPFeatures.isEnabled, "behind the switch")
+        XCTAssertEqual(signed.accessibilityLabel.contains("Signed"), PGPFeatures.isEnabled)
+        var encrypted = thread
+        encrypted.isEncrypted = true
+        let both = ThreadRowDisplay(thread: encrypted, labels: [], signedNewest: true)
+        XCTAssertFalse(both.isSigned, "padlock only")
     }
 }

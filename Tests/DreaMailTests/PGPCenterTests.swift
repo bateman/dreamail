@@ -300,6 +300,55 @@ final class PGPCenterTests: XCTestCase {
         XCTAssertEqual(center.readings, [:])
     }
 
+    /// The list's seal comes from a verified reading only, keyed by the
+    /// message's conversation and date, and goes when readings go.
+    func testListSealsFollowTheReadings() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.detachedResults[PGPCorpus.signedPartCanonical] = [.good(signer: FakeOpenPGPEngine.alice)]
+        let center = try makeCenter(enabled: true, engine: engine)
+        XCTAssertEqual(center.listSeals, [:], "nothing before a check")
+        await center.check(message(), attachments: signatureAttachment,
+                           fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
+        let millis = PGPCenter.ListSealKey.millis(Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(center.listSeals, ["a@x.com:t1": [millis]])
+        center.lockedOrAsleep()
+        XCTAssertEqual(center.listSeals, [:])
+
+        // Not bound to the sender the card shows: no seal.
+        var other = message()
+        other.fromHeader = "Boss <boss@corp.com>"
+        await center.check(other, attachments: signatureAttachment,
+                           fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
+        XCTAssertNotNil(center.readings["a@x.com:m1"])
+        XCTAssertEqual(center.listSeals, [:])
+    }
+
+    /// Unknown key or a bad signature: a reading, but no seal.
+    func testListSealsNeedAGoodSignature() async throws {
+        for result in [PGPSignatureResult.unknownKey(keyID: "0x1234"), .bad] {
+            let engine = FakeOpenPGPEngine()
+            engine.detachedResults[PGPCorpus.signedPartCanonical] = [result]
+            let center = try makeCenter(enabled: true, engine: engine)
+            await center.check(message(), attachments: signatureAttachment,
+                               fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
+            XCTAssertNotNil(center.readings["a@x.com:m1"], "\(result)")
+            XCTAssertEqual(center.listSeals, [:], "\(result)")
+        }
+    }
+
+    /// Keys change: the seal goes with the readings of that account.
+    func testListSealsGoWhenKeysChange() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.detachedResults[PGPCorpus.signedPartCanonical] = [.good(signer: FakeOpenPGPEngine.alice)]
+        engine.importable = [FakeOpenPGPEngine.alice]
+        let center = try makeCenter(enabled: true, engine: engine)
+        await center.check(message(), attachments: signatureAttachment,
+                           fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
+        XCTAssertFalse(center.listSeals.isEmpty)
+        _ = try await center.importKeys(Data("k".utf8), accountId: "a@x.com", secret: false)
+        XCTAssertEqual(center.listSeals, [:])
+    }
+
     /// R3, end to end: the card's From decides the signed mark.
     func testASignatureForAnotherAddressThanTheCardShowsIsNotSigned() async throws {
         let engine = FakeOpenPGPEngine()

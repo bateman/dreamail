@@ -27,6 +27,9 @@ final class PGPCenter {
         /// The attachments inside a message decrypted whole, names and sizes
         /// only (`PGPAttachments`): saved one at a time, on request.
         let attachments: PGPAttachmentListing
+        /// Where the list shows this message's seal (`listSeals`), set only
+        /// when the indicator earns it (`PGPDisplay.showsListSeal`).
+        var listSeal: ListSealKey?
 
         init(indicator: PGPIndicator, body: PGPBodyDisplay, separatePart: String?,
              signatures: [PGPSignatureLine], attachments: PGPAttachmentListing = .empty) {
@@ -60,6 +63,37 @@ final class PGPCenter {
                   indicator.render.decryptedContent == .inline else { return .empty }
             return PGPAttachments.list(inEntity: result.plaintext)
         }
+    }
+
+    /// A message's conversation and date: the list matches the date with
+    /// the conversation's newest message, the one whose snippet it shows.
+    /// Milliseconds, as Gmail gives the date, so a value read back from the
+    /// database compares equal.
+    struct ListSealKey: Equatable, Sendable {
+        let threadId: String
+        let millis: Int64
+
+        init(threadId: String, date: Date) {
+            self.threadId = threadId
+            millis = Self.millis(date)
+        }
+
+        static func millis(_ date: Date) -> Int64 {
+            Int64((date.timeIntervalSince1970 * 1000).rounded())
+        }
+    }
+
+    /// Conversation id → dates (`ListSealKey.millis`) of its messages whose
+    /// reading earns the list's seal. Derived from `readings` alone, so it
+    /// empties wherever they do (lock, sleep, keys, passphrase, account).
+    /// Only messages already checked: nothing is verified for the list.
+    var listSeals: [String: Set<Int64>] {
+        guard enabled else { return [:] }
+        var out: [String: Set<Int64>] = [:]
+        for case let key? in readings.values.map(\.listSeal) {
+            out[key.threadId, default: []].insert(key.millis)
+        }
+        return out
     }
 
     /// Settings → OpenPGP keys remembers the account it shows here.
@@ -219,9 +253,12 @@ final class PGPCenter {
                 return
             }
             let displayedFrom = message.fromHeader
-            let reading = await Task.detached(priority: .userInitiated) {
+            var reading = await Task.detached(priority: .userInitiated) {
                 Reading.build(security, displayedFrom: displayedFrom)
             }.value
+            if PGPDisplay.showsListSeal(reading.indicator) {
+                reading.listSeal = ListSealKey(threadId: message.threadId, date: message.date)
+            }
             guard generation == started else { continue }
             uncheckable.remove(message.id)
             store(reading, for: message.id)
