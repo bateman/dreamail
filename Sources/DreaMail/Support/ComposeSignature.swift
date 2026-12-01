@@ -269,13 +269,19 @@ struct ComposeSignatureState: Equatable {
 
     /// The state of a body opened again (draft, undone send): a known
     /// signature at its end counts as inserted, anything else as the user's.
+    /// The sender's own signatures are tried first, so a text that is also
+    /// another account's signature belongs to the sender.
     static func restored(head: String, among signatures: [SignatureRecord],
                          accountId: String?) -> ComposeSignatureState {
-        guard let found = ComposeSignature.detect(in: head, among: signatures) else {
+        let own = signatures.filter { signature in
+            accountId.map { signature.accountId.caseInsensitiveCompare($0) == .orderedSame } ?? true
+        }
+        guard let found = ComposeSignature.detect(in: head, among: own)
+                ?? ComposeSignature.detect(in: head, among: signatures) else {
             return ComposeSignatureState(accountId: accountId)
         }
         return ComposeSignatureState(block: found.block, signatureId: found.signature.id,
-                                     accountId: accountId)
+                                     accountId: found.signature.accountId)
     }
 
     /// A body opened again with the style it was saved with. `.rich`: the
@@ -283,18 +289,44 @@ struct ComposeSignatureState: Equatable {
     /// copy is taken out again and shown as the rendered block (the head
     /// without it is returned). Anything else, or a rich one whose text is no
     /// longer there word for word, stays text.
+    ///
+    /// Gmail's rule, one signature: a draft whose text part Gmail rewrote
+    /// (saved in Gmail web or on the phone: `*bold*`, links as text) is
+    /// recognised by its HTML signature block (`draftHTML`), and a stored
+    /// signature left as text above a rendered one (an earlier build saved
+    /// both) goes. `signatures` may span every account: a text signature
+    /// of another account is still recognised (and swapped on a From
+    /// change); only one of `accountId`'s is shown rendered.
     static func restored(head: String, among signatures: [SignatureRecord], accountId: String?,
-                         style: ComposeSignatureStyle) -> (state: ComposeSignatureState, head: String) {
+                         style: ComposeSignatureStyle,
+                         draftHTML: String? = nil) -> (state: ComposeSignatureState, head: String) {
+        func rendered(_ signature: SignatureRecord, id: Int64, cut range: Range<String.Index>)
+            -> (state: ComposeSignatureState, head: String) {
+            // What follows the block (the blank line before a forwarded
+            // block) stays, so assembling again gives back the saved body
+            // byte for byte.
+            (ComposeSignatureState(signatureId: id, accountId: signature.accountId, richSignatureId: id),
+             ComposeSignature.removingStoredBlock(from: String(head[..<range.lowerBound]), among: signatures)
+                + String(head[range.upperBound...]))
+        }
+        // Rendered only from the sender's account: the send path takes the
+        // look from that account's signatures.
+        let own = signatures.filter { signature in
+            accountId.map { signature.accountId.caseInsensitiveCompare($0) == .orderedSame } ?? true
+        }
         if case .rich(let id) = style,
-           let signature = signatures.first(where: { $0.id == id }),
+           let signature = own.first(where: { $0.id == id }),
            ComposeSignature.richHTML(of: signature) != nil,
            let found = ComposeSignature.detect(in: head, among: [signature]),
            let range = head.range(of: found.block, options: .backwards) {
-            return (ComposeSignatureState(signatureId: id, accountId: accountId, richSignatureId: id),
-                    // What follows the block (the blank line before a
-                    // forwarded block) stays, so assembling again gives
-                    // back the saved body byte for byte.
-                    String(head[..<range.lowerBound]) + String(head[range.upperBound...]))
+            return rendered(signature, id: id, cut: range)
+        }
+        if style != .plain, ComposeSignature.detect(in: head, among: signatures) == nil,
+           let html = draftHTML,
+           let signature = ComposeSignature.savedSignature(inDraftHTML: html, among: own),
+           let id = signature.id,
+           let range = ComposeSignature.savedBlockRange(of: signature, in: head) {
+            return rendered(signature, id: id, cut: range)
         }
         var state = restored(head: head, among: signatures, accountId: accountId)
         state.legacy = style == .legacy
@@ -588,6 +620,123 @@ extension ComposeSignature {
         guard let range = html.range(of: plain, range: html.startIndex..<quote) else { return html }
         return html.replacingCharacters(in: range, with: htmlBlock(innerHTML: rich))
     }
+
+    // MARK: - A draft's signature as saved
+
+    /// Where `head` ends with `signature` as Gmail writes it in a text part
+    /// it made from the HTML (`*bold*`, `label <url>`): the last block whose
+    /// text, letters and digits only and without URLs, is the signature's.
+    /// A delimiter line the signature itself starts with is taken with it.
+    /// Nil when the text there is anything else: nothing is cut then.
+    static func savedBlockRange(of signature: SignatureRecord, in head: String) -> Range<String.Index>? {
+        guard let found = lastDelimiter(in: head) else { return nil }
+        var end = head.endIndex
+        while end > found.signatureStart, head[head.index(before: end)].isWhitespace {
+            end = head.index(before: end)
+        }
+        guard end > found.signatureStart,
+              looseText(String(head[found.signatureStart..<end])) == looseText(signature.body),
+              !looseText(signature.body).isEmpty else { return nil }
+        var start = found.blockStart
+        // `-- ` then the signature's own `--` line: both go.
+        let before = String(head[..<start])
+        if let outer = lastDelimiter(in: before), before[outer.signatureStart...].allSatisfy(\.isWhitespace) {
+            start = outer.blockStart
+        }
+        return start..<end
+    }
+
+    /// A signature's words for a loose comparison: no URLs, then letters and
+    /// digits only, lowercased. Markdown and Gmail's text rendering of the
+    /// same signature give the same words.
+    static func looseText(_ text: String) -> String {
+        let withoutURLs = urlRegex.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        return String(withoutURLs.lowercased().unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+
+    private static let urlRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>()\[\]]*"#,
+                                 options: .caseInsensitive)
+    }()
+
+    /// `head` without a stored signature at its very end (one left as text
+    /// above the rendered block): DreaMail cuts only a stored signature,
+    /// word for word.
+    static func removingStoredBlock(from head: String, among signatures: [SignatureRecord]) -> String {
+        guard let found = detect(in: head, among: signatures),
+              let range = head.range(of: found.block, options: .backwards),
+              head[range.upperBound...].allSatisfy(\.isWhitespace) else { return head }
+        return String(head[..<range.lowerBound])
+    }
+
+    /// The stored signature with Gmail's look that a draft's HTML carries
+    /// as its signature block, the last thing written above any quote. The
+    /// block's content is read as a Gmail signature is imported and must
+    /// give that signature's text exactly; nil otherwise.
+    static func savedSignature(inDraftHTML html: String, among signatures: [SignatureRecord]) -> SignatureRecord? {
+        guard let inner = signatureBlockInnerHTML(html) else { return nil }
+        let text = normalizedBody(SignatureImport.markdown(fromGmailHTML: inner).body)
+        guard !text.isEmpty else { return nil }
+        return signatures.first { richHTML(of: $0) != nil && normalizedBody($0.body) == text }
+    }
+
+    /// The inner HTML of the last `gmail_signature` block of the authored
+    /// head, when nothing but markup and blanks follows it there. One pass
+    /// over the head's `div` tags; a head over `maxDraftHeadLength` is not read.
+    static func signatureBlockInnerHTML(_ html: String) -> String? {
+        // Gmail's quote, or another client's (`<blockquote>`): a signature
+        // inside quoted mail is never the draft's.
+        var cut = quoteStart(inHTML: html)
+        if let blockquote = html.range(of: "<blockquote", options: .caseInsensitive, range: html.startIndex..<cut) {
+            cut = blockquote.lowerBound
+        }
+        let head = String(html[..<cut])
+        guard head.utf16.count <= maxDraftHeadLength else { return nil }
+        let ns = head as NSString
+        let tags = divTagRegex.matches(in: head, range: NSRange(location: 0, length: ns.length))
+        guard let open = tags.lastIndex(where: { isSignatureOpening(ns.substring(with: $0.range)) })
+        else { return nil }
+        let start = tags[open].range.location + tags[open].range.length
+        var depth = 0
+        for tag in tags[open...] {
+            depth += ns.substring(with: tag.range).hasPrefix("</") ? -1 : 1
+            guard depth == 0 else { continue }
+            let inner = ns.substring(with: NSRange(location: start, length: tag.range.location - start))
+            let after = ns.substring(from: tag.range.location + tag.range.length)
+            let text = markupRegex.stringByReplacingMatches(
+                in: after, range: NSRange(location: 0, length: (after as NSString).length), withTemplate: "")
+                .replacingOccurrences(of: "&nbsp;", with: "", options: .caseInsensitive)
+            return text.allSatisfy(\.isWhitespace) ? inner : nil
+        }
+        return nil
+    }
+
+    /// Larger authored heads are not searched for a signature block.
+    static let maxDraftHeadLength = 512 * 1024
+
+    /// An opening `div` whose class list holds `gmail_signature`.
+    private static func isSignatureOpening(_ tag: String) -> Bool {
+        guard !tag.hasPrefix("</"), tag.utf16.count <= 4096,
+              let match = classAttributeRegex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
+        else { return false }
+        let value = (1...3).lazy.compactMap { Range(match.range(at: $0), in: tag) }.first.map { tag[$0] } ?? ""
+        return value.split(whereSeparator: \.isWhitespace).contains { $0.lowercased() == "gmail_signature" }
+    }
+
+    private static let classAttributeRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"\sclass\s*=\s*(?:"([^"<>]*)"|'([^'<>]*)'|([^\s"'<>]+))"#,
+                                 options: .caseInsensitive)
+    }()
+
+    private static let divTagRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"</?div\b[^<>]*>"#, options: .caseInsensitive)
+    }()
+
+    private static let markupRegex: NSRegularExpression = {
+        try! NSRegularExpression(pattern: #"<[^<>]*>"#)
+    }()
 
     // MARK: - The style in a Gmail draft
 

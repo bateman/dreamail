@@ -243,8 +243,6 @@ struct ComposeView: View {
 
     private var isInline: Bool { request.presentation == .inline }
     private var isSplit: Bool { request.presentation == .split }
-    /// Pane fill is layout-derived from floating (empty reading pane); the
-    /// request stays `.floating` so minimize / Gmail card chrome still apply.
 
     /// Draft id chain for replace / send / discard (autosave may have moved it).
     private var liveDraft: Message? { replacingDraft ?? (serverDraftGone ? nil : editingDraft) }
@@ -1012,7 +1010,18 @@ struct ComposeView: View {
         }
         .task(id: "\(signingAccountId)|\(signingAddress)") {
             guard PGPFeatures.isEnabled && !signingAccountId.isEmpty else { return }
-            signKey = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            var key = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            // A secret key imported before imports bound it to its address.
+            let from = PGPIdentityTable.normalized(signingAddress)
+            if key == nil,
+               PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: signingAccountId).contains(from) {
+                await store.openPGP.bindImportedKeys(accountId: signingAccountId, sendingAddresses: [from],
+                                                     oncePerRevision: true)
+                key = await store.openPGP.signingKey(accountId: signingAccountId, address: signingAddress)
+            }
+            // A From change meanwhile: the old address's key is not shown.
+            guard !Task.isCancelled else { return }
+            signKey = key
             // A reply that started encrypted is signed too, as turning
             // Encrypt on does, once the key is known (analysis 5.1).
             if signFollowsInheritedEncrypt {
@@ -2447,9 +2456,12 @@ struct ComposeView: View {
             // from an earlier build or Gmail web.
             let style = request.restore?.signatureStyle
                 ?? ComposeSignature.markedStyle(in: editingDraft?.bodyHTML) ?? .legacy
+            // Every account's signatures: a draft moved to another sender
+            // keeps a signature DreaMail can still swap (one signature).
             let restored = ComposeSignatureState.restored(
-                head: signatureHead, among: senderSignatures,
-                accountId: fromAccountId.isEmpty ? nil : fromAccountId, style: style)
+                head: signatureHead, among: store.signatureBook.signatures,
+                accountId: fromAccountId.isEmpty ? nil : fromAccountId, style: style,
+                draftHTML: request.restore == nil ? editingDraft?.bodyHTML : nil)
             signatureState = restored.state
             writeSignatureHead(restored.head, state: restored.state)
         }
