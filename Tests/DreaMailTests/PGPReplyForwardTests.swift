@@ -487,7 +487,7 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertTrue(holds.contains("decryptedQuote != nil || restoredAttachments.contains { $0.fromEncryptedOriginal == true }"))
         let request = try section(compose, from: "private func requestEncryptToggle() {",
                                   to: "private func turnOffEncryptionConfirmed() {")
-        XCTAssertTrue(request.contains("guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else { return toggleEncrypt() }"))
+        XCTAssertTrue(request.contains("guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else {\n            pgpToggledByHand = true\n            return toggleEncrypt()\n        }"))
         XCTAssertTrue(request.contains("if decryptedQuoteRemoval == .refused {\n            error = PGPReplyQuote.cannotRemove\n        } else {\n            confirmingEncryptOff = true\n        }"))
         let button = try section(compose, from: "private var encryptButton: some View {", to: "private var holdsDecryptedContent: Bool {")
         XCTAssertTrue(button.contains("Button {\n            requestEncryptToggle()\n        } label: {"))
@@ -497,9 +497,11 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertTrue(button.contains("Button(\"Cancel\", role: .cancel) { }"))
         XCTAssertTrue(compose.contains("if encryptOn && (encryptedOriginal || holdsDecryptedContent) {\n                        encryptOffAfterPopover = true\n                        showingEncryptionPopover = false"))
         // toggleEncrypt is reached only from these places: the asking path,
-        // the confirmation, and the popover when nothing is asked.
-        XCTAssertEqual(compose.components(separatedBy: "toggleEncrypt()").count - 1, 4,
-                       "the definition, requestEncryptToggle, turnOffEncryptionConfirmed, the popover")
+        // the confirmation, the popover when nothing is asked, and the
+        // OpenPGP default (DEC-106), which only turns Encrypt on.
+        XCTAssertEqual(compose.components(separatedBy: "toggleEncrypt()").count - 1, 5,
+                       "the definition, requestEncryptToggle, turnOffEncryptionConfirmed, the popover, the default")
+        XCTAssertTrue(compose.contains("if start.encrypt && !encryptOn { toggleEncrypt() }"))
 
         let confirmed = try section(compose, from: "private func turnOffEncryptionConfirmed() {",
                                     to: "private func removeDecryptedContent(body: String, quotedTail tail: String) {")
