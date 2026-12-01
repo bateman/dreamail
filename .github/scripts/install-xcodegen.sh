@@ -20,7 +20,10 @@ url="https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}
 dest="${RUNNER_TEMP:?RUNNER_TEMP is not set}/xcodegen-${XCODEGEN_VERSION}"
 zip="${dest}.zip"
 
-curl --fail --silent --show-error --location --retry 3 \
+# The release CDN sometimes fails with codes plain --retry deems permanent (HTTP 618),
+# so retry every error, with doubling backoff, for at most ~4 min (180 s + one 60 s try).
+curl --fail --silent --show-error --location \
+  --retry 6 --retry-all-errors --retry-max-time 180 --max-time 60 \
   --proto '=https' --proto-redir '=https' \
   --output "$zip" "$url"
 
