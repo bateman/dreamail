@@ -14,9 +14,14 @@ import Foundation
 /// Only in the UI-test build (`UITestIdentity`): the same variable on the
 /// Debug or Release app clears nothing.
 enum UITestLaunchDefaults {
-    /// The keys a UI test launch clears: the app's own, not AppKit's.
-    static func keysToReset(_ keys: some Sequence<String>) -> [String] {
-        keys.filter { !$0.hasPrefix("NS") && !$0.hasPrefix("Apple") }.sorted()
+    /// The keys a UI test launch clears: the app's own, not AppKit's. With
+    /// `splits` (a launch with `DREAMAIL_UI_TEST_RESET_SPLITS=1`), also the
+    /// saved split-view widths, which macOS 27 keeps from one launch to the
+    /// next: a test that moved a divider no longer sets the next one's layout.
+    static func keysToReset(_ keys: some Sequence<String>, splits: Bool = false) -> [String] {
+        keys.filter {
+            (!$0.hasPrefix("NS") && !$0.hasPrefix("Apple")) || (splits && $0.hasPrefix("NSSplitView"))
+        }.sorted()
     }
 
     /// Before anything reads a setting (the store's initializer).
@@ -28,7 +33,8 @@ enum UITestLaunchDefaults {
                                               bundleIdentifier: bundleIdentifier),
               environment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] != "1", let domain,
               var values = defaults.persistentDomain(forName: domain) else { return }
-        let keys = keysToReset(values.keys)
+        let keys = keysToReset(values.keys,
+                               splits: environment["DREAMAIL_UI_TEST_RESET_SPLITS"] == "1")
         guard !keys.isEmpty else { return }
         for key in keys { values.removeValue(forKey: key) }
         defaults.setPersistentDomain(values, forName: domain)
