@@ -27,7 +27,6 @@ final class CalendarPanelUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
         // Default column widths at every launch (macOS 27 keeps them), but
         // for a relaunch that checks what the last one left.
-        if !keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_RESET_SPLITS"] = "1" }
         if keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] = "1" }
         for (key, value) in env { app.launchEnvironment[key] = value }
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
