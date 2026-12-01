@@ -33,20 +33,38 @@ final class SplitColumns {
     @MainActor
     func widths() -> Widths? {
         guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return nil }
-        let views = split.arrangedSubviews
-        return Widths(list: views[1].frame.width)
+        return Widths(list: Self.visibleList(split))
     }
 
-    /// Moves divider 1 left by `listGives` points (right when negative).
-    /// The sidebar keeps its width by construction.
+    /// The list as seen between the two dividers. On macOS 26 a column's
+    /// view can extend under the sidebar (CI run 46743304374: 628 pt of
+    /// frame for a list drawn about 300 pt narrower), so its frame width
+    /// is not the list's width.
     @MainActor
-    func moveListDivider(by listGives: CGFloat) {
-        guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return }
+    private static func visibleList(_ split: NSSplitView) -> CGFloat {
+        let views = split.arrangedSubviews
+        let sidebarEnd = split.isSubviewCollapsed(views[0]) || views[0].isHidden
+            ? views[1].frame.minX : views[0].frame.maxX + split.dividerThickness
+        return max(0, views[1].frame.maxX - max(sidebarEnd, views[1].frame.minX))
+    }
+
+    /// Moves divider 1 left by `listGives` points (right when negative),
+    /// never past where the split view itself lets it go: a position under
+    /// the list's minimum made the split view push divider 0 left, and the
+    /// sidebar lost its width (CI run 46743304374). Returns what moved.
+    @MainActor
+    @discardableResult
+    func moveListDivider(by listGives: CGFloat) -> CGFloat {
+        guard let split, split.window != nil, split.arrangedSubviews.count == 3 else { return 0 }
+        let before = split.arrangedSubviews[1].frame.maxX
         if listGives != 0 {
-            let position = split.arrangedSubviews[1].frame.maxX - listGives
-            split.setPosition(position.rounded(), ofDividerAt: 1)
+            let lowest = split.minPossiblePositionOfDivider(at: 1)
+            let highest = split.maxPossiblePositionOfDivider(at: 1)
+            let position = min(max((before - listGives).rounded(), lowest), highest)
+            split.setPosition(position, ofDividerAt: 1)
         }
-        listAfterMove = split.arrangedSubviews[1].frame.width
+        listAfterMove = Self.visibleList(split)
+        return before - split.arrangedSubviews[1].frame.maxX
     }
 
     /// The split view is leaving its window with the panel still pushed.

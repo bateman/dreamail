@@ -2973,6 +2973,7 @@ private extension ContentView {
             return
         }
         let stored = CalendarPanelLayout.clampedWidth(calendarStoredWidth)
+        if UITestCalendarProbe.isOn { calendarProbe = "" }
         let opening: CalendarPanelLayout.Opening
         if calendarShownLayout == .threePane, !splitComposeActive {
             guard let widths = splitColumns.widths() else {
@@ -2986,8 +2987,11 @@ private extension ContentView {
                 listMin: CalendarPanelLayout.listMinWidth, paneMin: CalendarPanelLayout.paneMinWidth,
                 column: calendarColumnWidth, hostWidth: calendarHostWidth)
             settleCalendarColumns()
-            splitColumns.moveListDivider(by: opening.listGives)
-            splitColumns.listGave = opening.listGives
+            let listBefore = widths.list
+            splitColumns.listGave = splitColumns.moveListDivider(by: opening.listGives)
+            if UITestCalendarProbe.isOn {
+                calendarProbe = "before list \(listBefore) column \(calendarColumnWidth) moved \(splitColumns.listGave) "
+            }
         } else {
             // One content column: the panel takes its width from it alone.
             opening = CalendarPanelLayout.opening(
@@ -2997,7 +3001,7 @@ private extension ContentView {
         }
         calendarPlacement = opening.placement
         if UITestCalendarProbe.isOn {
-            calendarProbe = "list \(splitColumns.widths()?.list ?? -1) column \(calendarColumnWidth) "
+            calendarProbe += "after list \(splitColumns.widths()?.list ?? -1) column \(calendarColumnWidth) "
                 + "host \(calendarHostWidth) paneMin \(CalendarPanelLayout.paneMinWidth) "
                 + "layout \(calendarShownLayout) gives \(opening.listGives) -> \(opening.placement)"
         }
@@ -3095,8 +3099,7 @@ private extension ContentView {
                 settleCalendarColumns()
                 // After the mouse-up's own pass, never during the drag.
                 DispatchQueue.main.async {
-                    splitColumns.moveListDivider(by: gives)
-                    splitColumns.listGave += gives
+                    splitColumns.listGave += splitColumns.moveListDivider(by: gives)
                 }
             }
         } else {
