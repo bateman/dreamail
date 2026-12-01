@@ -1,87 +1,108 @@
 import Foundation
+import GRDB
+import Security
 
-/// Where the panel's events come from.
-///
-/// This version has no network and no storage: only the fictional demo
-/// inbox (`DREAMAIL_DEMO=1`) shows events, through a fake
-/// `CalendarTransport` behind the real `CalendarClient`, so the client's
-/// decoding and the day layout are exercised with nothing leaving the Mac.
-/// With real accounts the grid is empty until the read-only data arrives
-/// (PR 2 of the plan).
-enum CalendarPanelSource {
-    /// The events of `day` from every calendar of the source. Never throws:
-    /// a failure shows an empty day.
-    static func events(on day: DateInterval, demo: Bool,
-                       zone: TimeZone = .current) async -> [CalendarDayEvent] {
-        guard demo else { return [] }
-        return (try? await CalendarPanelDemo.events(on: day, zone: zone)) ?? []
-    }
-}
-
-/// Fictional calendars for the demo inbox, served by a fake transport.
-/// `example.com` names only.
+/// Fictional calendars for the demo inbox (`DREAMAIL_DEMO=1`), served by a
+/// fake transport behind the real `CalendarIntegration`, `CalendarClient`
+/// and panel cache, so the whole read path (calendar list, colours, window,
+/// busy blocks, picker, unified and single views) runs with nothing leaving
+/// the Mac. The cache is an in-memory database of its own: the demo never
+/// touches the app's database, the Keychain or the network. `example.com`
+/// names only.
 enum CalendarPanelDemo {
     struct DemoCalendar: Sendable {
+        let account: String
         let id: String
         let name: String
         let colorHex: String
+        let role: String
+        var primary = false
+        var selected = true
     }
 
-    /// Google Calendar's default palette ("Peacock", "Sage", "Tangerine").
+    static let you = DemoSeed.account
+    static let zoe = DemoSeed.secondAccount
+
+    /// Google Calendar's default palette ("Peacock", "Sage", "Tangerine",
+    /// "Grape", "Graphite"). The team calendar is seen by both accounts:
+    /// shown once in the unified view, under Zoe's (writer beats reader).
     static let calendars = [
-        DemoCalendar(id: "you@example.com", name: "You", colorHex: "#039be5"),
-        DemoCalendar(id: "team@example.com", name: "Team", colorHex: "#33b679"),
-        DemoCalendar(id: "holidays@example.com", name: "Holidays", colorHex: "#f4511e"),
+        DemoCalendar(account: you, id: you, name: "You", colorHex: "#039be5", role: "owner", primary: true),
+        DemoCalendar(account: you, id: "team@example.com", name: "Team", colorHex: "#33b679", role: "reader"),
+        DemoCalendar(account: you, id: "holidays@example.com", name: "Holidays", colorHex: "#f4511e",
+                     role: "reader"),
+        DemoCalendar(account: you, id: "side@example.com", name: "Side project", colorHex: "#616161",
+                     role: "owner", selected: false),
+        DemoCalendar(account: zoe, id: zoe, name: "Zoe", colorHex: "#8e24aa", role: "owner", primary: true),
+        DemoCalendar(account: zoe, id: "team@example.com", name: "Team", colorHex: "#33b679", role: "writer"),
+        DemoCalendar(account: zoe, id: "room@example.com", name: "Room A", colorHex: "#9e9e9e",
+                     role: "freeBusyReader"),
     ]
 
-    /// The events of `day`, read through `CalendarClient` and the fake
-    /// transport.
-    static func events(on day: DateInterval, zone: TimeZone) async throws -> [CalendarDayEvent] {
-        // Nothing real is read or sent: the token is a fixed string (no
-        // Keychain read, no refresh) and the transport answers locally.
-        let client = CalendarClient(
-            grant: CalendarGrant(scopes: Set(CalendarScope.recommended)),
-            tokens: CalendarTokenSource(accountId: DemoSeed.account, enabled: true,
-                                        readRefreshToken: { _ in .value("demo") },
-                                        refresh: { _ in ("demo", 3_600) }),
-            transport: transport(zone: zone))
-        var result: [CalendarDayEvent] = []
-        for entry in try await client.calendars() {
-            let page = try await client.events(calendarId: entry.id, in: day)
-            let calendar = calendars.first { $0.id == entry.id }
-            for event in page.events where event.status != "cancelled" {
-                guard let span = CalendarSpan.from(start: event.start, end: event.end,
-                                                   calendarTimeZone: page.calendarTimeZone,
-                                                   fallback: zone) else { continue }
-                result.append(CalendarDayEvent(
-                    id: "\(entry.id)/\(event.id)", title: event.summary ?? "(No title)",
-                    start: span.start, end: span.end, isAllDay: span.isAllDay,
-                    colorHex: calendar?.colorHex ?? "#039be5",
-                    calendarName: entry.summary ?? entry.id))
+    /// Two entries of Google's event palette: "Tomato" and "Banana".
+    static let eventPalette = ["11": ("#d50000", "#ffffff"), "5": ("#f6bf26", "#1d1d1d")]
+
+    /// The demo's own integration, over an in-memory copy of the schema.
+    @MainActor static let integration: CalendarIntegration = makeIntegration()
+
+    @MainActor static func makeIntegration(zone: TimeZone = .current) -> CalendarIntegration {
+        // In memory, demo only: a failure here is a broken build.
+        let queue = try! DatabaseQueue()
+        try! AppDatabase.migrator.migrate(queue)
+        try! queue.write { db in
+            for account in [you, zoe] {
+                try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                            senderName: "").insert(db)
+                try CalendarStore.saveGrant(db, accountId: account,
+                                            scopes: CalendarScope.recommended.joined(separator: " "),
+                                            at: Date())
             }
         }
-        return result
+        let deps = CalendarIntegration.Dependencies(
+            enabled: true,
+            database: { queue },
+            steps: CalendarAuthorization.Steps(
+                authorize: { _, _ in throw CalendarError.switchedOff },
+                signedInEmail: { _ in throw CalendarError.switchedOff },
+                saveRefreshToken: { _, _ in throw CalendarError.switchedOff }),
+            transport: transport(zone: zone),
+            // The "token" names the account, so the fake transport knows
+            // whose calendars to answer with. No Keychain, no refresh.
+            readRefreshToken: { key in
+                .value(String(key.dropFirst("calendarRefreshToken.".count)))
+            },
+            refresh: { account in ("demo:\(account)", 3_600) },
+            deleteRefreshToken: { _ in errSecSuccess })
+        return CalendarIntegration(dependencies: deps)
     }
 
-    /// Answers `calendarList.list` and `events.list` from fixed data; any
-    /// other request is a 404. Never touches the network.
+    /// Answers calendarList, colors, events and freeBusy from fixed data;
+    /// anything else is a 404. Never touches the network.
     static func transport(zone: TimeZone) -> CalendarTransport {
         CalendarTransport { request in
             guard let url = request.url,
                   let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
                 throw CalendarError.badResponse
             }
+            let account = (request.value(forHTTPHeaderField: "Authorization") ?? "")
+                .replacingOccurrences(of: "Bearer demo:", with: "")
             let path = components.percentEncodedPath
             let query = Dictionary(
                 (components.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                 uniquingKeysWith: { first, _ in first })
             let body: Data
             if path.hasSuffix("/users/me/calendarList") {
-                body = calendarListJSON()
+                body = calendarListJSON(account: account)
+            } else if path.hasSuffix("/colors") {
+                body = colorsJSON()
+            } else if path.hasSuffix("/freeBusy"), request.httpMethod == "POST" {
+                body = freeBusyJSON(request.httpBody, zone: zone)
             } else if let calendar = calendars.first(where: {
-                path.hasSuffix("/calendars/\(CalendarClient.pathSegment($0.id))/events")
-            }), let min = query["timeMin"].flatMap(CalendarClient.parseDateTime) {
-                body = eventsJSON(calendarId: calendar.id, dayOf: min, zone: zone)
+                $0.account == account && $0.role != "freeBusyReader"
+                    && path.hasSuffix("/calendars/\(CalendarClient.pathSegment($0.id))/events")
+            }), let min = query["timeMin"].flatMap(CalendarClient.parseDateTime),
+                      let max = query["timeMax"].flatMap(CalendarClient.parseDateTime) {
+                body = eventsJSON(calendarId: calendar.id, from: min, to: max, zone: zone)
             } else {
                 return try reply(url, status: 404, body: Data())
             }
@@ -97,30 +118,73 @@ enum CalendarPanelDemo {
         return (body, response)
     }
 
-    private static func calendarListJSON() -> Data {
-        let items: [[String: Any]] = calendars.enumerated().map { index, calendar -> [String: Any] in
-            ["id": calendar.id, "summary": calendar.name, "primary": index == 0,
-             "accessRole": index == 2 ? "reader" : "owner"]
+    private static func calendarListJSON(account: String) -> Data {
+        let items: [[String: Any]] = calendars.filter { $0.account == account }.map { c -> [String: Any] in
+            ["id": c.id, "summary": c.name, "primary": c.primary, "accessRole": c.role,
+             "backgroundColor": c.colorHex, "foregroundColor": "#ffffff", "selected": c.selected]
         }
         return (try? JSONSerialization.data(withJSONObject: ["items": items])) ?? Data()
     }
 
-    /// One fictional day, the same pattern on every day: overlaps (three at
-    /// once at 10:00, a pair at 14:00), a short event, an evening event
-    /// crossing midnight, and all-day events.
-    private static func eventsJSON(calendarId: String, dayOf instant: Date, zone: TimeZone) -> Data {
+    private static func colorsJSON() -> Data {
+        let event = eventPalette.mapValues { ["background": $0.0, "foreground": $0.1] }
+        return (try? JSONSerialization.data(withJSONObject: ["calendar": [String: Any](), "event": event] as [String: Any]))
+            ?? Data()
+    }
+
+    private static func dayStarts(from min: Date, to max: Date, zone: TimeZone) -> [Date] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
-        let midnight = calendar.startOfDay(for: instant)
-        func at(_ hour: Int, _ minute: Int = 0) -> String {
-            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: midnight)
-                ?? midnight
-            return CalendarClient.rfc3339(date)
+        var day = calendar.startOfDay(for: min)
+        var days: [Date] = []
+        while day < max, days.count < 400 {
+            days.append(day)
+            day = calendar.date(byAdding: .day, value: 1, to: day) ?? max
         }
-        func nextDay(_ hour: Int, _ minute: Int) -> String {
-            let tomorrow = calendar.date(byAdding: .day, value: 1, to: midnight) ?? midnight
-            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: tomorrow)
-                ?? tomorrow
+        return days
+    }
+
+    /// The room is busy 13:00–14:00 every day.
+    private static func freeBusyJSON(_ body: Data?, zone: TimeZone) -> Data {
+        guard let body, let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
+              let min = (object["timeMin"] as? String).flatMap(CalendarClient.parseDateTime),
+              let max = (object["timeMax"] as? String).flatMap(CalendarClient.parseDateTime),
+              let items = object["items"] as? [[String: Any]] else { return Data() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let busy = dayStarts(from: min, to: max, zone: zone).compactMap { day -> [String: String]? in
+            guard let start = calendar.date(bySettingHour: 13, minute: 0, second: 0, of: day),
+                  let end = calendar.date(bySettingHour: 14, minute: 0, second: 0, of: day) else { return nil }
+            return ["start": CalendarClient.rfc3339(start), "end": CalendarClient.rfc3339(end)]
+        }
+        var result: [String: Any] = [:]
+        for item in items {
+            guard let id = item["id"] as? String else { continue }
+            result[id] = ["busy": busy]
+        }
+        return (try? JSONSerialization.data(withJSONObject: ["calendars": result])) ?? Data()
+    }
+
+    /// The same fictional day on every day of the window: overlaps (three
+    /// at once at 10:00, a pair at 15:00), a short event, an evening event
+    /// crossing midnight, all-day events, every answer (accepted, declined,
+    /// tentative, not answered), an event colour, a Meet and a Zoom link.
+    private static func eventsJSON(calendarId: String, from min: Date, to max: Date,
+                                   zone: TimeZone) -> Data {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var items: [[String: Any]] = []
+        for midnight in dayStarts(from: min, to: max, zone: zone) {
+            items += dayItems(calendarId: calendarId, midnight: midnight, calendar: calendar)
+        }
+        let list: [String: Any] = ["items": items, "timeZone": zone.identifier]
+        return (try? JSONSerialization.data(withJSONObject: list)) ?? Data()
+    }
+
+    private static func dayItems(calendarId: String, midnight: Date, calendar: Calendar) -> [[String: Any]] {
+        func at(_ hour: Int, _ minute: Int = 0, dayOffset: Int = 0) -> String {
+            let day = calendar.date(byAdding: .day, value: dayOffset, to: midnight) ?? midnight
+            let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
             return CalendarClient.rfc3339(date)
         }
         func day(_ offset: Int) -> String {
@@ -128,35 +192,71 @@ enum CalendarPanelDemo {
             let parts = calendar.dateComponents([.year, .month, .day], from: date)
             return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
         }
-        func timed(_ id: String, _ title: String, _ start: String, _ end: String) -> [String: Any] {
-            ["id": id, "status": "confirmed", "summary": title,
-             "start": ["dateTime": start], "end": ["dateTime": end]]
+        let suffix = day(0).replacingOccurrences(of: "-", with: "")
+        let link = "https://www.google.com/calendar/event?eid=demo\(suffix)"
+        func timed(_ id: String, _ title: String, _ start: String, _ end: String,
+                   _ extra: [String: Any] = [:]) -> [String: Any] {
+            let base: [String: Any] = [
+                "id": "\(id)\(suffix)", "status": "confirmed", "summary": title, "htmlLink": link,
+                "start": ["dateTime": start], "end": ["dateTime": end]]
+            return base.merging(extra) { _, new in new }
         }
         func allDay(_ id: String, _ title: String, _ from: Int, _ to: Int) -> [String: Any] {
-            ["id": id, "status": "confirmed", "summary": title,
+            ["id": "\(id)\(suffix)", "status": "confirmed", "summary": title, "htmlLink": link,
              "start": ["date": day(from)], "end": ["date": day(to)]]
         }
-        let items: [[String: Any]]
+        func guests(_ me: String, _ others: [(String, String)], organizer: String) -> [[String: Any]] {
+            let first: [String: Any] = ["email": organizer, "organizer": true, "responseStatus": "accepted"]
+            let mine: [String: Any] = ["email": you, "self": true, "responseStatus": me]
+            return [first] + others.map { ["email": $0.0, "responseStatus": $0.1] as [String: Any] } + [mine]
+        }
         switch calendarId {
-        case "you@example.com":
-            items = [
-                timed("standup", "Daily stand-up", at(9), at(9, 15)),
-                timed("review", "Design review", at(10), at(11, 30)),
-                timed("focus", "Focus time", at(14), at(16)),
-                timed("dinner", "Dinner with Alex", at(20), nextDay(0, 30)),
-                allDay("trip", "Trip to Lisbon", -1, 2),
+        case you:
+            return [
+                timed("standup", "Daily stand-up", at(9), at(9, 15), [
+                    "recurringEventId": "standup",
+                    "organizer": ["email": you, "self": true] as [String: Any]]),
+                timed("review", "Design review", at(10), at(11, 30), [
+                    "location": "Room 2, example.com HQ",
+                    "colorId": "11",
+                    "hangoutLink": "https://meet.google.com/abc-defg-hij",
+                    "description": "Agenda: <b>mock-ups</b><br>Notes: "
+                        + "<a href=\"https://docs.example.com/review\">the review doc</a>",
+                    "organizer": ["email": "alex@example.com", "displayName": "Alex Doe"],
+                    "attendees": guests("needsAction", [("sam@example.com", "accepted"),
+                                                        ("kim@example.com", "tentative"),
+                                                        ("lee@example.com", "declined")],
+                                        organizer: "alex@example.com")]),
+                timed("focus", "Focus time", at(14), at(16), ["eventType": "focusTime"]),
+                timed("dinner", "Dinner with Alex", at(20), at(0, 30, dayOffset: 1), [
+                    "organizer": ["email": "alex@example.com"],
+                    "attendees": guests("declined", [], organizer: "alex@example.com")]),
+                allDay("trip", "Trip to Lisbon", 0, 1),
             ]
         case "team@example.com":
-            items = [
-                timed("sync", "Team sync", at(10), at(11)),
+            return [
+                timed("sync", "Team sync", at(10), at(11), [
+                    "colorId": "5",
+                    "organizer": ["email": "team@example.com"],
+                    "attendees": guests("tentative", [("sam@example.com", "accepted")],
+                                        organizer: "kim@example.com")]),
                 timed("lunch", "Lunch & learn", at(10, 30), at(12)),
-                timed("retro", "Sprint retro", at(15), at(16)),
+                timed("retro", "Sprint retro", at(15), at(16), [
+                    "conferenceData": ["entryPoints": [
+                        ["entryPointType": "video", "uri": "https://zoom.example.com/j/123",
+                         "label": "zoom.example.com/j/123"],
+                        ["entryPointType": "phone", "uri": "tel:+1-555-0100",
+                         "label": "+1 555 0100"]]]]),
                 allDay("offsite", "Team offsite planning", 0, 1),
             ]
+        case "holidays@example.com":
+            return [allDay("holiday", "Example Day", 0, 1)]
+        case "side@example.com":
+            return [timed("side", "Side project", at(18), at(19))]
+        case zoe:
+            return [timed("oneone", "1:1 with Zoe", at(11, 30), at(12))]
         default:
-            items = [allDay("holiday", "Example Day", 0, 1)]
+            return []
         }
-        let list: [String: Any] = ["items": items, "timeZone": zone.identifier]
-        return (try? JSONSerialization.data(withJSONObject: list)) ?? Data()
     }
 }

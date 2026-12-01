@@ -159,6 +159,8 @@ enum CalendarStore {
     static func forget(_ db: Database, accountId: String) throws {
         _ = try CalendarGrantRecord.deleteOne(db, key: accountId)
         _ = try CalendarSourceRecord.filter(Column("accountId") == accountId).deleteAll(db)
+        // The side panel's calendars and cached events (v80).
+        try CalendarPanelStore.forget(db, accountId: accountId)
     }
 
     // MARK: Chosen calendars
@@ -214,5 +216,7 @@ enum CalendarStore {
         for table in [CalendarGrantRecord.databaseTableName, CalendarSourceRecord.databaseTableName] {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId NOT IN (SELECT id FROM account)")
         }
+        // After the grants: panel rows of an account without one go too.
+        try CalendarPanelStore.purgeOrphans(db)
     }
 }

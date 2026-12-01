@@ -14,6 +14,23 @@ struct CalendarDayEvent: Identifiable, Equatable, Sendable {
     /// The calendar's colour, `#rrggbb`.
     let colorHex: String
     let calendarName: String
+    /// Google's text colour for `colorHex`, when it gives one.
+    var textHex: String? = nil
+    /// The cached event behind it, for the popover and the drawing of the
+    /// user's answer.
+    var record: CalendarPanelEventRecord? = nil
+}
+
+extension CalendarDayEvent {
+    /// A cached event as the grid draws it. A working-location event is a
+    /// label in the all-day band, never a block in the hours (§10.1).
+    init(_ record: CalendarPanelEventRecord, calendarName: String) {
+        self.init(id: "\(record.accountId)/\(record.calendarId)/\(record.eventId)", title: record.title,
+                  start: record.startAt, end: record.endAt,
+                  isAllDay: record.isAllDay || record.eventType == "workingLocation",
+                  colorHex: record.colorHex, calendarName: calendarName, textHex: record.textHex,
+                  record: record)
+    }
 }
 
 /// Pure geometry of the panel's day view (§3.2 and §10.1 of

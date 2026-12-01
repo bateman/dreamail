@@ -3151,6 +3151,13 @@ final class AppDatabase: @unchecked Sendable {
                 t.add(column: "isPGPMIME", .boolean)
             }
         }
+        // v80: the Calendar side panel's cache (DEC-110): each account's
+        // calendars with the panel's own choice, and the events of the shown
+        // ones for today −7 / +30 days, replaced at each refresh. Both
+        // cascade from the account; empty with the Calendar switch off.
+        m.registerMigration("v80") { db in
+            try CalendarPanelStore.createTables(db)
+        }
         return m
     }
 }
