@@ -1321,6 +1321,7 @@ actor SyncEngine {
                 sql: """
                     SELECT id FROM message
                     WHERE id IN (\(placeholders(chunk.count))) AND hasAttachment = 0
+                      AND isPGPMIME IS NOT 1
                     """,
                 arguments: StatementArguments(Array(chunk))))
         }

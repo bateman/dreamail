@@ -1156,7 +1156,8 @@ struct ThreadDetailView: View {
         guard !attachmentRecoverAttempted.contains(id) else { return }
         guard let msg = messages.first(where: { $0.id == id }) else { return }
         let localCount = (attachmentsByMessageId[id] ?? []).count
-        guard SyncEngine.shouldRecoverAttachments(
+        // PGP/MIME: Gmail counts `signature.asc`, not stored here (v79).
+        guard msg.isPGPMIME != true, SyncEngine.shouldRecoverAttachments(
             hasAttachmentFlag: msg.hasAttachment,
             localAttachmentCount: localCount,
             accountRepairCompleted: SyncEngine.attachmentRepairCompleted(

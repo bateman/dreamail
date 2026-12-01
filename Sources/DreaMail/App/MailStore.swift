@@ -5474,7 +5474,8 @@ struct ComposeRequest: Identifiable {
         localAttachmentCount: Int
     ) async -> AttachmentRecoveryResult? {
         let repaired = SyncEngine.attachmentRepairCompleted(accountId: message.accountId)
-        guard SyncEngine.shouldRecoverAttachments(
+        // PGP/MIME: Gmail counts `signature.asc`, not stored here (v79).
+        guard message.isPGPMIME != true, SyncEngine.shouldRecoverAttachments(
             hasAttachmentFlag: message.hasAttachment,
             localAttachmentCount: localAttachmentCount,
             accountRepairCompleted: repaired

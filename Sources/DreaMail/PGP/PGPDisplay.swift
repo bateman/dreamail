@@ -282,14 +282,22 @@ enum PGPDisplay {
         return nil
     }
 
-    /// With `html`, the entity's first `text/html` part that is not an
-    /// attachment wins, as Gmail prefers the HTML alternative; its text
-    /// alternative goes with it. Every byte comes from `data` alone (the
+    /// With `html`, the HTML alternative of the body wins, as Gmail prefers
+    /// it: the `text/html` part in the same `multipart/alternative` as the
+    /// text, or, with no text part, the first `text/html` part that is not
+    /// an attachment and has no file name. Its `cid:` images are inlined
+    /// from the same entity. Every byte comes from `data` alone (the
     /// engine's output), never from the rest of the message.
     private static func readable(_ data: Data, html wantsHTML: Bool) -> Readable {
         let root = RawMIME.parse(data)
         let plainPart = firstLeaf(root, type: "text/plain")
-        let htmlPart = firstLeaf(root, type: "text/html")
+        let htmlPart: RawMIMEPart? = {
+            if let plainPart {
+                return alternative(containing: plainPart, in: root)
+                    .flatMap { firstLeaf($0, type: "text/html") }
+            }
+            return firstLeaf(root, type: "text/html").flatMap { isNamed($0) ? nil : $0 }
+        }()
         // Decoding and regex stripping cost time: text far above what is
         // shown is not processed at all.
         func text(of part: RawMIMEPart) -> String? {
@@ -298,7 +306,8 @@ enum PGPDisplay {
             return decode(body, contentType: part.header("content-type"))
         }
         if wantsHTML, let htmlPart {
-            guard let html = text(of: htmlPart) else { return .tooLong }
+            guard var html = text(of: htmlPart) else { return .tooLong }
+            html = CIDImageInliner.rewrite(html, parts: inlineImages(root, in: data))
             if let plainPart {
                 guard let plain = text(of: plainPart) else { return .tooLong }
                 return .html(html, text: plain)
@@ -309,11 +318,44 @@ enum PGPDisplay {
             guard let plain = text(of: plainPart) else { return .tooLong }
             return .text(plain)
         }
-        if let htmlPart {
+        if let htmlPart = htmlPart ?? firstLeaf(root, type: "text/html") {
             guard let html = text(of: htmlPart) else { return .tooLong }
             return .text(MessageParser.stripHTML(html))
         }
         return .none
+    }
+
+    /// The innermost `multipart/alternative` holding `target`.
+    private static func alternative(containing target: RawMIMEPart, in part: RawMIMEPart) -> RawMIMEPart? {
+        guard part.range.contains(target.range.lowerBound) else { return nil }
+        for child in part.children {
+            if let found = alternative(containing: target, in: child) { return found }
+        }
+        return part.contentType.mimeType == "multipart/alternative" ? part : nil
+    }
+
+    /// A file name in `Content-Disposition` or `Content-Type`: a file, even
+    /// when marked `inline` (Apple Mail).
+    private static func isNamed(_ part: RawMIMEPart) -> Bool {
+        part.contentType.parameters["name"] != nil
+            || (part.header("content-disposition")?.lowercased().contains("filename") ?? false)
+    }
+
+    /// The entity's images with a Content-ID, for `cid:` references in its
+    /// HTML, each at most `CIDImageInliner.maxPersistedBlobBytes`.
+    private static func inlineImages(_ root: RawMIMEPart, in data: Data) -> [String: (mimeType: String, data: Data)] {
+        var out: [String: (mimeType: String, data: Data)] = [:]
+        var pending = [root]
+        while let part = pending.popLast() {
+            pending.append(contentsOf: part.children)
+            guard part.children.isEmpty, part.contentType.mimeType.hasPrefix("image/"),
+                  let rawID = part.header("content-id") else { continue }
+            let id = CIDImageInliner.normalize(rawID)
+            let bytes = RawMIME.decodedBody(part, in: data)
+            guard !id.isEmpty, !bytes.isEmpty, bytes.count <= CIDImageInliner.maxPersistedBlobBytes else { continue }
+            out[id] = (part.contentType.mimeType, bytes)
+        }
+        return out
     }
 
     /// The part `readableText` shows as the body: the first `text/plain`

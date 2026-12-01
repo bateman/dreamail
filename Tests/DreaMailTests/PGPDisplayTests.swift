@@ -198,6 +198,59 @@ final class PGPDisplayTests: XCTestCase {
         XCTAssertEqual(display(security), .text("the message"))
     }
 
+    /// An HTML file marked `inline` with a name (Apple Mail) next to the
+    /// text is a file, not the body's HTML alternative.
+    func testAnInlineNamedHTMLFileIsNotTakenForTheBody() {
+        let signed = Data("""
+            Content-Type: multipart/mixed; boundary="m"\r
+            \r
+            --m\r
+            Content-Type: text/plain\r
+            \r
+            the message\r
+            --m\r
+            Content-Type: text/html; name="report.html"\r
+            Content-Disposition: inline; filename="report.html"\r
+            \r
+            <p>report</p>\r
+            --m--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .notEncrypted,
+            signature: .checked([.good(signer: FakeOpenPGPEngine.alice)], coversWholeMessage: true),
+            fromHeader: from, signedContent: signed)
+        XCTAssertEqual(display(security), .text("the message"))
+    }
+
+    /// `cid:` images of the HTML come from the same entity, inlined.
+    func testInlineImagesOfTheEntityAreInlined() {
+        let png = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
+        let plaintext = Data("""
+            Content-Type: multipart/related; boundary="r"\r
+            \r
+            --r\r
+            Content-Type: text/html\r
+            \r
+            <p>Logo <img src="cid:logo@x"></p>\r
+            --r\r
+            Content-Type: image/png\r
+            Content-ID: <logo@x>\r
+            Content-Transfer-Encoding: base64\r
+            \r
+            \(png)\r
+            --r--\r
+
+            """.utf8)
+        let security = PGPMessageSecurity(
+            encryption: .decrypted(PGPDecryptionResult(plaintext: plaintext, signatures: []),
+                                   coversWholeMessage: true),
+            signature: .unsigned, fromHeader: from)
+        guard case .html(let html, _) = display(security) else { return XCTFail("not HTML") }
+        XCTAssertFalse(html.contains("cid:"))
+        XCTAssertTrue(html.contains("data:image/png;base64,"))
+    }
+
     /// A part decrypted on request, apart from the rest, stays text only.
     func testAPartDecryptedOnRequestStaysText() {
         let security = PGPMessageSecurity(
