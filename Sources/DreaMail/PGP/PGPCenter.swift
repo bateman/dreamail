@@ -334,7 +334,11 @@ final class PGPCenter {
         let store = DatabasePGPKeyStore(accountId: accountId, database: database,
                                         secrets: secrets, passphrases: passphrases)
         for key in imported {
-            guard (try? await store.secretKey(key.key)) != nil else { throw PGPKeyImportError.secretKeyNotStored }
+            // A Keychain that cannot be read now (screen locked) says
+            // nothing about whether the key was stored.
+            let stored: Data?
+            do { stored = try await store.secretKey(key.key) } catch { throw PGPEngineError.keysUnavailable }
+            guard stored != nil else { throw PGPKeyImportError.secretKeyNotStored }
         }
         return imported
     }
