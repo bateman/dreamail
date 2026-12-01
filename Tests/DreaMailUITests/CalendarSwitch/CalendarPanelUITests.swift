@@ -202,9 +202,9 @@ final class CalendarPanelUITests: XCTestCase {
     }
 
     /// Three panes with the sidebar open and the conversation's minimum at
-    /// 100 pt, the list made wide enough that it gives its full share.
+    /// 20 pt, the list made wide enough that it gives its full share.
     private func launchThreePanes() -> XCUIApplication? {
-        let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "100"],
+        let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"],
                          args: ["-readingPaneHidden", "NO", "-sidebarHidden", "NO",
                                 "-calendarPanelWidth", "260"])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 10), "the sidebar is open")
@@ -232,11 +232,11 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(open.list, 420 - 1, "the list went below its minimum")
         // In proportion: the conversation beside the panel and the list keep
         // their ratio, unless one of them reached its minimum (420 pt, or
-        // 100 pt here), where the other gives the rest. The CI window's width
+        // 20 pt here), where the other gives the rest. The CI window's width
         // decides which; the rule itself is in CalendarPanelLayoutTests.
         let conversation = panelFrame.minX - open.columnMinX
-        XCTAssertGreaterThanOrEqual(conversation, 100 - 2, "the conversation went below its minimum")
-        if open.list > 421, conversation > 102 {
+        XCTAssertGreaterThanOrEqual(conversation, 20 - 2, "the conversation went below its minimum")
+        if open.list > 421, conversation > 22 {
             XCTAssertEqual(open.list / conversation, before.list / before.pane, accuracy: 0.03,
                            "list and conversation lost their proportion: \(before), \(open), panel \(panelFrame)")
         }
@@ -280,8 +280,16 @@ final class CalendarPanelUITests: XCTestCase {
         row.click()
         XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        // The baseline is a round trip with the panel closed: what the split
+        // view itself does to the columns on the way back.
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(app.buttons["exitFocusButton"].appears(timeout: 5), "focus")
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(5) { self.dividers(app).count == 2 }, "back to three panes")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
         guard let before = columns(app, "before") else { return }
         toggle(app, open: true)
+        XCTAssertEqual(placement(app), "pushed")
         app.typeKey(.return, modifierFlags: .command)
         XCTAssertTrue(app.buttons["exitFocusButton"].appears(timeout: 5), "focus")
         XCTAssertTrue(panel(app).appears(timeout: 5), "the panel stays open in focus")
@@ -320,7 +328,7 @@ final class CalendarPanelUITests: XCTestCase {
         let window = app.windows.firstMatch
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -1, dy: 0))
-        // The conversation beside the panel is about 170 pt, its minimum 100.
+        // The conversation beside the panel is about 100 pt, its minimum 20.
         drag(edge, by: -120)
         XCTAssertTrue(UITestWait.until(3) { self.placement(app) == "overlay" },
                       "the shrink did not turn the panel into an overlay: \(placement(app))")
@@ -339,7 +347,7 @@ final class CalendarPanelUITests: XCTestCase {
     func testRelaunchDoesNotTakeTheWidthTwice() {
         guard let first = launchThreePanes() else { return }
         quitAndWait(first)
-        let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "100"]
+        let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"]
         let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "260"]
         // Whatever the split view keeps across launches, with no panel.
         let second = launch(env: env, args: args, keepDefaults: true)

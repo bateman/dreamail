@@ -3048,6 +3048,13 @@ private extension ContentView {
 
     func calendarColumnResized(_ width: CGFloat) {
         calendarColumnWidth = width
+        // An overlay keeps to its column (the column less 40 pt at most),
+        // up to the stored width, as the column narrows or widens.
+        if case .overlay(let current)? = calendarPlacement, calendarDrag == nil {
+            let fitted = CalendarPanelLayout.overlayWidth(
+                CalendarPanelLayout.clampedWidth(calendarStoredWidth), column: width)
+            if fitted != current { calendarPlacement = .overlay(width: fitted) }
+        }
         checkCalendarOverlay()
     }
 
