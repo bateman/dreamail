@@ -1,0 +1,162 @@
+import XCTest
+
+/// The per-account OpenPGP default for new messages (DEC-106): which
+/// Sign/Encrypt state a compose window opens with, for each kind of window,
+/// default, key availability, manual toggle and From change; and where the
+/// setting is kept and forgotten.
+final class PGPComposeDefaultsTests: XCTestCase {
+
+    private typealias Start = PGPComposeStart.State
+    private let off = Start(sign: false, encrypt: false)
+    private let signed = Start(sign: true, encrypt: false)
+    private let both = Start(sign: true, encrypt: true)
+
+    private func start(reopened: Bool = false, inherits: Bool = false, byHand: Bool = false,
+                       _ value: PGPComposeDefault, key: Bool = true,
+                       now: Start = Start(sign: false, encrypt: false)) -> Start? {
+        PGPComposeStart.state(reopened: reopened, inheritsEncryption: inherits, toggledByHand: byHand,
+                              default: value, hasSigningKey: key, current: now)
+    }
+
+    /// New message, reply, reply all and forward are the same case for the
+    /// decision: a fresh window that inherits nothing.
+    func testAFreshWindowTakesTheDefaultWhenTheAddressHasAKey() {
+        XCTAssertEqual(start(.off), off)
+        XCTAssertEqual(start(.sign), signed)
+        XCTAssertEqual(start(.signAndEncrypt), both)
+    }
+
+    /// No usable signing key: the default does nothing, so no red
+    /// "can't sign" or "can't encrypt" state appears because of it, and
+    /// nothing on is turned off unseen.
+    func testWithoutAKeyTheDefaultDoesNothing() {
+        for value in PGPComposeDefault.allCases {
+            for now in [off, signed, both] {
+                XCTAssertNil(start(value, key: false, now: now), value.rawValue)
+            }
+        }
+    }
+
+    /// A reopened draft (Gmail, this Mac, Outbox), an undone send or a
+    /// reopened scheduled row keeps the state it was saved with.
+    func testAReopenedMessageKeepsItsSavedState() {
+        for value in PGPComposeDefault.allCases {
+            for key in [true, false] {
+                XCTAssertNil(start(reopened: true, value, key: key), value.rawValue)
+            }
+        }
+    }
+
+    /// A reply to or forward of encrypted mail stays encrypted, whatever the
+    /// default (even None, even without a key).
+    func testAReplyToEncryptedMailKeepsItsInheritance() {
+        for value in PGPComposeDefault.allCases {
+            for key in [true, false] {
+                XCTAssertNil(start(inherits: true, value, key: key), value.rawValue)
+            }
+        }
+    }
+
+    /// A manual toggle is never overridden: not when the key turns up after
+    /// it, not at a From change.
+    func testAManualToggleIsNeverOverridden() {
+        for value in PGPComposeDefault.allCases {
+            for key in [true, false] {
+                XCTAssertNil(start(byHand: true, value, key: key), value.rawValue)
+            }
+        }
+    }
+
+    /// From change: the new account's default replaces the old one (the
+    /// window asks again with the new account's default, key and the state
+    /// it has), unless the user toggled by hand in between.
+    func testAFromChangeAppliesTheNewAccountsDefault() {
+        // A: Sign; B: Sign and encrypt, None, or no key.
+        XCTAssertEqual(start(.signAndEncrypt, now: signed), both)
+        XCTAssertEqual(start(.off, now: signed), off)
+        XCTAssertNil(start(.signAndEncrypt, key: false, now: signed), "B has no key: Sign stays as it is")
+        // A: None; B: Sign.
+        XCTAssertEqual(start(.sign, now: off), signed)
+        // Toggled by hand on A: B's default does not apply.
+        XCTAssertNil(start(byHand: true, .off, now: signed))
+    }
+
+    /// Encrypt already on is never turned off by a default: changing From
+    /// to an account set to None or Sign, or to an address without a key,
+    /// would otherwise save and send in clear text shown as encrypted
+    /// (DEC-097). The window stays as it is; only a manual toggle turns it
+    /// off.
+    func testADefaultNeverTurnsEncryptOff() {
+        for value in PGPComposeDefault.allCases {
+            for key in [true, false] {
+                XCTAssertNil(start(value, key: key, now: both), "\(value.rawValue) key: \(key)")
+            }
+        }
+    }
+
+    // MARK: Storage
+
+    private func freshDefaults() throws -> UserDefaults {
+        let name = "PGPComposeDefaultsTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        return defaults
+    }
+
+    func testTheSettingIsPerAccountAndNoneByDefault() throws {
+        let defaults = try freshDefaults()
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .off)
+        PGPComposeDefault.store(.signAndEncrypt, accountId: "a@x.com", defaults)
+        PGPComposeDefault.store(.sign, accountId: "b@x.com", defaults)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .signAndEncrypt)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "b@x.com", defaults), .sign)
+        // None keeps nothing.
+        PGPComposeDefault.store(.off, accountId: "a@x.com", defaults)
+        XCTAssertNil(defaults.object(forKey: PGPComposeDefault.defaultsKey(accountId: "a@x.com")))
+        // An unknown value reads as None.
+        defaults.set("encrypt", forKey: PGPComposeDefault.defaultsKey(accountId: "c@x.com"))
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "c@x.com", defaults), .off)
+        // No account: nothing stored.
+        PGPComposeDefault.store(.sign, accountId: "", defaults)
+        XCTAssertNil(defaults.object(forKey: PGPComposeDefault.defaultsKey(accountId: "")))
+    }
+
+    func testTheSettingIsForgottenWithTheAccount() throws {
+        let defaults = try freshDefaults()
+        PGPComposeDefault.store(.signAndEncrypt, accountId: "a@x.com", defaults)
+        PGPComposeDefault.store(.sign, accountId: "b@x.com", defaults)
+        AccountLifecycle.clearAccountDefaults(accountId: "a@x.com", defaults: defaults)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "a@x.com", defaults), .off)
+        XCTAssertEqual(PGPComposeDefault.stored(accountId: "b@x.com", defaults), .sign)
+    }
+
+    // MARK: Gate before the default is known
+
+    private func holds(pgp: Bool = true, settled: Bool = false, reopened: Bool = false,
+                       inherits: Bool = false, byHand: Bool = false, encryptOn: Bool = false,
+                       _ value: PGPComposeDefault = .signAndEncrypt) -> Bool {
+        PGPComposeStart.holdsPlaintext(pgpEnabled: pgp, lookupSettled: settled, reopened: reopened,
+                                       inheritsEncryption: inherits, toggledByHand: byHand,
+                                       encryptOn: encryptOn, default: value)
+    }
+
+    /// Sign and encrypt, text typed before the key lookup ends (at open or
+    /// after a From change): no save to Gmail or the Outbox and no send
+    /// until it ends, whatever its timing.
+    func testSignAndEncryptHoldsPlaintextUntilTheLookupEnds() {
+        XCTAssertTrue(holds())
+        XCTAssertFalse(holds(settled: true))
+    }
+
+    /// Nothing to hold: Encrypt already on (saved on this Mac), a reopened
+    /// or inherited state, a manual choice, another default, or no OpenPGP.
+    func testTheGateHoldsOnlyWhenTheDefaultCouldTurnEncryptOn() {
+        XCTAssertFalse(holds(encryptOn: true))
+        XCTAssertFalse(holds(reopened: true))
+        XCTAssertFalse(holds(inherits: true))
+        XCTAssertFalse(holds(byHand: true))
+        XCTAssertFalse(holds(.off))
+        XCTAssertFalse(holds(.sign))
+        XCTAssertFalse(holds(pgp: false))
+    }
+}

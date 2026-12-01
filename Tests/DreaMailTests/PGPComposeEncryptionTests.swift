@@ -454,7 +454,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let end = try XCTUnwrap(compose.range(of: "private var attachmentSourcesStillLoading: [Message] {", range: start.upperBound..<compose.endIndex))
         let body = String(compose[start.upperBound..<end.lowerBound])
         let first = try XCTUnwrap(body.range(of: "if encryptsOutgoing { return await performEncryptedPersist(silent: silent) }"))
-        let late = try XCTUnwrap(body.range(of: "// it on this Mac).\n        guard !encryptsOutgoing else {"))
+        let late = try XCTUnwrap(body.range(of: "// writes it on this Mac).\n        guard !encryptsOutgoing && !holdsPlaintextForPGPDefault else {"))
         XCTAssertLessThan(first.lowerBound, late.lowerBound)
         // Each write as its statement starts (the write's own await is
         // after these).

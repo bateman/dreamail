@@ -386,7 +386,7 @@ final class PGPLocalDraftsTests: XCTestCase {
             XCTAssertLessThan(local.lowerBound, at.lowerBound, writer)
         }
         // After its last await, the Gmail path checks again.
-        XCTAssertTrue(persist.contains("// Encrypt turned on while the attachments loaded: nothing goes to"))
+        XCTAssertTrue(persist.contains("guard !encryptsOutgoing && !holdsPlaintextForPGPDefault else {"))
         // The only Gmail and Outbox writers of the window are those two.
         for writer in ["store.persistDraft(", "store.saveDraft("] {
             XCTAssertEqual(compose.components(separatedBy: writer).count - 1, 1, writer)
