@@ -7,6 +7,19 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Attachments wrap onto new lines.** Under a message, the attachment
+  tiles used to sit in one row that ran off the right edge, so with more than
+  a couple of files, or long names, some could not be seen, opened or
+  downloaded. As in Gmail on the web, the tiles now have a fixed width, never
+  wider than the pane, and wrap onto new lines: every attachment is visible
+  and clickable at any count and pane width. A line above them reads "N
+  attachments", with a download-all icon on its right (help "Download all";
+  it replaces the "Download all (N)" button). Long names are cut at the
+  end with an ellipsis; the full name is the tooltip and the accessibility
+  label. Preview and download appear on a tile on hover
+  and on keyboard focus; a click on the tile still opens the preview. The
+  attachments of a decrypted OpenPGP message wrap the same way.
+
 - **An imported secret key signs.** A secret key brought in with "Import
   your secret key…" showed as "Your key" but was never made the key of its
   address, so compose offered no Sign or Encrypt. The import now makes a
