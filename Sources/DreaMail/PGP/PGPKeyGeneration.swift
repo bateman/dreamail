@@ -120,21 +120,24 @@ enum PGPKeyGeneration {
 
     /// "Export public key…": the address of the row (a sending address
     /// that uses the key, else its first user ID's), or the fingerprint
-    /// for a key without one. A correspondent's key states its own user
-    /// IDs, so the name keeps letters, digits and `@.-_` only, at most
-    /// 100 of them.
+    /// when none leaves a letter or digit once cleaned. A correspondent's
+    /// key states its own user IDs, hence the cleaning (`safeFileName`).
     static func publicKeyFileName(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> String {
-        let address = identities.filter { $0.value == key.key }.keys.sorted().first
-            ?? key.userIDs.lazy.map { MessageParser.emailAddress($0) }.first { !$0.isEmpty }
-            ?? key.key.fingerprint
-        return "\(safeFileName(address)) OpenPGP public key.asc"
+        let addresses = identities.filter { $0.value == key.key }.keys.sorted()
+            + key.userIDs.map { MessageParser.emailAddress($0) }
+        let name = addresses.lazy.map(safeFileName).first { $0.contains { $0.isLetter || $0.isNumber } }
+            ?? safeFileName(key.key.fingerprint)
+        return "\(name) OpenPGP public key.asc"
     }
 
+    /// ASCII letters, digits and `@.-_` only (anything else becomes `_`),
+    /// at most 100 bytes, no leading dot (the file would be hidden).
     private static func safeFileName(_ address: String) -> String {
-        // No leading dot: the file would be hidden.
-        String(PGPIdentityTable.normalized(address).prefix(100).map {
-            $0.isLetter || $0.isNumber || "@.-_".contains($0) ? $0 : "_"
-        }.drop { $0 == "." })
+        let kept = PGPIdentityTable.normalized(address).unicodeScalars.prefix(100).map { scalar -> Character in
+            let c = Character(scalar)
+            return scalar.isASCII && (c.isLetter || c.isNumber || "@.-_".contains(c)) ? c : "_"
+        }
+        return String(kept.drop { $0 == "." })
     }
 }
 

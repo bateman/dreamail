@@ -14,6 +14,9 @@ struct PGPKeySettings: View {
     @Environment(MailStore.self) private var store
     @AppStorage(PGPCenter.settingsAccountKey) private var accountId = ""
     @State private var keys: [PGPKeySummary] = []
+    /// The account `keys` and `identities` were loaded for: right after a
+    /// switch they are still the previous account's.
+    @State private var keysAccount = ""
     /// Per stored key: what DreaMail cannot do with it (empty when fine).
     @State private var outboundNotices: [PGPKeyReference: String] = [:]
     /// Keys listed with a secret half that this Mac's Keychain lacks.
@@ -328,7 +331,7 @@ struct PGPKeySettings: View {
     private func reload() async {
         let account = accountId
         guard !account.isEmpty else {
-            keys = []; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
+            keys = []; keysAccount = ""; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
         }
         do {
             let listed = try await store.openPGP.keys(accountId: account)
@@ -337,6 +340,7 @@ struct PGPKeySettings: View {
             let notices = await store.openPGP.outboundNotices(stored: listed, accountId: account)
             guard !Task.isCancelled else { return }
             keys = listed
+            keysAccount = account
             missingSecrets = missing
             identities = addresses
             outboundNotices = notices
@@ -344,6 +348,7 @@ struct PGPKeySettings: View {
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             keys = []
+            keysAccount = ""
             identities = [:]
             outboundNotices = [:]
             missingSecrets = []
@@ -416,10 +421,11 @@ struct PGPKeySettings: View {
     /// "Export public key…": the stored certificate, checked public, to a
     /// file the user picks. The key and the account are fixed here, at the
     /// click; the save panel is modal, so no `isPresented` binding sits
-    /// between them and the write (the lesson of #171).
+    /// between them and the write (the lesson of #171). A row still showing
+    /// the previous account's keys after a switch exports nothing.
     private func export(_ key: PGPKeySummary) async {
         let account = accountId
-        guard !account.isEmpty else { return }
+        guard !account.isEmpty, account == keysAccount else { return }
         importResult = nil
         let data: Data
         do {
@@ -430,7 +436,7 @@ struct PGPKeySettings: View {
         }
         // The account changed while the key was read: the file would hold a
         // key of an account no longer on screen.
-        guard account == accountId else { return }
+        guard account == accountId, account == keysAccount else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = PGPKeyGeneration.publicKeyFileName(key, identities: identities)
         panel.canCreateDirectories = true

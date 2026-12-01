@@ -13,8 +13,9 @@ minor versions may still change behavior.
   included), to an ASCII-armored file named `<address> OpenPGP public
   key.asc`, ready for "Import public key…" in another account or another
   OpenPGP client. Only the stored public certificate is written, never the
-  secret key: DreaMail checks that the file holds one public key block of
-  that key alone, with no secret part, and otherwise saves nothing.
+  secret key: DreaMail checks that the file is one ASCII-armored public key
+  block of that key alone, with nothing before or after it and no secret
+  part, and otherwise saves nothing.
 
 - **"Import your secret key…" imports the secret key again.** Settings →
   OpenPGP keys read which import button was used only after the file panel

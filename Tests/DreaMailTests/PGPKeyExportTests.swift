@@ -69,6 +69,10 @@ final class PGPKeyExportTests: XCTestCase {
         // Binary, or a second block after the public one.
         engine.importable = [FakeOpenPGPEngine.alice]
         try await assertRefused(makeCenter(engine: engine, stored: Data([0x99, 0x00, 0x33])), .notPublic)
+        // Binary packets after END, which the armor reader would skip (a
+        // secret key packet header, tag 5, and its first bytes).
+        try await assertRefused(makeCenter(engine: engine, stored: Self.publicBlock + Data([0xC5, 0x02, 0x06, 0x00])),
+                                .notPublic)
         try await assertRefused(makeCenter(engine: engine, stored: Self.publicBlock + Self.armored("MESSAGE")),
                             .notPublic)
     }
@@ -93,6 +97,12 @@ final class PGPKeyExportTests: XCTestCase {
         XCTAssertFalse(PGPCenter.isPublicExport(Self.publicBlock, [], of: alice.key))
         XCTAssertFalse(PGPCenter.isPublicExport(Self.armored("PRIVATE KEY"), [alice], of: alice.key))
         XCTAssertFalse(PGPCenter.isPublicExport(Data("junk\n".utf8) + Self.publicBlock, [alice], of: alice.key))
+        XCTAssertTrue(PGPCenter.isPublicExport(Self.publicBlock + Data("\n\n".utf8), [alice], of: alice.key))
+        XCTAssertFalse(PGPCenter.isPublicExport(Self.publicBlock + Data("x".utf8), [alice], of: alice.key))
+        XCTAssertFalse(PGPCenter.isPublicExport(Self.publicBlock + Data([0xC5, 0x00]), [alice], of: alice.key))
+        let headerOnly = Data("-----BEGIN PGP PUBLIC KEY BLOCK-----\n".utf8)
+        XCTAssertFalse(PGPCenter.isPublicExport(headerOnly, [alice], of: alice.key))
+        XCTAssertFalse(PGPCenter.isPublicExport(Data(), [alice], of: alice.key))
     }
 
     func testTheFileNameFollowsTheBackupFiles() {
@@ -110,6 +120,21 @@ final class PGPKeyExportTests: XCTestCase {
         let long = FakeOpenPGPEngine.key("DDDD", [String(repeating: "a", count: 500) + "@example.org"])
         XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(long, identities: [:]),
                        String(repeating: "a", count: 100) + " OpenPGP public key.asc")
+        // Only ASCII is kept: a combining mark is its own character.
+        let accent = FakeOpenPGPEngine.key("F1", ["<jose\u{301}@example.org>"])
+        XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(accent, identities: [:]),
+                       "jose_@example.org OpenPGP public key.asc")
+        // Nothing left once cleaned: the next user ID, then the fingerprint.
+        let cjk = FakeOpenPGPEngine.key("F2", ["山田太郎", "Yamada <y@example.jp>"])
+        XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(cjk, identities: [:]),
+                       "y@example.jp OpenPGP public key.asc")
+        let onlyCJK = FakeOpenPGPEngine.key("F3", ["山田太郎"])
+        XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(onlyCJK, identities: [:]), "f3 OpenPGP public key.asc")
+        let empty = FakeOpenPGPEngine.key("F4", ["Name <>", "<...>"])
+        XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(empty, identities: [:]), "f4 OpenPGP public key.asc")
+        // The backups' names are unchanged for an ordinary address.
+        XCTAssertEqual(PGPKeyGeneration.backupFileName(address: "Alice.B-c_1@Example.org", .secretKey),
+                       "alice.b-c_1@example.org OpenPGP secret key.asc")
         // No user ID: the fingerprint.
         let bare = FakeOpenPGPEngine.key("EEEE0000", [])
         XCTAssertEqual(PGPKeyGeneration.publicKeyFileName(bare, identities: [:]),
