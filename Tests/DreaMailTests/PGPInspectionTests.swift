@@ -261,6 +261,7 @@ final class PGPInspectionTests: XCTestCase {
             "ThreadDetailView.swift", "SettingsView.swift",
             "PGPMessageViews.swift", "PGPKeySettings.swift",
             "ComposeView.swift", "MailStore+Compose.swift",
+            "SyncEngine.swift",
         ])
         // Gated where they start: the message card's candidate check and the
         // Settings pane read the switch; the views draw only what
@@ -269,6 +270,8 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertTrue(users["MessageParsing.swift"]?.contains("pgp: Bool = PGPFeatures.isEnabled") ?? false,
                       "the list's padlock is decided only with the switch on")
         XCTAssertTrue(users["ThreadListView.swift"]?.contains("PGPFeatures.isEnabled && thread.isEncrypted") ?? false)
+        XCTAssertTrue(users["SyncEngine.swift"]?.contains("if PGPFeatures.isEnabled, !UserDefaults.standard.bool(forKey: pgpKey)") ?? false,
+                      "the structural-part repair runs only with the switch on")
         XCTAssertEqual(users["SettingsView.swift"]?.components(separatedBy: "PGPFeatures.isEnabled").count, 3)
         XCTAssertTrue(users["MailStore.swift"]?.contains("PGPCenter(database: AppDatabase.shared.dbPool)") ?? false,
                       "the app's center takes the build's switch")

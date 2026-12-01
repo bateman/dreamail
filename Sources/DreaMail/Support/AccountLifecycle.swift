@@ -320,6 +320,7 @@ enum AccountLifecycle {
         var keys = ["backfill.window.\(accountId)",
                     "backfill.starred.\(accountId)",
                     SyncEngine.attachmentRepairDefaultsKey(accountId: accountId),
+                    SyncEngine.pgpStructureRepairDefaultsKey(accountId: accountId),
                     WindowBackfill.listedKey(accountId: accountId),
                     SyncEngine.firstSyncHistoryKey(accountId: accountId),
                     SyncEngine.revivedTrashRepairKey(accountId: accountId),

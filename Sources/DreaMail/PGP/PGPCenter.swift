@@ -162,10 +162,12 @@ final class PGPCenter {
     /// scanned once per message and body. False with the switch off.
     func isCandidate(_ message: Message, attachments: [AttachmentRow]) -> Bool {
         guard enabled else { return false }
-        let key = "\(message.id)|\(message.bodyText.utf8.count)|\(attachments.count)"
+        let pgpMIME = message.isPGPMIME == true
+        let key = "\(message.id)|\(message.bodyText.utf8.count)|\(attachments.count)|\(pgpMIME)"
         if let known = candidates[key] { return known }
         if candidates.count > 4096 { candidates = [:] }
-        let found = PGPDisplay.isCandidate(bodyText: message.bodyText, attachments: attachments, enabled: true)
+        let found = PGPDisplay.isCandidate(bodyText: message.bodyText, attachments: attachments,
+                                           pgpMIME: pgpMIME, enabled: true)
         candidates[key] = found
         return found
     }

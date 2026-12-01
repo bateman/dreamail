@@ -182,6 +182,12 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// the other late columns: earlier migrations read `Message` rows before
     /// the column exists, and nil (not recorded) reads as false.
     var isEncrypted: Bool? = nil
+    /// Has a PGP/MIME signed or encrypted entity, by MIME structure alone
+    /// (v79; `PGPStructure.structuralPaths`), whose structural parts are
+    /// not stored as attachments: it tells `PGPDisplay.isCandidate` the
+    /// message is worth checking without a `signature.asc` row. Nil = not
+    /// recorded (rows from before v79, or a build with OpenPGP off).
+    var isPGPMIME: Bool? = nil
     /// The snippet of an encrypted message (set by `MessageParser`).
     static let encryptedSnippet = "Encrypted message"
 }
@@ -3134,6 +3140,15 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v78") { db in
             try db.alter(table: "message") { t in
                 t.add(column: "precedence", .text)
+            }
+        }
+        // v79: PGP/MIME structural parts (`signature.asc`, `encrypted.asc`)
+        // are no longer attachments. `isPGPMIME` records the structure the
+        // parser saw; rows synced before keep their attachment rows until
+        // `SyncEngine.repairPGPStructuralAttachments` reads them again.
+        m.registerMigration("v79") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "isPGPMIME", .boolean)
             }
         }
         return m

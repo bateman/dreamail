@@ -749,8 +749,10 @@ extension MailStore {
             inReplyTo: threadParent?.messageIdHeader,
             references: threadParent?.referencesHeader ?? draft?.referencesHeader,
             messageId: messageId)
-        // text/plain has no underline: the tags go; the HTML part keeps them.
-        let content = MIMEBuilder.Content(bodyText: Markdown.withoutUnderlineTags(body),
+        // text/plain as Gmail writes it (`label <url>`, `*bold*`, no other
+        // markers); the HTML part keeps the formatting. Drafts keep the
+        // Markdown (`saveDraft`): they reopen from it.
+        let content = MIMEBuilder.Content(bodyText: Markdown.sentPlainText(body),
                                           bodyHTML: bodyHTML, attachments: attachments)
         return (envelope, content, apiAccountId, identityEmail)
     }

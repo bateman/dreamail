@@ -120,6 +120,147 @@ final class PGPListTests: XCTestCase {
         }
     }
 
+    // MARK: - Structural parts are not attachments
+
+    /// `signature.asc` of a PGP/MIME signed message: no chip, no count, no
+    /// paperclip, as Gmail never shows an S/MIME `smime.p7s`.
+    func testSignatureOfASignedMessageIsNotAnAttachment() throws {
+        let (message, attachments) = MessageParser.parse(
+            try gmail(snippet: "Hello", payload: signedOnly), accountId: "a@example.com", pgp: true)
+        XCTAssertEqual(attachments, [])
+        XCTAssertFalse(message.hasAttachment)
+        XCTAssertEqual(message.isPGPMIME, true)
+        XCTAssertEqual(message.bodyText, "Hello", "the signed text is still the body")
+        XCTAssertTrue(PGPDisplay.isCandidate(bodyText: message.bodyText, attachments: attachments,
+                                             pgpMIME: true, enabled: true),
+                      "still checked, from the recorded structure")
+    }
+
+    /// Both parts of a PGP/MIME encrypted message.
+    func testPartsOfAnEncryptedMessageAreNotAttachments() throws {
+        let (message, attachments) = MessageParser.parse(
+            try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: true)
+        XCTAssertEqual(attachments, [])
+        XCTAssertFalse(message.hasAttachment)
+        XCTAssertEqual(message.isPGPMIME, true)
+        XCTAssertEqual(message.isEncrypted, true)
+    }
+
+    /// An `.asc` attached normally (a public key, a detached signature of a
+    /// file) stays an attachment.
+    func testAnASCFileAttachedNormallyStaysAnAttachment() throws {
+        let mixed = """
+            {"mimeType": "multipart/mixed",
+             "headers": [{"name": "Content-Type", "value": "multipart/mixed; boundary=\\"m\\""}],
+             "parts": [
+               {"mimeType": "text/plain", "headers": [{"name": "Content-Type", "value": "text/plain"}],
+                "body": {"data": "SGVsbG8"}},
+               {"mimeType": "application/pgp-keys", "filename": "alice.asc",
+                "headers": [{"name": "Content-Type", "value": "application/pgp-keys"}],
+                "body": {"attachmentId": "att-3", "size": 100}},
+               {"mimeType": "application/pgp-signature", "filename": "report.pdf.sig",
+                "headers": [{"name": "Content-Type", "value": "application/pgp-signature"}],
+                "body": {"attachmentId": "att-4", "size": 100}}
+             ]}
+            """
+        let (message, attachments) = MessageParser.parse(
+            try gmail(snippet: "Hello", payload: mixed), accountId: "a@example.com", pgp: true)
+        XCTAssertEqual(attachments.map(\.filename), ["alice.asc", "report.pdf.sig"])
+        XCTAssertTrue(message.hasAttachment)
+        XCTAssertEqual(message.isPGPMIME, false)
+    }
+
+    /// A signed message inside `multipart/mixed` with a real attachment:
+    /// only the signature part goes.
+    func testANestedSignedEntityLosesOnlyItsSignature() throws {
+        let mixed = """
+            {"mimeType": "multipart/mixed",
+             "headers": [{"name": "Content-Type", "value": "multipart/mixed; boundary=\\"m\\""}],
+             "parts": [\(signedOnly),
+               {"mimeType": "application/pdf", "filename": "report.pdf",
+                "headers": [{"name": "Content-Type", "value": "application/pdf"}],
+                "body": {"attachmentId": "att-5", "size": 100}}
+             ]}
+            """
+        let (message, attachments) = MessageParser.parse(
+            try gmail(snippet: "Hello", payload: mixed), accountId: "a@example.com", pgp: true)
+        XCTAssertEqual(attachments.map(\.filename), ["report.pdf"])
+        XCTAssertTrue(message.hasAttachment)
+        XCTAssertEqual(message.isPGPMIME, true)
+    }
+
+    /// With the switch off nothing is looked at: the parts stay as before.
+    func testSwitchOffKeepsStructuralParts() throws {
+        let (message, attachments) = MessageParser.parse(
+            try gmail(snippet: "Hello", payload: signedOnly), accountId: "a@example.com", pgp: false)
+        XCTAssertEqual(attachments.map(\.filename), ["signature.asc"])
+        XCTAssertNil(message.isPGPMIME)
+    }
+
+    func testMetadataRereadKeepsThePGPMIMEMark() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let account = "a@example.com"
+        try q.write { db in
+            try Account(id: account, displayName: "A", historyId: nil,
+                        lastSyncAt: nil, senderName: "").insert(db)
+        }
+        func row(_ pgpMIME: Bool?) -> Message {
+            Message(id: "\(account):m1", accountId: account, gmailId: "m1",
+                    threadId: "\(account):t1", fromHeader: "b@example.com", toHeader: account,
+                    ccHeader: "", subject: "S", date: Date(), snippet: "s", bodyText: "", bodyHTML: nil,
+                    messageIdHeader: "", referencesHeader: "", labelIds: "INBOX",
+                    isUnread: false, hasAttachment: false, isPGPMIME: pgpMIME)
+        }
+        try q.write { db in
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: row(true), attachments: [])])
+            _ = try SyncEngine.upsertPending(db, items: [.init(message: row(false), attachments: [],
+                                                               headersOnly: true)])
+        }
+        try q.read { db in
+            XCTAssertEqual(try Message.fetchOne(db, key: "\(account):m1")?.isPGPMIME, true)
+        }
+    }
+
+    /// The one-shot repair reads again only rows parsed before v79 that
+    /// carry a row which may be structural.
+    func testRepairSelectsOnlyUnrecordedRowsWithPossibleStructuralParts() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let account = "a@example.com"
+        try q.write { db in
+            try Account(id: account, displayName: "A", historyId: nil,
+                        lastSyncAt: nil, senderName: "").insert(db)
+            func add(_ id: String, pgpMIME: Bool?, file: String, type: String) throws {
+                try Message(id: "\(account):\(id)", accountId: account, gmailId: id,
+                            threadId: "\(account):t1", fromHeader: "b@example.com", toHeader: account,
+                            ccHeader: "", subject: "S", date: Date(), snippet: "s", bodyText: "",
+                            bodyHTML: nil, messageIdHeader: "", referencesHeader: "", labelIds: "INBOX",
+                            isUnread: false, hasAttachment: true, isPGPMIME: pgpMIME).insert(db)
+                try AttachmentRow(id: nil, messageId: "\(account):\(id)", gmailAttachmentId: "a-\(id)",
+                                  filename: file, mimeType: type, size: 1).insert(db)
+            }
+            try add("sig", pgpMIME: nil, file: "signature.asc", type: "application/pgp-signature")
+            try add("enc", pgpMIME: nil, file: "encrypted.asc", type: "application/octet-stream")
+            try add("pdf", pgpMIME: nil, file: "a.pdf", type: "application/pdf")
+            try add("done", pgpMIME: false, file: "alice.asc", type: "application/octet-stream")
+        }
+        let ids = try q.read { try SyncEngine.gmailIdsNeedingPGPStructureRepair($0, accountId: account) }
+        XCTAssertEqual(Set(ids), ["sig", "enc"])
+    }
+
+    /// At most a pass's worth each sync; the flag waits for the last.
+    func testRepairPassIsCapped() {
+        let ids = (0..<7).map(String.init)
+        let first = SyncEngine.pgpStructureRepairPass(ids, limit: 5)
+        XCTAssertEqual(first.fetch, ["0", "1", "2", "3", "4"])
+        XCTAssertFalse(first.isLast)
+        let last = SyncEngine.pgpStructureRepairPass(Array(ids.suffix(2)), limit: 5)
+        XCTAssertEqual(last.fetch, ["5", "6"])
+        XCTAssertTrue(last.isLast)
+        XCTAssertTrue(SyncEngine.pgpStructureRepairPass([], limit: 5).isLast)
+    }
+
     func testSwitchOffChangesNothing() throws {
         let (message, _) = MessageParser.parse(
             try gmail(snippet: "Version: 1", payload: encrypted), accountId: "a@example.com", pgp: false)
