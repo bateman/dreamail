@@ -957,6 +957,29 @@ extension CalendarPanelEditTests {
         XCTAssertNil(h.integration.panelNotice)
     }
 
+    func testTheUndoNoticeHidesUntilSentOrUndone() async throws {
+        let h = try await harness()
+        let solo = try cached(h, "solo"), own = try cached(h, "own")
+        h.integration.panelBeginUndo(CalendarPanelPendingDelete(record: solo), send: .all, offline: false,
+                                     window: window, zone: utc)
+        XCTAssertTrue(h.integration.panelHides(solo), "hidden during the notice")
+        XCTAssertTrue(writes(h).isEmpty, "nothing sent before the notice ends")
+        h.integration.panelUndo = nil
+        XCTAssertFalse(h.integration.panelHides(solo), "Undo: back")
+
+        // A second delete sends the first one's at once.
+        h.integration.panelBeginUndo(CalendarPanelPendingDelete(record: solo), send: .all, offline: false,
+                                     window: window, zone: utc)
+        h.integration.panelBeginUndo(CalendarPanelPendingDelete(record: own), send: .all, offline: false,
+                                     window: window, zone: utc)
+        XCTAssertEqual(h.integration.panelDeleting.map(\.record.eventId), ["solo"])
+        XCTAssertEqual(h.integration.panelUndo?.delete.record.eventId, "own")
+
+        // A disconnect drops the notice: its delete is never sent.
+        await h.integration.forget(accountId: account)
+        XCTAssertNil(h.integration.panelUndo)
+    }
+
     func testADeleteThatDidNotGoComesBackAndIsSaid() async throws {
         let h = try await harness()
         h.replies.writeStatus = 412

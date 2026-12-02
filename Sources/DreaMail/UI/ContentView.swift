@@ -2979,6 +2979,10 @@ private extension ContentView {
                 openCalendarPanel()
             }
         } else {
+            // A delete waiting out its Undo notice goes now, as Gmail's.
+            (store.demoMode ? CalendarPanelDemo.integration : CalendarIntegration.shared).panelSendUndo(
+                offline: store.isOffline, window: CalendarPanelStore.window(around: Date(), calendar: .current),
+                zone: .current)
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }

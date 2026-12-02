@@ -170,6 +170,14 @@ struct CalendarPanelPendingDelete: Identifiable, Sendable {
     }
 }
 
+/// A delete waiting out its "Event deleted · Undo" notice, until
+/// `deadline`.
+struct CalendarPanelUndo: Sendable {
+    let delete: CalendarPanelPendingDelete
+    let send: CalendarClient.SendUpdates
+    let deadline: Date
+}
+
 /// A write's failure for the panel's banner, with its account: a
 /// disconnect or a removal drops it (`CalendarIntegration.forget`).
 struct CalendarPanelNotice: Equatable, Sendable {

@@ -261,10 +261,13 @@ extension CalendarIntegration {
         panelLocalWrites = panelLocalWrites.filter { at.timeIntervalSince($0.value.at) < Self.localWriteLifetime }
     }
 
-    /// The panel leaves out an event whose delete is under way, and one
+    /// The panel leaves out an event waiting out its Undo notice or whose
+    /// delete is under way, and one
     /// just deleted until its cache has dropped it (no flash back).
     func panelHides(_ event: CalendarPanelEventRecord) -> Bool {
-        if panelDeleting.contains(where: { $0.hides(event) }) { return true }
+        if panelUndo?.delete.hides(event) == true || panelDeleting.contains(where: { $0.hides(event) }) {
+            return true
+        }
         let at = now()
         func gone(_ key: CalendarPanelLocalWrite.Key) -> Bool {
             guard let write = panelLocalWrites[key],

@@ -61,10 +61,6 @@ struct CalendarPanelView: View {
     @State private var promptAnswer: CalendarSendUpdates?
     @State private var writing = false
     @State private var writeMessage: String?
-    /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
-    /// 10 s, as Google Calendar's own): hidden here, sent when it ends or
-    /// sooner (`sendPendingDelete`).
-    @State private var undoDelete: UndoDelete?
     // PR 4: "This event / All events" before a write on a series (§10.5),
     // and drags (§10.6): the event under the pointer, and events drawn at
     // their dropped time until their write ends (a failed one goes back).
@@ -75,18 +71,10 @@ struct CalendarPanelView: View {
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
 
-    struct UndoDelete {
-        let delete: CalendarPanelPendingDelete
-        let send: CalendarSendUpdates
-        var id: UUID { delete.id }
-    }
-
     struct DragState: Equatable {
         let id: String
         let span: DateInterval
     }
-
-    static let undoWindow: TimeInterval = 10
 
     struct Editing: Identifiable {
         let id = UUID()
@@ -158,7 +146,7 @@ struct CalendarPanelView: View {
         VStack(spacing: 0) {
             header
             statusRow
-            if undoDelete != nil { undoBanner }
+            if integration.panelUndo != nil { undoBanner }
             if let writeMessage { writeBanner(writeMessage) }
             Divider()
             allDayBand
@@ -195,12 +183,16 @@ struct CalendarPanelView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !offline { Task { await refresh(scopeAccounts) } }
         }
-        // The delete waits out its notice; closed, asleep or offline
-        // before then, it goes at once, as Gmail's (only Undo stops it).
-        .task(id: undoDelete?.id) {
-            guard let pending = undoDelete else { return }
-            try? await Task.sleep(nanoseconds: UInt64(Self.undoWindow * 1_000_000_000))
-            guard !Task.isCancelled, undoDelete?.id == pending.id else { return }
+        // The delete waits out its notice (`CalendarIntegration.panelUndo`,
+        // kept when a layout change rebuilds this view); the panel closed
+        // (`ContentView`) or the Mac asleep before then, it goes at once,
+        // as Gmail's: only Undo stops it. Going offline, it is refused and
+        // the event comes back with "was not deleted".
+        .task(id: integration.panelUndo?.delete.id) {
+            guard let undo = integration.panelUndo else { return }
+            let wait = max(undo.deadline.timeIntervalSince(integration.now()), 0)
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled, integration.panelUndo?.delete.id == undo.delete.id else { return }
             sendPendingDelete()
         }
         // An answer given on an invitation card: read the calendars again.
@@ -208,13 +200,12 @@ struct CalendarPanelView: View {
             if !offline { Task { await refresh(scopeAccounts) } }
         }
         .onChange(of: offline) { if offline { sendPendingDelete() } }
-        .onDisappear { sendPendingDelete() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             sendPendingDelete()
         }
         // A day outside the cached window is read again once a delete
         // has gone (its copy in memory still has the event).
-        .onChange(of: integration.panelDeleting.count) { remoteDay = nil }
+        .onChange(of: integration.panelDeleting.count) { old, new in if new < old { remoteDay = nil } }
         // A delete that failed while the panel was closed: said now.
         .onChange(of: integration.panelNotice, initial: true) { _, notice in
             guard let notice else { return }
@@ -483,11 +474,11 @@ struct CalendarPanelView: View {
     private func perform(_ write: PendingWrite, _ send: CalendarSendUpdates) {
         if case .delete(let record) = write.kind {
             // A new notice replaces the previous one, whose delete goes.
-            sendPendingDelete()
-            undoDelete = UndoDelete(
-                delete: CalendarPanelPendingDelete(record: record, scope: write.scope,
-                                                   generation: integration.generation[record.accountId, default: 0]),
-                send: send)
+            integration.panelBeginUndo(
+                CalendarPanelPendingDelete(record: record, scope: write.scope,
+                                           generation: integration.generation[record.accountId, default: 0]),
+                send: send, offline: offline, window: CalendarPanelStore.window(around: Date(), calendar: calendar),
+                zone: calendar.timeZone)
             return
         }
         writing = true
@@ -505,9 +496,7 @@ struct CalendarPanelView: View {
                 result = await integration.panelUpdate(record, to: draft, scope: write.scope, sendUpdates: send,
                                                        offline: isOffline, window: window, zone: zone)
             case .delete:
-                // Sent by `sendPendingDelete`, never from here.
-                writing = false
-                return
+                return  // never: a delete waits out its notice (`panelBeginUndo`)
             case .respond(let record, let response):
                 result = await integration.panelRespond(record, response: response, scope: write.scope,
                                                         offline: isOffline, window: window, zone: zone)
@@ -575,16 +564,10 @@ struct CalendarPanelView: View {
             })
     }
 
-    /// The delete waiting out its notice goes now, through the integration
-    /// so it outlives the panel. Offline it is refused: the event comes
-    /// back and the banner says it was not deleted.
     private func sendPendingDelete() {
-        guard let pending = undoDelete else { return }
-        undoDelete = nil
-        integration.panelSendDelete(pending.delete.record, scope: pending.delete.scope, sendUpdates: pending.send,
-                                    offline: offline,
-                                    window: CalendarPanelStore.window(around: Date(), calendar: calendar),
-                                    zone: calendar.timeZone, started: pending.delete.generation)
+        integration.panelSendUndo(offline: offline,
+                                  window: CalendarPanelStore.window(around: Date(), calendar: calendar),
+                                  zone: calendar.timeZone)
     }
 
     private var undoBanner: some View {
@@ -593,7 +576,7 @@ struct CalendarPanelView: View {
                 .font(.system(size: 11))
                 .accessibilityIdentifier("calendarPanelUndoNotice")
             Spacer(minLength: 0)
-            Button("Undo") { undoDelete = nil }
+            Button("Undo") { integration.panelUndo = nil }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .semibold))
                 .accessibilityIdentifier("calendarPanelUndo")
@@ -609,7 +592,7 @@ struct CalendarPanelView: View {
     private var shownEvents: [CalendarDayEvent] {
         let shown = events.filter { event in
             guard let r = event.record else { return true }
-            return undoDelete?.delete.hides(r) != true && !integration.panelHides(r)
+            return !integration.panelHides(r)
         }
         guard dragging != nil || !moved.isEmpty else { return shown }
         return shown.map { event in

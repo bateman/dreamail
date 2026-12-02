@@ -282,6 +282,10 @@ final class CalendarIntegration {
     /// Deletes sent from the panel and not answered yet: hidden meanwhile,
     /// even if the panel was closed and opened again.
     var panelDeleting: [CalendarPanelPendingDelete] = []
+    /// The delete waiting out "Event deleted · Undo": here, not in the
+    /// panel's view, which a layout change rebuilds (Gmail keeps the notice
+    /// across navigation).
+    var panelUndo: CalendarPanelUndo?
     /// A write's failure the panel has not shown yet (it was closed before
     /// the answer came): its banner at the next opening.
     var panelNotice: CalendarPanelNotice?
@@ -433,6 +437,7 @@ final class CalendarIntegration {
         panelFailures[accountId] = nil
         panelLocalWrites = panelLocalWrites.filter { $0.key.accountId != accountId }
         if panelNotice?.accountId == accountId { panelNotice = nil }
+        if panelUndo?.delete.record.accountId == accountId { panelUndo = nil }
         panelRevision += 1
     }
 

@@ -16,8 +16,9 @@ minor versions may still change behavior.
   "Event deleted · Undo"; only Undo keeps it. If the delete cannot go
   (offline, refused), the event comes back and the panel says it was not
   deleted. A deleted event no longer flashes back for a moment, and a
-  refresh no longer undoes a change just made in the panel (for example
-  an event moved to another calendar disappearing until a later refresh).
+  refresh no longer undoes an event just created, edited, moved or
+  deleted in the panel (for example an event moved to another calendar
+  disappearing until a later refresh).
 
 - **Calendar side panel: answer invitations, drag events, recurring events
   (behind the Calendar build switch).** In a build with
