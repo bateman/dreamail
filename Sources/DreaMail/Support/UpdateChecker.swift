@@ -303,6 +303,12 @@ final class UpdateChecker: ObservableObject {
                 expectedVersion: release.version,
                 runningAppURL: runningApp
             )
+        } catch UpdateError.requiresNewerMacOS(let minimum) {
+            let running = ProcessInfo.processInfo.operatingSystemVersionString
+            status = "DreaMail \(release.version) needs macOS \(minimum) or later (this Mac: \(running)). "
+                + "Nothing was installed. Opening the release page instead."
+            NSWorkspace.shared.open(release.htmlURL)
+            return
         } catch {
             status = "Couldn't verify the update (\(error.localizedDescription)). Opening the release page instead."
             NSWorkspace.shared.open(release.htmlURL)
@@ -449,6 +455,7 @@ final class UpdateChecker: ObservableObject {
         case unsignedInstall
         case notDeveloperID
         case notNotarized
+        case requiresNewerMacOS(minimum: String)
 
         var errorDescription: String? {
             switch self {
@@ -469,6 +476,7 @@ final class UpdateChecker: ObservableObject {
                 return "this copy is ad-hoc signed, so no publisher can be verified"
             case .notDeveloperID: return "update is not Developer ID signed"
             case .notNotarized: return "update is not notarized"
+            case .requiresNewerMacOS(let minimum): return "update needs macOS \(minimum) or later"
             }
         }
     }
@@ -584,6 +592,13 @@ final class UpdateChecker: ObservableObject {
         guard shipped == expectedVersion else {
             throw UpdateError.versionMismatch(expected: expectedVersion, found: shipped)
         }
+        // An update that needs a newer macOS than this Mac runs would be
+        // swapped in and then refuse to launch, leaving no working app.
+        // Sealed like the version above, so read after the signature check.
+        if let minimum = infoValue("LSMinimumSystemVersion", of: appURL),
+           !runs(minimumSystemVersion: minimum, on: ProcessInfo.processInfo.operatingSystemVersion) {
+            throw UpdateError.requiresNewerMacOS(minimum: minimum)
+        }
         let trust = try evaluateTrust(updateApp: appURL, runningApp: runningAppURL,
                                       officialRelease: checksumVerified)
         // Deliberately not quarantined here: an in-place install has already
@@ -675,6 +690,19 @@ final class UpdateChecker: ObservableObject {
     /// `currentVersion` reads for the running app, so the two compare.
     nonisolated static func bundleVersion(of appURL: URL) -> String? {
         infoValue("CFBundleShortVersionString", of: appURL)
+    }
+
+    /// Whether a Mac on `os` meets a bundle's `LSMinimumSystemVersion`
+    /// ("27.0", "27.0.1"; missing parts count as 0). A value that does not
+    /// parse counts as not met: better the release page than an app that
+    /// may not launch.
+    nonisolated static func runs(minimumSystemVersion minimum: String,
+                                 on os: OperatingSystemVersion) -> Bool {
+        let parts = minimum.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard (1...3).contains(parts.count), parts.allSatisfy({ ($0 ?? -1) >= 0 }) else { return false }
+        let needed = parts.compactMap { $0 } + Array(repeating: 0, count: 3 - parts.count)
+        let have = [os.majorVersion, os.minorVersion, os.patchVersion]
+        return !have.lexicographicallyPrecedes(needed)
     }
 
     /// `CFBundleIdentifier` of a bundle on disk.

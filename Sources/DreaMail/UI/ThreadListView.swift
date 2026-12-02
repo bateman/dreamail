@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import SwiftUI
 
@@ -425,7 +426,12 @@ struct ThreadListView: View {
             ThreadSelectionList(
                 topMargin: 40 * fontScale,
                 bottomMargin: 12 * fontScale,
-                onSelect: { store.selectThread($0, intent: .click) }
+                // A selection the list makes on its own (macOS 27 picks the
+                // first row when the list takes focus with none) is a
+                // highlight, not a click: see `ListSelectionSource`.
+                onSelect: { store.selectThread($0, intent: ListSelectionSource.intent(
+                    for: NSApp.currentEvent?.type,
+                    hadSelection: store.selectedThreadId != nil)) }
             ) {
                 ThreadListSections(
                     grouped: grouped,
@@ -717,7 +723,12 @@ private struct ThreadSelectionList<Content: View>: View {
     }
 
     var body: some View {
-        List(selection: Binding(get: { listFocus.id }, set: onSelect)) {
+        // Only a real change selects. macOS 27 also writes back the
+        // selection the list already has (the quietly pre-highlighted top
+        // row at launch), which read as a click and opened it; a click on the
+        // selected row opens it through `requestOpenSelected` instead.
+        List(selection: Binding(get: { listFocus.id },
+                                set: { if $0 != listFocus.id { onSelect($0) } })) {
             content
         }
         .listStyle(.plain)
@@ -1598,9 +1609,10 @@ struct FilterBar: View {
                         } label: {
                             HStack(spacing: 6) {
                                 FaviconView(email: contact.email)
-                                (Text(contact.name.isEmpty ? contact.email : contact.name)
-                                 + Text(contact.name.isEmpty ? "" : "  \(contact.email)")
-                                    .foregroundColor(.secondary))
+                                Text.concat(
+                                    Text(contact.name.isEmpty ? contact.email : contact.name),
+                                    Text(contact.name.isEmpty ? "" : "  \(contact.email)")
+                                        .foregroundColor(.secondary))
                                     .font(.system(size: 12)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
@@ -2222,12 +2234,13 @@ struct ThreadRow: View, Equatable {
                 }
                 .frame(width: 168 * fontScale, alignment: .leading)
 
-                (Text(model.display.subject)
-                    .fontWeight(thread.isUnread ? .semibold : .medium)
-                    .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9))
-                 + Text("  \(model.display.snippet)")
-                    .italic(model.display.snippetIsEncrypted)
-                    .foregroundColor(inked(.secondary, emphasis: 0.8)))
+                Text.concat(
+                    Text(model.display.subject)
+                        .fontWeight(thread.isUnread ? .semibold : .medium)
+                        .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9)),
+                    Text("  \(model.display.snippet)")
+                        .italic(model.display.snippetIsEncrypted)
+                        .foregroundColor(inked(.secondary, emphasis: 0.8)))
                     .font(.system(size: 14 * fontScale))
                     .lineLimit(1)
 
@@ -2381,7 +2394,7 @@ struct ThreadRow: View, Equatable {
         guard style != .none else { return names }
         let marker = Text("Draft").fontWeight(.medium).foregroundColor(inked(.orange))
         if style == .draftOnly { return marker }
-        return marker + Text(", ").foregroundColor(inked(.secondary, emphasis: 0.8)) + names
+        return Text.concat(marker, Text(", ").foregroundColor(inked(.secondary, emphasis: 0.8)), names)
     }
 
     /// Label chip in the label's Gmail color, solid, with the label's own text color.

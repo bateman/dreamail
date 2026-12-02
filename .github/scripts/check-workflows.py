@@ -41,7 +41,7 @@ PERMISSIONS_BLOCK = re.compile(r"^(?P<indent> *)permissions:$")
 READ_ENTRY = re.compile(r"^ +[a-z-]+: (?:read|none)$")
 BREW = re.compile(r"\bbrew\b.*\b(?:install|reinstall|upgrade|bundle)\b")
 TRIGGERS = re.compile(r"\b(?:pull_request_target|workflow_run)\b")
-RUNNER_LABELS = ("ubuntu-24.04", "macos-26", "xcode-27")
+RUNNER_LABELS = ("ubuntu-24.04", "xcode-27")
 RUNS_ON = re.compile(r"^ +runs-on: (?P<label>[A-Za-z0-9_.-]+)$")
 
 

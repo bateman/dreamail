@@ -2,7 +2,7 @@
 
 ## What this project does and where untrusted input enters
 
-DreaMail is a local-first macOS email client (SwiftUI/AppKit, macOS 14+).
+DreaMail is a local-first macOS email client (SwiftUI/AppKit, macOS 27+).
 It syncs Gmail through the Gmail API into a local SQLCipher database and
 renders mail on the device. Untrusted input enters at these points:
 

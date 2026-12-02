@@ -1,6 +1,6 @@
 # OSS Scanner build for DreaMail (https://github.com/bateman/dreamail).
 #
-# DreaMail is a macOS 14+ SwiftUI/AppKit application. It builds with
+# DreaMail is a macOS 27+ SwiftUI/AppKit application. It builds with
 # xcodebuild (project.yml -> XcodeGen -> DreaMail.xcodeproj), which exists
 # only on macOS, so there is no compilation step possible in this Linux
 # container. This image instead gives the scanner the checked-out source, a

@@ -6,7 +6,7 @@ import AppKit
 /// takes the mouse like any other. Applied to every list column (Inbox,
 /// labels, saved views, All accounts, Scheduled, Outbox).
 ///
-/// Not `.searchable`: programmatic focus is needed (macOS 14). The text field
+/// Not `.searchable`: programmatic focus is needed (`/`, ⌘F). The text field
 /// is an AppKit `NSTextField`: `@FocusState` set from outside does not reach a
 /// view hosted in a toolbar item (UI run: `/` focused nothing), while a mouse
 /// click does. `/` and the icon strip's search button focus it by calling

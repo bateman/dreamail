@@ -7,6 +7,16 @@ final class UpdateCheckerTests: XCTestCase {
             #"anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345""#)
     }
 
+    func testMinimumSystemVersion() {
+        let os = OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 2)
+        for met in ["27", "27.0", "27.1", "27.1.2", "14.0", "26.4.1"] {
+            XCTAssertTrue(UpdateChecker.runs(minimumSystemVersion: met, on: os), met)
+        }
+        for unmet in ["27.1.3", "27.2", "28.0", "100", "", "27.x", "27..0", "-1", "27.0.0.0"] {
+            XCTAssertFalse(UpdateChecker.runs(minimumSystemVersion: unmet, on: os), unmet)
+        }
+    }
+
     func testNewerVersionsDetected() {
         XCTAssertTrue(UpdateChecker.isNewer("0.2.0", than: "0.1.0"))
         XCTAssertTrue(UpdateChecker.isNewer("0.1.1", than: "0.1.0"))

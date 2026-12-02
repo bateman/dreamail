@@ -95,10 +95,23 @@ jobs:
     # unless `changes` positively found a docs-only change: if `changes`
     # failed, its output is empty and the tests run.
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     # A cold build and test run takes about six minutes.
     timeout-minutes: 25
+    env:
+      # The image's default is 27.1; 27.2 is what the owner builds with. The
+      # build cache key hashes `xcodebuild -version`, so it follows this pin.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      # DreaMail requires macOS 27: its tests cannot run on an older runner.
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -166,54 +179,6 @@ jobs:
           path: build/dd.noindex
           key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
 
-  # The next toolchain, ahead of the runner move: the app and both test
-  # targets built with Xcode 27 (Swift 6.4) and warnings as errors, and the
-  # unit tests run. Advisory: `continue-on-error` keeps a red result here
-  # from failing the run. Not on a pull request: it gates nothing, so once
-  # per commit on main (and on a release or a manual run) is enough, and it
-  # leaves the macOS runners to the jobs that do gate a merge. Skipped like
-  # `test` for a docs-only change. No build cache: a cold build, with
-  # nothing saved for the other jobs.
-  build-xcode-27:
-    name: Build with Xcode 27 (advisory)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.build != 'false' }}
-    runs-on: xcode-27
-    continue-on-error: true
-    timeout-minutes: 25
-    env:
-      # The image's default is 27.1; 27.2 is what the owner builds with.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - name: Check the pinned Xcode
-        run: |
-          test -d "$DEVELOPER_DIR" || {
-            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
-            exit 1
-          }
-          xcodebuild -version
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # A fixed, checksummed release; the log and job summary record it.
-      - name: Install xcodegen
-        run: bash .github/scripts/install-xcodegen.sh
-
-      - name: Build app
-        run: make build WARNINGS_AS_ERRORS=1
-
-      - name: Build and run the unit tests
-        run: make test WARNINGS_AS_ERRORS=1
-
-      # Compiled, not run: the UI suite stays with the `ui-test` job.
-      - name: Build the UI tests
-        run: |
-          xcodebuild build-for-testing -project DreaMail.xcodeproj -scheme DreaMailUITests \
-            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/dd.noindex \
-            -quiet DREAMAIL_WARNINGS_AS_ERRORS=YES
-
   ui-test:
     # The suite in parallel shards, each on its own runner. The matrix is
     # the only place that sets how many: .github/scripts/ui-shards.py splits
@@ -228,7 +193,7 @@ jobs:
     # are not required checks; a required check would wait forever on it.
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
-    runs-on: macos-26
+    runs-on: xcode-27
     strategy:
       # One shard failing must not cancel the others: every result counts.
       fail-fast: false
@@ -240,7 +205,20 @@ jobs:
     # wants another shard, not a higher limit.
     timeout-minutes: 25
     # Separate job so a UI hang or desktop hijack cannot hide unit-test results.
+    env:
+      # The image's default is 27.1; 27.2 is what the owner builds with. The
+      # build cache key hashes `xcodebuild -version`, so it follows this pin.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      # DreaMail requires macOS 27: its tests cannot run on an older runner.
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -350,7 +328,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      # As build-xcode-27: 27.2 is what the owner builds with.
+      # As the other macOS jobs: 27.2 is what the owner builds with.
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - name: Check the pinned Xcode

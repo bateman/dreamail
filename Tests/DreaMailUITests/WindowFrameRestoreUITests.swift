@@ -22,9 +22,7 @@ final class WindowFrameRestoreUITests: XCTestCase {
     private func dragCorner(of window: XCUIElement, by delta: CGVector) {
         let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
         corner.withOffset(CGVector(dx: -2, dy: -2))
-            .press(forDuration: 0.2,
-                   thenDragTo: corner.withOffset(
-                       CGVector(dx: -2 + delta.dx, dy: -2 + delta.dy)))
+            .drag(to: corner.withOffset(CGVector(dx: -2 + delta.dx, dy: -2 + delta.dy)))
     }
 
     func testResizedWindowReopensAtSameSize() {

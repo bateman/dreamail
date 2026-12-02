@@ -73,11 +73,12 @@ private struct ScheduledRow: View {
                 .lineLimit(1)
                 .frame(width: 170, alignment: .leading)
 
-            (Text(send.subject.isEmpty ? "(no subject)" : send.subject)
-                .fontWeight(.medium)
-             + Text(send.holdsEncryptedRaw ? "  Encrypted message"
-                    : "  \(send.body.replacingOccurrences(of: "\n", with: " "))")
-                .foregroundColor(.secondary))
+            Text.concat(
+                Text(send.subject.isEmpty ? "(no subject)" : send.subject)
+                    .fontWeight(.medium),
+                Text(send.holdsEncryptedRaw ? "  Encrypted message"
+                     : "  \(send.body.replacingOccurrences(of: "\n", with: " "))")
+                    .foregroundColor(.secondary))
                 .font(.system(size: 13))
                 .lineLimit(1)
 
