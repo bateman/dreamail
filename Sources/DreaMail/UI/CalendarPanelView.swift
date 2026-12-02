@@ -732,11 +732,10 @@ struct CalendarPanelView: View {
                                    onPick: { picked in
                                        dayStart = calendar.startOfDay(for: picked)
                                        pickerShown = false
-                                   },
-                                   onClose: { pickerShown = false })
+                                   })
             }
-            // Return and Space belong to the picker while it is open, not to
-            // a selected event.
+            // While the picker is open Return and Space must not open a
+            // selected event behind it.
             .onChange(of: pickerShown) { _, shown in if shown { selected = nil } }
             Spacer(minLength: 4)
             Button(action: onClose) {

@@ -528,12 +528,13 @@ Other layouts:
 - A click on a day moves the panel to that day and closes the popover.
   Selecting an event is cleared while the picker is open, so Return and
   Space belong to the picker.
-- Keyboard and VoiceOver: the grid takes focus when the popover opens;
-  arrow keys move the keyboard's day by a day or a week (across months),
-  Return or Space picks it, Escape closes. Each day is a button with its
-  full date as label ("Wednesday, 2 December 2026, today"), the picked day
-  has the selected trait, and the grid is a container labelled "Choose a
-  day".
+- Keyboard and VoiceOver: Escape closes the popover (NSPopover's own).
+  Each day is a button with its full date as label ("Wednesday, 2 December
+  2026, today"), the picked day has the selected trait, and the grid is a
+  container labelled "Choose a day". Deferred: arrow-key navigation and
+  Return/Space on a keyboard day. XCUITest does not deliver keys to the
+  popover's window (CI trace: events arrive for the main window), so they
+  could not be tested; no untested key code ships.
 - Event colour menu (editor): each dot is an `NSImage` circle with
   `isTemplate = false`; as a symbol with `foregroundStyle` in a macOS menu
   `Picker` it was a template and every entry took the accent colour.
