@@ -403,7 +403,9 @@ enum CalendarPanelStore {
             return event
         }
         let readIds = Set(read.map(\.eventId))
-        out += put.values.map { $0.record }.filter { !readIds.contains($0.eventId) }
+        out += put.values.map { $0.record }.filter { record in
+            !readIds.contains(record.eventId) && !(record.recurringEventId.map(goneSeries.contains) ?? false)
+        }
         return out
     }
 

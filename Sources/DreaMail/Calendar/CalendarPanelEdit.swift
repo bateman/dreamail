@@ -807,31 +807,46 @@ extension CalendarIntegration {
         return CalendarPanelWriteResult(saved: true, message: nil)
     }
 
+    /// "Event deleted · Undo" (DEC-095's 10 s, as Google Calendar's own).
+    static let undoWindow: TimeInterval = 10
+
+    /// A delete starts its notice; a previous notice's delete goes now.
+    /// The timer is here, not in the panel's view: the delete goes when
+    /// the notice ends even with the panel or the window closed. Offline
+    /// the user cannot delete, and going offline during the notice sends
+    /// it at once (the panel), so the timer sends it as online.
+    func panelBeginUndo(_ delete: CalendarPanelPendingDelete, send: CalendarClient.SendUpdates, offline: Bool,
+                        window: DateInterval, zone: TimeZone) {
+        panelSendUndo(offline: offline, window: window, zone: zone)
+        panelUndo = CalendarPanelUndo(delete: delete, send: send,
+                                      deadline: now().addingTimeInterval(panelUndoWindow))
+        let id = delete.id, wait = panelUndoWindow
+        panelUndoTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard let self, !Task.isCancelled, panelUndo?.delete.id == id else { return }
+            _ = await panelSendUndo(offline: false, window: window, zone: zone)?.value
+        }
+    }
+
+    /// The delete waiting out its notice goes now: the notice ended, or
+    /// the panel closed, the Mac sleeps, went offline (refused, and the
+    /// banner says the event was not deleted) or the app quits first.
+    @discardableResult
+    func panelSendUndo(offline: Bool, window: DateInterval,
+                       zone: TimeZone) -> Task<CalendarPanelWriteResult, Never>? {
+        guard let undo = panelUndo else { return nil }
+        panelUndo = nil
+        panelUndoTimer?.cancel()
+        panelUndoTimer = nil
+        return panelSendDelete(undo.delete.record, scope: undo.delete.scope, sendUpdates: undo.send,
+                               offline: offline, window: window, zone: zone, started: undo.delete.generation)
+    }
+
     /// A delete whose "Event deleted · Undo" notice ended, or was cut short
     /// (panel closed, Mac asleep, offline), as Gmail sends it: from here,
     /// so it outlives the panel. Its event stays hidden until Google
     /// answers (`panelDeleting`); one that did not go comes back, and the
     /// panel says so, now or at its next opening (`panelNotice`).
-    /// "Event deleted · Undo" (DEC-095's 10 s, as Google Calendar's own).
-    static let undoWindow: TimeInterval = 10
-
-    /// A delete starts its notice; a previous notice's delete goes now.
-    func panelBeginUndo(_ delete: CalendarPanelPendingDelete, send: CalendarClient.SendUpdates, offline: Bool,
-                        window: DateInterval, zone: TimeZone) {
-        panelSendUndo(offline: offline, window: window, zone: zone)
-        panelUndo = CalendarPanelUndo(delete: delete, send: send, deadline: now().addingTimeInterval(Self.undoWindow))
-    }
-
-    /// The delete waiting out its notice goes now: the notice ended, or
-    /// the panel closed, the Mac sleeps or went offline first (offline it
-    /// is refused, and the banner says the event was not deleted).
-    func panelSendUndo(offline: Bool, window: DateInterval, zone: TimeZone) {
-        guard let undo = panelUndo else { return }
-        panelUndo = nil
-        panelSendDelete(undo.delete.record, scope: undo.delete.scope, sendUpdates: undo.send, offline: offline,
-                        window: window, zone: zone, started: undo.delete.generation)
-    }
-
     /// `started`: the account's generation when the user deleted (nil:
     /// now); after a disconnect or a removal nothing is sent or said.
     @discardableResult

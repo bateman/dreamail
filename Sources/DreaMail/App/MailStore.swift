@@ -2784,6 +2784,20 @@ struct ComposeRequest: Identifiable {
         // calls read and write the database.
         await askAIController?.shutdown()
 
+        // A Calendar delete waiting out its "Event deleted · Undo" notice
+        // goes now, as when the panel closes; a slow network gets a few
+        // seconds at most, never holding the quit.
+        if CalendarFeatures.isEnabled {
+            let calendar = demoMode ? CalendarPanelDemo.integration : CalendarIntegration.shared
+            if let delete = calendar.panelSendUndo(
+                offline: isOffline, window: CalendarPanelStore.window(around: Date(), calendar: .current),
+                zone: .current) {
+                await BoundedWait.run(timeout: .seconds(3)) { done in
+                    Task { _ = await delete.value; done() }
+                }
+            }
+        }
+
         // Free the local model weights. Ollama would hold them for `keep_alive`
         // after DreaMail is gone, which on a large model is gigabytes of memory
         // no one can use. Each unload carries a short request timeout, so a

@@ -612,9 +612,11 @@ invitation emails to Google Calendar guests?" [Don't send] [Send]
   reloads the event and says "This event changed in Google Calendar. Check
   it and try again."
 - Delete, as Gmail: "Event deleted · Undo" for 10 s, then the delete goes;
-  closing the panel, the Mac going to sleep or offline before then sends it
-  at once (only Undo cancels). It is sent by `CalendarIntegration`, so it
-  outlives the panel. The event stays hidden until Google answers; if the
+  closing the panel, the Mac going to sleep or offline, or quitting the app
+  (which waits at most 3 s for it) before then sends it at once (only Undo
+  cancels). The notice and its timer live in `CalendarIntegration`, so the
+  delete goes even with the panel or the window closed, and a layout change
+  keeps the notice. The event stays hidden until Google answers; if the
   delete did not go (offline, refused), the event comes back and the
   panel's banner says "“Title” was not deleted." with the reason, at its
   next opening if it was closed; a request that may have reached Google

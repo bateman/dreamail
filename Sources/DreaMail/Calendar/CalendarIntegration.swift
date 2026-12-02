@@ -286,6 +286,10 @@ final class CalendarIntegration {
     /// panel's view, which a layout change rebuilds (Gmail keeps the notice
     /// across navigation).
     var panelUndo: CalendarPanelUndo?
+    /// Sends `panelUndo` when its notice ends, panel on screen or not.
+    @ObservationIgnored var panelUndoTimer: Task<Void, Never>?
+    /// `undoWindow`; shorter in the tests.
+    @ObservationIgnored var panelUndoWindow: TimeInterval = CalendarIntegration.undoWindow
     /// A write's failure the panel has not shown yet (it was closed before
     /// the answer came): its banner at the next opening.
     var panelNotice: CalendarPanelNotice?

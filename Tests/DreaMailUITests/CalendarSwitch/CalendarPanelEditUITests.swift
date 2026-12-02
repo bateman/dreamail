@@ -131,7 +131,7 @@ final class CalendarPanelEditUITests: XCTestCase {
         let review = events(app, titled: "Design review").firstMatch
         XCTAssertTrue(review.appears(timeout: 10))
         review.click()
-        XCTAssertTrue(UITestWait.until(5) { self.text(review) == "selected" }, "a click selects")
+        XCTAssertTrue(UITestWait.until(5) { review.isSelected }, "a click selects")
         XCTAssertFalse(element(app, "calendarEventPopover").appears(timeout: 2), "and opens nothing")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "Return opens the selected event")
@@ -139,8 +139,8 @@ final class CalendarPanelEditUITests: XCTestCase {
 
         let sync = events(app, titled: "Team sync").firstMatch
         sync.click()
-        XCTAssertTrue(UITestWait.until(5) { self.text(sync) == "selected" })
-        XCTAssertNotEqual(text(review), "selected", "one selection at a time")
+        XCTAssertTrue(UITestWait.until(5) { sync.isSelected })
+        XCTAssertFalse(review.isSelected, "one selection at a time")
 
         review.doubleClick()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "a double click opens")

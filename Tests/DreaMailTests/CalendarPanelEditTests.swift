@@ -920,6 +920,21 @@ extension CalendarPanelEditTests {
         let gone = CalendarPanelLocalWrite(key: key, change: .gone, at: Date())
         XCTAssertTrue(CalendarPanelStore.merged([read], keeping: [gone]).isEmpty)
 
+        // An instance dragged, then its series deleted: neither comes back.
+        var instance = mine
+        instance.eventId = "s_1"
+        instance.recurringEventId = "s"
+        let dragged = CalendarPanelLocalWrite(
+            key: .init(accountId: account, calendarId: account, eventId: "s_1"),
+            change: .put(instance, older: []), at: Date())
+        let series = CalendarPanelLocalWrite(
+            key: .init(accountId: account, calendarId: account, eventId: "s", series: true),
+            change: .seriesGone, at: Date())
+        var listed = read
+        listed.eventId = "s_2"
+        listed.recurringEventId = "s"
+        XCTAssertTrue(CalendarPanelStore.merged([listed], keeping: [dragged, series]).isEmpty)
+
         // A write moved out of the window counts as gone from it.
         var later = mine
         later.startAt = window.end.addingTimeInterval(86_400)
@@ -975,7 +990,23 @@ extension CalendarPanelEditTests {
         XCTAssertEqual(h.integration.panelDeleting.map(\.record.eventId), ["solo"])
         XCTAssertEqual(h.integration.panelUndo?.delete.record.eventId, "own")
 
+        h.integration.panelUndo = nil
+
+        // The notice ends: the delete goes, panel on screen or not.
+        h.integration.panelUndoWindow = 0.05
+        h.integration.panelBeginUndo(CalendarPanelPendingDelete(record: own), send: .all, offline: false,
+                                     window: window, zone: utc)
+        XCTAssertFalse(writes(h).contains { $0.url?.path.hasSuffix("/events/own") == true }, "not yet")
+        await h.integration.panelUndoTimer?.value
+        XCTAssertNil(h.integration.panelUndo)
+        XCTAssertTrue(writes(h).contains { $0.httpMethod == "DELETE" && $0.url?.path.hasSuffix("/events/own") == true },
+                      "sent when the notice ended")
+        XCTAssertNil(try record(h, "own"))
+
         // A disconnect drops the notice: its delete is never sent.
+        h.integration.panelUndoWindow = CalendarIntegration.undoWindow
+        h.integration.panelBeginUndo(CalendarPanelPendingDelete(record: solo), send: .all, offline: false,
+                                     window: window, zone: utc)
         await h.integration.forget(accountId: account)
         XCTAssertNil(h.integration.panelUndo)
     }

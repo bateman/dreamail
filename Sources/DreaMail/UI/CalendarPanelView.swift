@@ -183,18 +183,12 @@ struct CalendarPanelView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !offline { Task { await refresh(scopeAccounts) } }
         }
-        // The delete waits out its notice (`CalendarIntegration.panelUndo`,
-        // kept when a layout change rebuilds this view); the panel closed
-        // (`ContentView`) or the Mac asleep before then, it goes at once,
-        // as Gmail's: only Undo stops it. Going offline, it is refused and
-        // the event comes back with "was not deleted".
-        .task(id: integration.panelUndo?.delete.id) {
-            guard let undo = integration.panelUndo else { return }
-            let wait = max(undo.deadline.timeIntervalSince(integration.now()), 0)
-            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            guard !Task.isCancelled, integration.panelUndo?.delete.id == undo.delete.id else { return }
-            sendPendingDelete()
-        }
+        // The delete waits out its notice in `CalendarIntegration` (its
+        // timer, kept when a layout change rebuilds this view); the panel
+        // closed (`ContentView`), the app quitting (`MailStore`) or the Mac
+        // asleep before then, it goes at once, as Gmail's: only Undo stops
+        // it. Going offline, it is refused and comes back with "was not
+        // deleted".
         // An answer given on an invitation card: read the calendars again.
         .onChange(of: integration.cardAnswerRevision) {
             if !offline { Task { await refresh(scopeAccounts) } }
@@ -496,7 +490,7 @@ struct CalendarPanelView: View {
                 result = await integration.panelUpdate(record, to: draft, scope: write.scope, sendUpdates: send,
                                                        offline: isOffline, window: window, zone: zone)
             case .delete:
-                return  // never: a delete waits out its notice (`panelBeginUndo`)
+                preconditionFailure("a delete waits out its notice (`panelBeginUndo`)")
             case .respond(let record, let response):
                 result = await integration.panelRespond(record, response: response, scope: write.scope,
                                                         offline: isOffline, window: window, zone: zone)
@@ -1093,7 +1087,6 @@ struct CalendarPanelView: View {
             + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
             .joined(separator: ", "))
         .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
-        .accessibilityValue(selected == event.id ? "selected" : "")
         .accessibilityAction { openDetails(event) }
         .accessibilityActions {
             if let dragDay {
