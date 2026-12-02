@@ -42,6 +42,21 @@ final class CalendarPanelEditUITests: XCTestCase {
         app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
         XCTAssertTrue(waitFor(app, "Design review", count: 1), "the demo day is in")
+        // The second account's calendars come in a moment later and narrow
+        // the 10:00 columns: a click aimed before then lands on a neighbour.
+        XCTAssertTrue(waitFor(app, "Team sync", count: 1), "the team calendar is in")
+        XCTAssertTrue(waitFor(app, "Lunch & learn", count: 1))
+    }
+
+    /// The block's frame is the same on two reads in a row: the layout no
+    /// longer moves under the pointer.
+    private func settled(_ element: XCUIElement) -> Bool {
+        var last = CGRect.null
+        return UITestWait.until(5) {
+            let now = element.frame
+            defer { last = now }
+            return now == last
+        }
     }
 
     private func events(_ app: XCUIApplication, titled title: String) -> XCUIElementQuery {
@@ -74,7 +89,8 @@ final class CalendarPanelEditUITests: XCTestCase {
         XCTAssertTrue(event.appears(timeout: 10), title)
         // A click selects; a double click opens (as Gmail's).
         event.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "popover of \(title)")
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5),
+                      "popover of \(title); selection trail: " + element(app, "calendarPanelSelectionProbe").label)
     }
 
     private func closePopover(_ app: XCUIApplication) {
@@ -130,6 +146,7 @@ final class CalendarPanelEditUITests: XCTestCase {
         open(app)
         let review = events(app, titled: "Design review").firstMatch
         XCTAssertTrue(review.appears(timeout: 10))
+        XCTAssertTrue(settled(review), "the day's layout settled: \(review.frame)")
         review.click()
         XCTAssertTrue(UITestWait.until(5) { self.text(review) == "selected" },
                       "a click selects; value \(text(review)); frame \(review.frame); "
@@ -142,11 +159,13 @@ final class CalendarPanelEditUITests: XCTestCase {
 
         let sync = events(app, titled: "Team sync").firstMatch
         sync.click()
-        XCTAssertTrue(UITestWait.until(5) { self.text(sync) == "selected" })
+        XCTAssertTrue(UITestWait.until(5) { self.text(sync) == "selected" },
+                      "selection trail: " + element(app, "calendarPanelSelectionProbe").label)
         XCTAssertNotEqual(text(review), "selected", "one selection at a time")
 
         review.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "a double click opens")
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5),
+                      "a double click opens; selection trail: " + element(app, "calendarPanelSelectionProbe").label)
         closePopover(app)
 
         // Read-only: the menu dims what the popover dims.
