@@ -993,7 +993,11 @@ struct CalendarPanelView: View {
     }
 
     private func scroll(_ reader: ScrollViewProxy, day: DateInterval) {
-        let row = CalendarDayLayout.initialScrollRow(day: day, now: Date(), calendar: calendar)
+        // UI tests open every day at 8:00, as another day: scrolled to now,
+        // the demo's morning events went off the top after midday (UTC on
+        // CI) and the tests' clicks landed on the header above them.
+        let now = UITestCalendarProbe.isOn ? Date.distantPast : Date()
+        let row = CalendarDayLayout.initialScrollRow(day: day, now: now, calendar: calendar)
         // After the first layout, or the rows are not there to scroll to.
         DispatchQueue.main.async { reader.scrollTo(row, anchor: .top) }
     }
