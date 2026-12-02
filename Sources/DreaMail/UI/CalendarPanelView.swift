@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// The Calendar side panel's content: a day view as Gmail's panel (§3.2 of
 /// `docs/calendar-side-panel-analysis.md`): Today, previous and next day,
@@ -8,28 +9,76 @@ import AppKit
 /// now. Behind `DREAMAIL_CALENDAR`; where it sits and how wide it is is
 /// `ContentView`'s business (`CalendarPanelLayout`).
 ///
+/// Its data (PR 2, read-only): the shown calendars of the connected
+/// accounts, merged in the unified view and filtered in one account's view
+/// (DEC-109), read from the encrypted cache (DEC-110) and refreshed every
+/// 5 minutes ±25 % while the panel is open and the app active
+/// (`CalendarPanelSync`). Offline it shows the cache; a day outside the
+/// cached window is read online into memory only.
+///
 /// Event titles stay on screen: nothing here logs (DEC-113).
 struct CalendarPanelView: View {
-    /// The fictional demo calendars (`DREAMAIL_DEMO=1`); otherwise no
-    /// events yet (no network in this version).
-    let demo: Bool
+    /// `CalendarIntegration.shared`, or the demo's (`CalendarPanelDemo`).
+    let integration: CalendarIntegration
+    /// The accounts in the rail's order.
+    let accountIds: [String]
+    /// The account on screen; nil is the unified view.
+    let scope: String?
+    let offline: Bool
     /// Beside the column's content, or over it: its accessibility value, for
     /// the UI tests and VoiceOver.
     let pushed: Bool
     let onClose: () -> Void
 
     @State private var dayStart = Calendar.current.startOfDay(for: Date())
+    @State private var calendars: [CalendarPanelCalendarRecord] = []
     @State private var events: [CalendarDayEvent] = []
+    @State private var unavailableOffline = false
     @State private var allDayExpanded = false
+    @State private var selected: String?
+    /// A day outside the cached window, read online: kept for that day and
+    /// view, so the panel's other updates do not ask Google again.
+    @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
 
     private static let gutterWidth: CGFloat = 52
 
     private var calendar: Calendar { Calendar.current }
     private var day: DateInterval { CalendarDayLayout.day(containing: dayStart, calendar: calendar) }
 
+    /// The accounts this view refreshes and offers in the picker.
+    private var scopeAccounts: [String] {
+        if let scope, accountIds.contains(scope) { return [scope] }
+        return accountIds
+    }
+
+    private var visible: [CalendarPanelCalendarRecord] {
+        CalendarPanelMerge.visible(calendars, accountOrder: accountIds, scope: scope,
+                                   readsEvents: integration.panelReadsEvents(accountIds: accountIds))
+    }
+
+    private struct RemoteKey: Hashable {
+        var day: Date
+        var scope: String?
+        var accounts: [String]
+    }
+
+    private struct ReloadKey: Hashable {
+        var day: Date
+        var revision: Int
+        var scope: String?
+        var accounts: [String]
+        var offline: Bool
+    }
+
+    private struct PollKey: Hashable {
+        var accounts: [String]
+        var offline: Bool
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
+            statusRow
             Divider()
             allDayBand
             Divider()
@@ -47,12 +96,72 @@ struct CalendarPanelView: View {
                 .accessibilityLabel(pushed ? "pushed" : "overlay")
                 .accessibilityIdentifier("calendarPanelPlacement")
         }
-        .task(id: dayStart) {
-            let shown = day
-            let loaded = await CalendarPanelSource.events(on: shown, demo: demo)
-            // A later day may have been chosen meanwhile.
-            guard shown == day else { return }
-            events = loaded
+        .task(id: ReloadKey(day: dayStart, revision: integration.panelRevision, scope: scope,
+                            accounts: accountIds, offline: offline)) {
+            await reload()
+        }
+        // Polling while the panel is open (§7.1): never closed, never
+        // offline, never while another app is active.
+        .task(id: PollKey(accounts: scopeAccounts, offline: offline)) {
+            guard !offline else { return }
+            while !Task.isCancelled {
+                if NSApp.isActive { await refresh(scopeAccounts) }
+                let delay = CalendarPanelPolling.nextDelay(fraction: Double.random(in: -1...1))
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+        }
+        // Back in front, or awake again: refresh now, not at the next tick.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !offline { Task { await refresh(scopeAccounts) } }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
+        }
+    }
+
+    // MARK: Data
+
+    private func refresh(_ accounts: [String]) async {
+        let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
+        await integration.panelRefresh(accountIds: accounts, window: window, zone: calendar.timeZone)
+    }
+
+    private func reload() async {
+        let shownDay = day
+        let all = await integration.panelCalendars(accountIds: accountIds)
+        let drawn = CalendarPanelMerge.visible(all, accountOrder: accountIds, scope: scope,
+                                               readsEvents: integration.panelReadsEvents(accountIds: accountIds))
+        let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
+        var records: [CalendarPanelEventRecord] = []
+        var unavailable = false
+        if window.start <= shownDay.start, shownDay.end <= window.end {
+            records = await integration.panelEvents(in: shownDay, calendars: drawn)
+        } else if offline {
+            unavailable = true
+        } else {
+            let key = RemoteKey(day: shownDay.start, scope: scope, accounts: accountIds)
+            if let cached = remoteDay, cached.key == key {
+                // Accounts disconnected since then are not shown.
+                let connected = Set(all.map(\.accountId))
+                records = cached.records.filter { connected.contains($0.accountId) }
+            } else {
+                records = await integration.panelFetch(day: shownDay, calendars: drawn,
+                                                       zone: calendar.timeZone) ?? []
+                guard !Task.isCancelled else { return }
+                remoteDay = (key, records)
+            }
+        }
+        // A later day may have been chosen meanwhile, or a newer reload
+        // (after a disconnect) started.
+        guard shownDay == day, !Task.isCancelled else { return }
+        let names = Dictionary(all.map { (CalendarPanelStore.CalendarKey(accountId: $0.accountId,
+                                                                        calendarId: $0.calendarId), $0.name) },
+                               uniquingKeysWith: { a, _ in a })
+        calendars = all
+        unavailableOffline = unavailable
+        events = records.map { record in
+            CalendarDayEvent(record, calendarName: names[CalendarPanelStore.CalendarKey(
+                accountId: record.accountId, calendarId: record.calendarId)] ?? record.calendarId)
         }
     }
 
@@ -95,9 +204,114 @@ struct CalendarPanelView: View {
         .padding(.vertical, 8)
     }
 
+    /// Under the header, so the header stays as narrow as the overlay can
+    /// get (§8.2): the staleness note, the picker, Refresh.
+    private var statusRow: some View {
+        HStack(spacing: 6) {
+            stalenessNote
+            Spacer(minLength: 0)
+            picker
+            Button {
+                remoteDay = nil
+                Task { await refresh(scopeAccounts) }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(offline)
+            .accessibilityIdentifier("calendarPanelRefresh")
+            .help(offline ? "You're offline" : "Refresh")
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+
     private func move(by days: Int) {
         if let next = calendar.date(byAdding: .day, value: days, to: dayStart) {
             dayStart = calendar.startOfDay(for: next)
+        }
+    }
+
+    /// The panel's own choice of calendars (§9): per account, Google's
+    /// `selected` by default, kept on this Mac only and never sent to
+    /// Google; separate from the calendars counted for conflicts (DEC-046).
+    private var picker: some View {
+        let unconnected = integration.panelUnconnected(accountIds: scopeAccounts)
+        return Menu {
+            ForEach(scopeAccounts, id: \.self) { account in
+                let own = calendars.filter { $0.accountId == account }
+                if !own.isEmpty {
+                    Section(account) {
+                        ForEach(own, id: \.calendarId) { entry in
+                            Toggle(isOn: Binding(
+                                get: { entry.shown },
+                                set: { shown in
+                                    Task {
+                                        await integration.setPanelShown(shown, calendar: entry)
+                                        if shown, !offline { await refresh([account]) }
+                                    }
+                                })) {
+                                Label {
+                                    Text(entry.name)
+                                } icon: {
+                                    Image(systemName: "circle.fill")
+                                        .foregroundStyle(Self.color(entry.colorHex))
+                                }
+                            }
+                            .accessibilityIdentifier("calendarPicker.\(account).\(entry.calendarId)")
+                        }
+                    }
+                }
+            }
+            ForEach(unconnected, id: \.self) { account in
+                SettingsLink { Text("Connect Google Calendar for \(account)…") }
+            }
+        } label: {
+            Label("Calendars", systemImage: "checklist")
+                .labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityIdentifier("calendarPanelPicker")
+        .help("Calendars shown in this panel")
+    }
+
+    /// "Updated 10:42" or "Offline · events as of 10:42" (§3.3), the
+    /// oldest account's; the tooltip names each account and any failure.
+    private var stalenessNote: some View {
+        TimelineView(.everyMinute) { context in
+            let drawn = visible
+            let refreshed: [(accountId: String, at: Date?)] = accountIds
+                .filter { id in drawn.contains { $0.accountId == id } }
+                .map { id in
+                    let times = drawn.filter { $0.accountId == id }.map(\.refreshedAt)
+                    let at: Date? = times.contains { $0 == nil } ? nil : times.compactMap { $0 }.min()
+                    return (accountId: id, at: at)
+                }
+            let failures = scopeAccounts.compactMap { id in
+                integration.panelFailures[id].map { "\(id): \($0)" }
+            }
+            if let note = CalendarPanelStaleness.note(
+                refreshed: refreshed, offline: offline, now: context.date,
+                time: { $0.formatted(date: .omitted, time: .shortened) }) {
+                Text(note.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(([note.help] + failures).filter { !$0.isEmpty }.joined(separator: "\n"))
+                    .accessibilityIdentifier("calendarPanelStaleness")
+            } else if !failures.isEmpty {
+                Text("Some calendars could not be updated")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(failures.joined(separator: "\n"))
+                    .accessibilityIdentifier("calendarPanelStaleness")
+            }
         }
     }
 
@@ -183,6 +397,16 @@ struct CalendarPanelView: View {
                 .accessibilityLabel("Calendar, \(CalendarDayLayout.dateLabel(shownDay, calendar: calendar))")
                 .accessibilityIdentifier("calendarPanelGrid")
             }
+            .overlay {
+                if unavailableOffline {
+                    Text("Not available offline")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        .accessibilityIdentifier("calendarPanelUnavailable")
+                }
+            }
             .onAppear { scroll(reader, day: shownDay) }
             .onChange(of: dayStart) { scroll(reader, day: day) }
         }
@@ -214,34 +438,91 @@ struct CalendarPanelView: View {
 
     // MARK: Events
 
+    static func color(_ hex: String?) -> Color {
+        let rgb = LabelRGB(hexString: hex) ?? LabelRGB(hex: 0x039BE5)
+        return Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+
+    /// The user's answer drawn as Google Calendar draws it [A]: declined
+    /// struck through on a light fill, not answered outlined, maybe on a
+    /// lighter fill with a dashed outline; past events faded. The answer is
+    /// also in the VoiceOver label, never only in the colour.
     private func eventChip(_ event: CalendarDayEvent, compact: Bool) -> some View {
         let rgb = LabelRGB(hexString: event.colorHex) ?? LabelRGB(hex: 0x039BE5)
         let color = Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
-        // Google draws white or dark text, whichever reads on the colour.
-        let text: Color = rgb.contrast(with: .white) >= rgb.contrast(with: .black) ? .white : .black
+        // Google's text colour, else white or dark, whichever reads.
+        let solidText: Color = event.textHex.map { Self.color($0) }
+            ?? (rgb.contrast(with: .white) >= rgb.contrast(with: .black) ? .white : .black)
+        let response = event.record?.organizerIsSelf == true ? nil : event.record?.selfResponse
+        let style = ChipStyle(response: response)
         let times = event.isAllDay ? nil : Self.timeRange(event)
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(event.title)
-                .font(.system(size: 11, weight: .semibold))
-                .lineLimit(compact ? 1 : 2)
-            if !compact, let times {
-                Text(times).font(.system(size: 10)).lineLimit(1)
+        let isPast = event.end < Date()
+        return Button {
+            selected = event.id
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(event.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .strikethrough(style == .declined)
+                    .lineLimit(compact ? 1 : 2)
+                if !compact, let times {
+                    Text(times).font(.system(size: 10)).lineLimit(1)
+                }
             }
+            .foregroundStyle(style == .solid ? solidText : Color.primary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, compact ? 1 : 3)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(style.fill(color), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay {
+                if style == .outlined || style == .tentative {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(color, style: StrokeStyle(lineWidth: 1.5,
+                                                                dash: style == .tentative ? [4, 2] : []))
+                }
+            }
+            .opacity(isPast ? 0.6 : 1)
+            .clipped()
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(text)
-        .padding(.horizontal, 5)
-        .padding(.vertical, compact ? 1 : 3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(color, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .clipped()
+        .buttonStyle(.plain)
+        .popover(isPresented: Binding(get: { selected == event.id },
+                                      set: { if !$0, selected == event.id { selected = nil } }),
+                 arrowEdge: .leading) {
+            CalendarEventPopover(event: event)
+        }
         .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([event.title, times ?? "All day", "calendar \(event.calendarName)"]
+        .accessibilityLabel(([event.title, times ?? "All day", "calendar \(event.calendarName)"]
+            + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
             .joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("calendarEvent")
     }
 
-    private static func timeRange(_ event: CalendarDayEvent) -> String {
+    private enum ChipStyle {
+        case solid, declined, outlined, tentative
+
+        init(response: String?) {
+            switch response {
+            case "declined": self = .declined
+            case "needsAction": self = .outlined
+            case "tentative": self = .tentative
+            default: self = .solid
+            }
+        }
+
+        func fill(_ color: Color) -> Color {
+            switch self {
+            case .solid: return color
+            case .declined: return color.opacity(0.25)
+            case .outlined: return Color.mailContent
+            case .tentative: return color.opacity(0.35)
+            }
+        }
+    }
+
+    static func timeRange(_ event: CalendarDayEvent) -> String {
         let start = event.start.formatted(date: .omitted, time: .shortened)
         let end = event.end.formatted(date: .omitted, time: .shortened)
         return "\(start) to \(end)"

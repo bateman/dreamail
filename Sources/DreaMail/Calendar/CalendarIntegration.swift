@@ -238,22 +238,40 @@ final class CalendarIntegration {
     /// The chosen calendars by account, read from the database.
     private(set) var chosen: [String: [CalendarSourceRecord]] = [:]
     /// Accounts whose grant Google refused since launch. In memory only.
-    private(set) var needingConsent: Set<String> = []
+    /// Set here and by the side panel's refresh (`CalendarPanelSync`).
+    var needingConsent: Set<String> = []
     /// Accounts whose Calendar consent is open in the browser.
     private(set) var connecting: Set<String> = []
-    @ObservationIgnored private var loaded: Set<String> = []
+    @ObservationIgnored var loaded: Set<String> = []
 
-    private let deps: Dependencies
+    // The side panel (`CalendarPanelSync.swift`): bumped whenever its cache
+    // or choice changed, so the panel reads it again.
+    var panelRevision = 0
+    /// colors.get by account: memory only, once per launch (§7.2).
+    @ObservationIgnored var panelPalettes: [String: GColors] = [:]
+    /// Rate limits in a row by account, for the backoff.
+    @ObservationIgnored var panelRateLimits: [String: Int] = [:]
+    /// Accounts whose panel refresh is under way: one at a time each.
+    @ObservationIgnored var panelRefreshing: Set<String> = []
+    /// Accounts asked to refresh while one ran (a calendar just ticked):
+    /// read once more when it ends.
+    /// The newest window and zone asked for, by account.
+    @ObservationIgnored var panelRefreshAgain: [String: (window: DateInterval, zone: TimeZone)] = [:]
+    /// The last refresh failure by account, as one sentence for the
+    /// panel's tooltip; nil after a success.
+    var panelFailures: [String: String] = [:]
+
+    let deps: Dependencies
     @ObservationIgnored private var tokenSources: [String: CalendarTokenSource] = [:]
     /// Where an invitation's event is, nil for "on no calendar". Memory
     /// only, bounded, short-lived.
     @ObservationIgnored private var located: [LocateKey: (event: CalendarInviteEventRecord?, at: Date)] = [:]
     /// No Calendar request for the account before this time (rate limit).
-    @ObservationIgnored private var pausedUntil: [String: Date] = [:]
+    @ObservationIgnored var pausedUntil: [String: Date] = [:]
     /// Bumped by disconnect and removal: work started before must not write
     /// its results back.
-    @ObservationIgnored private var generation: [String: Int] = [:]
-    private let now: @MainActor () -> Date
+    @ObservationIgnored var generation: [String: Int] = [:]
+    let now: @MainActor () -> Date
 
     /// One event: a UID, and the occurrence (`RECURRENCE-ID`) when the
     /// invitation is for one. Not the message: one message can carry several
@@ -343,6 +361,8 @@ final class CalendarIntegration {
         }
         needingConsent.remove(accountId)
         pausedUntil[accountId] = nil
+        panelRateLimits[accountId] = nil
+        panelFailures[accountId] = nil
         forgetLocated(accountId)
         await load(accountId: accountId)
         if let apiNotEnabled { throw apiNotEnabled }
@@ -377,6 +397,10 @@ final class CalendarIntegration {
         needingConsent.remove(accountId)
         pausedUntil[accountId] = nil
         forgetLocated(accountId)
+        panelPalettes[accountId] = nil
+        panelRateLimits[accountId] = nil
+        panelFailures[accountId] = nil
+        panelRevision += 1
     }
 
     // MARK: Chosen calendars
@@ -629,7 +653,7 @@ final class CalendarIntegration {
         }
     }
 
-    private func isPaused(_ accountId: String) -> Bool {
+    func isPaused(_ accountId: String) -> Bool {
         guard let until = pausedUntil[accountId] else { return false }
         return until > now()
     }
@@ -661,7 +685,7 @@ final class CalendarIntegration {
         return source
     }
 
-    private func client(_ accountId: String, _ grant: CalendarGrant) -> CalendarClient {
+    func client(_ accountId: String, _ grant: CalendarGrant) -> CalendarClient {
         CalendarClient(grant: grant, tokens: tokenSource(accountId),
                        transport: .gated(enabled: deps.enabled, deps.transport))
     }
