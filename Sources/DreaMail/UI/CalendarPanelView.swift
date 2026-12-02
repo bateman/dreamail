@@ -231,7 +231,11 @@ struct CalendarPanelView: View {
             integration.panelOwnsKeys = selected != nil
             Self.trace($selectionTrail, "now \(selected ?? "nil")")
         }
-        .onChange(of: opened) { Self.trace($selectionTrail, "popover \(opened ?? "closed")") }
+        .onChange(of: opened) {
+            integration.panelPopoverOpen = opened != nil || quick != nil
+            Self.trace($selectionTrail, "popover \(opened ?? "closed")")
+        }
+        .onChange(of: quick == nil) { integration.panelPopoverOpen = opened != nil || quick != nil }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -1196,6 +1200,7 @@ struct CalendarPanelView: View {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         integration.panelOwnsKeys = false
+        integration.panelPopoverOpen = false
     }
 
     private func openDetails(_ event: CalendarDayEvent) {
