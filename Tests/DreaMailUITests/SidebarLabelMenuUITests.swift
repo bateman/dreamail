@@ -88,6 +88,17 @@ final class SidebarLabelMenuUITests: XCTestCase {
         dots.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
     }
 
+    /// Closes the open label menu with Escape and waits until it is gone.
+    /// On macOS 27 the menu lingers a moment after Escape, and the menu
+    /// carries its label's identifier: a click sent meanwhile resolves the
+    /// label to the closing menu, lands where the menu was, and opens
+    /// another label (seen on CI: Research clicked, Personal opened).
+    private func closeMenu(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitForAbsence(menuItem("labelMenu.remove", "Remove label", in: app)),
+                      "Escape closes the label menu", file: file, line: line)
+    }
+
     func testMenuFromDotsAndRightClickAndDotsDoNotReopenTheLabel() {
         let app = launch()
         let research = label("Label_research", in: app)
@@ -110,13 +121,13 @@ final class SidebarLabelMenuUITests: XCTestCase {
             XCTAssertTrue(menuItem(id, title, in: app).appears(timeout: 5),
                           "\(title) must be in the ⋮ menu\n\(app.debugDescription)")
         }
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        closeMenu(in: app)
         research.rightClick()
         for (id, title) in items {
             XCTAssertTrue(menuItem(id, title, in: app).appears(timeout: 5),
                           "\(title) must be in the context menu")
         }
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        closeMenu(in: app)
 
         // On the open label, "⋮" opens the menu only: it must not also run
         // the row's tap, which would reopen the label and close the open
