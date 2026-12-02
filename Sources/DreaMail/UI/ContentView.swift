@@ -2885,7 +2885,8 @@ private extension ContentView {
             CalendarPanelView(integration: store.demoMode ? CalendarPanelDemo.integration : .shared,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
-                              onClose: { calendarShown = false })
+                              onClose: { calendarShown = false },
+                              defaultAccountId: store.selectedThread?.accountId)
         }
         .overlay(alignment: .bottomLeading) {
             if UITestCalendarProbe.isOn {

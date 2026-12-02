@@ -3158,6 +3158,12 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v80") { db in
             try CalendarPanelStore.createTables(db)
         }
+        // v81: what the panel's edits need (ETag, guest permissions,
+        // `locked`, `privateCopy`, the Meet link's state, the event's zone).
+        // The cached events are read again at the next refresh.
+        m.registerMigration("v81") { db in
+            try CalendarPanelStore.addEditColumns(db)
+        }
         return m
     }
 }

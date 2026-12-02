@@ -29,6 +29,9 @@ struct CalendarPanelView: View {
     /// the UI tests and VoiceOver.
     let pushed: Bool
     let onClose: () -> Void
+    /// The account of the conversation open in the reading pane: where a
+    /// new event goes by default (DEC-109).
+    var defaultAccountId: String? = nil
 
     @State private var dayStart = Calendar.current.startOfDay(for: Date())
     @State private var calendars: [CalendarPanelCalendarRecord] = []
@@ -39,6 +42,47 @@ struct CalendarPanelView: View {
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
+    // Writes (PR 3): the quick-create popover, the full editor, Gmail's
+    // guest prompt, and the last write's message.
+    @State private var quick: Editing?
+    /// Where the quick-create popover points: the slot clicked, in the
+    /// grid's content coordinates.
+    @State private var quickAnchor = CGRect.zero
+    @State private var sheet: Editing?
+    @State private var pendingPrompt: CalendarGuestPrompt?
+    @State private var pendingWrite: PendingWrite?
+    @State private var writing = false
+    @State private var writeMessage: String?
+    /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
+    /// 10 s, as Google Calendar's own): hidden here, sent when it ends.
+    @State private var undoDelete: UndoDelete?
+
+    struct UndoDelete: Equatable {
+        let id = UUID()
+        let record: CalendarPanelEventRecord
+        let send: CalendarSendUpdates
+    }
+
+    static let undoWindow: TimeInterval = 10
+
+    struct Editing: Identifiable {
+        let id = UUID()
+        var draft: CalendarEventDraft
+        /// Nil for a new event.
+        var original: CalendarPanelEventRecord?
+        var full: Bool
+    }
+
+    struct PendingWrite {
+        enum Kind {
+            case create(CalendarEventDraft)
+            case update(CalendarPanelEventRecord, CalendarEventDraft)
+            case delete(CalendarPanelEventRecord)
+        }
+        var kind: Kind
+        /// The editor to reopen on "Back to editing".
+        var editing: Editing?
+    }
 
     private static let gutterWidth: CGFloat = 52
 
@@ -79,6 +123,8 @@ struct CalendarPanelView: View {
         VStack(spacing: 0) {
             header
             statusRow
+            if undoDelete != nil { undoBanner }
+            if let writeMessage { writeBanner(writeMessage) }
             Divider()
             allDayBand
             Divider()
@@ -114,9 +160,281 @@ struct CalendarPanelView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !offline { Task { await refresh(scopeAccounts) } }
         }
+        // The delete waits out its notice; asleep, offline or closed
+        // before then, the event stays.
+        .task(id: undoDelete?.id) {
+            guard let pending = undoDelete else { return }
+            try? await Task.sleep(nanoseconds: UInt64(Self.undoWindow * 1_000_000_000))
+            guard !Task.isCancelled, undoDelete?.id == pending.id else { return }
+            undoDelete = nil
+            guard !offline else { return }
+            perform(PendingWrite(kind: .delete(pending.record), editing: nil), pending.send, now: true)
+        }
+        .onChange(of: offline) { if offline { undoDelete = nil } }
+        .onDisappear { undoDelete = nil }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            undoDelete = nil
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
         }
+        .sheet(item: $sheet) { item in
+            editor(item, binding: Binding(get: { sheet?.draft ?? item.draft },
+                                          set: { sheet?.draft = $0 }))
+        }
+        .alert(pendingPrompt?.title ?? "",
+               isPresented: Binding(get: { pendingPrompt != nil }, set: { if !$0 { pendingPrompt = nil } }),
+               presenting: pendingPrompt) { prompt in
+            if prompt.asksSend {
+                Button("Send") { resolve(.all) }
+                    .accessibilityIdentifier("calendarPromptSend")
+                Button("Don't send") { resolve(.none) }
+                    .accessibilityIdentifier("calendarPromptDontSend")
+            } else {
+                Button("Remove", role: .destructive) { resolve(.none) }
+                    .accessibilityIdentifier("calendarPromptRemove")
+            }
+            Button(prompt.backLabel, role: .cancel) { back() }
+                .accessibilityIdentifier("calendarPromptBack")
+        }
+    }
+
+    // MARK: Writes (PR 3)
+
+    /// Calendars of this view a new event can go to.
+    private var writable: [CalendarPanelCalendarRecord] {
+        integration.panelWritableCalendars(calendars).filter { scopeAccounts.contains($0.accountId) }
+    }
+
+    /// Everything allowed: what a new event's editor offers.
+    private static let createPermissions = CalendarPanelPermissions(
+        editFields: true, editGuests: true, addMeet: true, changeColor: true, move: true)
+
+    private func newDraft(start: Date, end: Date) -> CalendarEventDraft? {
+        guard let target = CalendarPanelNewEvent.defaultCalendar(
+            writable, preferredAccount: defaultAccountId ?? scope, accountOrder: scopeAccounts) else { return nil }
+        return CalendarEventDraft(accountId: target.accountId, calendarId: target.calendarId, start: start,
+                                  end: end, timeZone: calendar.timeZone.identifier)
+    }
+
+    /// A click or a drag on an empty part of the grid (§10.3).
+    private func newEvent(fromY: CGFloat, toY: CGFloat, day: DateInterval) {
+        guard !offline else { writeMessage = CalendarPanelPermissions.offlineNote; return }
+        let span = CalendarPanelNewEvent.span(fromY: fromY, toY: toY, day: day)
+        guard let draft = newDraft(start: span.start, end: span.end) else {
+            writeMessage = Self.noWritableMessage
+            return
+        }
+        selected = nil
+        let top = CalendarDayLayout.offset(of: span.start, in: day)
+        quickAnchor = CGRect(x: Self.gutterWidth, y: top, width: 40,
+                             height: max(CalendarDayLayout.offset(of: span.end, in: day) - top, 12))
+        quick = Editing(draft: draft, original: nil, full: false)
+    }
+
+    static let noWritableMessage = "None of the calendars here can take new events."
+
+    /// The "+" button: the next full hour today, 9:00 on another day.
+    private func createFromButton() {
+        let now = Date()
+        let start: Date
+        if day.contains(now) {
+            let hour = calendar.dateInterval(of: .hour, for: now)?.end ?? now
+            start = min(hour, day.end.addingTimeInterval(-CalendarPanelNewEvent.defaultLength))
+        } else {
+            start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day.start) ?? day.start
+        }
+        guard let draft = newDraft(start: start, end: start.addingTimeInterval(CalendarPanelNewEvent.defaultLength))
+        else {
+            writeMessage = Self.noWritableMessage
+            return
+        }
+        selected = nil
+        sheet = Editing(draft: draft, original: nil, full: true)
+    }
+
+    private func calendarZone(of record: CalendarPanelEventRecord) -> String? {
+        calendars.first { $0.accountId == record.accountId && $0.calendarId == record.calendarId }?.timeZone
+    }
+
+    private func edit(_ record: CalendarPanelEventRecord) {
+        selected = nil
+        sheet = Editing(draft: CalendarEventDraft(record, zone: calendar.timeZone, calendarZone: calendarZone(of: record)), original: record, full: true)
+    }
+
+    private func delete(_ record: CalendarPanelEventRecord) {
+        selected = nil
+        let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
+        let write = PendingWrite(kind: .delete(record), editing: nil)
+        if let prompt = CalendarGuestPrompt.forDelete(record, permissions: p) {
+            ask(prompt, write)
+        } else {
+            perform(write, .none)
+        }
+    }
+
+    private func save(_ item: Editing) {
+        quick = nil
+        sheet = nil
+        let d = item.draft
+        if let original = item.original {
+            let old = CalendarEventDraft(original, zone: calendar.timeZone, calendarZone: calendarZone(of: original))
+            let write = PendingWrite(kind: .update(original, d), editing: item)
+            if let prompt = CalendarGuestPrompt.forUpdate(
+                from: old, to: d, hadHiddenGuests: original.guestsHidden || original.attendeesOmitted) {
+                ask(prompt, write)
+            } else {
+                perform(write, .none)
+            }
+        } else {
+            let write = PendingWrite(kind: .create(d), editing: item)
+            if let prompt = CalendarGuestPrompt.forCreate(d) { ask(prompt, write) } else { perform(write, .none) }
+        }
+    }
+
+    private func ask(_ prompt: CalendarGuestPrompt, _ write: PendingWrite) {
+        pendingWrite = write
+        pendingPrompt = prompt
+    }
+
+    private func resolve(_ send: CalendarSendUpdates) {
+        guard let write = pendingWrite else { return }
+        pendingWrite = nil
+        pendingPrompt = nil
+        perform(write, send)
+    }
+
+    /// "Back to editing": the editor again, with what was typed.
+    private func back() {
+        let write = pendingWrite
+        pendingWrite = nil
+        pendingPrompt = nil
+        guard let editing = write?.editing else { return }
+        if editing.full { sheet = editing } else { quick = editing }
+    }
+
+    /// `now`: a delete is sent at once (its notice ended); otherwise it
+    /// waits out "Event deleted · Undo" first.
+    private func perform(_ write: PendingWrite, _ send: CalendarSendUpdates, now: Bool = false) {
+        if case .delete(let record) = write.kind, !now {
+            // A new notice replaces the previous one, whose delete goes.
+            if let previous = undoDelete {
+                perform(PendingWrite(kind: .delete(previous.record), editing: nil), previous.send, now: true)
+            }
+            undoDelete = UndoDelete(record: record, send: send)
+            return
+        }
+        writing = true
+        writeMessage = nil
+        let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
+        let zone = calendar.timeZone
+        let isOffline = offline
+        Task {
+            let result: CalendarPanelWriteResult
+            switch write.kind {
+            case .create(let draft):
+                result = await integration.panelCreate(draft, sendUpdates: send, offline: isOffline,
+                                                       window: window, zone: zone)
+            case .update(let record, let draft):
+                result = await integration.panelUpdate(record, to: draft, sendUpdates: send, offline: isOffline,
+                                                       window: window, zone: zone)
+            case .delete(let record):
+                result = await integration.panelDelete(record, sendUpdates: send, offline: isOffline,
+                                                       window: window, zone: zone)
+            }
+            writing = false
+            writeMessage = result.message
+            // A day outside the cached window is read again.
+            remoteDay = nil
+            // A write that did not go keeps what was typed, unless the
+            // event changed or went meanwhile (the editor's copy is stale).
+            let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
+                .contains(result.message ?? "")
+            if !result.saved, !stale, let editing = write.editing {
+                if editing.full { sheet = editing } else { quick = editing }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func editor(_ item: Editing, binding: Binding<CalendarEventDraft>) -> some View {
+        let permissions = item.original.map { integration.panelPermissions($0, calendars: calendars,
+                                                                          offline: offline) }
+            ?? Self.createPermissions
+        let choices: [CalendarPanelCalendarRecord] = {
+            guard let original = item.original else { return writable }
+            let own = calendars.filter { $0.accountId == original.accountId && $0.calendarId == original.calendarId }
+            guard permissions.move else { return own }
+            let others = integration.panelWritableCalendars(calendars)
+                .filter { $0.accountId == original.accountId && $0.calendarId != original.calendarId }
+            return own + others
+        }()
+        let palette = (integration.panelPalettes[binding.wrappedValue.accountId]?.event ?? [:])
+            .compactMap { key, pair in LabelRGB.normalizedHex(pair.background).map { (id: key, hex: $0) } }
+            .sorted { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }
+        let hasVideo = item.original.map {
+            CalendarPanelLinks.meetJoin(hangoutLink: $0.hangoutLink, entryPoints: $0.entryPointList) != nil
+                || CalendarPanelLinks.otherVideo(entryPoints: $0.entryPointList) != nil
+                || $0.conferenceStatus == "pending"
+        } ?? false
+        CalendarEventEditor(
+            draft: binding, original: item.original, full: item.full, calendars: choices, palette: palette,
+            permissions: permissions, hasVideo: hasVideo, busy: writing,
+            onSave: {
+                var saved = item
+                saved.draft = binding.wrappedValue
+                save(saved)
+            },
+            onCancel: {
+                quick = nil
+                sheet = nil
+            },
+            onMoreOptions: item.full ? nil : {
+                var more = item
+                more.draft = binding.wrappedValue
+                more.full = true
+                quick = nil
+                sheet = more
+            })
+    }
+
+    private var undoBanner: some View {
+        HStack(spacing: 6) {
+            Text("Event deleted")
+                .font(.system(size: 11))
+                .accessibilityIdentifier("calendarPanelUndoNotice")
+            Spacer(minLength: 0)
+            Button("Undo") { undoDelete = nil }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityIdentifier("calendarPanelUndo")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.12))
+    }
+
+    /// The day's events, less one waiting out its delete notice.
+    private var shownEvents: [CalendarDayEvent] {
+        guard let pending = undoDelete?.record else { return events }
+        let hidden = "\(pending.accountId)/\(pending.calendarId)/\(pending.eventId)"
+        return events.filter { $0.id != hidden }
+    }
+
+    private func writeBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(message)
+                .font(.system(size: 11))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("calendarPanelWriteMessage")
+            Spacer(minLength: 0)
+            Button { writeMessage = nil } label: { Label("Dismiss", systemImage: "xmark") }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.yellow.opacity(0.18))
     }
 
     // MARK: Data
@@ -210,6 +528,14 @@ struct CalendarPanelView: View {
         HStack(spacing: 6) {
             stalenessNote
             Spacer(minLength: 0)
+            Button { createFromButton() } label: {
+                Label("Create event", systemImage: "plus")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(offline || writing)
+            .accessibilityIdentifier("calendarPanelCreate")
+            .help(offline ? CalendarPanelPermissions.offlineNote : "Create event")
             picker
             Button {
                 remoteDay = nil
@@ -318,7 +644,7 @@ struct CalendarPanelView: View {
     // MARK: All-day band
 
     private var allDayBand: some View {
-        let all = CalendarDayLayout.allDayEvents(events, on: day)
+        let all = CalendarDayLayout.allDayEvents(shownEvents, on: day)
         let limit = CalendarDayLayout.allDayRows
         let shown = allDayExpanded || all.count <= limit ? all : Array(all.prefix(limit - 1))
         return HStack(alignment: .top, spacing: 0) {
@@ -383,7 +709,24 @@ struct CalendarPanelView: View {
                     }
                     GeometryReader { geo in
                         let width = max(geo.size.width - Self.gutterWidth - 8, 0)
-                        ForEach(CalendarDayLayout.layout(events, on: shownDay), id: \.event.id) { placed in
+                        // An empty slot: click for an hour, drag for a span
+                        // (§10.3). Events above it take their own clicks.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .frame(width: width, height: height)
+                            .offset(x: Self.gutterWidth)
+                            // A click: SpatialTapGesture (a zero-distance drag
+                            // is not reliably reported for a plain click in a
+                            // scroll view). A drag: its span.
+                            .onTapGesture(coordinateSpace: .local) { point in
+                                newEvent(fromY: point.y, toY: point.y, day: shownDay)
+                            }
+                            .gesture(DragGesture(minimumDistance: 4).onEnded { value in
+                                newEvent(fromY: value.startLocation.y, toY: value.location.y, day: shownDay)
+                            })
+                            .accessibilityHidden(true)
+                        newEventPlaceholder(day: shownDay, width: width)
+                        ForEach(CalendarDayLayout.layout(shownEvents, on: shownDay), id: \.event.id) { placed in
                             eventChip(placed.event, compact: placed.isShort)
                                 .frame(width: max(placed.width * width - 2, 0),
                                        height: max(placed.height - 2, 0))
@@ -393,6 +736,16 @@ struct CalendarPanelView: View {
                     }
                 }
                 .frame(height: height)
+                // On the grid itself, a view that is always there and
+                // visible: on a transparent, non-hit-testable block the
+                // popover did not show in CI.
+                .popover(isPresented: Binding(get: { quick != nil }, set: { if !$0 { quick = nil } }),
+                         attachmentAnchor: .rect(.rect(quickAnchor)), arrowEdge: .leading) {
+                    if let item = quick {
+                        editor(item, binding: Binding(get: { quick?.draft ?? item.draft },
+                                                      set: { quick?.draft = $0 }))
+                    }
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Calendar, \(CalendarDayLayout.dateLabel(shownDay, calendar: calendar))")
                 .accessibilityIdentifier("calendarPanelGrid")
@@ -409,6 +762,29 @@ struct CalendarPanelView: View {
             }
             .onAppear { scroll(reader, day: shownDay) }
             .onChange(of: dayStart) { scroll(reader, day: day) }
+        }
+    }
+
+    /// The new event's block while its quick-create popover is open. The
+    /// form stays open when All day is ticked or another day picked: only
+    /// the block hides.
+    @ViewBuilder
+    private func newEventPlaceholder(day: DateInterval, width: CGFloat) -> some View {
+        if let item = quick, item.draft.start < day.end, item.draft.end > day.start, !item.draft.isAllDay {
+            let top = CalendarDayLayout.offset(of: item.draft.start, in: day)
+            let bottom = CalendarDayLayout.offset(of: item.draft.end, in: day)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(Color.accentColor.opacity(0.35))
+                .frame(width: max(width - 2, 0), height: max(bottom - top - 2, 12))
+                .overlay(alignment: .topLeading) {
+                    Text(item.draft.title.isEmpty ? CalendarPanelStore.untitled : item.draft.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(4)
+                }
+                .allowsHitTesting(false)
+                .offset(x: Self.gutterWidth, y: top + 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("calendarNewEventBlock")
         }
     }
 
@@ -489,7 +865,12 @@ struct CalendarPanelView: View {
         .popover(isPresented: Binding(get: { selected == event.id },
                                       set: { if !$0, selected == event.id { selected = nil } }),
                  arrowEdge: .leading) {
-            CalendarEventPopover(event: event)
+            CalendarEventPopover(event: event, actions: event.record.flatMap { record -> CalendarEventPopover.Actions? in
+                record.busyOnly ? nil : CalendarEventPopover.Actions(
+                    permissions: integration.panelPermissions(record, calendars: calendars, offline: offline),
+                    onEdit: { edit(record) },
+                    onDelete: { delete(record) })
+            })
         }
         .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .ignore)

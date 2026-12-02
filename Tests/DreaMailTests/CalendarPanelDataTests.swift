@@ -684,11 +684,13 @@ final class CalendarPanelDataTests: XCTestCase {
             "Sources/DreaMail/Calendar/CalendarClient.swift",
             "Sources/DreaMail/Calendar/CalendarPanelStore.swift",
             "Sources/DreaMail/Calendar/CalendarPanelSync.swift",
+            "Sources/DreaMail/Calendar/CalendarPanelEdit.swift",
             "Sources/DreaMail/Calendar/CalendarDayLayout.swift",
             "Sources/DreaMail/Calendar/CalendarStore.swift",
             "Sources/DreaMail/Store/Database.swift",
             "Sources/DreaMail/UI/CalendarPanelView.swift",
             "Sources/DreaMail/UI/CalendarEventPopover.swift",
+            "Sources/DreaMail/UI/CalendarEventEditor.swift",
         ]
         let root = ForkIdentityTests.repoRoot
         let sources = root.appendingPathComponent("Sources/DreaMail")
@@ -698,7 +700,8 @@ final class CalendarPanelDataTests: XCTestCase {
         for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
             let relative = String(file.path.dropFirst(root.path.count + 1))
-            for name in ["calendarPanelEvent", "CalendarPanelEventRecord", "panelEvents(", "panelFetch("]
+            for name in ["calendarPanelEvent", "CalendarPanelEventRecord", "panelEvents(", "panelFetch(",
+                         "CalendarEventDraft", "panelCreate(", "panelUpdate(", "panelDelete("]
             where source.contains(name) {
                 XCTAssertTrue(allowed.contains(relative), "\(name) in \(relative)")
             }
@@ -712,8 +715,10 @@ final class CalendarPanelDataTests: XCTestCase {
         var paths = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".swift") }.map { "Sources/DreaMail/Calendar/\($0)" }
         paths += ["Sources/DreaMail/UI/CalendarPanelView.swift",
-                  "Sources/DreaMail/UI/CalendarEventPopover.swift"]
+                  "Sources/DreaMail/UI/CalendarEventPopover.swift",
+                  "Sources/DreaMail/UI/CalendarEventEditor.swift"]
         XCTAssertTrue(paths.contains("Sources/DreaMail/Calendar/CalendarPanelSync.swift"))
+        XCTAssertTrue(paths.contains("Sources/DreaMail/Calendar/CalendarPanelEdit.swift"))
         for path in paths {
             let source = try ForkIdentityTests.repoFile(path)
             for forbidden in ["NSLog", "os_log", "Logger(", "print(", "debugPrint(", "dump(",
