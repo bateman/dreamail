@@ -1295,7 +1295,7 @@ struct AppearanceSettings: View {
                 Section {
                     AccentColorSetting()
                 } footer: {
-                    Text("Default keeps DreaMail's blue, and your Mac's accent colour for selected rows. A colour you pick is used for buttons, links, badges and highlights, and on macOS 26 and later for selected rows too; text on it turns white or black to stay readable.")
+                    Text("Default keeps DreaMail's blue, and your Mac's accent colour for selected rows. A colour you pick is used for buttons, links, badges and highlights, and for selected rows too; text on it turns white or black to stay readable.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1555,9 +1555,8 @@ private struct VIPManager: View {
         var handled = false
         for provider in providers where provider.hasItemConformingToTypeIdentifier("public.file-url") {
             handled = true
-            provider.loadItem(forTypeIdentifier: "public.file-url") { item, _ in
-                guard let data = item as? Data,
-                      let url = URL(dataRepresentation: data, relativeTo: nil),
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.isFileURL,
                       let text = (try? String(contentsOf: url, encoding: .utf8))
                                  ?? (try? String(contentsOf: url, encoding: .isoLatin1))
                 else { return }

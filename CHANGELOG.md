@@ -32,6 +32,12 @@ minor versions may still change behavior.
   "Meet link pending" until Google has made it. No new Google permission
   is asked.
 
+- **Requires macOS 27 or later.** The deployment target moves from macOS
+  14.0 to 27.0, and CI builds and tests every commit on macOS 27 with
+  Xcode 27.2 (the `xcode-27` image); the separate advisory Xcode 27 build
+  is gone. The in-app updater no longer installs an update that needs a
+  newer macOS than the Mac runs: it opens the release page instead.
+
 - **Calendar side panel, your events (behind the Calendar build switch).**
   In a build with `DREAMAIL_CALENDAR = YES`, the panel now shows the
   events of your Google calendars, read-only, in Google's colours (an

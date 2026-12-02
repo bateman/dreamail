@@ -1369,23 +1369,15 @@ private struct TranscriptNearBottomTracker: ViewModifier {
     @Binding var nearBottom: Bool
 
     func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content.onScrollGeometryChange(for: AskAILayout.ScrollMetrics.self) { geometry in
-                AskAILayout.ScrollMetrics(
-                    offsetY: geometry.contentOffset.y,
-                    containerHeight: geometry.containerSize.height,
-                    contentHeight: geometry.contentSize.height)
-            } action: { old, new in
-                if let near = AskAILayout.nearBottomAfterScroll(from: old, to: new) {
-                    nearBottom = near
-                }
+        content.onScrollGeometryChange(for: AskAILayout.ScrollMetrics.self) { geometry in
+            AskAILayout.ScrollMetrics(
+                offsetY: geometry.contentOffset.y,
+                containerHeight: geometry.containerSize.height,
+                contentHeight: geometry.contentSize.height)
+        } action: { old, new in
+            if let near = AskAILayout.nearBottomAfterScroll(from: old, to: new) {
+                nearBottom = near
             }
-        } else {
-            // macOS 14 has no scroll geometry; a drag is the best signal.
-            content.simultaneousGesture(DragGesture(minimumDistance: 4).onChanged { value in
-                if value.translation.height < -8 { nearBottom = false }
-                if value.translation.height > 8 { nearBottom = true }
-            })
         }
     }
 }

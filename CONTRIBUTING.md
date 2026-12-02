@@ -62,33 +62,28 @@ code in those folders. Longer term this set becomes a Swift package both
 targets import. When you touch parser/DB/search/sync-derivation logic, add or
 update a test.
 
-CI builds with Xcode 26 (`macos-26`). A push to `main`, a release and a
-manual run (`make ui-test-ci`) also run *Build with Xcode 27 (advisory)*, a
-pull request does not: the app and both test
-targets built with Xcode 27.2 on the `xcode-27` image, warnings as errors,
-and the unit tests run. It never fails the run, so read its result yourself.
+DreaMail requires macOS 27, so every macOS CI job (build, unit tests, UI
+shards) runs on the `xcode-27` image with Xcode 27.2 (`DEVELOPER_DIR`),
+warnings as errors; an app built for macOS 27 cannot run its tests on an
+older runner. That image may have fewer machines than `macos-26` had, so a
+job can wait longer for a runner.
 
 ### UI tests on macOS 27
 
-The Calendar side panel's UI job (*UI tests with Google Calendar on*,
-`make ui-test UI_CALENDAR=1`) runs on the `xcode-27` image, macOS 27 with
-Xcode 27.2, on every event: the panel's layout targets macOS 27 and later
-(owner's decision, 1 December 2026). It handles both behaviours below:
-drags go through `XCUICoordinate.drag(to:)` (`UITestWait.swift`), and a
-launch with `DREAMAIL_UI_TEST_RESET_SPLITS=1` starts from the default
-column widths.
+Two behaviours of macOS 27 (Xcode 27.2) the suite allows for:
 
-Two behaviours seen in local runs on macOS 27 (Xcode 27.2), not yet handled
-by the rest of the suite:
-
-- `XCUIElement.press(forDuration:thenDragTo:)` does not drag;
-  `click(forDuration:thenDragTo:)` does.
-- AppKit keeps split-view widths (the `NSSplitView` autosave and the
-  `NSWindow Frame` entries) from one UI-test launch to the next.
-  `UITestLaunchDefaults` now clears those two kinds of key too (the rest of
+- `XCUICoordinate.press(forDuration:thenDragTo:)` does not drag;
+  `click(forDuration:thenDragTo:)` does. Every drag goes through
+  `XCUICoordinate.drag(to:)` (`UITestWait.swift`), which clicks.
+- AppKit keeps split-view widths and window frames (the `NSSplitView` autosave
+  and the `NSWindow Frame` entries) from one UI-test launch to the next.
+  `UITestLaunchDefaults` clears those two kinds of key too (the rest of
   AppKit's `NS…` and `Apple…` keys stay), so every launch opens at the
   default layout; a test that relaunches to read a saved frame sets
   `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch.
+
+The Calendar side panel's UI job (*UI tests with Google Calendar on*,
+`make ui-test UI_CALENDAR=1`) runs on the same image, on every event.
 
 ## Code layout
 
@@ -111,7 +106,7 @@ class, and do not add per-view MVVM objects.
 
 ## Conventions
 
-- Swift 5.10, macOS 14 deployment target.
+- Swift 5.10, macOS 27 deployment target.
 - Prefer parameterized SQL (never string-interpolate user input into queries).
 - Anything that renders or executes untrusted mail content must stay sandboxed
   (see the WKWebView setup in `UI/ThreadDetailView.swift` and the [Security

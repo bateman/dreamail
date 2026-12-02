@@ -385,7 +385,11 @@ struct ContentView: View {
         .onChange(of: store.chips) { store.reloadThreadsDebounced() }
         .onAppear {
             store.readingPaneHiddenForCompose = effectivePaneHidden
-            store.openDetail(store.selectedThreadId)
+            // No `openDetail(selectedThreadId)` here: an open conversation is
+            // already in the store (`openedThreadId`), and a selection that
+            // is only the quiet top-row highlight must stay closed. On macOS
+            // 27 this view can appear after that highlight, and opening it
+            // replaced the list with the newest conversation at launch.
             installKeyMonitor()
             // Don't let the search field start with keyboard focus —
             // it would swallow Esc/j/k until clicked away.
@@ -831,7 +835,7 @@ struct ContentView: View {
                         // macOS 27. With no centred item in this column
                         // (`ThreadDetailToolbar.readingPane`).
                         ToolbarItemGroup { paneButtons }
-                        if #available(macOS 26.0, *) { ToolbarSpacer(.flexible) }
+                        ToolbarSpacer(.flexible)
                     }
             }
         case .threadFocus:
@@ -1953,6 +1957,17 @@ struct Sidebar: View {
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
+
+    /// The sidebar List's selection. Under UI tests every write is recorded
+    /// with the event behind it (UITestBreadcrumbs): on macOS 27 the list
+    /// was seen moving to the next label after a context menu closed.
+    private var selectedViewBinding: Binding<MailboxView> {
+        Binding(get: { store.selectedView }, set: { new in
+            UITestBreadcrumbs.record("sidebar selection \(store.selectedView) -> \(new), "
+                + "event \(NSApp.currentEvent.map { String(describing: $0.type) } ?? "none")")
+            store.selectedView = new
+        })
+    }
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var viewToDelete: SavedView?
     /// Shared with the icon strip (`ContentView` owns it).
@@ -1993,7 +2008,7 @@ struct Sidebar: View {
                 .accessibilityIdentifier("composeButton")
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            List(selection: bound.selectedView) {
+            List(selection: selectedViewBinding) {
                 // Gmail's system views, in Gmail's order unless dragged.
                 Section {
                     ForEach(systemRows, id: \.self) { id in
@@ -2220,7 +2235,7 @@ struct Sidebar: View {
         }
         .listItemTint(.monochrome)
         .modifier(SidebarCount(count: badge ?? 0, selected: selected,
-                               painted: accent.paintsSelection || (selected && accent.keepsSelectionColor)))
+                               painted: accent.paintsSelection || selected))
         .environment(\.sidebarRowSelected, selected)
         .accessibilityIdentifier(sidebarAccessibilityID(for: view))
         // The selection band in the custom accent (`AccentSelectionBackground`).

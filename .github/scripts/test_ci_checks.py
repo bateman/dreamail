@@ -56,7 +56,7 @@ class CheckWorkflowsTests(TempFiles):
           contents: read
         jobs:
           build:
-            runs-on: macos-26
+            runs-on: xcode-27
             permissions:
               contents: write
             steps:
@@ -150,14 +150,16 @@ class CheckWorkflowsTests(TempFiles):
     def test_runner_labels(self):
         for label in check_workflows.RUNNER_LABELS:
             with self.subTest(label=label):
-                text = self.HARDENED.replace("runs-on: macos-26", f"runs-on: {label}")
+                text = self.HARDENED.replace("runs-on: xcode-27", f"runs-on: {label}")
                 self.assertEqual(self.errors(text), [])
+        # macos-26 is refused too: DreaMail requires macOS 27.
         for runs_on in ("runs-on: self-hosted", "runs-on: macos-62", "runs-on: macos-latest",
+                        "runs-on: macos-26",
                         "runs-on: [self-hosted, macOS]", "runs-on: ${{ matrix.os }}",
-                        'runs-on: "macos-26"', "runs-on:\n      group: mine",
-                        "runs-on : macos-26"):
+                        'runs-on: "xcode-27"', "runs-on:\n      group: mine",
+                        "runs-on : xcode-27"):
             with self.subTest(runs_on=runs_on):
-                text = self.HARDENED.replace("runs-on: macos-26", runs_on)
+                text = self.HARDENED.replace("runs-on: xcode-27", runs_on)
                 self.assertRejected(text, "`runs-on:`")
 
     def test_commented_lines_are_ignored(self):
@@ -184,7 +186,35 @@ class CheckWorkflowsTests(TempFiles):
                   - uses: actions/cache/restore@v4
             """
         errors = self.errors(before)
-        self.assertEqual(len(errors), 4, errors)
+        # Four hardening violations, and macos-26, no longer an allowed runner.
+        self.assertEqual(len(errors), 5, errors)
+
+    def test_macos_jobs_run_on_xcode_27_2(self):
+        # DreaMail requires macOS 27: every macOS job of every workflow runs
+        # on the xcode-27 image with Xcode 27.2 picked, and ci.yml's build and
+        # UI test jobs are among them. The advisory Xcode 27 job is gone.
+        workflows = REPO / ".github" / "workflows"
+        jobs = {}
+        for path in sorted(workflows.glob("*.yml")):
+            text = path.read_text().split("\njobs:\n", 1)[1]
+            for job in re.finditer(r"^  (?P<id>[A-Za-z0-9_-]+):\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)",
+                                   text, re.M):
+                jobs[(path.name, job["id"])] = job["body"]
+        # A job whose text stops before its `runs-on:` (a comment at job
+        # indentation) would escape the check below.
+        for key, body in jobs.items():
+            self.assertRegex(body, r"(?m)^    runs-on: ", f"{key}: no runs-on found")
+        macos = {key: body for key, body in jobs.items() if "runs-on: ubuntu" not in body}
+        self.assertIn(("ci.yml", "test"), macos)
+        self.assertIn(("ci.yml", "ui-test"), macos)
+        self.assertNotIn(("ci.yml", "build-xcode-27"), jobs)
+        for key, body in macos.items():
+            with self.subTest(job=key):
+                self.assertIn("    runs-on: xcode-27\n", body)
+                # The job-level env, not a comment or one step's env.
+                self.assertRegex(body, r"(?m)^    env:\n(?:^      .*\n)*?"
+                                       r"^      DEVELOPER_DIR: /Applications/Xcode_27\.2\.app/Contents/Developer$")
+                self.assertNotIn("continue-on-error", body)
 
     def test_main_reports_and_exits_nonzero(self):
         path = self.write("bad.yml", "on: [push]\njobs: {}\n")
@@ -678,7 +708,7 @@ class CIWorkflowShapeTests(unittest.TestCase):
 
     def test_a_pull_request_run_is_the_whole_ci(self):
         # The UI shards run on every event, skipped only with the unit tests
-        # for a docs-only change; the advisory Xcode 27 job skips pull requests.
+        # for a docs-only change.
         condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
         for name in ("test", "ui-test", "ui-test-calendar"):
             with self.subTest(job=name):
@@ -689,10 +719,6 @@ class CIWorkflowShapeTests(unittest.TestCase):
         calendar = self.job("ui-test-calendar")
         self.assertIn("    runs-on: xcode-27\n", calendar)
         self.assertIn("DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer", calendar)
-        xcode = self.job("build-xcode-27")
-        self.assertIn("    needs: changes\n", xcode)
-        self.assertIn("    if: ${{ !cancelled() && github.event_name != 'pull_request' && "
-                      "needs.changes.outputs.build != 'false' }}\n", xcode)
 
 
 class IntegrateOpenPGPTests(unittest.TestCase):

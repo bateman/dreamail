@@ -8,8 +8,7 @@ import SwiftUI
 /// The view draws nothing. It sits behind the list on the sidebar content's
 /// width (the UI tests measure the band against its frame, x 72-312 on macOS
 /// 26) and finds the list's own table, the one whose scroll view's centre lies
-/// inside it, to set `selectionHighlightStyle`. Where the app does not keep the
-/// selection colour (before macOS 26) the table's own style is put back.
+/// inside it, to set `selectionHighlightStyle`.
 struct SidebarSelectionBand: NSViewRepresentable {
     let accent: MailAccent
 
@@ -50,8 +49,6 @@ struct SidebarSelectionBand: NSViewRepresentable {
 
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
-        private var systemStyle: NSTableView.SelectionHighlightStyle?
-
         func refresh() {
             if table?.window == nil { attach() }
             apply()
@@ -60,14 +57,8 @@ struct SidebarSelectionBand: NSViewRepresentable {
         /// No AppKit highlight on any row while the app paints the selection.
         private func apply() {
             guard let table else { return }
-            if accent.keepsSelectionColor {
-                if table.selectionHighlightStyle != .none {
-                    systemStyle = table.selectionHighlightStyle
-                    table.selectionHighlightStyle = .none
-                }
-            } else if let style = systemStyle {
-                table.selectionHighlightStyle = style
-                systemStyle = nil
+            if table.selectionHighlightStyle != .none {
+                table.selectionHighlightStyle = .none
             }
         }
 

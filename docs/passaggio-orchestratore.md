@@ -33,7 +33,7 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
 
 - Scrive in italiano: rispondere sempre in italiano, in modo conciso.
 - Prova con `git pull` e `make run` sul suo Mac (macOS 27, più monitor; la CI
-  gira su macOS 26, un monitor, inglese). Spesso scrive dal telefono.
+  gira su macOS 27, immagine `xcode-27` con Xcode 27.2, un monitor, inglese). Spesso scrive dal telefono.
 - Vuole le istruzioni di processo seguite alla lettera e nessuna imprecisione:
   dire sempre che cosa è verificato e che cosa no, e non dichiarare risolto ciò
   che non lo è.
@@ -74,8 +74,9 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
     Runner of type hosted even after multiple attempts" non è un test rosso:
     GitHub non ha trovato un runner macOS. `rerun-failed-jobs` rilancia anche
     questi job (`gh api -X POST repos/bateman/dreamail/actions/runs/RUN/rerun-failed-jobs`).
-  - Il job "Build with Xcode 27 (advisory)" non gira sulle PR: gira a ogni
-    push su `main`, su release e dispatch. Non blocca mai l'unione.
+  - Tutti i job macOS girano sull'immagine `xcode-27` con Xcode 27.2: l'app
+    richiede macOS 27. Il vecchio job "Build with Xcode 27 (advisory)" non c'è
+    più.
 - Livelli (tabella in `CLAUDE.md`): Semplice (Sonnet, nessuna review, unione
   diretta), Basso rischio (Sonnet `claude-sonnet-5-5`, una review
   `ponytail-review` in modalità `full`), Standard (Opus `claude-opus-5-5`,
@@ -91,7 +92,7 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
   giri**. Poi: controllo personale del diff finale, PR da bozza a pronta,
   squash-merge con `expectedHeadSha` di 40 caratteri, messaggio di chiusura,
   archiviazione della sessione (niente `workflow_dispatch` su `main`: il push
-  del merge avvia già la CI completa, test UI e Xcode 27 compresi; va solo
+  del merge avvia già la CI completa, test UI compresi; va solo
   controllata, e se è rossa si corregge subito),
   documenti, avviso alle sessioni che toccano gli stessi file perché
   riallineino a `main`.

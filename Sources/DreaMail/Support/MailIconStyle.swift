@@ -35,7 +35,7 @@ struct MailIconMetrics: Equatable {
 
 private struct MailIconModifier: ViewModifier {
     let selected: Bool
-    /// The "Sidebar icon size" setting (macOS 14+, this app's minimum).
+    /// The "Sidebar icon size" setting.
     @Environment(\.mailRowSize) private var rowSize
     /// `.increased` inside a row drawn over the emphasized (accent) selection.
     @Environment(\.backgroundProminence) private var prominence
