@@ -101,6 +101,11 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     var titleLossy: Bool = false
     var locationLossy: Bool = false
     var detailsLossy: Bool = false
+    // v82, for the panel's RSVP (PR 4).
+    /// A copy Google answers nobody for (`GCalendarEvent.isImportedCopy`:
+    /// DreaMail's own import, one the user created, a private copy): the
+    /// answer goes by the invitation's e-mail instead (DEC-100).
+    var importedCopy: Bool = false
 
     var attendeeList: [CalendarPanelAttendee] {
         (try? JSONDecoder().decode([CalendarPanelAttendee].self, from: Data(attendees.utf8))) ?? []
@@ -190,6 +195,17 @@ enum CalendarPanelStore {
             t.add(column: "titleLossy", .boolean).notNull().defaults(to: false)
             t.add(column: "locationLossy", .boolean).notNull().defaults(to: false)
             t.add(column: "detailsLossy", .boolean).notNull().defaults(to: false)
+        }
+        try db.execute(sql: "DELETE FROM calendarPanelEvent")
+        try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
+    }
+
+    /// Migration v82: whether an event is a copy Google answers nobody for
+    /// (the panel's RSVP, PR 4). Emptied as v81 did, so every row read
+    /// again has it.
+    static func addAnswerColumns(_ db: Database) throws {
+        try db.alter(table: CalendarPanelEventRecord.databaseTableName) { t in
+            t.add(column: "importedCopy", .boolean).notNull().defaults(to: false)
         }
         try db.execute(sql: "DELETE FROM calendarPanelEvent")
         try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
@@ -286,6 +302,14 @@ enum CalendarPanelStore {
         try db.execute(sql: """
             UPDATE calendarPanelCalendar SET refreshedAt = ? WHERE accountId = ? AND calendarId = ?
             """, arguments: [date, accountId, calendarId])
+    }
+
+    /// The cached instances of one series (an "All events" delete).
+    static func deleteSeries(_ db: Database, accountId: String, calendarId: String, seriesId: String) throws {
+        _ = try CalendarPanelEventRecord
+            .filter(Column("accountId") == accountId && Column("calendarId") == calendarId
+                && Column("recurringEventId") == seriesId)
+            .deleteAll(db)
     }
 
     /// One event a write returned, put in the cache at once (§7.1: no
@@ -423,7 +447,8 @@ enum CalendarPanelStore {
             locationLossy: location != (event.location ?? ""),
             // A description typed here comes back HTML-escaped: not lossy.
             detailsLossy: details != (event.description ?? "")
-                && CalendarEventBody.description(details) != (event.description ?? ""))
+                && CalendarEventBody.description(details) != (event.description ?? ""),
+            importedCopy: event.isImportedCopy)
     }
 
     /// A busy period of a calendar whose events cannot be read.

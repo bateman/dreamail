@@ -51,16 +51,35 @@ struct CalendarPanelView: View {
     @State private var sheet: Editing?
     @State private var pendingPrompt: CalendarGuestPrompt?
     @State private var pendingWrite: PendingWrite?
+    /// The guest prompt is up; `promptAnswer` is its button's choice, read
+    /// once it has gone (nil: "Back", Esc, or closed another way).
+    @State private var promptShown = false
+    @State private var promptAnswer: CalendarSendUpdates?
     @State private var writing = false
     @State private var writeMessage: String?
     /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
     /// 10 s, as Google Calendar's own): hidden here, sent when it ends.
     @State private var undoDelete: UndoDelete?
+    // PR 4: "This event / All events" before a write on a series (§10.5),
+    // and drags (§10.6): the event under the pointer, and events drawn at
+    // their dropped time until their write ends (a failed one goes back).
+    @State private var scopeQuestion: PendingWrite?
+    @State private var scopeShown = false
+    @State private var scopeChoice: CalendarRecurrenceScope?
+    /// Reset by SwiftUI when a drag ends or is cancelled.
+    @GestureState private var dragging: DragState?
+    @State private var moved: [String: DateInterval] = [:]
 
     struct UndoDelete: Equatable {
         let id = UUID()
         let record: CalendarPanelEventRecord
         let send: CalendarSendUpdates
+        var scope: CalendarRecurrenceScope = .thisEvent
+    }
+
+    struct DragState: Equatable {
+        let id: String
+        let span: DateInterval
     }
 
     static let undoWindow: TimeInterval = 10
@@ -78,10 +97,22 @@ struct CalendarPanelView: View {
             case create(CalendarEventDraft)
             case update(CalendarPanelEventRecord, CalendarEventDraft)
             case delete(CalendarPanelEventRecord)
+            case respond(CalendarPanelEventRecord, CalendarResponse)
         }
         var kind: Kind
         /// The editor to reopen on "Back to editing".
         var editing: Editing?
+        /// On an instance of a series: the instance or the whole series.
+        var scope: CalendarRecurrenceScope = .thisEvent
+        /// A drag's event: drawn at its new time until the write ends.
+        var dragged: String?
+
+        var record: CalendarPanelEventRecord? {
+            switch kind {
+            case .create: return nil
+            case .update(let record, _), .delete(let record), .respond(let record, _): return record
+            }
+        }
     }
 
     private static let gutterWidth: CGFloat = 52
@@ -168,7 +199,12 @@ struct CalendarPanelView: View {
             guard !Task.isCancelled, undoDelete?.id == pending.id else { return }
             undoDelete = nil
             guard !offline else { return }
-            perform(PendingWrite(kind: .delete(pending.record), editing: nil), pending.send, now: true)
+            perform(PendingWrite(kind: .delete(pending.record), editing: nil, scope: pending.scope),
+                    pending.send, now: true)
+        }
+        // An answer given on an invitation card: read the calendars again.
+        .onChange(of: integration.cardAnswerRevision) {
+            if !offline { Task { await refresh(scopeAccounts) } }
         }
         .onChange(of: offline) { if offline { undoDelete = nil } }
         .onDisappear { undoDelete = nil }
@@ -183,20 +219,154 @@ struct CalendarPanelView: View {
                                           set: { sheet?.draft = $0 }))
         }
         .alert(pendingPrompt?.title ?? "",
-               isPresented: Binding(get: { pendingPrompt != nil }, set: { if !$0 { pendingPrompt = nil } }),
-               presenting: pendingPrompt) { prompt in
+               isPresented: $promptShown, presenting: pendingPrompt) { prompt in
             if prompt.asksSend {
-                Button("Send") { resolve(.all) }
+                Button("Send") { promptAnswer = .all }
                     .accessibilityIdentifier("calendarPromptSend")
-                Button("Don't send") { resolve(.none) }
+                Button("Don't send") { promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptDontSend")
             } else {
-                Button("Remove", role: .destructive) { resolve(.none) }
+                Button("Remove", role: .destructive) { promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptRemove")
             }
-            Button(prompt.backLabel, role: .cancel) { back() }
+            // A drag or a delete has no editor to go back to.
+            Button(pendingWrite?.editing == nil ? "Cancel" : prompt.backLabel, role: .cancel) { promptAnswer = nil }
                 .accessibilityIdentifier("calendarPromptBack")
         }
+        // However the prompt went away: its answer, else back (a drag goes
+        // back to where it was, an edit to its editor).
+        .onChange(of: promptShown) { _, shown in
+            guard !shown, let write = pendingWrite else { return }
+            pendingWrite = nil
+            let answer = promptAnswer
+            promptAnswer = nil
+            if let answer { perform(write, answer) } else { back(write) }
+        }
+        // Before a write on an instance of a series (§10.5). "This and
+        // following" comes with PR 5.
+        .confirmationDialog(scopeQuestion.map(Self.scopeTitle) ?? "",
+                            isPresented: $scopeShown, titleVisibility: .visible,
+                            presenting: scopeQuestion) { _ in
+            Button("This event") { scopeChoice = .thisEvent }
+                .accessibilityIdentifier("calendarScopeThis")
+            Button("All events") { scopeChoice = .allEvents }
+                .accessibilityIdentifier("calendarScopeAll")
+            Button("Cancel", role: .cancel) { scopeChoice = nil }
+                .accessibilityIdentifier("calendarScopeCancel")
+        }
+        // However the dialog went away: on with the choice, else back.
+        .onChange(of: scopeShown) { _, shown in
+            guard !shown, var write = scopeQuestion else { return }
+            scopeQuestion = nil
+            let choice = scopeChoice
+            scopeChoice = nil
+            guard let choice else { cancelScope(write); return }
+            write.scope = choice
+            proceed(write)
+        }
+    }
+
+    // MARK: Series, RSVP and drag (PR 4)
+
+    static func scopeTitle(_ write: PendingWrite) -> String {
+        switch write.kind {
+        case .delete: return "Delete recurring event"
+        case .respond: return "RSVP to recurring event"
+        case .create, .update: return "Edit recurring event"
+        }
+    }
+
+    /// A write on an instance of a series asks which events first; others
+    /// go on to the guest prompt.
+    private func begin(_ write: PendingWrite) {
+        if write.record?.recurringEventId != nil {
+            selected = nil
+            scopeChoice = nil
+            scopeQuestion = write
+            scopeShown = true
+        } else {
+            proceed(write)
+        }
+    }
+
+    private func cancelScope(_ write: PendingWrite) {
+        if let id = write.dragged { moved[id] = nil }
+        guard let editing = write.editing else { return }
+        if editing.full { sheet = editing } else { quick = editing }
+    }
+
+    /// Gmail's guest prompt where guests would hear of the write, then the
+    /// write. An answer never asks: Google tells the organizer, as the
+    /// invitation card's answer does (DEC-100).
+    private func proceed(_ write: PendingWrite) {
+        // Another write finished its way here meanwhile: this one is dropped.
+        guard !writing else {
+            if let id = write.dragged { moved[id] = nil }
+            return
+        }
+        let prompt: CalendarGuestPrompt?
+        switch write.kind {
+        case .create(let d):
+            prompt = CalendarGuestPrompt.forCreate(d)
+        case .update(let original, let d):
+            let old = CalendarEventDraft(original, zone: calendar.timeZone, calendarZone: calendarZone(of: original))
+            prompt = CalendarGuestPrompt.forUpdate(
+                from: old, to: d, hadHiddenGuests: original.guestsHidden || original.attendeesOmitted)
+        case .delete(let record):
+            prompt = CalendarGuestPrompt.forDelete(
+                record, permissions: integration.panelPermissions(record, calendars: calendars, offline: offline))
+        case .respond:
+            prompt = nil
+        }
+        if let prompt { ask(prompt, write) } else { perform(write, .none) }
+    }
+
+    /// Yes / No / Maybe in the popover.
+    private func respond(_ record: CalendarPanelEventRecord, _ response: CalendarResponse) {
+        guard !writing, record.selfResponse != response.rawValue || record.recurringEventId != nil else { return }
+        begin(PendingWrite(kind: .respond(record, response), editing: nil))
+    }
+
+    /// A drop on the grid, or a VoiceOver move: the event's new time, then
+    /// the series question and the guest prompt; drawn there meanwhile.
+    private func drop(_ record: CalendarPanelEventRecord, eventId: String, to span: DateInterval) {
+        guard span.start != record.startAt || span.end != record.endAt else { return }
+        var draft = CalendarEventDraft(record, zone: calendar.timeZone, calendarZone: calendarZone(of: record))
+        draft.start = span.start
+        draft.end = span.end
+        moved[eventId] = span
+        begin(PendingWrite(kind: .update(record, draft), editing: nil, dragged: eventId))
+    }
+
+    /// 15 minutes earlier or later (`steps` of 15 minutes), or longer or
+    /// shorter: VoiceOver's way to drag (§14).
+    private func nudge(_ event: CalendarDayEvent, day: DateInterval, steps: Int, resize: Bool) {
+        guard let record = event.record, !writing, moved[event.id] == nil else { return }
+        let dy = CGFloat(steps) * CalendarDayLayout.hourHeight / 4
+        let span = resize
+            ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
+            : CalendarPanelDrag.moved(start: record.startAt, end: record.endAt, by: dy, day: day)
+        drop(record, eventId: event.id, to: span)
+    }
+
+    /// The body (`resize` false) or the bottom edge, in 15-minute steps.
+    /// Measured in the window's space: the block moves under the pointer.
+    private func dragGesture(_ event: CalendarDayEvent, day: DateInterval, resize: Bool) -> some Gesture {
+        func span(_ dy: CGFloat) -> DateInterval? {
+            guard let record = event.record, !writing, moved[event.id] == nil else { return nil }
+            return resize
+                ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
+                : CalendarPanelDrag.moved(start: record.startAt, end: record.endAt, by: dy, day: day)
+        }
+        return DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($dragging) { value, state, _ in
+                state = span(value.translation.height).map { DragState(id: event.id, span: $0) }
+            }
+            .onChanged { _ in if selected == event.id { selected = nil } }
+            .onEnded { value in
+                guard let record = event.record, let end = span(value.translation.height) else { return }
+                drop(record, eventId: event.id, to: end)
+            }
     }
 
     // MARK: Writes (PR 3)
@@ -264,13 +434,7 @@ struct CalendarPanelView: View {
 
     private func delete(_ record: CalendarPanelEventRecord) {
         selected = nil
-        let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
-        let write = PendingWrite(kind: .delete(record), editing: nil)
-        if let prompt = CalendarGuestPrompt.forDelete(record, permissions: p) {
-            ask(prompt, write)
-        } else {
-            perform(write, .none)
-        }
+        begin(PendingWrite(kind: .delete(record), editing: nil))
     }
 
     private func save(_ item: Editing) {
@@ -278,38 +442,24 @@ struct CalendarPanelView: View {
         sheet = nil
         let d = item.draft
         if let original = item.original {
-            let old = CalendarEventDraft(original, zone: calendar.timeZone, calendarZone: calendarZone(of: original))
-            let write = PendingWrite(kind: .update(original, d), editing: item)
-            if let prompt = CalendarGuestPrompt.forUpdate(
-                from: old, to: d, hadHiddenGuests: original.guestsHidden || original.attendeesOmitted) {
-                ask(prompt, write)
-            } else {
-                perform(write, .none)
-            }
+            begin(PendingWrite(kind: .update(original, d), editing: item))
         } else {
-            let write = PendingWrite(kind: .create(d), editing: item)
-            if let prompt = CalendarGuestPrompt.forCreate(d) { ask(prompt, write) } else { perform(write, .none) }
+            proceed(PendingWrite(kind: .create(d), editing: item))
         }
     }
 
     private func ask(_ prompt: CalendarGuestPrompt, _ write: PendingWrite) {
         pendingWrite = write
         pendingPrompt = prompt
+        promptAnswer = nil
+        promptShown = true
     }
 
-    private func resolve(_ send: CalendarSendUpdates) {
-        guard let write = pendingWrite else { return }
-        pendingWrite = nil
-        pendingPrompt = nil
-        perform(write, send)
-    }
-
-    /// "Back to editing": the editor again, with what was typed.
-    private func back() {
-        let write = pendingWrite
-        pendingWrite = nil
-        pendingPrompt = nil
-        guard let editing = write?.editing else { return }
+    /// "Back to editing": the editor again, with what was typed; a drag
+    /// goes back where it was.
+    private func back(_ write: PendingWrite) {
+        if let id = write.dragged { moved[id] = nil }
+        guard let editing = write.editing else { return }
         if editing.full { sheet = editing } else { quick = editing }
     }
 
@@ -319,9 +469,10 @@ struct CalendarPanelView: View {
         if case .delete(let record) = write.kind, !now {
             // A new notice replaces the previous one, whose delete goes.
             if let previous = undoDelete {
-                perform(PendingWrite(kind: .delete(previous.record), editing: nil), previous.send, now: true)
+                perform(PendingWrite(kind: .delete(previous.record), editing: nil, scope: previous.scope),
+                        previous.send, now: true)
             }
-            undoDelete = UndoDelete(record: record, send: send)
+            undoDelete = UndoDelete(record: record, send: send, scope: write.scope)
             return
         }
         writing = true
@@ -336,16 +487,26 @@ struct CalendarPanelView: View {
                 result = await integration.panelCreate(draft, sendUpdates: send, offline: isOffline,
                                                        window: window, zone: zone)
             case .update(let record, let draft):
-                result = await integration.panelUpdate(record, to: draft, sendUpdates: send, offline: isOffline,
-                                                       window: window, zone: zone)
+                result = await integration.panelUpdate(record, to: draft, scope: write.scope, sendUpdates: send,
+                                                       offline: isOffline, window: window, zone: zone)
             case .delete(let record):
-                result = await integration.panelDelete(record, sendUpdates: send, offline: isOffline,
-                                                       window: window, zone: zone)
+                result = await integration.panelDelete(record, scope: write.scope, sendUpdates: send,
+                                                       offline: isOffline, window: window, zone: zone)
+            case .respond(let record, let response):
+                result = await integration.panelRespond(record, response: response, scope: write.scope,
+                                                        offline: isOffline, window: window, zone: zone)
             }
             writing = false
             writeMessage = result.message
-            // A day outside the cached window is read again.
+            // A day outside the cached window is read again (before the
+            // reload below, or it would draw the old copy).
             remoteDay = nil
+            // A dropped event stays at its new time until the cache has it;
+            // a write that did not go puts it back where it was.
+            if let id = write.dragged {
+                if result.saved { await reload() }
+                moved[id] = nil
+            }
             // A write that did not go keeps what was typed, unless the
             // event changed or went meanwhile (the editor's copy is stale).
             let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
@@ -414,11 +575,26 @@ struct CalendarPanelView: View {
         .background(Color.secondary.opacity(0.12))
     }
 
-    /// The day's events, less one waiting out its delete notice.
+    /// The day's events, less those waiting out a delete notice (a whole
+    /// series' instances for "All events"), each dragged one at its new
+    /// time.
     private var shownEvents: [CalendarDayEvent] {
-        guard let pending = undoDelete?.record else { return events }
-        let hidden = "\(pending.accountId)/\(pending.calendarId)/\(pending.eventId)"
-        return events.filter { $0.id != hidden }
+        var shown = events
+        if let pending = undoDelete {
+            let hidden = "\(pending.record.accountId)/\(pending.record.calendarId)/\(pending.record.eventId)"
+            let series = pending.scope == .allEvents ? pending.record.recurringEventId : nil
+            shown = shown.filter { event in
+                guard event.id != hidden else { return false }
+                guard let series, let r = event.record else { return true }
+                return !(r.accountId == pending.record.accountId && r.calendarId == pending.record.calendarId
+                    && r.recurringEventId == series)
+            }
+        }
+        guard dragging != nil || !moved.isEmpty else { return shown }
+        return shown.map { event in
+            if let drag = dragging, drag.id == event.id { return event.moved(to: drag.span) }
+            return moved[event.id].map { event.moved(to: $0) } ?? event
+        }
     }
 
     private func writeBanner(_ message: String) -> some View {
@@ -727,7 +903,7 @@ struct CalendarPanelView: View {
                             .accessibilityHidden(true)
                         newEventPlaceholder(day: shownDay, width: width)
                         ForEach(CalendarDayLayout.layout(shownEvents, on: shownDay), id: \.event.id) { placed in
-                            eventChip(placed.event, compact: placed.isShort)
+                            eventChip(placed.event, compact: placed.isShort, day: shownDay)
                                 .frame(width: max(placed.width * width - 2, 0),
                                        height: max(placed.height - 2, 0))
                                 .offset(x: Self.gutterWidth + placed.x * width, y: placed.top + 1)
@@ -823,7 +999,12 @@ struct CalendarPanelView: View {
     /// struck through on a light fill, not answered outlined, maybe on a
     /// lighter fill with a dashed outline; past events faded. The answer is
     /// also in the VoiceOver label, never only in the colour.
-    private func eventChip(_ event: CalendarDayEvent, compact: Bool) -> some View {
+    ///
+    /// In the hours (`day` set), an event whose time the user may change
+    /// (§10.4, §10.6) moves by dragging its body and gets longer or shorter
+    /// by dragging its bottom edge, in 15-minute steps; VoiceOver has the
+    /// same as actions (§14). A click opens the popover.
+    private func eventChip(_ event: CalendarDayEvent, compact: Bool, day: DateInterval? = nil) -> some View {
         let rgb = LabelRGB(hexString: event.colorHex) ?? LabelRGB(hex: 0x039BE5)
         let color = Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
         // Google's text colour, else white or dark, whichever reads.
@@ -833,43 +1014,51 @@ struct CalendarPanelView: View {
         let style = ChipStyle(response: response)
         let times = event.isAllDay ? nil : Self.timeRange(event)
         let isPast = event.end < Date()
-        return Button {
-            selected = event.id
-        } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(event.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .strikethrough(style == .declined)
-                    .lineLimit(compact ? 1 : 2)
-                if !compact, let times {
-                    Text(times).font(.system(size: 10)).lineLimit(1)
-                }
-            }
-            .foregroundStyle(style == .solid ? solidText : Color.primary)
-            .padding(.horizontal, 5)
-            .padding(.vertical, compact ? 1 : 3)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(style.fill(color), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay {
-                if style == .outlined || style == .tentative {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(color, style: StrokeStyle(lineWidth: 1.5,
-                                                                dash: style == .tentative ? [4, 2] : []))
-                }
-            }
-            .opacity(isPast ? 0.6 : 1)
-            .clipped()
-            .contentShape(Rectangle())
+        let permissions = event.record.map { integration.panelPermissions($0, calendars: calendars, offline: offline) }
+        let dragDay: DateInterval? = day.flatMap { day in
+            permissions.map { CalendarPanelDrag.canDrag(event, day: day, permissions: $0) } == true ? day : nil
         }
-        .buttonStyle(.plain)
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(event.title)
+                .font(.system(size: 11, weight: .semibold))
+                .strikethrough(style == .declined)
+                .lineLimit(compact ? 1 : 2)
+            if !compact, let times {
+                Text(times).font(.system(size: 10)).lineLimit(1)
+            }
+        }
+        .foregroundStyle(style == .solid ? solidText : Color.primary)
+        .padding(.horizontal, 5)
+        .padding(.vertical, compact ? 1 : 3)
+        // `minHeight: 0`: the block is its slot's height even when its two
+        // lines are taller (they are clipped), so its frame, its bottom
+        // edge and its accessibility frame are where it is drawn.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        .background(style.fill(color), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay {
+            if style == .outlined || style == .tentative {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(color, style: StrokeStyle(lineWidth: 1.5,
+                                                            dash: style == .tentative ? [4, 2] : []))
+            }
+        }
+        .opacity(isPast ? 0.6 : 1)
+        .clipped()
+        .contentShape(Rectangle())
+        // A click, as the grid's own empty slots take theirs; the drag
+        // needs some distance first, so a click is never a move.
+        .onTapGesture { selected = event.id }
+        .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
+                 including: dragDay == nil ? .subviews : .all)
         .popover(isPresented: Binding(get: { selected == event.id },
                                       set: { if !$0, selected == event.id { selected = nil } }),
                  arrowEdge: .leading) {
             CalendarEventPopover(event: event, actions: event.record.flatMap { record -> CalendarEventPopover.Actions? in
                 record.busyOnly ? nil : CalendarEventPopover.Actions(
-                    permissions: integration.panelPermissions(record, calendars: calendars, offline: offline),
+                    permissions: permissions ?? CalendarPanelPermissions(),
                     onEdit: { edit(record) },
-                    onDelete: { delete(record) })
+                    onDelete: { delete(record) },
+                    onRespond: { respond(record, $0) })
             })
         }
         .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
@@ -878,7 +1067,55 @@ struct CalendarPanelView: View {
             + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
             .joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { selected = event.id }
+        .accessibilityActions {
+            if let dragDay {
+                Button("Move 15 minutes earlier") { nudge(event, day: dragDay, steps: -1, resize: false) }
+                Button("Move 15 minutes later") { nudge(event, day: dragDay, steps: 1, resize: false) }
+                Button("Make 15 minutes shorter") { nudge(event, day: dragDay, steps: -1, resize: true) }
+                Button("Make 15 minutes longer") { nudge(event, day: dragDay, steps: 1, resize: true) }
+            }
+        }
         .accessibilityIdentifier("calendarEvent")
+        // The bottom edge, over the block (its own element, outside the
+        // block's gestures): its drag changes the end.
+        .overlay(alignment: .bottom) {
+            if let dragDay {
+                ResizeEdge(title: event.title)
+                    .gesture(dragGesture(event, day: dragDay, resize: true))
+            }
+        }
+    }
+
+    /// The draggable bottom edge of an event: the up-down cursor on it.
+    private struct ResizeEdge: View {
+        let title: String
+        @State private var cursorPushed = false
+
+        var body: some View {
+            Color.clear
+                .frame(height: 6)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    if inside, !cursorPushed {
+                        NSCursor.resizeUpDown.push()
+                        cursorPushed = true
+                    } else if !inside, cursorPushed {
+                        NSCursor.pop()
+                        cursorPushed = false
+                    }
+                }
+                .onDisappear {
+                    if cursorPushed { NSCursor.pop() }
+                    cursorPushed = false
+                }
+                // Found by the UI tests; VoiceOver has the block's own
+                // "longer / shorter" actions instead.
+                .accessibilityElement()
+                .accessibilityLabel("End of \(title)")
+                .accessibilityIdentifier("calendarEventResize")
+        }
     }
 
     private enum ChipStyle {

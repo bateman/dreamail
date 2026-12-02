@@ -14,6 +14,30 @@ minor versions may still change behavior.
   the sender, no series, write access, and no event with that UID, even a
   deleted one, in the primary calendar.
 
+- **Calendar side panel: answer invitations, drag events, recurring events
+  (behind the Calendar build switch).** In a build with
+  `DREAMAIL_CALENDAR = YES`, an invitation's popover has "Going?" with
+  Yes, No and Maybe. The answer goes the way the invitation card in a
+  message sends it on the calendar: Google Calendar tells the organizer
+  once, and no e-mail goes. The card and the panel show the same answer,
+  wherever it was given. Where the card would answer by e-mail instead (a
+  copy added from an invitation e-mail, an invitation on a calendar other
+  than your primary one), the buttons are dimmed and say why. Drag an
+  event to move it within the day, or drag its bottom edge to make it
+  longer or shorter, in 15-minute steps; with guests, DreaMail asks
+  whether to send update emails, as Google Calendar does. If Google does
+  not take the change, the event goes back where it was. Only events
+  whose time you may change can be dragged, never offline. VoiceOver
+  users have the same as actions: move 15 minutes earlier or later, make
+  15 minutes longer or shorter. Recurring events can now be edited,
+  deleted, dragged and answered: DreaMail asks "This event" or "All
+  events". "All events" changes the series on its own date and keeps
+  the changes made to single events; moving a whole series to another
+  day, or between all-day and timed, is left to Google Calendar. A
+  deleted series also gets "Event deleted · Undo" for ten seconds.
+  "This and following events" is not offered yet. No new Google
+  permission is asked.
+
 - **Calendar side panel, create, edit and delete (behind the Calendar build
   switch).** In a build with `DREAMAIL_CALENDAR = YES`, click an empty time
   in the panel for a one-hour event, or drag for a span, and fill in the
