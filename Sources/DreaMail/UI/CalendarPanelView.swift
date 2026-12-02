@@ -60,7 +60,8 @@ struct CalendarPanelView: View {
     // and drags (§10.6): the event under the pointer, and events drawn at
     // their dropped time until their write ends (a failed one goes back).
     @State private var scopeQuestion: PendingWrite?
-    @State private var dragging: DragState?
+    /// Reset by SwiftUI when a drag ends or is cancelled.
+    @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
 
     struct UndoDelete: Equatable {
@@ -304,7 +305,7 @@ struct CalendarPanelView: View {
 
     /// Yes / No / Maybe in the popover.
     private func respond(_ record: CalendarPanelEventRecord, _ response: CalendarResponse) {
-        guard record.selfResponse != response.rawValue || record.recurringEventId != nil else { return }
+        guard !writing, record.selfResponse != response.rawValue || record.recurringEventId != nil else { return }
         begin(PendingWrite(kind: .respond(record, response), editing: nil))
     }
 
@@ -333,21 +334,20 @@ struct CalendarPanelView: View {
     /// The body (`resize` false) or the bottom edge, in 15-minute steps.
     /// Measured in the window's space: the block moves under the pointer.
     private func dragGesture(_ event: CalendarDayEvent, day: DateInterval, resize: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .onChanged { value in
-                guard let record = event.record, !writing, moved[event.id] == nil else { return }
-                let dy = value.translation.height
-                let span = resize
-                    ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
-                    : CalendarPanelDrag.moved(start: record.startAt, end: record.endAt, by: dy, day: day)
-                if dragging?.id != event.id { selected = nil }
-                dragging = DragState(id: event.id, span: span)
+        func span(_ dy: CGFloat) -> DateInterval? {
+            guard let record = event.record, !writing, moved[event.id] == nil else { return nil }
+            return resize
+                ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
+                : CalendarPanelDrag.moved(start: record.startAt, end: record.endAt, by: dy, day: day)
+        }
+        return DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($dragging) { value, state, _ in
+                state = span(value.translation.height).map { DragState(id: event.id, span: $0) }
             }
-            .onEnded { _ in
-                guard let drag = dragging, drag.id == event.id else { return }
-                dragging = nil
-                guard let record = event.record else { return }
-                drop(record, eventId: event.id, to: drag.span)
+            .onChanged { _ in if selected == event.id { selected = nil } }
+            .onEnded { value in
+                guard let record = event.record, let end = span(value.translation.height) else { return }
+                drop(record, eventId: event.id, to: end)
             }
     }
 

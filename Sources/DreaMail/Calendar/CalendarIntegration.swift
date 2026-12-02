@@ -554,6 +554,13 @@ final class CalendarIntegration {
             }
         }
         result.emailSent = await sendEmail()
+        // The calendar did not take the answer and the e-mail sent it: the
+        // card must not keep showing Google's earlier answer over it.
+        if result.emailSent, result.calendarFailure != nil, var stale = findings {
+            stale.event?.selfResponse = nil
+            result.findings = stale
+            located[LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)] = nil
+        }
         guard result.emailSent, deps.enabled,
               case .connected(let grant) = status(for: accountId) else { return result }
         var base = findings ?? CalendarInviteFindings(grant: grant)

@@ -378,6 +378,24 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         XCTAssertEqual(last.findings?.calendarAnswer(for: facts), .declined)
     }
 
+    func testACardAnswerThatFellBackToEmailDropsGooglesEarlierAnswer() async throws {
+        let h = try await harness()
+        let facts = CalendarInviteFacts(uid: "uid-invited", summary: "Event invited", organizerEmail: "o@example.com",
+                                        span: CalendarSpan(start: at(11), end: at(12), isAllDay: false))
+        _ = await respond(h, try cached(h, "invited"), .accepted)
+        let check = await h.integration.check(facts, messageId: "m1", accountId: account)
+        let findings = try XCTUnwrap(check.findings)
+        XCTAssertEqual(findings.calendarAnswer(for: facts), .accepted)
+        h.state.writeStatus = 412
+        let result = await h.integration.answer(
+            .declined, facts: facts, findings: findings, accountId: account, organizerIsSender: true,
+            senderAuthenticated: true, messageId: "m1") { true }
+        XCTAssertFalse(result.calendarWritten)
+        XCTAssertTrue(result.emailSent)
+        XCTAssertNil(result.findings?.calendarAnswer(for: facts),
+                     "the card shows the answer the e-mail sent, not Google's earlier one")
+    }
+
     func testTheCardKeepsItsOwnAnswerWhenTheEmailIsTheRoute() {
         let facts = CalendarInviteFacts(uid: "u", organizerEmail: "o@example.com",
                                         span: CalendarSpan(start: at(11), end: at(12), isAllDay: false))
@@ -461,6 +479,23 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         // The same day change on this instance alone is fine.
         let r3 = await update(h, instance, otherDay, scope: .thisEvent)
         XCTAssertEqual(r3, saved)
+    }
+
+    /// Shown in UTC, kept in New York: 03:00Z is 22:00 the day before in
+    /// New York; an hour later there is the next New York day. The series'
+    /// time of day is set in its own zone, so that is a day change.
+    func testAllEventsRefusesADayChangeInTheEventsOwnZone() {
+        var old = CalendarEventDraft(accountId: account, calendarId: account, start: at(3), end: at(4),
+                                     timeZone: "America/New_York")
+        old.title = "Late call"
+        var new = old
+        new.start = at(5.5)
+        new.end = at(6.5)
+        XCTAssertEqual(CalendarEventBody.seriesProblem(from: old, to: new, zone: utc),
+                       CalendarEventBody.seriesDayMessage)
+        new.start = at(3.5)
+        new.end = at(4.5)
+        XCTAssertNil(CalendarEventBody.seriesProblem(from: old, to: new, zone: utc), "same day in both zones")
     }
 
     func testASeriesChangedElsewhereIsNeverOverwritten() async throws {

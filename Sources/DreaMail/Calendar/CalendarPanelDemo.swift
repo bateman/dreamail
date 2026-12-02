@@ -303,10 +303,17 @@ enum CalendarPanelDemo {
         func applied(to items: [[String: Any]], calendarId: String, zone: TimeZone) -> [[String: Any]] {
             lock.withLock {
                 items.compactMap { item -> [String: Any]? in
-                    guard let id = item["id"] as? String, !deleted.contains(key(calendarId, id)) else { return nil }
+                    guard let id = item["id"] as? String, !deleted.contains(key(calendarId, id)),
+                          !seriesDeleted(item, calendarId: calendarId) else { return nil }
                     return edited[key(calendarId, id)] ?? seriesApplied(item, calendarId: calendarId, zone: zone)
                 } + (created[calendarId] ?? [])
             }
+        }
+
+        /// The item's series was deleted: its instances go with it, those
+        /// changed on their own too, as Google's. Called under the lock.
+        private func seriesDeleted(_ item: [String: Any], calendarId: String) -> Bool {
+            (item["recurringEventId"] as? String).map { deleted.contains(key(calendarId, $0)) } ?? false
         }
 
         /// An instance as its series' master now has it: gone with the
@@ -377,7 +384,9 @@ enum CalendarPanelDemo {
             lock.withLock {
                 guard !deleted.contains(key(calendarId, eventId)) else { return nil }
                 if let item = created[calendarId]?.first(where: { $0["id"] as? String == eventId }) { return item }
-                if let item = edited[key(calendarId, eventId)] { return item }
+                if let item = edited[key(calendarId, eventId)] {
+                    return seriesDeleted(item, calendarId: calendarId) ? nil : item
+                }
                 return generated.flatMap { seriesApplied($0, calendarId: calendarId, zone: zone) }
             }
         }

@@ -235,7 +235,7 @@ struct CalendarPanelPermissions: Equatable, Sendable {
         guard isGuest(event) else { return nil }
         if offline { return offlineNote }
         if !canWrite { return noWriteNote }
-        if event.importedCopy || event.privateCopy { return copyAnswerNote }
+        if event.importedCopy { return copyAnswerNote }
         let mine = event.attendeeList.contains {
             $0.isSelf && $0.email.caseInsensitiveCompare(event.accountId) == .orderedSame
         }
@@ -469,11 +469,15 @@ enum CalendarEventBody {
     /// What "All events" cannot do here: switch between all-day and timed,
     /// or move to another day (a weekly rule would need its weekday
     /// changed). A new time of day, a new length and every other field go.
+    /// The day is compared in the display zone and in the event's own zone,
+    /// where the series' time of day is set (`seriesTime`).
     static func seriesProblem(from old: CalendarEventDraft, to new: CalendarEventDraft,
                               zone: TimeZone) -> String? {
         if old.isAllDay != new.isAllDay { return seriesAllDayMessage }
         guard timeChanged(from: old, to: new) else { return nil }
-        if new.isAllDay || day(old.start, in: zone) != day(new.start, in: zone) { return seriesDayMessage }
+        let eventZone = TimeZone(identifier: new.timeZone) ?? zone
+        if new.isAllDay || day(old.start, in: zone) != day(new.start, in: zone)
+            || day(old.start, in: eventZone) != day(new.start, in: eventZone) { return seriesDayMessage }
         return nil
     }
 
