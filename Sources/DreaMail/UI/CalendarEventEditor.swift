@@ -47,7 +47,7 @@ struct CalendarEventEditor: View {
             TextField("Add title", text: $draft.title)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 14, weight: .medium))
-                .disabled(!permissions.editFields)
+                .disabled(!permissions.editFields || original?.titleLossy == true)
                 .accessibilityIdentifier("calendarEditorTitle")
             times
             calendarPicker
@@ -58,6 +58,11 @@ struct CalendarEventEditor: View {
                     .accessibilityIdentifier("calendarEditorMeet")
             }
             if full { moreFields }
+            if let original, original.titleLossy || original.locationLossy || original.detailsLossy {
+                Text("Text with formatting or over DreaMail's length limit can only be changed in Google Calendar.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let note = permissions.note {
                 Text(note).font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -206,7 +211,7 @@ struct CalendarEventEditor: View {
         TextField("Add location", text: $draft.location)
             .textFieldStyle(.roundedBorder)
             .font(.system(size: 12))
-            .disabled(!permissions.editFields)
+            .disabled(!permissions.editFields || original?.locationLossy == true)
             .accessibilityIdentifier("calendarEditorLocation")
         VStack(alignment: .leading, spacing: 2) {
             Text("Description").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -214,7 +219,7 @@ struct CalendarEventEditor: View {
                 .font(.system(size: 12))
                 .frame(height: 90)
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.3)))
-                .disabled(!permissions.editFields)
+                .disabled(!permissions.editFields || original?.detailsLossy == true)
                 .accessibilityIdentifier("calendarEditorDescription")
         }
         if !palette.isEmpty {

@@ -39,7 +39,8 @@ private enum EditFixture {
         \(event("modifiable", hour: 12, other + #","guestsCanModify":true,"attendees":[\#(invitedSelf),{"email":"g2@example.com"}]"#)),
         \(event("series", hour: 13, mine + #","recurringEventId":"s"#)),
         \(event("locked", hour: 14, mine + #","locked":true"#)),
-        \(event("focus", hour: 15, mine + #","eventType":"focusTime"#))
+        \(event("focus", hour: 15, mine + #","eventType":"focusTime"#)),
+        \(event("rich", hour: 16, mine + #","description":"Agenda: <b>bold</b>","location":"Room 1"#))
         ]}
         """
 
@@ -425,6 +426,23 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertEqual(last.last?.value(forHTTPHeaderField: "If-Match"), "\"etag-written\"")
     }
 
+    func testFormattedTextIsNeverSentBackPlain() async throws {
+        let h = try await harness()
+        let rich = try cached(h, "rich")
+        XCTAssertTrue(rich.detailsLossy, "HTML removed in the cache")
+        XCTAssertFalse(rich.titleLossy || rich.locationLossy)
+        var d = CalendarEventDraft(rich, zone: utc)
+        d.details = "Agenda: bold, edited"
+        let refused = await update(h, rich, d)
+        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyTextMessage))
+        XCTAssertTrue(writes(h).isEmpty)
+        d = CalendarEventDraft(rich, zone: utc)
+        d.location = "Room 2"
+        let saved = await update(h, rich, d)
+        XCTAssertTrue(saved.saved, "the other fields still change")
+        XCTAssertEqual(Set(body(writes(h).last).keys), ["location"], "the description is not sent")
+    }
+
     // MARK: - Delete
 
     func testDeleteSendsTheETagAndTheChoice() async throws {
@@ -694,7 +712,8 @@ final class CalendarPanelEditTests: XCTestCase {
         try q.read { db in
             let columns = Set(try db.columns(in: "calendarPanelEvent").map(\.name))
             XCTAssertTrue(columns.isSuperset(of: ["etag", "guestsCanModify", "locked", "privateCopy",
-                                                  "conferenceStatus", "timeZone"]))
+                                                  "conferenceStatus", "timeZone", "titleLossy",
+                                                  "locationLossy", "detailsLossy"]))
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelEvent"), 0,
                            "read again with ETags at the next refresh")
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar"), 1)

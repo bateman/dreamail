@@ -420,6 +420,8 @@ extension CalendarIntegration {
     static let offlineWriteMessage = "You're offline. Nothing was changed in Google Calendar."
     static let meetFailedMessage = "The event was saved without a Google Meet link."
     static let notAllowedMessage = "This change isn't allowed for this event."
+    static let lossyTextMessage = "This text has formatting or length DreaMail can't keep. "
+        + "Change it in Google Calendar."
 
     /// Calendars a new event can go to: writable, of an account whose
     /// grant writes events (§10.3, grouped by account in the picker).
@@ -489,6 +491,11 @@ extension CalendarIntegration {
             || (old.colorId != draft.colorId && !p.changeColor) || (moved && !p.move)
             || draft.accountId != event.accountId
         if refused { return .refused(p.note ?? Self.notAllowedMessage) }
+        // Never the cache's plain, shortened copy over Google's text.
+        if (event.titleLossy && old.title != draft.title) || (event.locationLossy && old.location != draft.location)
+            || (event.detailsLossy && old.details != draft.details) {
+            return .refused(Self.lossyTextMessage)
+        }
         var destination: CalendarPanelCalendarRecord?
         if moved {
             guard let target = await panelCalendar(event.accountId, draft.calendarId),

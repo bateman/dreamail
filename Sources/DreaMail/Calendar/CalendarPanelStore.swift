@@ -95,6 +95,12 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     var conferenceStatus: String? = nil
     /// The event's own time zone (`start.timeZone`), shown in the editor.
     var timeZone: String? = nil
+    /// The cached text is not Google's own (HTML removed, cut short,
+    /// characters made safe): editing it here would send the cached copy
+    /// back over Google's, so the editor leaves it alone.
+    var titleLossy: Bool = false
+    var locationLossy: Bool = false
+    var detailsLossy: Bool = false
 
     var attendeeList: [CalendarPanelAttendee] {
         (try? JSONDecoder().decode([CalendarPanelAttendee].self, from: Data(attendees.utf8))) ?? []
@@ -181,6 +187,9 @@ enum CalendarPanelStore {
             t.add(column: "privateCopy", .boolean).notNull().defaults(to: false)
             t.add(column: "conferenceStatus", .text)
             t.add(column: "timeZone", .text)
+            t.add(column: "titleLossy", .boolean).notNull().defaults(to: false)
+            t.add(column: "locationLossy", .boolean).notNull().defaults(to: false)
+            t.add(column: "detailsLossy", .boolean).notNull().defaults(to: false)
         }
         try db.execute(sql: "DELETE FROM calendarPanelEvent")
         try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
@@ -383,12 +392,14 @@ enum CalendarPanelStore {
                         label: $0.label.map { CalendarInvite.displaySafe($0, limit: maxLine) })
         }
         let title = CalendarInvite.displaySafe(event.summary ?? "", limit: maxLine)
+        let location = CalendarInvite.displaySafe(event.location ?? "", limit: maxLine)
+        let details = CalendarPanelText.plain(event.description ?? "")
         return CalendarPanelEventRecord(
             accountId: accountId, calendarId: calendar.calendarId, eventId: event.id,
             startAt: span.start, endAt: span.end, isAllDay: span.isAllDay,
             title: title.isEmpty ? untitled : title,
-            location: CalendarInvite.displaySafe(event.location ?? "", limit: maxLine),
-            details: CalendarPanelText.plain(event.description ?? ""),
+            location: location,
+            details: details,
             organizerEmail: event.organizer?.email.map { CalendarInvite.displaySafe($0, limit: maxLine) },
             organizerIsSelf: organizerIsSelf,
             attendees: json(Array(attendees.prefix(maxAttendees))),
@@ -407,7 +418,10 @@ enum CalendarPanelStore {
             privateCopy: event.privateCopy == true,
             conferenceStatus: event.conferenceData?.createRequest?.status?.statusCode
                 .flatMap { ["pending", "failure"].contains($0) ? $0 : nil },
-            timeZone: event.start?.timeZone.map { CalendarInvite.displaySafe($0, limit: 100) })
+            timeZone: event.start?.timeZone.map { CalendarInvite.displaySafe($0, limit: 100) },
+            titleLossy: title != (event.summary ?? ""),
+            locationLossy: location != (event.location ?? ""),
+            detailsLossy: details != (event.description ?? ""))
     }
 
     /// A busy period of a calendar whose events cannot be read.
