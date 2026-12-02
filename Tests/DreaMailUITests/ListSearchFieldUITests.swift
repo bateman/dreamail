@@ -202,6 +202,9 @@ final class ListSearchFieldUITests: XCTestCase {
     /// brings it back, and "Search all of Gmail" is in the results bar.
     func testSearchFromTrashDropsTheFolderTitle() {
         let app = launch(paneHidden: false)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        // The sidebar is collapsed to its icon strip by default: open it.
+        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         let trash = element(app, "sidebar.trash")
         XCTAssertTrue(trash.appears(timeout: 10))
         trash.click()
