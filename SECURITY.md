@@ -194,6 +194,29 @@ it belongs to that same account.
   revoke the Gmail access of the same OAuth client. The user removes the
   grant in their Google account (Security → Third-party access).
 
+## Google Chat (off in this build)
+
+The Chat integration is in development (`docs/chat-analysis.md`, DEC-116 to
+DEC-121) and is compiled in only when the build sets `DREAMAIL_CHAT = YES`
+(empty in `Config/Signing.xcconfig`; `make install` and `make release` take
+the tracked value). With it off nothing reaches the Chat API
+(`https://chat.googleapis.com/`), no Chat scope is asked for and no Chat
+token is read; the tests check it.
+
+With it on, Chat is offered only on personal `@gmail.com` and
+`@googlemail.com` accounts, as a **separate consent** with its own refresh
+token in the Keychain (`chatRefreshToken.<account>`), kept only when Google
+says it belongs to that same account.
+
+- **Scopes, for now:** `chat.spaces.readonly` and
+  `chat.users.readstate.readonly`, plus `userinfo.email` for the account
+  check: enough to count conversations and unread ones.
+- **Stored:** nothing but the refresh token. The counts live in memory;
+  spaces are read without their names.
+- **Never** in logs, the AI context, MCP tools or mail search (DEC-121).
+- **No revocation at Google**, as for Calendar: disconnecting deletes the
+  token here only.
+
 ## What deleting means
 
 When mail leaves DreaMail's local cache (a message deleted or trashed and

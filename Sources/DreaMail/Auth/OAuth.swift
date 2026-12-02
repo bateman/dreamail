@@ -191,6 +191,13 @@ final class OAuthService {
 
     /// Refreshes an access token from a stored refresh token.
     static func refreshAccessToken(refreshToken: String) async throws -> (token: String, expiresIn: Int) {
+        let resp = try await refreshTokenResponse(refreshToken: refreshToken)
+        return (resp.access_token, resp.expires_in)
+    }
+
+    /// The whole refresh response, `scope` included: Google says there
+    /// which scopes the token grants (the Chat grant is read from it).
+    static func refreshTokenResponse(refreshToken: String) async throws -> TokenResponse {
         let clientSecret = try OAuthConfig.clientSecretForRequest()
         let body = [
             "client_id": OAuthConfig.clientID,
@@ -198,8 +205,7 @@ final class OAuthService {
             "refresh_token": refreshToken,
             "grant_type": "refresh_token",
         ]
-        let resp: TokenResponse = try await postForm(OAuthConfig.tokenEndpoint, body)
-        return (resp.access_token, resp.expires_in)
+        return try await postForm(OAuthConfig.tokenEndpoint, body)
     }
 
     private func exchange(code: String, verifier: String, redirectURI: String) async throws -> TokenResponse {
