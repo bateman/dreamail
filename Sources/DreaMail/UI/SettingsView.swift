@@ -453,6 +453,9 @@ struct AccountsSettings: View {
                         if store.calendarUIEnabled {
                             CalendarAccountSettings(accountId: account.id)
                         }
+                        if store.chatUIEnabled, ChatFeatures.isOffered(accountId: account.id) {
+                            ChatAccountSettings(accountId: account.id)
+                        }
                     } footer: {
                         Text("Settings in this box apply to \(account.id) only.")
                             .font(.caption).foregroundStyle(.secondary)

@@ -46,6 +46,12 @@ DREAMAIL_AI_FEATURES =
 // in Local.xcconfig to build it in:  DREAMAIL_CALENDAR = YES
 DREAMAIL_CALENDAR =
 
+// Google Chat integration (DEC-116, in development), expanded into
+// Info.plist as DreaMailChat. Deliberately empty: with it off nothing is
+// shown, no Chat scope is requested and no request reaches the Chat API. Set
+// it in Local.xcconfig to build it in:  DREAMAIL_CHAT = YES
+DREAMAIL_CHAT =
+
 // OpenPGP support, expanded into Info.plist as DreaMailPGP. Deliberately
 // empty: with it off no OpenPGP surface is shown and no message is inspected
 // for OpenPGP structure. Set it in Local.xcconfig to build it in (signature

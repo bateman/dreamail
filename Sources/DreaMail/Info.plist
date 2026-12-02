@@ -43,6 +43,10 @@
 	     DREAMAIL_CALENDAR = YES (see Config/Signing.xcconfig); empty means off. -->
 	<key>DreaMailCalendar</key>
 	<string>$(DREAMAIL_CALENDAR)</string>
+	<!-- Google Chat integration (DEC-116). Empty unless the build sets
+	     DREAMAIL_CHAT = YES (see Config/Signing.xcconfig); empty means off. -->
+	<key>DreaMailChat</key>
+	<string>$(DREAMAIL_CHAT)</string>
 	<!-- OpenPGP support (step 4B). Empty unless the build sets
 	     DREAMAIL_PGP = YES (see Config/Signing.xcconfig); empty means off. -->
 	<key>DreaMailPGP</key>
