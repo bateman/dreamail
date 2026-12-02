@@ -198,6 +198,18 @@ final class ListSearchFieldUITests: XCTestCase {
     /// At the window's minimum size, in the sidebar states the app has
     /// (expanded, strip): no overflow chevron and the field is hittable, with
     /// the pane open and hidden.
+    /// A static text with this text in the top band: the list's title. Not
+    /// the sidebar row of the same name (`titleElement` falls back to it).
+    private func hasTopTitle(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.windows.firstMatch.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text))
+            .allElementsBoundByIndex.contains { $0.exists && $0.frame.minY < 100 }
+    }
+
+    /// The sidebar row's accessibility value, "Selected" while it is highlighted.
+    private func isHighlighted(_ row: XCUIElement) -> Bool {
+        ((row.value as? String) ?? "") == "Selected"
+    }
+
     /// Searching from Trash: the header drops the folder ("Trash"), Clear
     /// brings it back, and "Search all of Gmail" is in the results bar.
     func testSearchFromTrashDropsTheFolderTitle() {
@@ -208,19 +220,19 @@ final class ListSearchFieldUITests: XCTestCase {
         let trash = element(app, "sidebar.trash")
         XCTAssertTrue(trash.appears(timeout: 10))
         trash.click()
-        XCTAssertTrue(titleElement(app, "Trash").exists, "Trash is titled before searching")
-        XCTAssertTrue(waitUntil { trash.isSelected }, "Trash is highlighted before searching")
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Trash") }, "Trash is titled before searching")
+        XCTAssertTrue(waitUntil { self.isHighlighted(trash) }, "Trash is highlighted before searching")
         app.typeKey("/", modifierFlags: [])
         XCTAssertTrue(waitUntil { self.hasFocus(self.textField(app)) })
         app.typeText("zzzznomatch")
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitUntil { self.titleElement(app, "Search").exists }, "the title is \"Search\" while searching")
-        XCTAssertFalse(titleElement(app, "Trash").exists, "no \"Trash\" title while searching")
-        XCTAssertTrue(waitUntil { !trash.isSelected }, "no folder is highlighted in the sidebar while searching")
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Search") }, "the title is \"Search\" while searching")
+        XCTAssertFalse(hasTopTitle(app, "Trash"), "no \"Trash\" title while searching")
+        XCTAssertTrue(waitUntil { !self.isHighlighted(trash) }, "no folder is highlighted in the sidebar while searching")
         XCTAssertTrue(element(app, "searchAllGmail").exists, "\"Search all of Gmail\" is in the results bar")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitUntil { self.titleElement(app, "Trash").exists }, "Clear brings back \"Trash\"")
-        XCTAssertTrue(waitUntil { trash.isSelected }, "Clear brings back the highlight")
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Trash") }, "Clear brings back \"Trash\"")
+        XCTAssertTrue(waitUntil { self.isHighlighted(trash) }, "Clear brings back the highlight")
     }
 
     func testNoOverflowAtTheMinimumWindow() {

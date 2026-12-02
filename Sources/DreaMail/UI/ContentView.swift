@@ -2253,6 +2253,7 @@ struct Sidebar: View {
                                painted: accent.paintsSelection || selected))
         .environment(\.sidebarRowSelected, selected)
         .accessibilityIdentifier(sidebarAccessibilityID(for: view))
+        .accessibilityValue(selected ? "Selected" : "")
         // The selection band in the custom accent (`AccentSelectionBackground`).
         .listRowBackground(AccentSelectionBackground.sidebar(selected: selected, accent: accent))
         .simultaneousGesture(
