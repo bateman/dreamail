@@ -93,9 +93,9 @@ struct SidebarLabelRow: View {
     var body: some View {
         let view = MailboxView.label(account: node.accountId, labelId: node.gmailLabelId,
                                      name: node.fullName)
-        let selected = store.selectedView == view
+        let selected = store.highlightedView == view
         // Same reselect gating as the system rows (`Sidebar.sidebarItem`).
-        let reselect = ListReselectPolicy.mountsHandler(row: view, selected: store.selectedView)
+        let reselect = ListReselectPolicy.mountsHandler(row: Optional(view), selected: store.highlightedView)
         let unread = store.unreadCounts[SidebarCounts.labelKey(
             accountId: node.accountId, labelId: node.gmailLabelId)] ?? 0
         Label {

@@ -96,8 +96,11 @@ final class ListSearchFieldUITests: XCTestCase {
         let focus = app.toolbars.buttons.matching(NSPredicate(format: "label == 'Focus Conversation' OR label == 'Exit Focus'")).firstMatch
         XCTAssertTrue(focus.exists && focus.isHittable, "\(when): the focus button is in the toolbar and hittable")
         if searching {
-            let all = app.toolbars.buttons.matching(NSPredicate(format: "label CONTAINS 'Search all of Gmail' OR label CONTAINS 'Searching'")).firstMatch
-            XCTAssertTrue(all.exists && all.isHittable, "\(when): \"Search all of Gmail\" is in the toolbar and hittable")
+            // "Search all of Gmail" lives in the results bar, not the toolbar.
+            let inToolbar = app.toolbars.buttons.matching(NSPredicate(format: "label CONTAINS 'Search all of Gmail' OR label CONTAINS 'Searching'")).firstMatch
+            XCTAssertFalse(inToolbar.exists, "\(when): \"Search all of Gmail\" is not a toolbar item")
+            let all = element(app, "searchAllGmail")
+            XCTAssertTrue(all.exists && all.isHittable, "\(when): \"Search all of Gmail\" is in the results bar and hittable")
         }
         let askAI = app.toolbars.buttons["Ask AI"]
         if askAI.exists { XCTAssertTrue(askAI.isHittable, "\(when): Ask AI is hittable") }
@@ -195,6 +198,43 @@ final class ListSearchFieldUITests: XCTestCase {
     /// At the window's minimum size, in the sidebar states the app has
     /// (expanded, strip): no overflow chevron and the field is hittable, with
     /// the pane open and hidden.
+    /// A static text with this text in the top band: the list's title. Not
+    /// the sidebar row of the same name (`titleElement` falls back to it).
+    private func hasTopTitle(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.windows.firstMatch.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text))
+            .allElementsBoundByIndex.contains { $0.exists && $0.frame.minY < 100 }
+    }
+
+    /// The sidebar row's accessibility value, "Selected" while it is highlighted.
+    private func isHighlighted(_ row: XCUIElement) -> Bool {
+        ((row.value as? String) ?? "") == "Selected"
+    }
+
+    /// Searching from Trash: the header drops the folder ("Trash"), Clear
+    /// brings it back, and "Search all of Gmail" is in the results bar.
+    func testSearchFromTrashDropsTheFolderTitle() {
+        let app = launch(paneHidden: false)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        // The sidebar is collapsed to its icon strip by default: open it.
+        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        let trash = element(app, "sidebar.trash")
+        XCTAssertTrue(trash.appears(timeout: 10))
+        trash.click()
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Trash") }, "Trash is titled before searching")
+        XCTAssertTrue(waitUntil { self.isHighlighted(trash) }, "Trash is highlighted before searching")
+        app.typeKey("/", modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.hasFocus(self.textField(app)) })
+        app.typeText("zzzznomatch")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Search") }, "the title is \"Search\" while searching")
+        XCTAssertFalse(hasTopTitle(app, "Trash"), "no \"Trash\" title while searching")
+        XCTAssertTrue(waitUntil { !self.isHighlighted(trash) }, "no folder is highlighted in the sidebar while searching")
+        XCTAssertTrue(element(app, "searchAllGmail").exists, "\"Search all of Gmail\" is in the results bar")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitUntil { self.hasTopTitle(app, "Trash") }, "Clear brings back \"Trash\"")
+        XCTAssertTrue(waitUntil { self.isHighlighted(trash) }, "Clear brings back the highlight")
+    }
+
     func testNoOverflowAtTheMinimumWindow() {
         let app = launch(paneHidden: false)
         XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
@@ -205,7 +245,7 @@ final class ListSearchFieldUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(element(app, "sidebarStrip").appears(timeout: 5))
         assertToolbarIntact(app, "minimum window, sidebar collapsed")
-        // A search in progress adds "Search all of Gmail" to the bar.
+        // A search in progress shows "Search all of Gmail" in the results bar.
         app.typeKey("/", modifierFlags: [])
         XCTAssertTrue(waitUntil { self.hasFocus(self.textField(app)) })
         app.typeText("zzzznomatch")
