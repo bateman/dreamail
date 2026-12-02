@@ -385,7 +385,11 @@ struct ContentView: View {
         .onChange(of: store.chips) { store.reloadThreadsDebounced() }
         .onAppear {
             store.readingPaneHiddenForCompose = effectivePaneHidden
-            store.openDetail(store.selectedThreadId)
+            // No `openDetail(selectedThreadId)` here: an open conversation is
+            // already in the store (`openedThreadId`), and a selection that
+            // is only the quiet top-row highlight must stay closed. On macOS
+            // 27 this view can appear after that highlight, and opening it
+            // replaced the list with the newest conversation at launch.
             installKeyMonitor()
             // Don't let the search field start with keyboard focus —
             // it would swallow Esc/j/k until clicked away.
