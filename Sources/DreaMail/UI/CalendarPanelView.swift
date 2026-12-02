@@ -38,6 +38,8 @@ struct CalendarPanelView: View {
     @State private var events: [CalendarDayEvent] = []
     @State private var unavailableOffline = false
     @State private var allDayExpanded = false
+    /// The header's date picker (a month grid popover).
+    @State private var pickerShown = false
     /// The event clicked once (highlighted), and the one whose popover is
     /// open (a double click, Return or Space, "Open" in its menu).
     @State private var selected: String?
@@ -703,11 +705,34 @@ struct CalendarPanelView: View {
             .buttonStyle(.borderless)
             .accessibilityIdentifier("calendarPanelNext")
             .help("Next day")
-            Text(CalendarDayLayout.dateLabel(day, calendar: calendar))
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .accessibilityIdentifier("calendarPanelDate")
+            Button { pickerShown.toggle() } label: {
+                HStack(spacing: 3) {
+                    Text(CalendarMonthGrid.shortDate(day.start, calendar: calendar))
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(CalendarDayLayout.dateLabel(day, calendar: calendar))
+            .accessibilityHint("Choose a day")
+            .accessibilityIdentifier("calendarPanelDate")
+            .help("Choose a day")
+            .popover(isPresented: $pickerShown, arrowEdge: .bottom) {
+                CalendarDatePicker(selected: dayStart, calendar: calendar,
+                                   onPick: { picked in
+                                       dayStart = calendar.startOfDay(for: picked)
+                                       pickerShown = false
+                                   },
+                                   onClose: { pickerShown = false })
+            }
+            // Return and Space belong to the picker while it is open, not to
+            // a selected event.
+            .onChange(of: pickerShown) { _, shown in if shown { selected = nil } }
             Spacer(minLength: 4)
             Button(action: onClose) {
                 Label("Hide Calendar", systemImage: "xmark")
@@ -1315,17 +1340,26 @@ struct CalendarPanelButton: View {
     @AppStorage(CalendarPanelLayout.shownKey) private var shown = false
 
     var body: some View {
+        // The look of the sidebar and reading-pane toolbar buttons on
+        // macOS 27: an icon in a glass capsule, at the control's own size
+        // and symbol weight, with the system's hover and pressed states. The
+        // open panel tints the glass (the "on" state). A toolbar item would
+        // get this for free, but this is a title-bar accessory: a toolbar
+        // item broke the split dividers (#182).
         Button {
             shown.toggle()
         } label: {
             Label(shown ? "Hide Calendar" : "Show Calendar", systemImage: "calendar")
                 .labelStyle(.iconOnly)
-                .font(.system(size: 15))
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(shown ? Color.accentColor : nil)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
+        // XCUITest on macOS does not read `isSelected` from the trait: the
+        // value says it too.
+        .accessibilityValue(shown ? "on" : "off")
+        .accessibilityAddTraits(shown ? .isSelected : [])
         .accessibilityIdentifier("calendarPanelButton")
         .help(shown ? "Hide Calendar (⌥⌘K)" : "Show Calendar (⌥⌘K)")
     }

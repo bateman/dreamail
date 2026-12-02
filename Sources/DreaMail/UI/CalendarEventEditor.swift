@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Quick create and the full editor of the Calendar side panel (§10.3 and
 /// §10.4 of `docs/calendar-side-panel-analysis.md`), as Google Calendar's:
@@ -228,7 +229,7 @@ struct CalendarEventEditor: View {
                     Label {
                         Text(Self.colourNames[entry.id] ?? entry.id)
                     } icon: {
-                        Image(systemName: "circle.fill").foregroundStyle(CalendarPanelView.color(entry.hex))
+                        Image(nsImage: Self.colourDot(entry.hex))
                     }
                     .tag(Optional(entry.id))
                 }
@@ -237,5 +238,23 @@ struct CalendarEventEditor: View {
             .disabled(!permissions.changeColor)
             .accessibilityIdentifier("calendarEditorColour")
         }
+    }
+}
+
+extension CalendarEventEditor {
+    /// A palette dot as a coloured image that is not a template. In a macOS
+    /// `Picker` menu a symbol with `foregroundStyle` is drawn as a template
+    /// and every dot took the accent colour; an `NSImage` with
+    /// `isTemplate = false` keeps its own colour.
+    static func colourDot(_ hex: String?, diameter: CGFloat = 10) -> NSImage {
+        let rgb = LabelRGB(hexString: hex) ?? LabelRGB(hex: 0x039BE5)
+        let colour = NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
+        let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            colour.setFill()
+            NSBezierPath(ovalIn: rect).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
     }
 }

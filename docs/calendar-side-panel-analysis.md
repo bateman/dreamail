@@ -380,6 +380,17 @@ panel's window only (proposed DEC-110).
   overflow menu when the reading pane was narrow (CI, 210 pt), and the
   extra item raised the column's minimum width, which squeezed the sidebar
   to its minimum at launch. ⌥⌘K is the View menu's "Show Calendar".
+- Look (PR "calendar-panel-date-picker"): the accessory is still in the
+  title bar, but drawn like the sidebar and reading-pane toolbar buttons of
+  macOS 27: `.buttonStyle(.glass)` with a capsule shape, the symbol at the
+  control's own size and weight (no fixed font or frame), the system's hover
+  and pressed states. While the panel is open the glass is tinted with the
+  accent colour (the "on" state), and the button's accessibility value is
+  "on" / "off". A toolbar item would match for free but is excluded: it
+  broke the split dividers (#182, `SplitDividerUITests`). The UI test
+  `CalendarPanelDatePickerUITests` attaches the top 60 pt of the window, kept
+  always, with the three buttons side by side (closed and open), to compare
+  them in the CI artifacts.
 - **Panel**: inside that column, **below the toolbar**, on its trailing
   side (an `HStack` in the column's content: conversation | divider |
   panel). Because the column's own frame does not change, the button does
@@ -501,6 +512,31 @@ Other layouts:
   refresh, Esc closes the popover. These never fire while focus is in the
   list or the conversation, where DreaMail's single-key mail shortcuts
   live (`Support/KeyBindings.swift`).
+
+### 8.4 Header and date picker [P]
+
+- The header keeps `Today` and the `<` `>` arrows. The date is short and
+  localized ("Wed, 2 Dec"; template `EEEdMMM`) in a borderless button with a
+  small chevron, as Gmail's side panel. Its accessibility label is the full
+  date ("Wednesday, 2 December"), with the hint "Choose a day".
+- The button opens a popover with a month grid (`CalendarDatePicker`):
+  - the month title with `<` / `>` to change month;
+  - weekday initials from the calendar's first weekday (the user's locale);
+  - days of the adjacent months in grey, always 5 or 6 rows
+    (`CalendarMonthGrid`, unit-tested);
+  - the day on screen filled with the accent colour, today ringed.
+- A click on a day moves the panel to that day and closes the popover.
+  Selecting an event is cleared while the picker is open, so Return and
+  Space belong to the picker.
+- Keyboard and VoiceOver: the grid takes focus when the popover opens;
+  arrow keys move the keyboard's day by a day or a week (across months),
+  Return or Space picks it, Escape closes. Each day is a button with its
+  full date as label ("Wednesday, 2 December 2026, today"), the picked day
+  has the selected trait, and the grid is a container labelled "Choose a
+  day".
+- Event colour menu (editor): each dot is an `NSImage` circle with
+  `isTemplate = false`; as a symbol with `foregroundStyle` in a macOS menu
+  `Picker` it was a template and every entry took the accent colour.
 
 ## 9. Calendar picker and colours [P]
 
