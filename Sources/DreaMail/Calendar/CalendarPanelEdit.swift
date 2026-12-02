@@ -3,8 +3,13 @@ import GRDB
 
 // The side panel's writes (PR 3 of `docs/calendar-side-panel-analysis.md`,
 // §10.3 and §10.4): create, edit, move and delete single events, behind
-// `DREAMAIL_CALENDAR`. Recurring events stay read-only here (PR 4 and 5).
+// `DREAMAIL_CALENDAR`. PR 4 (§10.5, §10.6, §13): RSVP, drag, and recurring
+// events for "This event" or "All events" ("This and following" is PR 5).
 //
+// - An RSVP takes the invitation card's own calendar path
+//   (`CalendarClient.respond`, DEC-100): Google tells the organizer once;
+//   no e-mail goes, and copies Google answers nobody for are refused here.
+
 // - Every patch, move and delete sends the cached ETag as `If-Match`: a
 //   change made elsewhere fails with 412, the account is read again and the
 //   panel says so; nothing is overwritten silently.
@@ -18,6 +23,16 @@ import GRDB
 /// Whether guests hear of a write (`sendUpdates`): the panel's name for it,
 /// so the views need not name the client (only the Calendar folder does).
 typealias CalendarSendUpdates = CalendarClient.SendUpdates
+
+/// Which events of a series a write touches (§10.5). "This and following"
+/// needs a split of the series, with no API operation for it: PR 5.
+enum CalendarRecurrenceScope: Equatable, Sendable {
+    /// The instance only: its own id (`events.patch`/`delete` of it).
+    case thisEvent
+    /// The series: its master (`recurringEventId`), under the master's
+    /// own ETag. Instances changed on their own keep their changes.
+    case allEvents
+}
 
 // MARK: - Draft
 
@@ -127,6 +142,11 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     var deleteRemovesOwnCopyOnly = false
     /// Why something is not offered; nil when everything is.
     var note: String?
+    /// The user is a guest: the popover shows Yes / No / Maybe (§10.2).
+    var isGuest = false
+    /// The answer can be set here (`respondNote` says why not).
+    var respond = false
+    var respondNote: String?
 
     var canEdit: Bool { editFields || editGuests || changeColor || move }
 
@@ -134,7 +154,9 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     static let noWriteNote = "Google Calendar access for this account does not allow changes. "
         + "Reconnect in Settings to grant it."
     static let busyOnlyNote = "Only free/busy times are shared for this calendar."
-    static let recurringNote = "Recurring events can't be changed here yet. Use Open in Google Calendar."
+    static let copyAnswerNote = "This copy was added from an invitation email. Answer from that email, "
+        + "so the organizer hears from you once."
+    static let otherCalendarAnswerNote = "Invitations are answered here only on your primary calendar."
     static let readOnlyNote = "This calendar is read-only."
     static let specialTypeNote = "This kind of event can't be changed here."
     static let specialTypeDeleteNote = "This kind of event can only be deleted here."
@@ -154,10 +176,14 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     static func of(_ event: CalendarPanelEventRecord, calendar: CalendarPanelCalendarRecord?,
                    canWrite: Bool, offline: Bool) -> CalendarPanelPermissions {
         var p = CalendarPanelPermissions()
+        let attendees = event.attendeeList
+        p.isGuest = isGuest(event, attendees: attendees)
+        p.respondNote = answerRefusal(event, attendees: attendees, calendar: calendar, canWrite: canWrite,
+                                      offline: offline)
+        p.respond = p.isGuest && p.respondNote == nil
         guard !offline else { p.note = offlineNote; return p }
         guard canWrite else { p.note = noWriteNote; return p }
         guard !event.busyOnly, calendar?.isBusyOnly != true else { p.note = busyOnlyNote; return p }
-        guard event.recurringEventId == nil else { p.note = recurringNote; return p }
         guard let calendar, isWritable(calendar) else { p.note = readOnlyNote; return p }
         let organizer = event.organizerIsSelf
         switch event.eventType ?? "default" {
@@ -182,7 +208,9 @@ struct CalendarPanelPermissions: Equatable, Sendable {
             p.editFields = true
             p.editGuests = true
             p.addMeet = true
-            p.move = true
+            // An instance cannot leave its series, nor a series be moved
+            // here as a whole.
+            p.move = event.recurringEventId == nil
         } else if event.guestsCanModify {
             // As the organizer, except what only the organizer may set
             // (guest permissions, §5) and taking the event elsewhere.
@@ -192,6 +220,30 @@ struct CalendarPanelPermissions: Equatable, Sendable {
             p.note = guestNote
         }
         return p
+    }
+
+    /// Invited, not organizing: the user's own attendee entry is there.
+    static func isGuest(_ event: CalendarPanelEventRecord, attendees: [CalendarPanelAttendee]? = nil) -> Bool {
+        !event.busyOnly && !event.organizerIsSelf && (attendees ?? event.attendeeList).contains { $0.isSelf }
+    }
+
+    /// Why the user cannot answer here, as the invitation card's rules
+    /// (`CalendarRSVPRoute`, DEC-100): only on the primary calendar, where
+    /// Google's `self` is the user, and never on a copy, which Google
+    /// answers nobody for (the invitation's e-mail answers instead). Nil
+    /// for an event the user is not a guest of.
+    static func answerRefusal(_ event: CalendarPanelEventRecord, attendees: [CalendarPanelAttendee]? = nil,
+                              calendar: CalendarPanelCalendarRecord?, canWrite: Bool, offline: Bool) -> String? {
+        let attendees = attendees ?? event.attendeeList
+        guard isGuest(event, attendees: attendees) else { return nil }
+        if offline { return offlineNote }
+        if !canWrite { return noWriteNote }
+        if event.importedCopy { return copyAnswerNote }
+        let mine = attendees.contains {
+            $0.isSelf && $0.email.caseInsensitiveCompare(event.accountId) == .orderedSame
+        }
+        guard calendar?.isPrimary == true, mine else { return otherCalendarAnswerNote }
+        return nil
     }
 }
 
@@ -410,6 +462,86 @@ enum CalendarEventBody {
     }
 
     private static func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    // MARK: Series ("All events", §10.5)
+
+    static let seriesAllDayMessage = "A whole series can't switch between all-day and timed here. "
+        + "Use Google Calendar."
+    static let seriesDayMessage = "To move a whole series to another day, use Google Calendar."
+
+    /// What "All events" cannot do here: switch between all-day and timed,
+    /// or move to another day (a weekly rule would need its weekday
+    /// changed). A new time of day, a new length and every other field go.
+    /// The day is compared in the display zone and in the event's own zone,
+    /// where the series' time of day is set (`seriesTime`).
+    static func seriesProblem(from old: CalendarEventDraft, to new: CalendarEventDraft,
+                              zone: TimeZone) -> String? {
+        if old.isAllDay != new.isAllDay { return seriesAllDayMessage }
+        guard timeChanged(from: old, to: new) else { return nil }
+        let eventZone = TimeZone(identifier: new.timeZone) ?? zone
+        if new.isAllDay || day(old.start, in: zone) != day(new.start, in: zone)
+            || day(old.start, in: eventZone) != day(new.start, in: eventZone) { return seriesDayMessage }
+        return nil
+    }
+
+    /// The series' new first start and end for an instance moved to
+    /// `newStart`–`newEnd` on its own day: the master keeps its date and
+    /// takes the instance's new time of day in the event's zone (wall
+    /// clock, so a series across a DST change keeps its hour), and the new
+    /// length.
+    static func seriesTime(masterStart: Date, newStart: Date, newEnd: Date,
+                           eventZone: TimeZone) -> DateInterval {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = eventZone
+        var parts = calendar.dateComponents([.year, .month, .day], from: masterStart)
+        let clock = calendar.dateComponents([.hour, .minute, .second], from: newStart)
+        parts.hour = clock.hour
+        parts.minute = clock.minute
+        parts.second = clock.second
+        let start = calendar.date(from: parts) ?? masterStart
+        return DateInterval(start: start, duration: max(newEnd.timeIntervalSince(newStart), 0))
+    }
+}
+
+// MARK: - Drag (§10.6)
+
+/// Moving an event's body or its bottom edge on the grid, in 15-minute
+/// steps of the day (a DST day included: steps are time since midnight, as
+/// the grid's positions). Same day only: a day view has no other day to
+/// drop on; no all-day event, no event crossing midnight.
+enum CalendarPanelDrag {
+    static let step: TimeInterval = 15 * 60
+
+    /// The grid offers the drag: a timed event inside the day whose times
+    /// the permission table lets the user change (never offline, never on
+    /// a read-only or locked event, never a guest's).
+    static func canDrag(_ event: CalendarDayEvent, day: DateInterval,
+                        permissions: CalendarPanelPermissions) -> Bool {
+        !event.isAllDay && event.record?.busyOnly == false && permissions.editFields
+            && event.start >= day.start && event.end <= day.end
+    }
+
+    /// The body dragged by `dy` points: the start on the nearest step, the
+    /// length kept, inside the day.
+    static func moved(start: Date, end: Date, by dy: CGFloat, day: DateInterval,
+                      hourHeight: CGFloat = CalendarDayLayout.hourHeight) -> DateInterval {
+        let length = max(end.timeIntervalSince(start), 0)
+        let raw = start.timeIntervalSince(day.start) + TimeInterval(dy / hourHeight) * 3_600
+        let snapped = (raw / step).rounded() * step
+        let offset = min(max(snapped, 0), max(day.duration - length, 0))
+        return DateInterval(start: day.start.addingTimeInterval(offset), duration: length)
+    }
+
+    /// The bottom edge dragged by `dy` points: the end on the nearest step,
+    /// at least one step after the start, at most the day's end.
+    static func resized(start: Date, end: Date, by dy: CGFloat, day: DateInterval,
+                        hourHeight: CGFloat = CalendarDayLayout.hourHeight) -> DateInterval {
+        let raw = end.timeIntervalSince(day.start) + TimeInterval(dy / hourHeight) * 3_600
+        let snapped = (raw / step).rounded() * step
+        let startOffset = start.timeIntervalSince(day.start)
+        let offset = min(max(snapped, startOffset + step), day.duration)
+        return DateInterval(start: start, end: day.start.addingTimeInterval(max(offset, startOffset)))
+    }
 }
 
 // MARK: - Quick create (§10.3)
@@ -534,10 +666,13 @@ extension CalendarIntegration {
         }
     }
 
-    /// The editor's Save on an existing event: a patch of what changed
-    /// (guests merged into Google's own list by the client), then a move
-    /// when the calendar changed, each under the ETag it was read with.
+    /// The editor's Save on an existing event, or a drag: a patch of what
+    /// changed (guests merged into Google's own list by the client), then a
+    /// move when the calendar changed, each under the ETag it was read
+    /// with. On an instance of a series, `scope` says whether the instance
+    /// or the whole series changes (§10.5).
     func panelUpdate(_ event: CalendarPanelEventRecord, to draft: CalendarEventDraft,
+                     scope: CalendarRecurrenceScope = .thisEvent,
                      sendUpdates: CalendarClient.SendUpdates, offline: Bool,
                      window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
@@ -577,6 +712,10 @@ extension CalendarIntegration {
         let notify: CalendarClient.SendUpdates =
             CalendarGuestPrompt.forUpdate(from: old, to: draft, hadHiddenGuests: event.guestsHidden
                                               || event.attendeesOmitted) == nil ? .none : sendUpdates
+        if let seriesId = event.recurringEventId, scope == .allEvents {
+            return await updateSeries(event, seriesId: seriesId, from: old, to: draft, guests: guests, meet: meet,
+                                      notify: notify, setup: setup, window: window, zone: zone)
+        }
         let body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
         var current = etag
         var patched = false
@@ -615,8 +754,11 @@ extension CalendarIntegration {
     }
 
     /// Delete, or a guest's "remove from my calendar" (`sendUpdates=none`).
-    /// The panel sends it once its "Event deleted · Undo" notice ends.
-    func panelDelete(_ event: CalendarPanelEventRecord, sendUpdates: CalendarClient.SendUpdates,
+    /// The panel sends it once its "Event deleted · Undo" notice ends. On
+    /// an instance, `scope` cancels that instance alone (Google keeps it as
+    /// a cancelled exception) or deletes the series' master.
+    func panelDelete(_ event: CalendarPanelEventRecord, scope: CalendarRecurrenceScope = .thisEvent,
+                     sendUpdates: CalendarClient.SendUpdates,
                      offline: Bool, window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
         do { setup = try await writeSetup(accountId: event.accountId, offline: offline) } catch {
@@ -632,16 +774,68 @@ extension CalendarIntegration {
         }
         let notify: CalendarClient.SendUpdates =
             CalendarGuestPrompt.forDelete(event, permissions: p) == .cancel ? sendUpdates : .none
+        let series = scope == .allEvents ? event.recurringEventId : nil
         do {
-            try await setup.client.deleteEvent(calendarId: event.calendarId, eventId: event.eventId, etag: etag,
-                                               sendUpdates: notify)
+            if let series {
+                let master = try await currentSeries(event, seriesId: series, client: setup.client)
+                guard let masterETag = master.etag else { throw CalendarError.badResponse }
+                try await setup.client.deleteEvent(calendarId: event.calendarId, eventId: series,
+                                                   etag: masterETag, sendUpdates: notify)
+            } else {
+                try await setup.client.deleteEvent(calendarId: event.calendarId, eventId: event.eventId,
+                                                   etag: etag, sendUpdates: notify)
+            }
         } catch CalendarError.http(let code, _) where code == 404 || code == 410 {
             // Already gone: what the user wanted.
         } catch {
             return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
-                                      event: event)
+                                      event: series == nil ? event : nil)
         }
-        await dropCached(event, started: setup.started, window: window, zone: zone)
+        if let series {
+            await dropSeries(event, seriesId: series, started: setup.started, window: window, zone: zone)
+        } else {
+            await dropCached(event, started: setup.started, window: window, zone: zone)
+        }
+        return CalendarPanelWriteResult(saved: true, message: nil)
+    }
+
+    /// Yes / No / Maybe in the popover (§10.2, §13), through the invitation
+    /// card's own calendar write (`CalendarClient.respond`, DEC-100): the
+    /// user's attendee entry only, under the ETag of a fresh read,
+    /// `sendUpdates=all`, so Google tells the organizer once and no e-mail
+    /// goes. Only where the card would answer on the calendar too
+    /// (`CalendarPanelPermissions.answerRefusal`). On an instance, `scope`
+    /// answers that instance or the whole series. Afterwards the account is
+    /// read again, and an invitation card on screen looks its event up
+    /// again, so both show the same answer.
+    func panelRespond(_ event: CalendarPanelEventRecord, response: CalendarResponse,
+                      scope: CalendarRecurrenceScope = .thisEvent, offline: Bool,
+                      window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
+        let setup: WriteSetup
+        do { setup = try await writeSetup(accountId: event.accountId, offline: offline) } catch {
+            return Self.refusal(error)
+        }
+        let calendar = await panelCalendar(event.accountId, event.calendarId)
+        let p = CalendarPanelPermissions.of(event, calendar: calendar, canWrite: setup.grant.canWriteEvents,
+                                            offline: offline)
+        guard p.respond else { return .refused(p.respondNote ?? Self.notAllowedMessage) }
+        let series = scope == .allEvents ? event.recurringEventId : nil
+        do {
+            try await setup.client.respond(calendarId: event.calendarId, eventId: series ?? event.eventId,
+                                           response: response, selfEmail: event.accountId)
+        } catch CalendarError.notAnAttendee {
+            await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+            return .refused(Self.message(for: CalendarError.notAnAttendee))
+        } catch {
+            return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
+                                      event: series == nil ? event : nil)
+        }
+        guard generation[event.accountId, default: 0] == setup.started else {
+            return CalendarPanelWriteResult(saved: true, message: nil)
+        }
+        forgetLocated(event.accountId)
+        panelAnswerRevision += 1
+        await panelRefresh(accountId: event.accountId, window: window, zone: zone)
         return CalendarPanelWriteResult(saved: true, message: nil)
     }
 
@@ -681,6 +875,80 @@ extension CalendarIntegration {
         guard grant.canWriteEvents else { throw WriteRefusal(message: CalendarPanelPermissions.noWriteNote) }
         guard !isPaused(accountId) else { throw WriteRefusal(message: Self.slowDownMessage) }
         return WriteSetup(client: client(accountId, grant), grant: grant, started: generation[accountId, default: 0])
+    }
+
+    /// "All events" on an instance: every field but the time goes to the
+    /// series' master as the instance's diff; a new time of day and length
+    /// go on the master's own date (`CalendarEventBody.seriesTime`).
+    /// Nothing else of the series is sent (no `recurrence`, no instance), so
+    /// instances changed on their own keep their changes. Guests are merged
+    /// into the master's own list.
+    private func updateSeries(_ event: CalendarPanelEventRecord, seriesId: String,
+                              from old: CalendarEventDraft, to draft: CalendarEventDraft,
+                              guests: Bool, meet: Bool, notify: CalendarClient.SendUpdates,
+                              setup: WriteSetup, window: DateInterval,
+                              zone: TimeZone) async -> CalendarPanelWriteResult {
+        if let problem = CalendarEventBody.seriesProblem(from: old, to: draft, zone: zone) {
+            return .refused(problem)
+        }
+        var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        guard !body.isEmpty || guests else { return CalendarPanelWriteResult(saved: true, message: nil) }
+        do {
+            let master = try await currentSeries(event, seriesId: seriesId, client: setup.client)
+            guard let masterETag = master.etag else { throw CalendarError.badResponse }
+            if CalendarEventBody.timeChanged(from: old, to: draft) {
+                let zoneId = master.start?.timeZone ?? draft.timeZone
+                guard let eventZone = TimeZone(identifier: zoneId),
+                      let first = CalendarSpan.from(start: master.start, end: master.end,
+                                                    calendarTimeZone: zoneId, fallback: zone),
+                      !first.isAllDay else { throw CalendarError.badResponse }
+                let span = CalendarEventBody.seriesTime(masterStart: first.start, newStart: draft.start,
+                                                        newEnd: draft.end, eventZone: eventZone)
+                body["start"] = CalendarEventBody.time(span.start, allDay: false, eventZone: zoneId,
+                                                       displayZone: zone, clearing: false)
+                body["end"] = CalendarEventBody.time(span.end, allDay: false, eventZone: zoneId,
+                                                     displayZone: zone, clearing: false)
+            }
+            _ = try await setup.client.patchEvent(
+                calendarId: event.calendarId, eventId: seriesId, etag: masterETag, body: Self.json(body),
+                guests: guests ? (old: old.guests, new: draft.guests) : nil, sendUpdates: notify, conference: meet)
+        } catch {
+            return await writeFailure(error, accountId: event.accountId, window: window, zone: zone)
+        }
+        // Every instance may have changed: the account is read again.
+        await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+        return CalendarPanelWriteResult(saved: true, message: nil)
+    }
+
+    /// The series' master, once the instance on screen is checked to be
+    /// Google's own still (its cached ETag): a series changed elsewhere
+    /// fails as a 412, as a single event does, and nothing is overwritten.
+    /// The master's own ETag then guards its write.
+    /// An instance or master no longer found (404/410) also counts as
+    /// changed elsewhere (a series moved on the web gets new ids): only the
+    /// write's own 404 means "already gone".
+    private func currentSeries(_ event: CalendarPanelEventRecord, seriesId: String,
+                               client: CalendarClient) async throws -> GCalendarEvent {
+        do {
+            let instance = try await client.event(calendarId: event.calendarId, eventId: event.eventId)
+            guard instance.etag != nil, instance.etag == event.etag else {
+                throw CalendarError.http(412, reason: "etagChanged")
+            }
+            return try await client.event(calendarId: event.calendarId, eventId: seriesId)
+        } catch CalendarError.http(let code, _) where code == 404 || code == 410 {
+            throw CalendarError.http(412, reason: "etagChanged")
+        }
+    }
+
+    private func dropSeries(_ event: CalendarPanelEventRecord, seriesId: String, started: Int,
+                            window: DateInterval, zone: TimeZone) async {
+        guard generation[event.accountId, default: 0] == started else { return }
+        try? await deps.database().write {
+            try CalendarPanelStore.deleteSeries($0, accountId: event.accountId, calendarId: event.calendarId,
+                                                seriesId: seriesId)
+        }
+        refreshAgainIfRunning(event.accountId, window: window, zone: zone)
+        panelRevision += 1
     }
 
     private func panelCalendar(_ accountId: String, _ calendarId: String) async -> CalendarPanelCalendarRecord? {

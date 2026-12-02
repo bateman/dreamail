@@ -32,6 +32,8 @@ struct CalendarInviteCard: View {
     /// with `MailStore.calendarUIEnabled`). In memory: nothing is stored.
     @State private var calendarChecks: [String: CalendarInviteCheck] = [:]
     @State private var addingToCalendar: String?
+    /// The panel's answer count last seen (`panelAnswerRevision`).
+    @State private var seenPanelAnswer: Int?
 
     var body: some View {
         Group {
@@ -57,6 +59,19 @@ struct CalendarInviteCard: View {
         }
         .task(id: "\(message.id)|\(attachment.id ?? 0)") {
             await loadInvite()
+        }
+        // An answer given in the side panel: look the event up again, so
+        // the card shows it (§13). The findings held stay meanwhile, so the
+        // buttons keep their route (DEC-100) while it looks.
+        .task(id: CalendarIntegration.shared.panelAnswerRevision) {
+            let revision = CalendarIntegration.shared.panelAnswerRevision
+            defer { seenPanelAnswer = revision }
+            guard let seen = seenPanelAnswer, seen != revision, store.calendarUIEnabled,
+                  case .loaded(let invites) = load else { return }
+            for invite in invites.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
+                guard !Task.isCancelled else { return }
+                await checkCalendar(invite, keepingFindings: true)
+            }
         }
     }
 
@@ -185,8 +200,8 @@ struct CalendarInviteCard: View {
                 rsvpButton(status, invite: invite)
             }
             Spacer(minLength: 0)
-            if let local = localRSVPByKey[key] {
-                statusPill(local.subjectPrefix, color: tint(for: local))
+            if let shown = shownAnswer(invite, key: key) {
+                statusPill(shown.subjectPrefix, color: tint(for: shown))
             }
             fileActions
         }
@@ -240,6 +255,13 @@ struct CalendarInviteCard: View {
         }
     }
 
+    /// Google Calendar's own answer when the card answers there (given in
+    /// the side panel or on the web too), else the one this card sent.
+    private func shownAnswer(_ invite: CalendarInvite, key: String) -> CalendarInvite.RSVP? {
+        currentCheck(invite)?.findings?.calendarAnswer(for: CalendarInviteFacts(invite))
+            ?? localRSVPByKey[key]
+    }
+
     private func rsvpKey(_ invite: CalendarInvite) -> String {
         CalendarInvite.rsvpDefaultsKey(
             accountId: message.accountId, uid: invite.uid,
@@ -291,7 +313,7 @@ struct CalendarInviteCard: View {
     private func rsvpButton(_ status: CalendarInvite.RSVP,
                             invite: CalendarInvite) -> some View {
         let key = rsvpKey(invite)
-        let selected = localRSVPByKey[key] == status
+        let selected = shownAnswer(invite, key: key) == status
         // An answer and "Add to Calendar" wait for each other.
         let busy = sending != nil || addingToCalendar != nil
         let thisSending = sending?.key == key && sending?.status == status
@@ -461,9 +483,11 @@ struct CalendarInviteCard: View {
 
     // MARK: - Google Calendar (step 4A)
 
-    private func checkCalendar(_ invite: CalendarInvite) async {
+    /// `keepingFindings`: findings already held stay on screen (and route
+    /// the buttons) until the new ones come.
+    private func checkCalendar(_ invite: CalendarInvite, keepingFindings: Bool = false) async {
         let key = rsvpKey(invite)
-        calendarChecks[key] = .checking
+        if !(keepingFindings && calendarChecks[key]?.findings != nil) { calendarChecks[key] = .checking }
         let check = await CalendarIntegration.shared.check(
             CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
             messageId: message.id, accountId: message.accountId)

@@ -3164,6 +3164,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v81") { db in
             try CalendarPanelStore.addEditColumns(db)
         }
+        // v82: whether a cached event is a copy Google answers nobody for
+        // (the panel's RSVP). The cached events are read again.
+        m.registerMigration("v82") { db in
+            try CalendarPanelStore.addAnswerColumns(db)
+        }
         return m
     }
 }
