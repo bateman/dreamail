@@ -13,6 +13,9 @@ import GRDB
 /// - An account whose grant lacks `calendar.events` but has free/busy, and
 ///   every free/busy-only calendar, gets grey "Busy" blocks from
 ///   freebusy.query.
+/// - The panel's own writes of the last two minutes stay over what a
+///   refresh read (`CalendarPanelStore.merged`): a read begun before them,
+///   or a list Google has not updated yet, does not undo them.
 /// - 410: the calendar's cache is wiped and its window read again once.
 /// - 429, or 403 with a rate-limit reason: the account pauses with a
 ///   truncated exponential backoff (or Google's `Retry-After`); its events
@@ -148,10 +151,12 @@ extension CalendarIntegration {
                     }
                     guard isCurrent() else { return }
                     let at = now()
+                    let mine = localWrites(accountId: accountId, calendarId: calendar.calendarId,
+                                           window: window)
                     try await db.write {
                         try CalendarPanelStore.replaceWindow($0, accountId: accountId,
                                                              calendarId: calendar.calendarId,
-                                                             events: records, at: at)
+                                                             events: records, at: at, keeping: mine)
                     }
                 } else if grant.canReadAvailability {
                     busy.append(calendar)
@@ -215,6 +220,66 @@ extension CalendarIntegration {
         // Disconnected meanwhile: its events are not shown.
         let connected = all.filter { status(for: $0.accountId).isConnected }
         return read ? connected : nil
+    }
+
+    // MARK: The panel's own writes
+
+    /// How long a refresh keeps a write of the panel's over what it read:
+    /// longer than Google takes to list its own writes, short enough that
+    /// a change made elsewhere meanwhile shows soon.
+    static let localWriteLifetime: TimeInterval = 2 * 60
+    static let localWriteLimit = 200
+
+    /// A write Google took, kept for the refreshes to come. A later write
+    /// on the same event replaces it; the ETags it had before are all kept,
+    /// so a read lagging by two writes is still known as older.
+    func noteLocalWrite(_ key: CalendarPanelLocalWrite.Key, _ change: CalendarPanelLocalWrite.Change) {
+        pruneLocalWrites()
+        var change = change
+        if case .put(let record, let older) = change,
+           case .put(let previous, let before)? = panelLocalWrites[key]?.change {
+            change = .put(record, older: older.union(before).union([previous.etag].compactMap { $0 }))
+        }
+        panelLocalWrites[key] = CalendarPanelLocalWrite(key: key, change: change, at: now())
+        if panelLocalWrites.count > Self.localWriteLimit,
+           let oldest = panelLocalWrites.min(by: { $0.value.at < $1.value.at })?.key {
+            panelLocalWrites[oldest] = nil
+        }
+    }
+
+    /// The recent writes on one calendar a refresh keeps over its read.
+    func localWrites(accountId: String, calendarId: String,
+                     window: DateInterval) -> [CalendarPanelLocalWrite] {
+        pruneLocalWrites()
+        return panelLocalWrites.values.filter { $0.key.accountId == accountId && $0.key.calendarId == calendarId }
+            .map { $0.within(window) }
+    }
+
+    /// Expired writes leave memory at every refresh and every new write.
+    private func pruneLocalWrites() {
+        let at = now()
+        panelLocalWrites = panelLocalWrites.filter { at.timeIntervalSince($0.value.at) < Self.localWriteLifetime }
+    }
+
+    /// The panel leaves out an event waiting out its Undo notice or whose
+    /// delete is under way, and one
+    /// just deleted until its cache has dropped it (no flash back).
+    func panelHides(_ event: CalendarPanelEventRecord) -> Bool {
+        if panelUndo?.delete.hides(event) == true || panelDeleting.contains(where: { $0.hides(event) }) {
+            return true
+        }
+        let at = now()
+        func gone(_ key: CalendarPanelLocalWrite.Key) -> Bool {
+            guard let write = panelLocalWrites[key],
+                  at.timeIntervalSince(write.at) < Self.localWriteLifetime else { return false }
+            if case .put = write.change { return false }
+            return true
+        }
+        if gone(.init(accountId: event.accountId, calendarId: event.calendarId, eventId: event.eventId)) {
+            return true
+        }
+        guard let series = event.recurringEventId else { return false }
+        return gone(.init(accountId: event.accountId, calendarId: event.calendarId, eventId: series, series: true))
     }
 
     // MARK: Plumbing

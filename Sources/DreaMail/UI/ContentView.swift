@@ -1295,6 +1295,9 @@ private extension ContentView {
             // typing a date) — everything must pass through untouched. Same
             // for the bulk variant opened over a multi-select.
             if store.snoozingThread != nil || store.snoozingChecked { return event }
+            // An event selected in the Calendar panel (the last click was
+            // there): Return and Space open it, the panel's own monitor.
+            if store.calendarPanelOwnsKey(event) { return event }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs
             // before the compose-typing passthrough so it works mid-sentence.
             if event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -2894,7 +2897,7 @@ private extension ContentView {
             Divider()
             // The demo's calendars come from its own integration, over a
             // fake transport and an in-memory database: never the network.
-            CalendarPanelView(integration: store.demoMode ? CalendarPanelDemo.integration : .shared,
+            CalendarPanelView(integration: store.calendarPanelIntegration,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false },
@@ -2991,6 +2994,8 @@ private extension ContentView {
                 openCalendarPanel()
             }
         } else {
+            // A delete waiting out its Undo notice goes now, as Gmail's.
+            store.sendCalendarUndo()
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }
