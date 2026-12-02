@@ -158,6 +158,9 @@ struct CalendarPanelPendingDelete: Identifiable, Sendable {
     let id = UUID()
     let record: CalendarPanelEventRecord
     var scope: CalendarRecurrenceScope = .thisEvent
+    /// The account's generation when the user deleted: a disconnect or a
+    /// removal since then and the delete is never sent.
+    var generation = 0
 
     func hides(_ event: CalendarPanelEventRecord) -> Bool {
         guard event.accountId == record.accountId, event.calendarId == record.calendarId else { return false }
@@ -165,6 +168,13 @@ struct CalendarPanelPendingDelete: Identifiable, Sendable {
         guard scope == .allEvents, let series = record.recurringEventId else { return false }
         return event.recurringEventId == series
     }
+}
+
+/// A write's failure for the panel's banner, with its account: a
+/// disconnect or a removal drops it (`CalendarIntegration.forget`).
+struct CalendarPanelNotice: Equatable, Sendable {
+    var accountId: String
+    var text: String
 }
 
 enum CalendarPanelStore {

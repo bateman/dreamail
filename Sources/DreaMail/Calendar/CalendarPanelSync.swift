@@ -234,14 +234,13 @@ extension CalendarIntegration {
     /// on the same event replaces it; the ETags it had before are all kept,
     /// so a read lagging by two writes is still known as older.
     func noteLocalWrite(_ key: CalendarPanelLocalWrite.Key, _ change: CalendarPanelLocalWrite.Change) {
-        let at = now()
-        panelLocalWrites = panelLocalWrites.filter { at.timeIntervalSince($0.value.at) < Self.localWriteLifetime }
+        pruneLocalWrites()
         var change = change
         if case .put(let record, let older) = change,
            case .put(let previous, let before)? = panelLocalWrites[key]?.change {
             change = .put(record, older: older.union(before).union([previous.etag].compactMap { $0 }))
         }
-        panelLocalWrites[key] = CalendarPanelLocalWrite(key: key, change: change, at: at)
+        panelLocalWrites[key] = CalendarPanelLocalWrite(key: key, change: change, at: now())
         if panelLocalWrites.count > Self.localWriteLimit,
            let oldest = panelLocalWrites.min(by: { $0.value.at < $1.value.at })?.key {
             panelLocalWrites[oldest] = nil
@@ -250,12 +249,16 @@ extension CalendarIntegration {
 
     /// The recent writes on one calendar a refresh keeps over its read.
     func localWrites(accountId: String, calendarId: String,
-                          window: DateInterval) -> [CalendarPanelLocalWrite] {
+                     window: DateInterval) -> [CalendarPanelLocalWrite] {
+        pruneLocalWrites()
+        return panelLocalWrites.values.filter { $0.key.accountId == accountId && $0.key.calendarId == calendarId }
+            .map { $0.within(window) }
+    }
+
+    /// Expired writes leave memory at every refresh and every new write.
+    private func pruneLocalWrites() {
         let at = now()
-        return panelLocalWrites.values.filter {
-            $0.key.accountId == accountId && $0.key.calendarId == calendarId
-                && at.timeIntervalSince($0.at) < Self.localWriteLifetime
-        }.map { $0.within(window) }
+        panelLocalWrites = panelLocalWrites.filter { at.timeIntervalSince($0.value.at) < Self.localWriteLifetime }
     }
 
     /// The panel leaves out an event whose delete is under way, and one

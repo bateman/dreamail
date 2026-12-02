@@ -965,9 +965,9 @@ extension CalendarPanelEditTests {
         XCTAssertFalse(result.saved)
         XCTAssertNotNil(try record(h, "solo"))
         XCTAssertFalse(h.integration.panelHides(solo), "back on the grid")
-        XCTAssertEqual(h.integration.panelNotice, CalendarIntegration.notDeletedMessage(
+        XCTAssertEqual(h.integration.panelNotice?.text, CalendarIntegration.notDeletedMessage(
             "Event solo", reason: CalendarIntegration.changedElsewhereMessage))
-        XCTAssertTrue(h.integration.panelNotice?.hasPrefix("“Event solo” was not deleted.") ?? false)
+        XCTAssertTrue(h.integration.panelNotice?.text.hasPrefix("“Event solo” was not deleted.") ?? false)
 
         // Offline during the notice: nothing is sent, and the panel says so.
         h.integration.panelNotice = nil
@@ -977,8 +977,19 @@ extension CalendarPanelEditTests {
         XCTAssertFalse(offline.saved)
         XCTAssertEqual(writes(h).count, before)
         XCTAssertFalse(h.integration.panelHides(solo))
-        XCTAssertEqual(h.integration.panelNotice,
+        XCTAssertEqual(h.integration.panelNotice?.text,
                        "“Event solo” was not deleted. " + CalendarPanelPermissions.offlineNote)
+
+        // The account disconnected while the notice ran: nothing is sent,
+        // nothing said, and its notice goes with it.
+        let started = h.integration.generation[account, default: 0]
+        await h.integration.forget(accountId: account)
+        XCTAssertNil(h.integration.panelNotice, "the notice goes with the account")
+        let late = await h.integration.panelSendDelete(solo, sendUpdates: .all, offline: false, window: window,
+                                                       zone: utc, started: started).value
+        XCTAssertFalse(late.saved)
+        XCTAssertEqual(writes(h).count, before, "no delete after a disconnect")
+        XCTAssertNil(h.integration.panelNotice)
 
         // A request that may have reached Google is never "not deleted".
         XCTAssertEqual(CalendarIntegration.notDeletedMessage("X", reason: CalendarIntegration.unconfirmedMessage),

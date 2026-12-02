@@ -757,13 +757,19 @@ extension CalendarIntegration {
     /// The panel sends it through `panelSendDelete`. On
     /// an instance, `scope` cancels that instance alone (Google keeps it as
     /// a cancelled exception) or deletes the series' master.
+    /// `started`: the account's generation when the user deleted; after a
+    /// disconnect or a removal since then nothing is sent.
     func panelDelete(_ event: CalendarPanelEventRecord, scope: CalendarRecurrenceScope = .thisEvent,
                      sendUpdates: CalendarClient.SendUpdates,
-                     offline: Bool, window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
+                     offline: Bool, window: DateInterval, zone: TimeZone,
+                     started: Int? = nil) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
         do { setup = try await writeSetup(accountId: event.accountId, offline: offline) } catch {
             return Self.refusal(error)
         }
+        let begun = started ?? setup.started
+        func current() -> Bool { generation[event.accountId, default: 0] == begun && setup.started == begun }
+        guard current() else { return .refused(Self.notAllowedMessage) }
         let calendar = await panelCalendar(event.accountId, event.calendarId)
         let p = CalendarPanelPermissions.of(event, calendar: calendar, canWrite: setup.grant.canWriteEvents,
                                             offline: offline)
@@ -779,9 +785,11 @@ extension CalendarIntegration {
             if let series {
                 let master = try await currentSeries(event, seriesId: series, client: setup.client)
                 guard let masterETag = master.etag else { throw CalendarError.badResponse }
+                guard current() else { return .refused(Self.notAllowedMessage) }
                 try await setup.client.deleteEvent(calendarId: event.calendarId, eventId: series,
                                                    etag: masterETag, sendUpdates: notify)
             } else {
+                guard current() else { return .refused(Self.notAllowedMessage) }
                 try await setup.client.deleteEvent(calendarId: event.calendarId, eventId: event.eventId,
                                                    etag: etag, sendUpdates: notify)
             }
@@ -804,17 +812,24 @@ extension CalendarIntegration {
     /// so it outlives the panel. Its event stays hidden until Google
     /// answers (`panelDeleting`); one that did not go comes back, and the
     /// panel says so, now or at its next opening (`panelNotice`).
+    /// `started`: the account's generation when the user deleted (nil:
+    /// now); after a disconnect or a removal nothing is sent or said.
     @discardableResult
     func panelSendDelete(_ event: CalendarPanelEventRecord, scope: CalendarRecurrenceScope = .thisEvent,
                          sendUpdates: CalendarClient.SendUpdates, offline: Bool,
-                         window: DateInterval, zone: TimeZone) -> Task<CalendarPanelWriteResult, Never> {
-        let pending = CalendarPanelPendingDelete(record: event, scope: scope)
+                         window: DateInterval, zone: TimeZone,
+                         started: Int? = nil) -> Task<CalendarPanelWriteResult, Never> {
+        let begun = started ?? generation[event.accountId, default: 0]
+        let pending = CalendarPanelPendingDelete(record: event, scope: scope, generation: begun)
         panelDeleting.append(pending)
         return Task {
             let result = await panelDelete(event, scope: scope, sendUpdates: sendUpdates, offline: offline,
-                                           window: window, zone: zone)
+                                           window: window, zone: zone, started: begun)
             panelDeleting.removeAll { $0.id == pending.id }
-            if !result.saved { panelNotice = Self.notDeletedMessage(event.title, reason: result.message) }
+            if !result.saved, generation[event.accountId, default: 0] == begun {
+                panelNotice = CalendarPanelNotice(accountId: event.accountId,
+                                                  text: Self.notDeletedMessage(event.title, reason: result.message))
+            }
             return result
         }
     }

@@ -284,7 +284,7 @@ final class CalendarIntegration {
     var panelDeleting: [CalendarPanelPendingDelete] = []
     /// A write's failure the panel has not shown yet (it was closed before
     /// the answer came): its banner at the next opening.
-    var panelNotice: String?
+    var panelNotice: CalendarPanelNotice?
     /// Bumped by an RSVP in the panel: an invitation card on screen looks
     /// its event up again, so it shows the answer (§13).
     var panelAnswerRevision = 0
@@ -432,6 +432,7 @@ final class CalendarIntegration {
         panelRateLimits[accountId] = nil
         panelFailures[accountId] = nil
         panelLocalWrites = panelLocalWrites.filter { $0.key.accountId != accountId }
+        if panelNotice?.accountId == accountId { panelNotice = nil }
         panelRevision += 1
     }
 

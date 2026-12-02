@@ -218,7 +218,7 @@ struct CalendarPanelView: View {
         // A delete that failed while the panel was closed: said now.
         .onChange(of: integration.panelNotice, initial: true) { _, notice in
             guard let notice else { return }
-            writeMessage = notice
+            writeMessage = notice.text
             integration.panelNotice = nil
         }
         .onChange(of: dayStart) {
@@ -484,8 +484,10 @@ struct CalendarPanelView: View {
         if case .delete(let record) = write.kind {
             // A new notice replaces the previous one, whose delete goes.
             sendPendingDelete()
-            undoDelete = UndoDelete(delete: CalendarPanelPendingDelete(record: record, scope: write.scope),
-                                    send: send)
+            undoDelete = UndoDelete(
+                delete: CalendarPanelPendingDelete(record: record, scope: write.scope,
+                                                   generation: integration.generation[record.accountId, default: 0]),
+                send: send)
             return
         }
         writing = true
@@ -582,7 +584,7 @@ struct CalendarPanelView: View {
         integration.panelSendDelete(pending.delete.record, scope: pending.delete.scope, sendUpdates: pending.send,
                                     offline: offline,
                                     window: CalendarPanelStore.window(around: Date(), calendar: calendar),
-                                    zone: calendar.timeZone)
+                                    zone: calendar.timeZone, started: pending.delete.generation)
     }
 
     private var undoBanner: some View {
