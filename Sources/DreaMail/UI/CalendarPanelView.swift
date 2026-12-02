@@ -1123,9 +1123,7 @@ struct CalendarPanelView: View {
         .clipped()
         .contentShape(Rectangle())
         // The element is the drawn block, made before the gestures, the
-        // menu and the popover: made after them, its frame came out wider
-        // than the block, and XCUITest's click at its centre landed on the
-        // neighbouring event (CI, the selection probe's trail).
+        // menu and the popover, so its frame is where the block is drawn.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(traits)
