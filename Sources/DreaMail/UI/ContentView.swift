@@ -510,6 +510,7 @@ struct ContentView: View {
         .onChange(of: store.accounts.map(\.id)) { old, new in
             for id in Set(old).subtracting(new) { sidebarDisclosure.forget(accountId: id) }
         }
+        .pmToolbarBackgroundHidden(layoutMode == .compactDetail)
         .overlay(alignment: .topLeading) {
             AccountRailTopBand(sidebarVisible: sidebarOnScreen, stripVisible: sidebarStripOnScreen,
                                sidebarCollapsed: sidebarHidden)

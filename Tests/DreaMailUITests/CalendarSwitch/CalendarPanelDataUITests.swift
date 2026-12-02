@@ -17,7 +17,6 @@ final class CalendarPanelDataUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
-        app.launchEnvironment["DREAMAIL_UI_TEST_RESET_SPLITS"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",

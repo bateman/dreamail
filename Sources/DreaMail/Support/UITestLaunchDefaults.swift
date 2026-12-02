@@ -6,21 +6,24 @@ import Foundation
 /// hidden reading pane, a collapsed sidebar, a density) reached every test
 /// after it in the shard: with the pane left hidden a conversation opened
 /// full window, without the sidebar (CI run 46315530164).
-/// AppKit's own state (`NS…` and `Apple…` keys: window frames, split views,
-/// toolbars) stays as before: WindowFrameRestoreUITests relaunches to read
-/// the saved frame. A launch argument still sets a value for its launch.
+/// The window frame (`NSWindow Frame …`) and the split-view widths
+/// (`NSSplitView Subview Frames …`) go too: a test that narrowed the window
+/// or moved a divider left that layout to every class after it in the shard.
+/// The rest of AppKit's state (`NS…` and `Apple…` keys) stays as before.
+/// WindowFrameRestoreUITests relaunches to read the saved frame, so its
+/// second launch keeps everything (`DREAMAIL_UI_TEST_KEEP_DEFAULTS`).
+/// A launch argument still sets a value for its launch.
 /// A relaunch that checks a stored setting survived (UnifiedInboxUITests)
 /// sets `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch: nothing is cleared.
 /// Only in the UI-test build (`UITestIdentity`): the same variable on the
 /// Debug or Release app clears nothing.
 enum UITestLaunchDefaults {
-    /// The keys a UI test launch clears: the app's own, not AppKit's. With
-    /// `splits` (a launch with `DREAMAIL_UI_TEST_RESET_SPLITS=1`), also the
-    /// saved split-view widths, which macOS 27 keeps from one launch to the
-    /// next: a test that moved a divider no longer sets the next one's layout.
-    static func keysToReset(_ keys: some Sequence<String>, splits: Bool = false) -> [String] {
+    /// The keys a UI test launch clears: the app's own, and AppKit's window
+    /// frames and split-view widths; not the rest of AppKit's.
+    static func keysToReset(_ keys: some Sequence<String>) -> [String] {
         keys.filter {
-            (!$0.hasPrefix("NS") && !$0.hasPrefix("Apple")) || (splits && $0.hasPrefix("NSSplitView"))
+            $0.hasPrefix("NSWindow Frame ") || $0.hasPrefix("NSSplitView Subview Frames")
+                || (!$0.hasPrefix("NS") && !$0.hasPrefix("Apple"))
         }.sorted()
     }
 
@@ -33,8 +36,7 @@ enum UITestLaunchDefaults {
                                               bundleIdentifier: bundleIdentifier),
               environment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] != "1", let domain,
               var values = defaults.persistentDomain(forName: domain) else { return }
-        let keys = keysToReset(values.keys,
-                               splits: environment["DREAMAIL_UI_TEST_RESET_SPLITS"] == "1")
+        let keys = keysToReset(values.keys)
         guard !keys.isEmpty else { return }
         for key in keys { values.removeValue(forKey: key) }
         defaults.setPersistentDomain(values, forName: domain)
