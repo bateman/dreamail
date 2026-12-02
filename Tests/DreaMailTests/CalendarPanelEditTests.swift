@@ -144,7 +144,7 @@ final class CalendarPanelEditTests: XCTestCase {
                 return (200, #"{"timeZone":"UTC","items":[]}"#, [:])
             }
             if method == "GET" {
-                return (200, #"{"etag":"\#(replies.attendeesETag)","attendees":["#
+                return (200, #"{"etag":"\#(replies.attendeesETag.replacingOccurrences(of: "\"", with: "\\\""))","attendees":["#
                     + #"\#(EditFixture.selfGuest),{"email":"g1@example.com","responseStatus":"accepted"},"#
                     + #"{"email":"room@example.com","resource":true,"responseStatus":"accepted"}]}"#, [:])
             }
