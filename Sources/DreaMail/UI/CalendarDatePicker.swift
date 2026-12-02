@@ -189,7 +189,7 @@ private struct PickerKeys: NSViewRepresentable {
                 guard let self, let window = self.window else { return }
                 window.makeKey()
                 let taken = window.makeFirstResponder(self)
-                self.onTrace?("key=\(window.isKey) responder=\(taken) first=\(type(of: window.firstResponder as Any))")
+                self.onTrace?("key=\(window.isKeyWindow) responder=\(taken) first=\(type(of: window.firstResponder as Any))")
             }
             // UI tests: every key the app gets, and where (the mailbox's
             // monitor runs first and may take it before this one).
@@ -197,7 +197,7 @@ private struct PickerKeys: NSViewRepresentable {
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     let mine = event.window === self?.window
                     self?.onTrace?("monitor code=\(event.keyCode) popoverWindow=\(mine) "
-                        + "keyIsPopover=\(self?.window?.isKey ?? false) "
+                        + "keyIsPopover=\(self?.window?.isKeyWindow ?? false) "
                         + "first=\(type(of: event.window?.firstResponder as Any))")
                     return event
                 }
