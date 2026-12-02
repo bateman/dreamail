@@ -1087,6 +1087,9 @@ struct CalendarPanelView: View {
             + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
             .joined(separator: ", "))
         .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
+        // XCUITest on macOS does not read `isSelected` from the trait: the
+        // value says it too, as the popover's answer buttons do.
+        .accessibilityValue(selected == event.id ? "selected" : "")
         .accessibilityAction { openDetails(event) }
         .accessibilityActions {
             if let dragDay {
