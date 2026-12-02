@@ -206,6 +206,9 @@ struct ChatCounts: Equatable, Sendable {
     var conversations: Int
     /// Nil without a read-state scope.
     var unread: Int?
+    /// Only the most recent spaces were read (`ChatClient.maxReadStates`):
+    /// `unread` is a lower bound, shown as "M+".
+    var unreadIsPartial = false
 
     /// Spaces that will be listed (not DMs with apps).
     static func listed(_ spaces: [GChatSpace]) -> [GChatSpace] {
@@ -214,11 +217,17 @@ struct ChatCounts: Equatable, Sendable {
 
     /// Spaces whose read state is worth asking for: with any activity and
     /// a name that is safe in a path.
+    /// Most recent first.
     static func active(_ spaces: [GChatSpace]) -> [GChatSpace] {
-        listed(spaces).filter {
-            ChatClient.isSpaceName($0.name)
-                && ($0.lastActiveTime.flatMap(ChatClient.parseTime).map { $0.timeIntervalSince1970 > 0 } ?? false)
-        }
+        listed(spaces)
+            .compactMap { space -> (GChatSpace, Date)? in
+                guard ChatClient.isSpaceName(space.name),
+                      let time = space.lastActiveTime.flatMap(ChatClient.parseTime),
+                      time.timeIntervalSince1970 > 0 else { return nil }
+                return (space, time)
+            }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
     }
 
     /// A space is unread when it was active after the user last read it
@@ -244,6 +253,9 @@ actor ChatClient {
     static let maxPages = 50
     /// Read-state requests in flight at once (§12).
     static let maxReadStateInFlight = 4
+    /// Read states asked for in one count: the most recent spaces only, so
+    /// a count stays far below the project's 3,000 a minute (§5.4).
+    static let maxReadStates = 200
     /// Only what the counts need: no display names.
     static let spaceFields = "spaces(name,spaceType,singleUserBotDm,lastActiveTime),nextPageToken"
 
@@ -285,15 +297,19 @@ actor ChatClient {
     /// Lists the spaces and, when the grant allows it, reads each active
     /// space's read state, a few at a time. A space gone meanwhile (404)
     /// is not unread; any other failure fails the count.
-    func counts() async throws -> ChatCounts {
+    /// `isCurrent` is asked before each read-state request: once it says
+    /// no (the account was disconnected or removed), nothing more is sent.
+    func counts(isCurrent: @escaping @Sendable () async -> Bool = { true }) async throws -> ChatCounts {
         let spaces = try await spaces()
         let listed = ChatCounts.listed(spaces)
         guard grant.canReadReadState else { return ChatCounts(conversations: listed.count, unread: nil) }
-        let active = ChatCounts.active(spaces)
+        let recent = ChatCounts.active(spaces)
+        let active = Array(recent.prefix(Self.maxReadStates))
         var unread = 0
         try await withThrowingTaskGroup(of: Bool.self) { group in
             for (index, space) in active.enumerated() {
                 if index >= Self.maxReadStateInFlight, try await group.next() == true { unread += 1 }
+                guard await isCurrent() else { throw CancellationError() }
                 group.addTask {
                     do {
                         let read = try await self.readState(space: space.name)
@@ -305,7 +321,8 @@ actor ChatClient {
             }
             for try await isUnread in group where isUnread { unread += 1 }
         }
-        return ChatCounts(conversations: listed.count, unread: unread)
+        return ChatCounts(conversations: listed.count, unread: unread,
+                          unreadIsPartial: recent.count > active.count)
     }
 
     // MARK: Requests
@@ -370,9 +387,18 @@ actor ChatClient {
             let end = text.index(dot, offsetBy: 1 + digits.count)
             text.replaceSubrange(text.index(after: dot)..<end, with: String(digits.prefix(3)).padding(toLength: 3, withPad: "0", startingAt: 0))
         }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = text.contains(".") ? [.withInternetDateTime, .withFractionalSeconds]
-                                             : [.withInternetDateTime]
-        return f.date(from: text)
+        return (text.contains(".") ? fractionalFormatter : wholeFormatter).date(from: text)
     }
+
+    // ISO8601DateFormatter is thread-safe once configured.
+    private static let wholeFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+    private static let fractionalFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 }

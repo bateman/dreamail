@@ -74,6 +74,8 @@ final class ChatIntegration {
 
     /// When Google says to slow down without saying for how long.
     static let defaultPause: TimeInterval = 60
+    /// A Retry-After longer than this is not taken at its word (§9).
+    static let maxPause: TimeInterval = 900
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
         deps = dependencies
@@ -119,7 +121,9 @@ final class ChatIntegration {
             return false
         }
         generation[accountId, default: 0] += 1
-        await tokenSource(accountId).invalidate()
+        // A new token source, not an await on the old one: nothing may run
+        // between the generation check and marking the account connected.
+        tokenSources[accountId] = nil
         connected.insert(accountId)
         needingConsent.remove(accountId)
         refused[accountId] = nil
@@ -168,8 +172,8 @@ final class ChatIntegration {
         let result: Result<ChatCounts, Error>
         do {
             let grant = try await tokens.currentGrant()
-            result = .success(try await ChatClient(grant: grant, tokens: tokens,
-                                                   transport: deps.transport).counts())
+            result = .success(try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
+                .counts(isCurrent: { [weak self] in await self?.isCurrent(accountId, started) ?? false }))
         } catch {
             result = .failure(error)
         }
@@ -182,6 +186,10 @@ final class ChatIntegration {
         }
     }
 
+    private func isCurrent(_ accountId: String, _ started: Int) -> Bool {
+        generation[accountId, default: 0] == started
+    }
+
     private func noteFailure(_ error: Error, accountId: String) {
         let chatError = error as? ChatError
         switch chatError {
@@ -189,7 +197,7 @@ final class ChatIntegration {
             needingConsent.insert(accountId)
             counts[accountId] = nil
         case .rateLimited(let retryAfter)?:
-            pausedUntil[accountId] = now().addingTimeInterval(retryAfter ?? Self.defaultPause)
+            pausedUntil[accountId] = now().addingTimeInterval(min(retryAfter ?? Self.defaultPause, Self.maxPause))
             counts[accountId] = .failed(Self.message(for: error))
         case .some(let e) where e.isRefusal:
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }

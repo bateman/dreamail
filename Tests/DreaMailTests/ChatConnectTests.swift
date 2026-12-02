@@ -433,7 +433,57 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(gate.peak, ChatClient.maxReadStateInFlight)
     }
 
+    func testCountsReadOnlyTheMostRecentSpaces() async throws {
+        let net = ChatStubTransport()
+        // 250 active spaces; S0 is the oldest, S249 the newest.
+        let spaces = (0..<250).map { i in
+            #"{"name":"spaces/S\#(i)","lastActiveTime":"\#(String(format: "2026-11-%02dT%02d:%02d:00Z", 1 + i / 24, i % 24, 0))"}"#
+        }
+        net.respond = { request, _ in
+            request.url!.path == "/v1/spaces"
+                ? (200, #"{"spaces":[\#(spaces.joined(separator: ","))]}"#, [:])
+                : (200, "{}", [:])
+        }
+        let counts = try await client(net).counts()
+        XCTAssertEqual(counts, ChatCounts(conversations: 250, unread: 200, unreadIsPartial: true))
+        let asked = Set(net.requests.map(\.url!.path))
+        XCTAssertEqual(net.requests.count, 1 + ChatClient.maxReadStates)
+        XCTAssertTrue(asked.contains("/v1/users/me/spaces/S249/spaceReadState"))
+        XCTAssertFalse(asked.contains("/v1/users/me/spaces/S0/spaceReadState"))
+    }
+
     // MARK: - Integration
+
+    /// Disconnect or removal during a count: no more read-state requests,
+    /// nothing written back, the account stays forgotten.
+    @MainActor
+    func testForgetDuringACountStopsItsRequests() async {
+        let h = Harness()
+        let spaces = (0..<20).map { #"{"name":"spaces/S\#($0)","lastActiveTime":"2026-12-01T10:00:00Z"}"# }
+        h.net.respond = { request, _ in
+            request.url!.path == "/v1/spaces"
+                ? (200, #"{"spaces":[\#(spaces.joined(separator: ","))]}"#, [:])
+                : (200, "{}", [:])
+        }
+        h.net.onRequest = { [h] request in
+            if request.url!.path.hasSuffix("/spaceReadState") { await h.chat.forget(accountId: Self.account) }
+        }
+        h.chat.load(accountId: Self.account)
+        await h.chat.count(accountId: Self.account)
+        XCTAssertLessThanOrEqual(h.net.requests.count, 1 + ChatClient.maxReadStateInFlight)
+        XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
+        XCTAssertNil(h.chat.counts[Self.account])
+    }
+
+    @MainActor
+    func testRetryAfterIsCapped() async {
+        let clock = Date(timeIntervalSince1970: 1_000_000)
+        let h = Harness(now: { clock })
+        h.net.respond = { _, _ in (429, "{}", ["Retry-After": "100000"]) }
+        h.chat.load(accountId: Self.account)
+        await h.chat.count(accountId: Self.account)
+        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatIntegration.maxPause))
+    }
 
     @MainActor
     func testConnectCountsAndShowsOnlyNumbers() async throws {
@@ -640,6 +690,9 @@ final class ChatStubTransport: @unchecked Sendable {
         return recorded
     }
 
+    /// Runs before each request is answered (set before the first one).
+    var onRequest: (@Sendable (URLRequest) async -> Void)?
+
     private func record(_ request: URLRequest) -> Int {
         lock.lock(); defer { lock.unlock() }
         recorded.append(request)
@@ -648,6 +701,7 @@ final class ChatStubTransport: @unchecked Sendable {
 
     var transport: ChatTransport {
         ChatTransport { [self] request in
+            await onRequest?(request)
             let index = record(request)
             let (status, body, headers) = respond(request, index)
             let response = HTTPURLResponse(url: request.url!, statusCode: status,

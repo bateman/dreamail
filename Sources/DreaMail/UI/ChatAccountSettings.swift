@@ -40,7 +40,7 @@ struct ChatAccountSettings: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("DreaMail no longer uses Google Chat for this account. To remove its access, open your Google Account's third-party access page. Mail is not affected.")
+                Text("DreaMail forgets the Chat sign-in for this account. Mail is not affected.")
             }
         }
     }
@@ -53,7 +53,7 @@ struct ChatAccountSettings: View {
         case .counted(let counts)?:
             let conversations = counts.conversations == 1 ? "1 conversation" : "\(counts.conversations) conversations"
             guard let unread = counts.unread else { return conversations + " (unread not allowed)" }
-            return "\(conversations), \(unread) unread"
+            return "\(conversations), \(unread)\(counts.unreadIsPartial ? "+" : "") unread"
         }
     }
 
