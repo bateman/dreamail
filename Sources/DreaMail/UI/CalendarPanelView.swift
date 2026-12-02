@@ -297,6 +297,8 @@ struct CalendarPanelView: View {
             }
             writing = false
             writeMessage = result.message
+            // A day outside the cached window is read again.
+            remoteDay = nil
             // A new event that did not go keeps what was typed.
             if !result.saved, case .create = write.kind, let editing = write.editing {
                 if editing.full { sheet = editing } else { quick = editing }
