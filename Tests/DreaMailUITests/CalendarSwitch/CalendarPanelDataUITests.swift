@@ -21,8 +21,7 @@ final class CalendarPanelDataUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
-                                "-showUnifiedInbox", "YES",
-                                "-calendarPanelShown", "NO"]
+                                "-showUnifiedInbox", "YES"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -35,6 +34,8 @@ final class CalendarPanelDataUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// The launch arguments never set `calendarPanelShown`: an argument
+    /// overrides what the button writes, and the button could not open it.
     private func open(_ app: XCUIApplication) {
         app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")

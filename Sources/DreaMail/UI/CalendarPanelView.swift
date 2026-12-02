@@ -78,7 +78,7 @@ struct CalendarPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            stalenessNote
+            statusRow
             Divider()
             allDayBand
             Divider()
@@ -192,6 +192,24 @@ struct CalendarPanelView: View {
                 .truncationMode(.tail)
                 .accessibilityIdentifier("calendarPanelDate")
             Spacer(minLength: 4)
+            Button(action: onClose) {
+                Label("Hide Calendar", systemImage: "xmark")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("calendarPanelClose")
+            .help("Hide Calendar (⌥⌘K)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+    }
+
+    /// Under the header, so the header stays as narrow as the overlay can
+    /// get (§8.2): the staleness note, the picker, Refresh.
+    private var statusRow: some View {
+        HStack(spacing: 6) {
+            stalenessNote
+            Spacer(minLength: 0)
             picker
             Button {
                 remoteDay = nil
@@ -204,16 +222,9 @@ struct CalendarPanelView: View {
             .disabled(offline)
             .accessibilityIdentifier("calendarPanelRefresh")
             .help(offline ? "You're offline" : "Refresh")
-            Button(action: onClose) {
-                Label("Hide Calendar", systemImage: "xmark")
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("calendarPanelClose")
-            .help("Hide Calendar (⌥⌘K)")
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.bottom, 6)
     }
 
     private func move(by days: Int) {
@@ -258,6 +269,7 @@ struct CalendarPanelView: View {
             }
         } label: {
             Label("Calendars", systemImage: "checklist")
+                .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -287,18 +299,16 @@ struct CalendarPanelView: View {
                 Text(note.text)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .help(([note.help] + failures).filter { !$0.isEmpty }.joined(separator: "\n"))
                     .accessibilityIdentifier("calendarPanelStaleness")
             } else if !failures.isEmpty {
                 Text("Some calendars could not be updated")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 4)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .help(failures.joined(separator: "\n"))
                     .accessibilityIdentifier("calendarPanelStaleness")
             }
