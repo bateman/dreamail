@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// The panel header's date picker, as Gmail's side panel: a month grid in a
 /// popover. The title with `<` `>` changes month; weekday initials start on
@@ -17,7 +18,8 @@ struct CalendarDatePicker: View {
     @State private var month: Date
     /// The day the arrow keys moved to; picked by Return or Space.
     @State private var cursor: Date
-    @FocusState private var gridFocused: Bool
+    /// True once a key moved the cursor: only then is its ring drawn.
+    @State private var keyboardUsed = false
 
     init(selected: Date, calendar: Calendar, onPick: @escaping (Date) -> Void,
          onClose: @escaping () -> Void) {
@@ -63,14 +65,13 @@ struct CalendarDatePicker: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Choose a day")
             .accessibilityIdentifier("calendarPickerGrid")
-            .focusable()
-            .focusEffectDisabled()
-            .focused($gridFocused)
-            .onKeyPress(phases: .down) { handle($0) }
+            // AppKit's own first responder, not SwiftUI focus: the popover
+            // is a window of its own, and SwiftUI's focus did not reach the
+            // grid when it opened (CI: the arrows did nothing).
+            .background(PickerKeys { handle($0) })
         }
         .padding(12)
         .frame(width: Self.cell * 7 + 24)
-        .onAppear { gridFocused = true }
     }
 
     private func monthButton(_ step: Int, _ label: String, _ symbol: String,
@@ -89,7 +90,7 @@ struct CalendarDatePicker: View {
     private func dayCell(_ cell: CalendarMonthGrid.Cell) -> some View {
         let isSelected = calendar.isDate(cell.start, inSameDayAs: selected)
         let isToday = calendar.isDateInToday(cell.start)
-        let isCursor = gridFocused && calendar.isDate(cell.start, inSameDayAs: cursor)
+        let isCursor = keyboardUsed && calendar.isDate(cell.start, inSameDayAs: cursor)
         var label = CalendarMonthGrid.fullDate(cell.start, calendar: calendar)
         if isToday { label += ", " + String(localized: "today") }
         return Button { onPick(cell.start) } label: {
@@ -117,17 +118,16 @@ struct CalendarDatePicker: View {
         .accessibilityIdentifier("calendarPickerDay.\(CalendarMonthGrid.key(cell.start, calendar: calendar))")
     }
 
-    private func handle(_ press: KeyPress) -> KeyPress.Result {
-        switch press.key {
+    private func handle(_ key: PickerKeys.Key) {
+        keyboardUsed = true
+        switch key {
         case .escape: onClose()
-        case .leftArrow: moveCursor(by: -1)
-        case .rightArrow: moveCursor(by: 1)
-        case .upArrow: moveCursor(by: -7)
-        case .downArrow: moveCursor(by: 7)
-        case .return, .space: onPick(cursor)
-        default: return .ignored
+        case .left: moveCursor(by: -1)
+        case .right: moveCursor(by: 1)
+        case .up: moveCursor(by: -7)
+        case .down: moveCursor(by: 7)
+        case .pick: onPick(cursor)
         }
-        return .handled
     }
 
     /// The month on view follows the cursor out of it.
@@ -135,5 +135,53 @@ struct CalendarDatePicker: View {
         guard let next = calendar.date(byAdding: .day, value: days, to: cursor) else { return }
         cursor = calendar.startOfDay(for: next)
         if !calendar.isDate(cursor, equalTo: month, toGranularity: .month) { month = cursor }
+    }
+}
+
+/// Takes the popover's keys. It makes the popover's window key and itself the
+/// first responder when it appears, so the mailbox's key monitor (which acts
+/// only on the main window) leaves the arrows to the picker.
+private struct PickerKeys: NSViewRepresentable {
+    enum Key { case left, right, up, down, pick, escape }
+    let onKey: (Key) -> Void
+
+    func makeNSView(context: Context) -> CatcherView {
+        let view = CatcherView()
+        view.onKey = onKey
+        return view
+    }
+
+    func updateNSView(_ view: CatcherView, context: Context) { view.onKey = onKey }
+
+    final class CatcherView: NSView {
+        var onKey: ((Key) -> Void)?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            // After the popover has finished appearing.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window else { return }
+                window.makeKey()
+                window.makeFirstResponder(self)
+            }
+        }
+
+        override func keyDown(with event: NSEvent) {
+            guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
+                return super.keyDown(with: event)
+            }
+            switch event.keyCode {
+            case 123: onKey?(.left)
+            case 124: onKey?(.right)
+            case 125: onKey?(.down)
+            case 126: onKey?(.up)
+            case 36, 76, 49: onKey?(.pick)
+            case 53: onKey?(.escape)
+            default: super.keyDown(with: event)
+            }
+        }
     }
 }
