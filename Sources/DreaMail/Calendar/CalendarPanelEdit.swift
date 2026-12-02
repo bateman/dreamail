@@ -15,6 +15,10 @@ import GRDB
 //   (DEC-112).
 // - Nothing logs; errors carry no response body (DEC-113).
 
+/// Whether guests hear of a write (`sendUpdates`): the panel's name for it,
+/// so the views need not name the client (only the Calendar folder does).
+typealias CalendarSendUpdates = CalendarClient.SendUpdates
+
 // MARK: - Draft
 
 /// An event as the quick-create popover and the full editor hold it. Times

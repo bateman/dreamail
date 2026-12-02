@@ -37,10 +37,10 @@ private enum EditFixture {
         \(event("solo", hour: 10, mine)),
         \(event("invited", hour: 11, other + #","attendees":[\#(invitedSelf)]"#)),
         \(event("modifiable", hour: 12, other + #","guestsCanModify":true,"attendees":[\#(invitedSelf),{"email":"g2@example.com"}]"#)),
-        \(event("series", hour: 13, mine + #","recurringEventId":"s"#)),
+        \(event("series", hour: 13, mine + ##","recurringEventId":"s""##)),
         \(event("locked", hour: 14, mine + #","locked":true"#)),
-        \(event("focus", hour: 15, mine + #","eventType":"focusTime"#)),
-        \(event("rich", hour: 16, mine + #","description":"Agenda: <b>bold</b>","location":"Room 1"#))
+        \(event("focus", hour: 15, mine + ##","eventType":"focusTime""##)),
+        \(event("rich", hour: 16, mine + ##","description":"Agenda: <b>bold</b>","location":"Room 1""##))
         ]}
         """
 

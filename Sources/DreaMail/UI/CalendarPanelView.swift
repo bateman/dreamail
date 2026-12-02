@@ -57,7 +57,7 @@ struct CalendarPanelView: View {
     struct UndoDelete: Equatable {
         let id = UUID()
         let record: CalendarPanelEventRecord
-        let send: CalendarClient.SendUpdates
+        let send: CalendarSendUpdates
     }
 
     static let undoWindow: TimeInterval = 10
@@ -291,7 +291,7 @@ struct CalendarPanelView: View {
         pendingPrompt = prompt
     }
 
-    private func resolve(_ send: CalendarClient.SendUpdates) {
+    private func resolve(_ send: CalendarSendUpdates) {
         guard let write = pendingWrite else { return }
         pendingWrite = nil
         pendingPrompt = nil
@@ -309,7 +309,7 @@ struct CalendarPanelView: View {
 
     /// `now`: a delete is sent at once (its notice ended); otherwise it
     /// waits out "Event deleted · Undo" first.
-    private func perform(_ write: PendingWrite, _ send: CalendarClient.SendUpdates, now: Bool = false) {
+    private func perform(_ write: PendingWrite, _ send: CalendarSendUpdates, now: Bool = false) {
         if case .delete(let record) = write.kind, !now {
             // A new notice replaces the previous one, whose delete goes.
             if let previous = undoDelete {
