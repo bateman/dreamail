@@ -441,6 +441,19 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(h.steps.savedFor, [Self.account])
     }
 
+    /// DEC-019: an account removed while its consent is open in the browser
+    /// keeps no Chat token and is not counted.
+    @MainActor
+    func testAccountRemovedDuringConsentKeepsNoToken() async throws {
+        let h = Harness()
+        h.steps.onAuthorize = { [h] in await h.chat.forget(accountId: Self.account) }
+        let done = try await h.chat.connect(accountId: Self.account)
+        XCTAssertFalse(done)
+        XCTAssertEqual(h.deleted.accounts, [Self.account], "the token just saved is deleted")
+        XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
+        XCTAssertEqual(h.net.requests.count, 0)
+    }
+
     @MainActor
     func testLoadReadsTheKeychainItem() {
         let h = Harness()
@@ -670,6 +683,8 @@ final class ChatStubSteps: @unchecked Sendable {
     private var log: [String] = []
     var email = ChatConnectTests.account
     var grantedScopes: String? = ChatScope.connect.joined(separator: " ") + " " + ChatScope.identity
+    /// Runs while the browser consent is "open".
+    var onAuthorize: (@Sendable () async -> Void)?
     private(set) var askedScopes: [String] = []
     private(set) var savedFor: [String] = []
 
@@ -689,6 +704,7 @@ final class ChatStubSteps: @unchecked Sendable {
         ChatAuthorization.Steps(
             authorize: { [self] scopes, hint in
                 note("authorize:\(hint)", asked: scopes)
+                await onAuthorize?()
                 return .init(refreshToken: "refresh-not-real", accessToken: "access-not-real",
                              grantedScopes: grantedScopes)
             },

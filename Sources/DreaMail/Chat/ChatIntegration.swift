@@ -109,8 +109,15 @@ final class ChatIntegration {
         guard !connecting.contains(accountId) else { return false }
         connecting.insert(accountId)
         defer { connecting.remove(accountId) }
+        let started = generation[accountId, default: 0]
         _ = try await ChatAuthorization.request(accountId: accountId, enabled: deps.enabled,
                                                 steps: deps.steps)
+        // The account was removed (or disconnected) while the browser was
+        // open: the token just saved must not outlive it (DEC-019).
+        guard generation[accountId, default: 0] == started else {
+            _ = deps.deleteRefreshToken(accountId)
+            return false
+        }
         generation[accountId, default: 0] += 1
         await tokenSource(accountId).invalidate()
         connected.insert(accountId)
