@@ -1052,12 +1052,6 @@ struct CalendarPanelView: View {
         // A click, as the grid's own empty slots take theirs; the drag
         // needs some distance first, so a click is never a move.
         .onTapGesture { selected = event.id }
-        // Reachable with Full Keyboard Access, as the Button it replaces.
-        .focusable()
-        .onKeyPress(keys: [.return, .space]) { _ in
-            selected = event.id
-            return .handled
-        }
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
         .popover(isPresented: Binding(get: { selected == event.id },
