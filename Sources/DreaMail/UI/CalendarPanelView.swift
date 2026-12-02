@@ -1030,7 +1030,10 @@ struct CalendarPanelView: View {
         .foregroundStyle(style == .solid ? solidText : Color.primary)
         .padding(.horizontal, 5)
         .padding(.vertical, compact ? 1 : 3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // `minHeight: 0`: the block is its slot's height even when its two
+        // lines are taller (they are clipped), so its frame, its bottom
+        // edge and its accessibility frame are where it is drawn.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(style.fill(color), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay {
             if style == .outlined || style == .tentative {
@@ -1042,13 +1045,6 @@ struct CalendarPanelView: View {
         .opacity(isPast ? 0.6 : 1)
         .clipped()
         .contentShape(Rectangle())
-        // The bottom edge: a child of the block, so its drag wins there.
-        .overlay(alignment: .bottom) {
-            if let dragDay {
-                ResizeEdge()
-                    .gesture(dragGesture(event, day: dragDay, resize: true))
-            }
-        }
         // A click, as the grid's own empty slots take theirs; the drag
         // needs some distance first, so a click is never a move.
         .onTapGesture { selected = event.id }
@@ -1081,10 +1077,19 @@ struct CalendarPanelView: View {
             }
         }
         .accessibilityIdentifier("calendarEvent")
+        // The bottom edge, over the block (its own element, outside the
+        // block's gestures): its drag changes the end.
+        .overlay(alignment: .bottom) {
+            if let dragDay {
+                ResizeEdge(title: event.title)
+                    .gesture(dragGesture(event, day: dragDay, resize: true))
+            }
+        }
     }
 
     /// The draggable bottom edge of an event: the up-down cursor on it.
     private struct ResizeEdge: View {
+        let title: String
         @State private var cursorPushed = false
 
         var body: some View {
@@ -1105,7 +1110,11 @@ struct CalendarPanelView: View {
                     if cursorPushed { NSCursor.pop() }
                     cursorPushed = false
                 }
-                .accessibilityHidden(true)
+                // Found by the UI tests; VoiceOver has the block's own
+                // "longer / shorter" actions instead.
+                .accessibilityElement()
+                .accessibilityLabel("End of \(title)")
+                .accessibilityIdentifier("calendarEventResize")
         }
     }
 

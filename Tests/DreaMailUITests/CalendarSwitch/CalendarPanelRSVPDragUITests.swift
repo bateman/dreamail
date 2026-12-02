@@ -72,11 +72,9 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         element.value as? String ?? element.label
     }
 
-    /// Drags from a point of the event's block (normalized `y`, then
-    /// `inset` points up) by `dy`.
-    private func drag(_ event: XCUIElement, fromY y: CGFloat, inset: CGFloat = 0, by dy: CGFloat) {
-        let from = event.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
-            .withOffset(CGVector(dx: 0, dy: -inset))
+    /// Drags from a point of the element (normalized `y`) by `dy`.
+    private func drag(_ element: XCUIElement, fromY y: CGFloat, by dy: CGFloat) {
+        let from = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
         from.drag(to: from.withOffset(CGVector(dx: 0, dy: dy)))
     }
 
@@ -124,8 +122,13 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         XCTAssertFalse(element(app, "calendarPanelWriteMessage").exists, "saved")
 
         let moved = event.frame
-        // The bottom edge: its lowest 6 points.
-        drag(event, fromY: 1, inset: 2, by: 24)
+        XCTAssertEqual(moved.height, 22, accuracy: 2, "a 30-minute block: half an hour row, less its gap")
+        // The bottom edge: its own element, 6 points high.
+        let edge = app.descendants(matching: .any).matching(identifier: "calendarEventResize")
+            .matching(NSPredicate(format: "label == %@", "End of 1:1 with Zoe")).firstMatch
+        XCTAssertTrue(edge.appears(timeout: 5), "the resize edge")
+        XCTAssertEqual(edge.frame.maxY, moved.maxY, accuracy: 1, "at the block's bottom")
+        drag(edge, fromY: 0.5, by: 24)
         XCTAssertTrue(UITestWait.until(10) {
             self.events(app, titled: "1:1 with Zoe").firstMatch.frame.height >= moved.height + 20
         }, "half an hour longer: \(moved.height) → \(events(app, titled: "1:1 with Zoe").firstMatch.frame.height)")
