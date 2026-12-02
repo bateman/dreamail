@@ -3,7 +3,9 @@
 Status: analysis, 2 December 2026. Two owner decisions are taken (same
 day): Chat is for **personal Gmail accounts only**, as Gmail web offers it
 to them, and notifications follow Gmail's "Allow chat notifications"
-(section 13). The other decisions in section 20 wait for the owner. No app
+(section 13). The owner's quick check of 6.4 succeeded the same day:
+`spaces.list` answers a personal account, at least through Google's own
+client. The other decisions in section 20 wait for the owner. No app
 code changes with this document.
 
 Legend used throughout:
@@ -35,9 +37,13 @@ Example addresses and names: `example.com` only. Abbreviations for URLs:
      call the Chat API through a client in a personal Cloud project.**
    - **If C-129 shows it cannot, the feature is not built,** and that is
      recorded (DEC-116). There is no fallback to Workspace.
-   - **Two checks before any UI:** a quick check the owner can do now,
-     without code (6.4), then PR 1, built only to answer the question on
-     DreaMail's own project (C-129).
+   - **Two checks before any UI.** First a quick check without code
+     (6.4). **Done on 2 December 2026, positive:** `spaces.list` returned
+     200 with the account's DMs, group chats and spaces, through Google's
+     own client. Still open, for PR 1 and C-129:
+     - DreaMail's own client and project;
+     - the configured Chat app (send, read state);
+     - reading messages.
 2. **[V] Sending and marking read need a "configured Chat app".**
    Read-only calls with user authentication need only the API enabled and
    an OAuth client. Create and update calls (`spaces.messages.create`,
@@ -177,7 +183,10 @@ mark-read either.
   message in the space". `spaceHistoryState` ∈ `HISTORY_OFF` ("Messages
   and threads are kept for 24 hours"), `HISTORY_ON`.
   `externalUserAllowed` mentions callers with "a consumer account
-  (unmanaged user account)".
+  (unmanaged user account)". `membershipCount.joinedDirectHumanUserCount`
+  counts human members. On a personal account (6.4) DMs come without
+  `displayName`, and DMs never used have `lastActiveTime` at the Unix epoch
+  [V owner's check].
 - **Message** (`REF/spaces.messages`): `text` ("Plain-text body"),
   `formattedText` (output only, with `<users/{user}>` and
   `<{url}|{rendered_text}>` markup), `argumentText`, `annotations`
@@ -250,10 +259,11 @@ Plus `userinfo.email` (non-sensitive, already in the Gmail sign-in) to
 check that the grant is for the account it is attached to, as Calendar
 does.
 
-`[A]` `chat.memberships.readonly` might not be needed if `spaces.list` and
-message senders already carry names (5.2). PR 1 checks this on real
-accounts (C-129). If names arrive without it, the scope is dropped before
-PR 3.
+`chat.memberships.readonly`: DMs come without `displayName` on a personal
+account [V owner's check, 6.4], so a DM's name comes from its members. A
+DM with no messages has no sender to take a name from, so the scope is
+very likely needed. C-129 confirms it; only if message senders and
+`spaces.list` give every name is it dropped before PR 3.
 
 ### 6.2 What the classes mean for DreaMail's project [V]
 
@@ -333,6 +343,30 @@ Limits of this check. It must not be read as more than it is:
 
 So: failure → stop here and record it (DEC-116). Success → go on to PR 1
 and C-129, which test DreaMail's own project.
+
+**Result, 2 December 2026: positive.** The owner ran `spaces.list` from
+the "Try it!" panel with a personal @gmail.com account: **200**, with the
+account's DMs, group chats and named spaces. Reading the space list works
+for a personal account, at least with Google's client. Structural facts
+from the response (no names or content recorded):
+
+- `spaceType` takes all three values: `DIRECT_MESSAGE`, `GROUP_CHAT`,
+  `SPACE`;
+- DMs have no `displayName`: their name must come from the members
+  (10.3), so `chat.memberships.readonly` is very likely needed;
+- some DMs are with Chat apps (`singleUserBotDm: true`);
+- some DMs have `lastActiveTime` at the Unix epoch (1970-01-01): no
+  messages;
+- `membershipCount.joinedDirectHumanUserCount` is present;
+- `spaceHistoryState` is `HISTORY_ON` on the spaces seen;
+- the whole list fit in one page on this account. `nextPageToken` is
+  still handled (9.3).
+
+Still to verify with PR 1 and C-129:
+
+- DreaMail's own client and personal project;
+- the configured Chat app, for sending and read state;
+- `spaces.messages.list`.
 
 ## 7. Workspace accounts and admin controls: out of scope
 
@@ -573,10 +607,20 @@ The main window gets a **Chat mode**, with the same columns as mail:
   - one line with the last message: sender's first name and the text,
     plain, one line, no formatting;
   - time of `lastActiveTime`, in the mail list's date format.
-- **Order:** newest `lastActiveTime` first [A Gmail].
+- **Order:** newest `lastActiveTime` first [A Gmail]. Spaces whose
+  `lastActiveTime` is the Unix epoch have no messages: they go at the
+  bottom, without a time or a last-message line (6.4).
 - **Unread:**
   - bold name and a dot, as the mail list [A Gmail bold; V dot];
-  - App DMs (`singleUserBotDm`) are listed and read-only in v1 (20.2).
+- **App DMs** (`singleUserBotDm: true`) are **not listed** in v1.
+  Gmail does not show them among direct messages: installed apps appear
+  in a separate "Apps" area of Chat's sidebar ("On the left sidebar, under
+  "Apps," open an app" [V https://support.google.com/chat/answer/7655820];
+  the "Direct messages" heading lists "DMs between you and others" [V
+  https://support.google.com/chat/answer/14170781]). v1 has one list and
+  no sections, so they come with the sections (section 19). They are kept
+  in `chatSpace` (never shown, never polled for messages), so they do not
+  count as unread.
 - **Context menu:** Mark as read (Gmail's label [V]). Mark as unread is
   deferred (section 19).
 - **Keys:** `j`/`k` and arrows move; Return opens; Shift+↑/↓ next and
@@ -921,6 +965,7 @@ https://support.google.com/mail/answer/7655718 (section 4).
 | Presence | No presence in the Chat API with user auth [A]; Gmail's status needs other surfaces |
 | Threaded replies | Thread view, thread read state (`getThreadReadState`), `messageReplyOption`; doubles the conversation UI |
 | Edit and delete own messages | Needs `chat.messages`, a wider restricted scope (it also edits and deletes any message the user may) |
+| DMs with Chat apps (`singleUserBotDm`) | Gmail shows them in a separate "Apps" area, not among DMs (10.3); they come with the sections |
 | Chat sections in the sidebar (Home, DMs, Spaces), "@" mention marker, Mark as unread | Beyond the owner's v1 list; Mark as unread rests on unverified API behaviour (an earlier `lastReadTime`, §23 item 3) |
 | Mentions, Starred, Unread views, search in chats | Mentions view needs per-message indexing; Starred is not in the API [A]; search would need a separate Chat index, kept out of mail search by section 14 |
 | Avatars | Remote images; initials keep the privacy rule simple (20.8) |
@@ -952,8 +997,10 @@ proposals; the orchestrator records the approved ones, in Italian, in
    shows names without it), `chat.users.readstate`, plus `userinfo.email`;
    separate per-account consent like Calendar, personal accounts only.
    Not `chat.messages`.
-   App DMs (Chat apps) listed but read-only. Proposed DEC-117.
-3. **Entry and layout:** button in the account rail above the gear, with
+   Proposed DEC-117.
+3. **Entry and layout:** app DMs not listed (Gmail shows them in an
+   "Apps" area); never-used spaces (epoch `lastActiveTime`) at the bottom;
+   button in the account rail above the gear, with
    the unread-conversation badge; Chat mode with mail's
    sidebar unchanged and one conversation list in the middle column,
    conversation and compose box in the reading pane; unified view merges
@@ -1031,6 +1078,7 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
   (a Workspace account in DreaMail offers no Chat connection):
   - rail button above the gear, badge count;
   - list order, names of DMs, group chats and spaces;
+  - no DM with a Chat app in the list; never-used DMs at the bottom;
   - last-message line;
   - dots and bold;
   - all four layout modes, dividers dragged (C-100);
@@ -1087,7 +1135,9 @@ Waiting for the owner: the decisions in section 20.
 Not verified on an official page (each [A] above; the main ones):
 
 1. Whether a personal @gmail.com account can use the Chat API through
-   DreaMail's client (§1, item 1). C-129 answers it.
+   DreaMail's client and project (§1, item 1). Through Google's own
+   client, `spaces.list` works (6.4, owner's check). C-129 answers the
+   rest: our client, the Chat app, messages.
 2. Whether a personal Cloud project can fill in the Chat API
    configuration page (needed to send and mark read). C-129 answers it.
 3. Whether `updateSpaceReadState` accepts a time earlier than the newest
