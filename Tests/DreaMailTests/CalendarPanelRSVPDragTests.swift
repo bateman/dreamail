@@ -377,7 +377,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         var emailed = false
         let result = await h.integration.answer(
             .declined, facts: facts, findings: findings, accountId: account, organizerIsSender: true,
-            senderAuthenticated: true, messageId: "m1") { emailed = true; return true }
+            messageId: "m1") { emailed = true; return true }
         XCTAssertTrue(result.calendarWritten)
         XCTAssertFalse(emailed, "one channel: the calendar")
         XCTAssertEqual(h.integration.cardAnswerRevision, 1, "the panel is told to read again")
@@ -398,7 +398,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         h.state.writeStatus = 412
         let result = await h.integration.answer(
             .declined, facts: facts, findings: findings, accountId: account, organizerIsSender: true,
-            senderAuthenticated: true, messageId: "m1") { true }
+            messageId: "m1") { true }
         XCTAssertFalse(result.calendarWritten)
         XCTAssertTrue(result.emailSent)
         XCTAssertNil(result.findings?.calendarAnswer(for: facts),

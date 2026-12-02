@@ -64,7 +64,6 @@ extension MailStore {
             response, facts: CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
             findings: check?.findings, accountId: message.accountId,
             organizerIsSender: invite.organizerIsSender(senderEmail: sender),
-            senderAuthenticated: message.senderAuth == true,
             messageId: message.id) {
                 let sent = await rsvpToInvite(invite, status: status, message: message)
                 if sent { onReplied() }

@@ -317,8 +317,7 @@ enum ListUnsubscribe {
         let precedence = (message.precedence ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         // The sender writes `Precedence`: it counts only with Gmail's
-        // aligned DMARC pass, as invitations do (DEC-102). Categories are
-        // Gmail's own verdict.
+        // aligned DMARC pass. Categories are Gmail's own verdict.
         let declared = (precedence == "bulk" || precedence == "list")
             && message.senderAuth == true
         return declared || hasBulkCategory(labelIds: message.labelIds)

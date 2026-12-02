@@ -83,14 +83,14 @@ struct CalendarInviteFindings: Equatable, Sendable {
     /// After the e-mail reply, the invitation is also imported into the
     /// primary calendar with the answer, as Gmail does: only when the
     /// e-mail is the route (the event is not on the calendar), "Add to
-    /// Calendar" would be offered, the sender passed Gmail's DMARC check
-    /// (a forged From must not put an accepted event on the calendar
-    /// without a click), and the answer is one that adds it
-    /// (`CalendarInvitePlan.importsWithAnswer`). The import notifies
-    /// nobody, so the e-mail stays the organizer's one notice.
+    /// Calendar" would be offered, and the answer is one that adds it
+    /// (`CalendarInvitePlan.importsWithAnswer`). The sender's DMARC result
+    /// is not asked for, as in Gmail: a forwarded invitation often fails it
+    /// (DEC-115). The import notifies nobody, so the e-mail stays the
+    /// organizer's one notice.
     func importsAfterEmailReply(_ response: CalendarResponse, facts: CalendarInviteFacts,
-                                organizerIsSender: Bool, senderAuthenticated: Bool) -> Bool {
-        senderAuthenticated && route(for: facts) == .emailOnly
+                                organizerIsSender: Bool) -> Bool {
+        route(for: facts) == .emailOnly
             && CalendarInvitePlan.importsWithAnswer(response)
             && canAddToCalendar(facts, organizerIsSender: organizerIsSender)
     }
@@ -530,8 +530,7 @@ final class CalendarIntegration {
     /// findings (the card's check not done) the import still looks first.
     func answer(_ response: CalendarResponse, facts: CalendarInviteFacts,
                 occurrence: String? = nil, findings: CalendarInviteFindings?,
-                accountId: String, organizerIsSender: Bool, senderAuthenticated: Bool,
-                messageId: String,
+                accountId: String, organizerIsSender: Bool, messageId: String,
                 sendEmail: () async -> Bool) async -> CalendarAnswerResult {
         guard facts.isAnswerable else { return .notSent }
         var result = CalendarAnswerResult.notSent
@@ -581,8 +580,7 @@ final class CalendarIntegration {
               case .connected(let grant) = status(for: accountId) else { return result }
         var base = findings ?? CalendarInviteFindings(grant: grant)
         base.grant = grant
-        if base.importsAfterEmailReply(response, facts: facts, organizerIsSender: organizerIsSender,
-                                       senderAuthenticated: senderAuthenticated) {
+        if base.importsAfterEmailReply(response, facts: facts, organizerIsSender: organizerIsSender) {
             await importAfterEmailReply(response, facts: facts, occurrence: occurrence,
                                         findings: base, messageId: messageId,
                                         accountId: accountId, into: &result)

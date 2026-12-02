@@ -158,7 +158,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1, "the e-mail reply still goes, as before")
         XCTAssertFalse(result.calendarWritten)
         XCTAssertEqual(h.steps.calls, [], "no browser, no consent")
@@ -460,7 +460,7 @@ final class CalendarIntegrationTests: XCTestCase {
             var sent = 0
             let result = await h.integration.answer(response, facts: facts(), findings: findings,
                                                     accountId: account, organizerIsSender: false,
-                                                    senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                    messageId: "m1") { sent += 1; return true }
             XCTAssertEqual(sent, 0, "\(response): no e-mail when the calendar answered")
             XCTAssertTrue(result.calendarWritten, "\(response)")
             XCTAssertFalse(result.emailSent, "\(response)")
@@ -479,7 +479,7 @@ final class CalendarIntegrationTests: XCTestCase {
             let probe = EmailProbe()
             let result = await h.integration.answer(.declined, facts: facts(), findings: findings,
                                                     accountId: account, organizerIsSender: false,
-                                                    senderAuthenticated: false, messageId: "m1") {
+                                                    messageId: "m1") {
                 probe.sent += 1
                 probe.requestsBefore.append(h.net.requests.count)
                 return true
@@ -502,7 +502,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return false }
+                                                messageId: "m1") { sent += 1; return false }
         XCTAssertEqual(sent, 1)
         XCTAssertFalse(result.emailSent)
         XCTAssertFalse(result.calendarWritten)
@@ -519,7 +519,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertTrue(result.eventGone)
         XCTAssertEqual(sent, 1, "the e-mail answers instead")
         XCTAssertNil(result.calendarFailure, "nothing to report: the card looks again")
@@ -542,7 +542,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertEqual(result.calendarFailure, CalendarIntegration.slowDownMessage,
                        "no \"try again\": the e-mail already answered")
@@ -570,7 +570,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1, "unconfirmed: the e-mail answers")
         XCTAssertEqual(result.calendarFailure, CalendarIntegration.offlineMessage)
     }
@@ -604,7 +604,9 @@ final class CalendarIntegrationTests: XCTestCase {
     /// The owner's defect: Accept on an invitation not in Google Calendar
     /// sent the e-mail and left the calendar empty. Now, as Gmail, the
     /// e-mail answers and the event is imported with the answer; the
-    /// import notifies nobody and nothing is patched.
+    /// import notifies nobody and nothing is patched. The sender's DMARC
+    /// result plays no part (DEC-115): an invitation forwarded to the
+    /// account, which often fails DMARC, is imported too.
     func testYesAndMaybeByEmailAlsoImportTheEventWithTheAnswer() async throws {
         for response in [CalendarResponse.accepted, .tentative] {
             let h = try harness()
@@ -615,7 +617,7 @@ final class CalendarIntegrationTests: XCTestCase {
             let probe = EmailProbe()
             let result = await h.integration.answer(
                 response, facts: facts(), findings: findings, accountId: account,
-                organizerIsSender: true, senderAuthenticated: true, messageId: "m1") {
+                organizerIsSender: true, messageId: "m1") {
                     probe.sent += 1
                     probe.requestsBefore.append(h.net.requests.count)
                     return true
@@ -652,13 +654,13 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let first = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                accountId: account, organizerIsSender: true,
-                                               senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                               messageId: "m1") { sent += 1; return true }
         let copy = try XCTUnwrap(first.findings)
         XCTAssertEqual(copy.route(for: facts()), .emailOnly, "a copy: Google would notify nobody")
         XCTAssertFalse(copy.canAddToCalendar(facts(), organizerIsSender: true))
         let second = await h.integration.answer(.tentative, facts: facts(), findings: copy,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 2, "one e-mail per answer")
         XCTAssertFalse(second.calendarAdded)
         XCTAssertFalse(second.calendarWritten)
@@ -685,13 +687,13 @@ final class CalendarIntegrationTests: XCTestCase {
         let findings = await h.integration.check(facts(), messageId: "m1", accountId: account).findings
         let first = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                accountId: account, organizerIsSender: true,
-                                               senderAuthenticated: true, messageId: "m1") { true }
+                                               messageId: "m1") { true }
         let copy = try XCTUnwrap(first.findings)
         h.net.respond = { _, _ in (500, "{}", [:]) }
         var sent = 0
         let second = await h.integration.answer(.declined, facts: facts(), findings: copy,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertTrue(second.emailSent)
         XCTAssertFalse(second.copyUpdated)
@@ -706,15 +708,14 @@ final class CalendarIntegrationTests: XCTestCase {
         var recurring = facts()
         recurring.isRecurring = true
         let all = CalendarScope.recommended
-        let cases: [(String, CalendarResponse, CalendarInviteFacts, Bool, Bool, [String], Bool)] = [
-            ("decline", .declined, facts(), true, true, all, true),
-            ("forwarded", .accepted, facts(), false, true, all, true),
-            ("spoofed From (no DMARC pass)", .accepted, facts(), true, false, all, true),
-            ("series", .accepted, recurring, true, true, all, true),
-            ("read-only", .accepted, facts(), true, true, [CalendarScope.eventsReadOnly], true),
-            ("e-mail failed", .accepted, facts(), true, true, all, false),
+        let cases: [(String, CalendarResponse, CalendarInviteFacts, Bool, [String], Bool)] = [
+            ("decline", .declined, facts(), true, all, true),
+            ("forwarded", .accepted, facts(), false, all, true),
+            ("series", .accepted, recurring, true, all, true),
+            ("read-only", .accepted, facts(), true, [CalendarScope.eventsReadOnly], true),
+            ("e-mail failed", .accepted, facts(), true, all, false),
         ]
-        for (name, response, invitation, organizerIsSender, authenticated, scopes, emailWorks) in cases {
+        for (name, response, invitation, organizerIsSender, scopes, emailWorks) in cases {
             let h = try harness()
             try connect(h, scopes: scopes)
             importingNet(h)
@@ -723,8 +724,7 @@ final class CalendarIntegrationTests: XCTestCase {
             var sent = 0
             let result = await h.integration.answer(
                 response, facts: invitation, findings: findings, accountId: account,
-                organizerIsSender: organizerIsSender, senderAuthenticated: authenticated,
-                messageId: "m1") { sent += 1; return emailWorks }
+                organizerIsSender: organizerIsSender, messageId: "m1") { sent += 1; return emailWorks }
             XCTAssertEqual(sent, 1, name)
             XCTAssertFalse(result.calendarAdded, name)
             XCTAssertNil(result.addFailure, name)
@@ -744,7 +744,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertTrue(result.emailSent)
         XCTAssertFalse(result.calendarAdded)
@@ -771,7 +771,7 @@ final class CalendarIntegrationTests: XCTestCase {
         onCalendar.set()
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { true }
+                                                messageId: "m1") { true }
         XCTAssertFalse(result.calendarAdded)
         XCTAssertEqual(result.findings?.event?.eventId, "ev1")
         XCTAssertEqual(posts(h).count, 0)
@@ -792,7 +792,7 @@ final class CalendarIntegrationTests: XCTestCase {
             var sent = 0
             let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                     accountId: account, organizerIsSender: true,
-                                                    senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                                    messageId: "m1") { sent += 1; return true }
             XCTAssertEqual(sent, 1, name)
             XCTAssertTrue(result.emailSent, name)
             XCTAssertFalse(result.calendarAdded, name)
@@ -811,7 +811,7 @@ final class CalendarIntegrationTests: XCTestCase {
         await h.integration.load(accountId: account)
         let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { true }
+                                                messageId: "m1") { true }
         XCTAssertTrue(result.calendarAdded)
         XCTAssertEqual(result.findings?.event?.eventId, "new1")
         XCTAssertEqual(posts(h).count, 1)
@@ -830,7 +830,7 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: findings,
                                                 accountId: account, organizerIsSender: true,
-                                                senderAuthenticated: true, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertFalse(result.calendarAdded)
         XCTAssertEqual(result.addFailure, CalendarIntegration.slowDownMessage)
@@ -875,14 +875,14 @@ final class CalendarIntegrationTests: XCTestCase {
         var sent = 0
         let result = await h.integration.answer(.accepted, facts: facts(), findings: nil,
                                                 accountId: account, organizerIsSender: false,
-                                                senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                                messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(sent, 1)
         XCTAssertFalse(result.calendarWritten)
         var unanswerable = facts()
         unanswerable.isAnswerable = false
         let none = await h.integration.answer(.accepted, facts: unanswerable, findings: nil,
                                               accountId: account, organizerIsSender: false,
-                                              senderAuthenticated: false, messageId: "m1") { sent += 1; return true }
+                                              messageId: "m1") { sent += 1; return true }
         XCTAssertEqual(none, .notSent)
         XCTAssertEqual(sent, 1, "what #51 refuses to answer is not e-mailed")
         XCTAssertEqual(h.net.requests.count, 0)
