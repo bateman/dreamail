@@ -1046,6 +1046,49 @@ struct CalendarPanelView: View {
         let dragDay: DateInterval? = day.flatMap { day in
             permissions.map { CalendarPanelDrag.canDrag(event, day: day, permissions: $0) } == true ? day : nil
         }
+        return eventBlock(event, compact: compact, style: style, color: color, solidText: solidText,
+                          response: response, times: times, isPast: isPast, dragDay: dragDay)
+        // A click, as the grid's own empty slots take theirs; the drag
+        // needs some distance first, so a click is never a move. The
+        // double click is simultaneous: the first click selects at once.
+        .onTapGesture { selectEvent(event) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
+        .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
+                 including: dragDay == nil ? .subviews : .all)
+        .contextMenu { eventMenu(event, permissions: permissions) }
+        .popover(isPresented: Binding(get: { opened == event.id },
+                                      set: { if !$0, opened == event.id { opened = nil } }),
+                 arrowEdge: .leading) {
+            CalendarEventPopover(event: event, actions: event.record.flatMap {
+                record -> CalendarEventPopover.Actions? in
+                record.busyOnly ? nil : CalendarEventPopover.Actions(
+                    permissions: permissions ?? CalendarPanelPermissions(),
+                    onEdit: { edit(record) },
+                    onDelete: { delete(record) },
+                    onRespond: { respond(record, $0) })
+            })
+        }
+        .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
+        // The bottom edge, over the block (its own element, outside the
+        // block's gestures): its drag changes the end.
+        .overlay(alignment: .bottom) {
+            if let dragDay {
+                ResizeEdge(title: event.title)
+                    .gesture(dragGesture(event, day: dragDay, resize: true))
+            }
+        }
+    }
+
+    /// The drawn block and its accessibility element, before any gesture,
+    /// menu or popover (`eventChip`); split off so the compiler type-checks
+    /// each half in time.
+    private func eventBlock(_ event: CalendarDayEvent, compact: Bool, style: ChipStyle, color: Color,
+                            solidText: Color, response: String?, times: String?, isPast: Bool,
+                            dragDay: DateInterval?) -> some View {
+        let label = ([event.title, times ?? "All day", "calendar \(event.calendarName)"]
+            + [CalendarEventPopover.responseLabel(response)].compactMap { $0 }).joined(separator: ", ")
+        let isSelected = selected == event.id
+        let traits: AccessibilityTraits = isSelected ? [.isButton, .isSelected] : .isButton
         return VStack(alignment: .leading, spacing: 1) {
             Text(event.title)
                 .font(.system(size: 11, weight: .semibold))
@@ -1071,7 +1114,7 @@ struct CalendarPanelView: View {
             }
         }
         .overlay {
-            if selected == event.id {
+            if isSelected {
                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .strokeBorder(Color.primary, lineWidth: 2)
             }
@@ -1084,13 +1127,11 @@ struct CalendarPanelView: View {
         // than the block, and XCUITest's click at its centre landed on the
         // neighbouring event (CI, the selection probe's trail).
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([event.title, times ?? "All day", "calendar \(event.calendarName)"]
-            + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
-            .joined(separator: ", "))
-        .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(traits)
         // XCUITest on macOS does not read `isSelected` from the trait: the
         // value says it too, as the popover's answer buttons do.
-        .accessibilityValue(selected == event.id ? "selected" : "")
+        .accessibilityValue(isSelected ? "selected" : "")
         .accessibilityAction { openDetails(event) }
         .accessibilityActions {
             if let dragDay {
@@ -1101,34 +1142,6 @@ struct CalendarPanelView: View {
             }
         }
         .accessibilityIdentifier("calendarEvent")
-        // A click, as the grid's own empty slots take theirs; the drag
-        // needs some distance first, so a click is never a move. The
-        // double click is simultaneous: the first click selects at once.
-        .onTapGesture { selectEvent(event) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
-        .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
-                 including: dragDay == nil ? .subviews : .all)
-        .contextMenu { eventMenu(event, permissions: permissions) }
-        .popover(isPresented: Binding(get: { opened == event.id },
-                                      set: { if !$0, opened == event.id { opened = nil } }),
-                 arrowEdge: .leading) {
-            CalendarEventPopover(event: event, actions: event.record.flatMap { record -> CalendarEventPopover.Actions? in
-                record.busyOnly ? nil : CalendarEventPopover.Actions(
-                    permissions: permissions ?? CalendarPanelPermissions(),
-                    onEdit: { edit(record) },
-                    onDelete: { delete(record) },
-                    onRespond: { respond(record, $0) })
-            })
-        }
-        .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
-        // The bottom edge, over the block (its own element, outside the
-        // block's gestures): its drag changes the end.
-        .overlay(alignment: .bottom) {
-            if let dragDay {
-                ResizeEdge(title: event.title)
-                    .gesture(dragGesture(event, day: dragDay, resize: true))
-            }
-        }
     }
 
     private func selectEvent(_ event: CalendarDayEvent) {
