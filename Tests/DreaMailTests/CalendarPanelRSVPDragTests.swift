@@ -548,10 +548,12 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         // The stub's list still has the instance, as a Google list that
         // lags behind its own delete: the refresh does not bring it back.
         await h.integration.panelRefresh(accountId: account, window: window, zone: utc)
-        XCTAssertNil(try h.db.read {
+        let account = self.account
+        let back = try await h.db.read {
             try CalendarPanelEventRecord.fetchOne(
-                $0, key: ["accountId": self.account, "calendarId": self.account, "eventId": "series_1"])
-        }, "deleted here: not back from an older list")
+                $0, key: ["accountId": account, "calendarId": account, "eventId": "series_1"])
+        }
+        XCTAssertNil(back, "deleted here: not back from an older list")
 
         let h2 = try await harness()
         let r2 = await delete(h2, try cached(h2, "series_1"), scope: .allEvents)
@@ -565,10 +567,10 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         }
         XCTAssertEqual(left, 0, "the series' instances leave the cache")
         await h2.integration.panelRefresh(accountId: account, window: window, zone: utc)
-        let back = try await h2.db.read {
+        let again = try await h2.db.read {
             try CalendarPanelEventRecord.filter(Column("recurringEventId") == "s").fetchCount($0)
         }
-        XCTAssertEqual(back, 0, "nor do they come back from an older list")
+        XCTAssertEqual(again, 0, "nor do they come back from an older list")
     }
 
     func testSeriesBodiesArePure() {
