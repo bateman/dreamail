@@ -524,6 +524,7 @@ final class CalendarIntegration {
             if isPaused(accountId) {
                 result.calendarFailure = Self.slowDownMessage
             } else {
+                let started = generation[accountId, default: 0]
                 let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
                 let outcome = await service.respond(response, facts: facts, event: findings.event)
                 if !outcome.needsEmail {
@@ -533,6 +534,8 @@ final class CalendarIntegration {
                     var updated = findings
                     updated.event?.selfResponse = response.rawValue
                     result.findings = updated
+                    // Not for an account disconnected or removed meanwhile.
+                    guard generation[accountId, default: 0] == started else { return result }
                     if let event = updated.event {
                         remember(event, for: LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence))
                     }
