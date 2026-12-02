@@ -212,6 +212,14 @@ final class MailStore {
     /// The query the thread list is actually filtered by. Set when a search
     /// is committed (Enter / View all results / picking a suggestion).
     var committedSearch: String = ""
+    /// A search is on screen. Like Gmail web, no folder is then the context:
+    /// the sidebar highlights nothing and the titles don't name a folder.
+    /// `selectedView` itself is untouched, so Clear restores everything.
+    var isSearchActive: Bool {
+        !committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+    /// The view the sidebar highlights: nil while a search is active.
+    var highlightedView: MailboxView? { isSearchActive ? nil : selectedView }
     /// Bumped by `/` (Gmail-style) to move keyboard focus into the search
     /// field. The list column's toolbar field watches this and drives its `@FocusState`.
     var searchFocusToken = 0

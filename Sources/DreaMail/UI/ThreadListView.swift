@@ -499,9 +499,7 @@ struct ThreadListView: View {
         // Undo toast and notice toast (both bottom-leading) live in ContentView.
     }
 
-    private var isSearching: Bool {
-        !store.committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
-    }
+    private var isSearching: Bool { store.isSearchActive }
 
     private var showsEncryptedDrafts: Bool {
         store.selectedView == .drafts && store.committedSearch.isEmpty && !store.visibleEncryptedDrafts.isEmpty

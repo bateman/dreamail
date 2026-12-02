@@ -822,7 +822,7 @@ struct ContentView: View {
                 // (`ThreadDetailToolbar`): without one, the empty pane's
                 // principal items were centred in the column, not at its start.
                 calendarColumn(detailPane(compact: false))
-                    .navigationTitle(store.selectedView.title)
+                    .navigationTitle(store.isSearchActive ? "Search" : store.selectedView.title)
                     .toolbarRole(.editor)
                     .toolbar {
                         // The column's first items, a flexible space after
@@ -1961,10 +1961,22 @@ struct Sidebar: View {
     /// The sidebar List's selection. Under UI tests every write is recorded
     /// with the event behind it (UITestBreadcrumbs): on macOS 27 the list
     /// was seen moving to the next label after a context menu closed.
-    private var selectedViewBinding: Binding<MailboxView> {
-        Binding(get: { store.selectedView }, set: { new in
+    /// While a search is active it reads nil (no row highlighted, as Gmail),
+    /// but `selectedView` is never changed by that. A write then counts only
+    /// with a real click or key behind it: macOS 27 may write a selection on
+    /// its own when the value turns nil, which must not change the view. A
+    /// click on the current folder ends the search (`goTo`).
+    private var selectedViewBinding: Binding<MailboxView?> {
+        Binding(get: { store.highlightedView }, set: { new in
+            guard let new else { return }
+            let type = NSApp.currentEvent?.type
             UITestBreadcrumbs.record("sidebar selection \(store.selectedView) -> \(new), "
-                + "event \(NSApp.currentEvent.map { String(describing: $0.type) } ?? "none")")
+                + "event \(type.map { String(describing: $0) } ?? "none")")
+            if store.isSearchActive {
+                guard type == .leftMouseDown || type == .leftMouseUp || type == .keyDown else { return }
+                store.goTo(new)
+                return
+            }
             store.selectedView = new
         })
     }
@@ -2220,8 +2232,8 @@ struct Sidebar: View {
         // one view identity (no if/else branch) so selection flips don't
         // rebuild the row. `.tag` stays outermost so List(selection:) sees it.
         let reselect = ListReselectPolicy.mountsHandler(
-            row: view, selected: store.selectedView)
-        let selected = store.selectedView == view
+            row: Optional(view), selected: store.highlightedView)
+        let selected = store.highlightedView == view
         // Explicit icon and title styles: the sidebar list style would
         // otherwise draw the glyph large and light, and tint the selected
         // row's glyph with the accent (see `mailIcon`, `MailIconMetrics`).

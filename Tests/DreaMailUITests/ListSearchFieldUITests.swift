@@ -206,15 +206,18 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(trash.appears(timeout: 10))
         trash.click()
         XCTAssertTrue(titleElement(app, "Trash").exists, "Trash is titled before searching")
+        XCTAssertTrue(waitUntil { trash.isSelected }, "Trash is highlighted before searching")
         app.typeKey("/", modifierFlags: [])
         XCTAssertTrue(waitUntil { self.hasFocus(self.textField(app)) })
         app.typeText("zzzznomatch")
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         XCTAssertTrue(waitUntil { self.titleElement(app, "Search").exists }, "the title is \"Search\" while searching")
         XCTAssertFalse(titleElement(app, "Trash").exists, "no \"Trash\" title while searching")
+        XCTAssertTrue(waitUntil { !trash.isSelected }, "no folder is highlighted in the sidebar while searching")
         XCTAssertTrue(element(app, "searchAllGmail").exists, "\"Search all of Gmail\" is in the results bar")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(waitUntil { self.titleElement(app, "Trash").exists }, "Clear brings back \"Trash\"")
+        XCTAssertTrue(waitUntil { trash.isSelected }, "Clear brings back the highlight")
     }
 
     func testNoOverflowAtTheMinimumWindow() {
