@@ -174,7 +174,7 @@ final class CalendarPanelDataTests: XCTestCase {
         h.replies.setEvents([PanelFixture.events([PanelFixture.event("two", hour: 12)])])
         await h.integration.panelRefresh(accountId: account, window: window, zone: TimeZone(identifier: "UTC")!)
         XCTAssertEqual(try events(h).map(\.eventId), ["two"])
-        let refreshed = try h.db.read { try CalendarPanelStore.calendars($0) }.first { $0.shown }
+        let refreshed = try await h.db.read { try CalendarPanelStore.calendars($0) }.first { $0.shown }
         XCTAssertNotNil(refreshed?.refreshedAt)
     }
 
@@ -194,7 +194,7 @@ final class CalendarPanelDataTests: XCTestCase {
 
         // Never written back to Google, nor to the conflicts' choice (DEC-046).
         XCTAssertTrue(h.net.requests.allSatisfy { $0.httpMethod == "GET" })
-        let conflicts = try h.db.read { try CalendarStore.chosenCalendars($0, accountId: self.account) }
+        let conflicts = try await h.db.read { try CalendarStore.chosenCalendars($0, accountId: self.account) }
         XCTAssertTrue(conflicts.allSatisfy { $0.calendarId != "hidden@example.com" })
     }
 
@@ -336,7 +336,7 @@ final class CalendarPanelDataTests: XCTestCase {
         let db = try DatabaseQueue()
         try AppDatabase.migrator.migrate(db)
         let account = self.account
-        try db.write { db in
+        try await db.write { db in
             try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
                         senderName: "").insert(db)
             try CalendarStore.saveGrant(db, accountId: account,
@@ -362,7 +362,7 @@ final class CalendarPanelDataTests: XCTestCase {
         let integration = CalendarIntegration(dependencies: deps)
         box.integration = integration
         await integration.panelRefresh(accountId: account, window: window, zone: .current)
-        let rows = try db.read { db in
+        let rows = try await db.read { db in
             (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelEvent") ?? -1,
              try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar") ?? -1)
         }
