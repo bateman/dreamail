@@ -449,6 +449,12 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A thread restored after an account switch: bring its row into view.
+            .onChange(of: store.scrollToThreadId) {
+                guard let id = store.scrollToThreadId else { return }
+                store.scrollToThreadId = nil
+                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+            }
             // Date buckets ("Today"/"Yesterday") and the Priority recency
             // cutoff capture "now" at recompute time — refresh at midnight
             // (and on time-zone changes) so they don't go stale overnight.

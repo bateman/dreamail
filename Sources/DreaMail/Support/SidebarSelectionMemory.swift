@@ -11,14 +11,31 @@ struct SidebarSelectionMemory {
     typealias Scope = SidebarSystemOrder.Scope
 
     private(set) var views: [Scope: MailboxView] = [:]
+    /// The thread selected in that view when the scope was left. Only an
+    /// entry of `views` may have one (see `pruneThreads`).
+    private(set) var threadIds: [Scope: String] = [:]
 
     static func scope(_ account: String?) -> Scope {
         account.map(Scope.account) ?? .all
     }
 
     /// Records `view` as the one `account` (nil = all accounts) is on.
-    mutating func remember(_ view: MailboxView, for account: String?) {
+    mutating func remember(_ view: MailboxView, for account: String?, threadId: String? = nil) {
         views[Self.scope(account)] = view
+        threadIds[Self.scope(account)] = threadId
+    }
+
+    /// The thread to select again on returning to `account`, only if the view
+    /// being shown is the one it was selected in. The caller still checks
+    /// that the thread is in the reloaded list.
+    func threadId(for account: String?, in view: MailboxView) -> String? {
+        let scope = Self.scope(account)
+        guard views[scope] == view else { return nil }
+        return threadIds[scope]
+    }
+
+    private mutating func pruneThreads() {
+        threadIds = threadIds.filter { views[$0.key] != nil }
     }
 
     /// The view to show on switching to `account`: the one it was left on,
@@ -42,6 +59,7 @@ struct SidebarSelectionMemory {
             default: return true
             }
         }
+        pruneThreads()
     }
 
     /// Labels and saved views removed from the app leave memory too.
@@ -54,9 +72,11 @@ struct SidebarSelectionMemory {
             default: return true
             }
         }
+        pruneThreads()
     }
 
     mutating func forgetAll() {
         views.removeAll()
+        threadIds.removeAll()
     }
 }

@@ -73,4 +73,48 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertTrue(labeled.appears(timeout: 5) && UITestWait.until(5) { !unlabeled.exists },
                       "A comes back to Work")
     }
+
+    /// A selects a thread, B, back to A: the same row is selected and the
+    /// conversation is on screen.
+    func testSelectedThreadComesBackWithTheAccount() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-showUnifiedInbox", "YES"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        let a = element(app, "accountRail.account.you@example.com")
+        let b = element(app, "accountRail.account.zoe@example.com")
+        XCTAssertTrue(a.appears(timeout: 10) && b.exists, "two accounts in the rail")
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected })
+
+        // In the narrow default window the conversation replaces the list, so
+        // the thread is read from its subject, not from the row.
+        let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
+        let row = element(app, "threadRow.you@example.com:t2")
+        XCTAssertTrue(row.appears(timeout: 5))
+        row.click()
+        XCTAssertTrue(subject.appears(timeout: 5), "t2 is shown")
+        // Selectable text exposes its string as `value`, not `label`.
+        func text() -> String { (subject.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? subject.label }
+        let opened = text()
+        XCTAssertFalse(opened.isEmpty, "the subject is readable (value: \(String(describing: subject.value)))")
+
+        b.click()
+        XCTAssertTrue(UITestWait.until(5) { b.isSelected && !subject.exists },
+                      "B is on screen with no conversation")
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected })
+        XCTAssertTrue(subject.appears(timeout: 5), "A shows its conversation again")
+        XCTAssertEqual(text(), opened, "the same one")
+    }
 }
