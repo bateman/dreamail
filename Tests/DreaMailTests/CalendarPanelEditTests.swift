@@ -882,15 +882,17 @@ extension CalendarPanelEditTests {
         XCTAssertTrue(r2.saved)
         let r3 = await sendDelete(h, try cached(h, "solo")).value
         XCTAssertTrue(r3.saved)
-        let r4 = await create(h, draft())
+        let created = draft()
+        let r4 = await create(h, created)
         XCTAssertTrue(r4.saved)
+        XCTAssertNotNil(try record(h, created.newEventId), "cached under its client-made id")
 
         await refresh(h)
         XCTAssertEqual(try cached(h, "own").title, "Renamed", "an older version does not roll the edit back")
         XCTAssertNil(try record(h, "rich"), "the move's source does not get it back")
         XCTAssertNotNil(try record(h, "rich", calendar: "work@example.com"), "nor does its destination lose it")
         XCTAssertNil(try record(h, "solo"), "a delete is not undone")
-        XCTAssertNotNil(try record(h, "created"), "a new event is not removed")
+        XCTAssertNotNil(try record(h, created.newEventId), "a new event is not removed")
         XCTAssertNotNil(try record(h, "invited"), "the rest is Google's list")
 
         // Bounded: past the protection Google's list is the truth again.
@@ -900,7 +902,7 @@ extension CalendarPanelEditTests {
         XCTAssertNotNil(try record(h, "rich"))
         XCTAssertNil(try record(h, "rich", calendar: "work@example.com"))
         XCTAssertNotNil(try record(h, "solo"))
-        XCTAssertNil(try record(h, "created"))
+        XCTAssertNil(try record(h, created.newEventId))
     }
 
     func testOnlyAnOlderReadGivesWayToTheLocalWrite() async throws {

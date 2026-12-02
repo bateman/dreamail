@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// The Google Calendar actions the UI triggers (step 4A, behind
 /// `CalendarFeatures`). Each one goes through `CalendarIntegration`, the
@@ -9,6 +9,32 @@ extension MailStore {
     /// account (the demo inbox has no Google account behind it).
     var calendarUIEnabled: Bool {
         CalendarFeatures.isEnabled && !demoMode
+    }
+
+    /// The side panel's integration. The demo's calendars come from its
+    /// own, over a fake transport and an in-memory database: never the
+    /// network. The panel itself is reached only behind the build switch
+    /// (ContentView's column).
+    var calendarPanelIntegration: CalendarIntegration {
+        demoMode ? CalendarPanelDemo.integration : .shared
+    }
+
+    /// The mailbox's key monitor lets Return and Space through while an
+    /// event is selected in the panel (`CalendarPanelKeys`), outside text.
+    func calendarPanelOwnsKey(_ event: NSEvent) -> Bool {
+        CalendarFeatures.isEnabled && calendarPanelIntegration.panelOwnsKeys
+            && CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags)
+            && !TextFocus.isEditing(event.window?.firstResponder)
+    }
+
+    /// The panel closed, or the app quits: a delete waiting out its
+    /// "Event deleted · Undo" notice goes now, as Gmail's.
+    @discardableResult
+    func sendCalendarUndo() -> Task<CalendarPanelWriteResult, Never>? {
+        guard CalendarFeatures.isEnabled else { return nil }
+        return calendarPanelIntegration.panelSendUndo(
+            offline: isOffline, window: CalendarPanelStore.window(around: Date(), calendar: .current),
+            zone: .current)
     }
 
     /// The separate Calendar consent for one account (Settings → Accounts,

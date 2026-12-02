@@ -1297,11 +1297,7 @@ private extension ContentView {
             if store.snoozingThread != nil || store.snoozingChecked { return event }
             // An event selected in the Calendar panel (the last click was
             // there): Return and Space open it, the panel's own monitor.
-            if (store.demoMode ? CalendarPanelDemo.integration : CalendarIntegration.shared).panelOwnsKeys,
-               CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags),
-               !TextFocus.isEditing(event.window?.firstResponder) {
-                return event
-            }
+            if store.calendarPanelOwnsKey(event) { return event }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs
             // before the compose-typing passthrough so it works mid-sentence.
             if event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -2884,18 +2880,12 @@ private extension ContentView {
         }
     }
 
-    /// The demo's calendars come from its own integration, over a fake
-    /// transport and an in-memory database: never the network.
-    var calendarIntegration: CalendarIntegration {
-        store.demoMode ? CalendarPanelDemo.integration : .shared
-    }
-
     func calendarPanel(width: CGFloat, pushed: Bool) -> some View {
         HStack(spacing: 0) {
             Divider()
             // The demo's calendars come from its own integration, over a
             // fake transport and an in-memory database: never the network.
-            CalendarPanelView(integration: calendarIntegration,
+            CalendarPanelView(integration: store.calendarPanelIntegration,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false },
@@ -2993,9 +2983,7 @@ private extension ContentView {
             }
         } else {
             // A delete waiting out its Undo notice goes now, as Gmail's.
-            calendarIntegration.panelSendUndo(
-                offline: store.isOffline, window: CalendarPanelStore.window(around: Date(), calendar: .current),
-                zone: .current)
+            store.sendCalendarUndo()
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }
