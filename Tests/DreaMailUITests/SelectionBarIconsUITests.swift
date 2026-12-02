@@ -171,9 +171,12 @@ final class SelectionBarIconsUITests: XCTestCase {
         // Star: one row is not starred, the click stars. Read: one row is
         // unread, the click marks read. (Under More, the item says the same.)
         for (id, label) in expected where bar(app, id).exists {
-            XCTAssertEqual(bar(app, id).label, label, id)
-            // Evidence for the macOS 27 run: the hierarchy around the bar.
-            if bar(app, id).label != label { attachHierarchy(app, "selection bar, \(id)") }
+            // On macOS 27 the snooze menu is a MenuButton: its name is the
+            // title, and the label reads "" (CI hierarchy: title 'Snooze').
+            let element = bar(app, id)
+            let name = element.label.isEmpty ? element.title : element.label
+            XCTAssertEqual(name, label, id)
+            if name != label { attachHierarchy(app, "selection bar, \(id)") }
         }
     }
 

@@ -125,11 +125,21 @@ final class SidebarSingleSelectionUITests: XCTestCase {
         // element is the text; the band fills the whole pitch around it).
         let pitch = rows.filter { abs($0.frame.midY - target.frame.midY) > 2 }
             .map { abs($0.frame.midY - target.frame.midY) }.min() ?? 0
-        XCTAssertEqual((run.top + run.bottom) / 2, Double(target.frame.midY), accuracy: 2,
+        // The band spans the row's pitch, as far as the sidebar shows it: on
+        // macOS 27 a label row near the bottom sits partly under the demo
+        // footer, where the sidebar's scroll view ends (CI: band 626-655,
+        // view bottom 655, row mid 642, pitch 32).
+        let sidebar = window.outlines.matching(NSPredicate(format: "label == 'Sidebar'")).firstMatch
+        let visible = sidebar.exists ? sidebar.frame : .infinite
+        let half = Double(pitch) / 2
+        let top = max(Double(target.frame.midY) - half, Double(visible.minY))
+        let bottom = min(Double(target.frame.midY) + half, Double(visible.maxY))
+        let expected = bottom - top
+        XCTAssertEqual((run.top + run.bottom) / 2, (top + bottom) / 2, accuracy: 2,
                        "\(context): the band is not centred on the row \(id)")
-        XCTAssertEqual(run.bottom - run.top, pitch, accuracy: 2,
-                       "\(context): the band should fill the row's pitch \(pitch)")
-        if abs(run.bottom - run.top - pitch) > 2 {
+        XCTAssertEqual(run.bottom - run.top, expected, accuracy: 2,
+                       "\(context): the band should fill the row's pitch \(pitch) (\(expected) on screen)")
+        if abs(run.bottom - run.top - expected) > 2 {
             // Evidence for the macOS 27 run: the rows measured, the window's
             // hierarchy and the screenshot the runs were read from.
             let rowsText = rows.map { "\($0.id) \($0.frame)" }.joined(separator: "\n")
