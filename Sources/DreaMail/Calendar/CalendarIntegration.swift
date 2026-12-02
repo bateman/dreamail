@@ -276,6 +276,27 @@ final class CalendarIntegration {
     /// The last refresh failure by account, as one sentence for the
     /// panel's tooltip; nil after a success.
     var panelFailures: [String: String] = [:]
+    /// The panel's recent writes, which a refresh keeps over its read
+    /// (`CalendarPanelStore.merged`). Memory only, bounded, short-lived.
+    @ObservationIgnored var panelLocalWrites: [CalendarPanelLocalWrite.Key: CalendarPanelLocalWrite] = [:]
+    /// Deletes sent from the panel and not answered yet: hidden meanwhile,
+    /// even if the panel was closed and opened again.
+    var panelDeleting: [CalendarPanelPendingDelete] = []
+    /// The delete waiting out "Event deleted · Undo": here, not in the
+    /// panel's view, which a layout change rebuilds (Gmail keeps the notice
+    /// across navigation).
+    var panelUndo: CalendarPanelUndo?
+    /// An event is selected in the panel and the last click was in it:
+    /// Return and Space are the panel's (`CalendarPanelKeys`), not the
+    /// mail list's.
+    @ObservationIgnored var panelOwnsKeys = false
+    /// Sends `panelUndo` when its notice ends, panel on screen or not.
+    @ObservationIgnored var panelUndoTimer: Task<Void, Never>?
+    /// `undoWindow`; shorter in the tests.
+    @ObservationIgnored var panelUndoWindow: TimeInterval = CalendarIntegration.undoWindow
+    /// A write's failure the panel has not shown yet (it was closed before
+    /// the answer came): its banner at the next opening.
+    var panelNotice: CalendarPanelNotice?
     /// Bumped by an RSVP in the panel: an invitation card on screen looks
     /// its event up again, so it shows the answer (§13).
     var panelAnswerRevision = 0
@@ -422,6 +443,9 @@ final class CalendarIntegration {
         panelPalettes[accountId] = nil
         panelRateLimits[accountId] = nil
         panelFailures[accountId] = nil
+        panelLocalWrites = panelLocalWrites.filter { $0.key.accountId != accountId }
+        if panelNotice?.accountId == accountId { panelNotice = nil }
+        if panelUndo?.delete.record.accountId == accountId { panelUndo = nil }
         panelRevision += 1
     }
 
