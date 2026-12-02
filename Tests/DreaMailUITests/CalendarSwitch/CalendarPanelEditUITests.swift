@@ -12,6 +12,8 @@ import XCTest
 /// - Quick create from a click on an empty slot, then "More options".
 /// - Read-only calendar, recurring event and an invitation: edit refused,
 ///   with the reason in the popover.
+/// - A click selects, a double click or Return opens the popover, a right
+///   click shows its actions; closing the panel during "Undo" deletes.
 final class CalendarPanelEditUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -70,7 +72,8 @@ final class CalendarPanelEditUITests: XCTestCase {
     private func popover(_ app: XCUIApplication, for title: String) {
         let event = events(app, titled: title).firstMatch
         XCTAssertTrue(event.appears(timeout: 10), title)
-        event.click()
+        // A click selects; a double click opens (as Gmail's).
+        event.doubleClick()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "popover of \(title)")
     }
 
@@ -118,6 +121,78 @@ final class CalendarPanelEditUITests: XCTestCase {
                       "the notice ends after 10 s")
         element(app, "calendarPanelRefresh").click()
         XCTAssertTrue(waitFor(app, "Demo review", count: 0), "deleted in the (demo) calendar")
+    }
+
+    /// Gmail's click model: a click selects, a double click or Return
+    /// opens the popover, a right click shows the popover's actions.
+    func testClickSelectsDoubleClickOpensRightClickActs() {
+        let app = launch()
+        open(app)
+        let review = events(app, titled: "Design review").firstMatch
+        XCTAssertTrue(review.appears(timeout: 10))
+        review.click()
+        XCTAssertTrue(UITestWait.until(5) { self.text(review) == "selected" },
+                      "a click selects; value \(text(review)); frame \(review.frame); "
+                      + "Team sync \(events(app, titled: "Team sync").firstMatch.frame); selection trail: "
+                      + element(app, "calendarPanelSelectionProbe").label)
+        XCTAssertFalse(element(app, "calendarEventPopover").appears(timeout: 2), "and opens nothing")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "Return opens the selected event")
+        closePopover(app)
+
+        let sync = events(app, titled: "Team sync").firstMatch
+        sync.click()
+        XCTAssertTrue(UITestWait.until(5) { self.text(sync) == "selected" })
+        XCTAssertNotEqual(text(review), "selected", "one selection at a time")
+
+        review.doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "a double click opens")
+        closePopover(app)
+
+        // Read-only: the menu dims what the popover dims.
+        let holiday = events(app, titled: "Example Day").firstMatch
+        holiday.rightClick()
+        XCTAssertTrue(app.menuItems["Open"].appears(timeout: 5), "the event's menu")
+        XCTAssertFalse(app.menuItems["Edit event"].isEnabled, "holidays: read-only")
+        XCTAssertFalse(app.menuItems["Delete event"].isEnabled)
+        XCTAssertFalse(app.menuItems["Yes"].exists, "not an invitation")
+        app.menuItems["Open"].click()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "Open: the popover")
+        closePopover(app)
+
+        // An invitation: the answer from the menu, through the same write.
+        review.rightClick()
+        XCTAssertTrue(app.menuItems["Remove from calendar"].appears(timeout: 5), "a guest's own copy")
+        XCTAssertTrue(app.menuItems["Remove from calendar"].isEnabled)
+        let maybe = app.menuItems["Maybe"]
+        XCTAssertTrue(maybe.isEnabled, "an invitation on the primary calendar")
+        maybe.click()
+        XCTAssertTrue(UITestWait.until(10) {
+            self.events(app, titled: "Design review").firstMatch.label.hasSuffix(", maybe")
+        }, "answered: \(events(app, titled: "Design review").firstMatch.label)")
+    }
+
+    /// Closing the panel during "Event deleted · Undo" sends the delete at
+    /// once, as Gmail does; only Undo stops it.
+    func testClosingThePanelDuringTheUndoNoticeDeletes() {
+        let app = launch()
+        open(app)
+        element(app, "calendarPanelCreate").click()
+        type(app, into: "calendarEditorTitle", "Demo closing")
+        save(app)
+        XCTAssertTrue(waitFor(app, "Demo closing", count: 1))
+        let event = events(app, titled: "Demo closing").firstMatch
+        event.rightClick()
+        XCTAssertTrue(app.menuItems["Delete event"].appears(timeout: 5))
+        app.menuItems["Delete event"].click()
+        XCTAssertTrue(element(app, "calendarPanelUndo").appears(timeout: 5), "Event deleted · Undo")
+        element(app, "calendarPanelClose").click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "closed")
+        open(app)
+        XCTAssertFalse(element(app, "calendarPanelUndo").exists, "the notice went with the panel")
+        XCTAssertTrue(waitFor(app, "Demo closing", count: 0), "deleted, not back")
+        element(app, "calendarPanelRefresh").click()
+        XCTAssertTrue(waitFor(app, "Demo closing", count: 0), "deleted in the (demo) calendar")
     }
 
     func testGuestPromptOnCreateAndDelete() {

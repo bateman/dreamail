@@ -317,6 +317,14 @@ Polling a bounded window, not `syncToken`:
   calendar only. Nothing while the panel is closed, the app inactive, or
   the Mac offline. No background sync.
 - Navigation outside the window: one fetch for that day, memory only.
+- The panel's own writes win over a refresh for 2 minutes (memory only, at
+  most 200, dropped on disconnect): a read that began before a create,
+  edit, move or delete, or a list Google has not updated yet, neither
+  brings back an event deleted or moved away (the move's source included,
+  a whole series for "All events") nor removes or rolls back one created,
+  changed or moved in. A read carrying another version than the ones
+  before the write (another ETag) is Google's newer state and wins.
+  Afterwards Google's list is the truth again.
 - Quota: 10 shown calendars × one request per 5 minutes ≈ 2 requests a
   minute per user, against 600 [V]. The existing per-account rate-limit
   pause applies.
@@ -544,7 +552,14 @@ Other layouts:
 
 ### 10.2 Details popover [P]
 
-Click (or Return) on an event: title; date and time with zone; recurrence
+As Gmail: a click on an event selects it (highlighted, one at a time; a
+click on an empty slot or another day clears it; drag still moves and
+resizes). A double click, or Return or Space on the selected event, opens
+the popover; VoiceOver's default action opens it too. A right click shows
+the event's actions: Open, Edit, Delete (or "Remove from calendar"), and
+Yes / No / Maybe for an invitation, with the popover's permissions, dimmed
+where the popover dims them, and the same "This event / All events" and
+guest prompts behind them. The popover: title; date and time with zone; recurrence
 summary ("Weekly on Monday"); location (opens Maps only on click);
 "Join with Google Meet" from `hangoutLink` or the `video` entry point, other
 entry points listed (phone numbers as text); attendees with response icons
@@ -596,6 +611,16 @@ invitation emails to Google Calendar guests?" [Don't send] [Send]
 - Concurrency: every patch and delete sends `If-Match: <etag>`; a 412
   reloads the event and says "This event changed in Google Calendar. Check
   it and try again."
+- Delete, as Gmail: "Event deleted · Undo" for 10 s, then the delete goes;
+  closing the panel, the Mac going to sleep or offline, or quitting the app
+  (which waits at most 3 s for it) before then sends it at once (only Undo
+  cancels). The notice and its timer live in `CalendarIntegration`, so the
+  delete goes even with the panel or the window closed, and a layout change
+  keeps the notice. The event stays hidden until Google answers; if the
+  delete did not go (offline, refused), the event comes back and the
+  panel's banner says "“Title” was not deleted." with the reason, at its
+  next opening if it was closed; a request that may have reached Google
+  says "Couldn't confirm that “Title” was deleted. Check Google Calendar."
 
 ### 10.5 Recurring events [P]
 
@@ -876,6 +901,11 @@ Next free after C-117 on `origin/main` and every remote branch (checked
   Bcc), encrypted message leaves the description empty.
 - **C-126** VoiceOver: navigate events, hear time, calendar and response;
   create via the custom action; move an event by 15 minutes.
+- **C-127** Click model and writes against refreshes: click selects,
+  double click / Return / Space opens, right-click menu; delete then close
+  the panel, sleep or go offline during "Undo"; change an event's calendar
+  and length, check it in Google Calendar on the web, come back: the event
+  stays where it was moved.
 
 ## 20. Open questions: answered by the owner (1 December 2026)
 

@@ -84,7 +84,7 @@ final class CalendarPanelDataUITests: XCTestCase {
         let review = events(app, titled: "Design review").firstMatch
         XCTAssertTrue(review.appears(timeout: 10))
         XCTAssertTrue(review.label.contains("not answered"), "the answer is in the label: \(review.label)")
-        review.click()
+        review.doubleClick()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5))
         // A static text carries its string as its value on macOS.
         let title = element(app, "calendarPopoverTitle")
