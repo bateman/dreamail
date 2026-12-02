@@ -324,6 +324,7 @@ final class ChatConnectTests: XCTestCase {
         let disabled = ChatError.classify(status: 403, body: body("SERVICE_DISABLED"), retryAfterHeader: nil)
         XCTAssertEqual(disabled, .http(403, reason: "SERVICE_DISABLED"))
         XCTAssertEqual(disabled.errorDescription, "Google Chat API is not enabled for this app's Google Cloud project.")
+        XCTAssertFalse(disabled.isRefusal, "the owner can turn the API on and count again")
         let refused = ChatError.classify(status: 403, body: Data(#"{"error":{"status":"PERMISSION_DENIED","message":"ada@gmail.com"}}"#.utf8),
                                          retryAfterHeader: nil)
         XCTAssertEqual(refused, .http(403, reason: "PERMISSION_DENIED"))
@@ -405,22 +406,31 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(net.requests.count, 1)
     }
 
+    /// The stub waits without blocking a thread, so the bound in `counts`
+    /// is what keeps the peak at 4, not the size of the thread pool.
     func testReadStateRequestsAreBounded() async throws {
-        let net = ChatStubTransport()
         let spaces = (0..<20).map { #"{"name":"spaces/S\#($0)","lastActiveTime":"2026-12-01T10:00:00Z"}"# }
         let gate = InFlight()
-        net.respond = { request, _ in
+        let transport = ChatTransport { request in
+            var body = "{}"
             if request.url!.path == "/v1/spaces" {
-                return (200, #"{"spaces":[\#(spaces.joined(separator: ","))]}"#, [:])
+                body = #"{"spaces":[\#(spaces.joined(separator: ","))]}"#
+            } else {
+                gate.enter()
+                try await Task.sleep(nanoseconds: 10_000_000)
+                gate.leave()
             }
-            gate.enter()
-            Thread.sleep(forTimeInterval: 0.01)
-            gate.leave()
-            return (200, "{}", [:])
+            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200,
+                                                     httpVersion: nil, headerFields: nil)!)
         }
-        let counts = try await client(net).counts()
+        let tokens = ChatTokenSource(accountId: Self.account, enabled: true,
+                                     readRefreshToken: ChatStubKeychain().reader,
+                                     refresh: { _ in Self.tokenResponse() })
+        let client = ChatClient(grant: ChatGrant(grantedScopeField: Self.connectScopes), tokens: tokens,
+                                transport: transport)
+        let counts = try await client.counts()
         XCTAssertEqual(counts, ChatCounts(conversations: 20, unread: 20))
-        XCTAssertLessThanOrEqual(gate.peak, ChatClient.maxReadStateInFlight)
+        XCTAssertEqual(gate.peak, ChatClient.maxReadStateInFlight)
     }
 
     // MARK: - Integration

@@ -41,9 +41,13 @@ enum ChatError: LocalizedError, Equatable {
     }
 
     /// Google refused the account or the app (a 403 that is neither a rate
-    /// limit nor a missing scope): nothing is retried (§7).
+    /// limit nor a missing scope): nothing is retried (§7). The Chat API
+    /// switched off in the Cloud project is not a refusal: the owner can
+    /// turn it on and count again.
     var isRefusal: Bool {
-        if case .http(403, _) = self { return true }
+        if case .http(403, let reason) = self {
+            return !(reason.map(CalendarError.apiNotEnabledReasons.contains) ?? false)
+        }
         return false
     }
 
