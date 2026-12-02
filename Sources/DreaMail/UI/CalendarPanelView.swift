@@ -42,7 +42,11 @@ struct CalendarPanelView: View {
     /// open (a double click, Return or Space, "Open" in its menu).
     @State private var selected: String?
     @State private var opened: String?
-    @FocusState private var focused: String?
+    /// Return and Space on the selected event (`CalendarPanelKeys`), and a
+    /// click outside the panel giving the keys back to the mail list.
+    @State private var keyMonitor: Any?
+    /// The panel's frame in the window, for that click.
+    @State private var panelFrame = CGRect.zero
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
@@ -194,6 +198,7 @@ struct CalendarPanelView: View {
             if !offline { Task { await refresh(scopeAccounts) } }
         }
         .onChange(of: offline) { if offline { sendPendingDelete() } }
+        .onDisappear { removeKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             sendPendingDelete()
         }
@@ -210,6 +215,9 @@ struct CalendarPanelView: View {
             selected = nil
             opened = nil
         }
+        .onChange(of: selected) { integration.panelOwnsKeys = selected != nil }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
+        .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
         }
@@ -1061,14 +1069,6 @@ struct CalendarPanelView: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
-        // Focused on click: Return or Space opens the selected event.
-        .focusable(interactions: .edit)
-        .focused($focused, equals: event.id)
-        .focusEffectDisabled()
-        .onKeyPress(keys: [.return, .space]) { _ in
-            openDetails(event)
-            return .handled
-        }
         .contextMenu { eventMenu(event, permissions: permissions) }
         .popover(isPresented: Binding(get: { opened == event.id },
                                       set: { if !$0, opened == event.id { opened = nil } }),
@@ -1109,7 +1109,39 @@ struct CalendarPanelView: View {
 
     private func selectEvent(_ event: CalendarDayEvent) {
         selected = event.id
-        focused = event.id
+    }
+
+    /// The mailbox's key monitor runs first and takes Return and Space for
+    /// the mail list; while an event is selected it lets them through
+    /// (`panelOwnsKeys`) and this one opens the event. Not focus: a focused
+    /// block would also fight the drag and resize gestures. A click outside
+    /// the panel clears the selection, and the keys are the mail's again.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        let selected = $selected, opened = $opened, frame = $panelFrame
+        let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
+            guard event.type == .keyDown else {
+                if let content = event.window?.contentView, selected.wrappedValue != nil {
+                    let point = CGPoint(x: event.locationInWindow.x,
+                                        y: content.bounds.height - event.locationInWindow.y)
+                    if !frame.wrappedValue.contains(point) { selected.wrappedValue = nil }
+                }
+                return event
+            }
+            guard let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,
+                  CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags),
+                  !DialogKeyOwnership.owns(event.window),
+                  !TextFocus.isEditing(event.window?.firstResponder) else { return event }
+            opened.wrappedValue = id
+            return nil
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        integration.panelOwnsKeys = false
     }
 
     private func openDetails(_ event: CalendarDayEvent) {

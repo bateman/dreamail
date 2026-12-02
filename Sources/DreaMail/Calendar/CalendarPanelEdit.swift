@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import GRDB
 
 // The side panel's writes (PR 3 of `docs/calendar-side-panel-analysis.md`,
@@ -541,6 +542,19 @@ enum CalendarPanelDrag {
         let startOffset = start.timeIntervalSince(day.start)
         let offset = min(max(snapped, startOffset + step), day.duration)
         return DateInterval(start: start, end: day.start.addingTimeInterval(max(offset, startOffset)))
+    }
+}
+
+// MARK: - Keys
+
+/// Return and Space on the selected event open its popover (Gmail). The
+/// mailbox's key monitor lets exactly these through while the panel owns
+/// the keys (`CalendarIntegration.panelOwnsKeys`); the panel's own monitor
+/// takes them. Never with a modifier: ⌘↩ and ⇧Space stay the mailbox's.
+enum CalendarPanelKeys {
+    static func opens(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        [36, 76, 49].contains(keyCode)
+            && modifiers.intersection([.command, .option, .control, .shift]).isEmpty
     }
 }
 

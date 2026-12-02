@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import GRDB
 import Security
 
@@ -1009,6 +1010,17 @@ extension CalendarPanelEditTests {
                                      window: window, zone: utc)
         await h.integration.forget(accountId: account)
         XCTAssertNil(h.integration.panelUndo)
+    }
+
+    func testReturnAndSpaceAloneOpenTheSelectedEvent() {
+        XCTAssertTrue(CalendarPanelKeys.opens(keyCode: 36, modifiers: []), "Return")
+        XCTAssertTrue(CalendarPanelKeys.opens(keyCode: 76, modifiers: []), "keypad Enter")
+        XCTAssertTrue(CalendarPanelKeys.opens(keyCode: 49, modifiers: []), "Space")
+        XCTAssertTrue(CalendarPanelKeys.opens(keyCode: 36, modifiers: [.numericPad, .function]),
+                      "device flags are not modifiers")
+        XCTAssertFalse(CalendarPanelKeys.opens(keyCode: 36, modifiers: .command), "⌘↩ stays the mailbox's")
+        XCTAssertFalse(CalendarPanelKeys.opens(keyCode: 49, modifiers: .shift), "⇧Space stays the mailbox's")
+        XCTAssertFalse(CalendarPanelKeys.opens(keyCode: 14, modifiers: []), "e: archive, the mailbox's")
     }
 
     func testADeleteThatDidNotGoComesBackAndIsSaid() async throws {
