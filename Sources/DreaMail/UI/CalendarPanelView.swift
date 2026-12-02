@@ -1169,6 +1169,7 @@ struct CalendarPanelView: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         let selected = $selected, opened = $opened, frame = $panelFrame, trail = $selectionTrail
+        let integration = integration
         let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
             guard event.type == .keyDown else {
@@ -1181,8 +1182,14 @@ struct CalendarPanelView: View {
                     let window: String = event.window.map { String(describing: type(of: $0)) } ?? "nil"
                     let key: String = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"
                     let was: String = selected.wrappedValue ?? "nil"
+                    // The AppKit view the click goes to: a platform view over
+                    // the blocks would take it before SwiftUI's gestures.
+                    let hit = content.superview?.hitTest(event.locationInWindow)
+                        ?? content.hitTest(content.convert(event.locationInWindow, from: nil))
+                    let hitName: String = hit.map { String(describing: type(of: $0)) } ?? "nil"
                     let step = "mouse\(event.clickCount) \(place) at \(event.locationInWindow) window \(window) "
-                    Self.trace(trail, step + "key \(key) was \(was)")
+                    Self.trace(trail, step + "key \(key) hit \(hitName) was \(was) "
+                        + "popoverOpen \(integration.panelPopoverOpen)")
                 }
                 if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
