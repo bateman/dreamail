@@ -728,7 +728,7 @@ extension CalendarIntegration {
                 patched = true
                 current = written.etag ?? etag
                 await cache(written, accountId: event.accountId, calendar: source, zone: zone,
-                            window: window, started: setup.started)
+                            window: window, started: setup.started, replacing: event)
             } catch {
                 return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                           event: event)
@@ -754,7 +754,7 @@ extension CalendarIntegration {
     }
 
     /// Delete, or a guest's "remove from my calendar" (`sendUpdates=none`).
-    /// The panel sends it once its "Event deleted · Undo" notice ends. On
+    /// The panel sends it through `panelSendDelete`. On
     /// an instance, `scope` cancels that instance alone (Google keeps it as
     /// a cancelled exception) or deletes the series' master.
     func panelDelete(_ event: CalendarPanelEventRecord, scope: CalendarRecurrenceScope = .thisEvent,
@@ -797,6 +797,34 @@ extension CalendarIntegration {
             await dropCached(event, started: setup.started, window: window, zone: zone)
         }
         return CalendarPanelWriteResult(saved: true, message: nil)
+    }
+
+    /// A delete whose "Event deleted · Undo" notice ended, or was cut short
+    /// (panel closed, Mac asleep, offline), as Gmail sends it: from here,
+    /// so it outlives the panel. Its event stays hidden until Google
+    /// answers (`panelDeleting`); one that did not go comes back, and the
+    /// panel says so, now or at its next opening (`panelNotice`).
+    @discardableResult
+    func panelSendDelete(_ event: CalendarPanelEventRecord, scope: CalendarRecurrenceScope = .thisEvent,
+                         sendUpdates: CalendarClient.SendUpdates, offline: Bool,
+                         window: DateInterval, zone: TimeZone) -> Task<CalendarPanelWriteResult, Never> {
+        let pending = CalendarPanelPendingDelete(record: event, scope: scope)
+        panelDeleting.append(pending)
+        return Task {
+            let result = await panelDelete(event, scope: scope, sendUpdates: sendUpdates, offline: offline,
+                                           window: window, zone: zone)
+            panelDeleting.removeAll { $0.id == pending.id }
+            if !result.saved { panelNotice = Self.notDeletedMessage(event.title, reason: result.message) }
+            return result
+        }
+    }
+
+    /// Never "not deleted" for a request that may have reached Google.
+    static func notDeletedMessage(_ title: String, reason: String?) -> String {
+        if reason == unconfirmedMessage {
+            return "Couldn't confirm that “\(title)” was deleted. Check Google Calendar."
+        }
+        return (["“\(title)” was not deleted."] + [reason].compactMap { $0 }).joined(separator: " ")
     }
 
     /// Yes / No / Maybe in the popover (§10.2, §13), through the invitation
@@ -943,6 +971,8 @@ extension CalendarIntegration {
     private func dropSeries(_ event: CalendarPanelEventRecord, seriesId: String, started: Int,
                             window: DateInterval, zone: TimeZone) async {
         guard generation[event.accountId, default: 0] == started else { return }
+        noteLocalWrite(.init(accountId: event.accountId, calendarId: event.calendarId, eventId: seriesId,
+                             series: true), .seriesGone)
         try? await deps.database().write {
             try CalendarPanelStore.deleteSeries($0, accountId: event.accountId, calendarId: event.calendarId,
                                                 seriesId: seriesId)
@@ -964,14 +994,18 @@ extension CalendarIntegration {
     }
 
     /// The written event into the cache at once, unless the account was
-    /// disconnected meanwhile.
+    /// disconnected meanwhile; kept over the refreshes of the next minutes
+    /// (`noteLocalWrite`). `replacing`: the cached version it replaces.
     @discardableResult
     private func cache(_ event: GCalendarEvent, accountId: String, calendar: CalendarPanelCalendarRecord,
-                       zone: TimeZone, window: DateInterval, started: Int) async -> CalendarPanelEventRecord? {
+                       zone: TimeZone, window: DateInterval, started: Int,
+                       replacing old: CalendarPanelEventRecord? = nil) async -> CalendarPanelEventRecord? {
         let record = CalendarPanelStore.record(event, accountId: accountId, calendar: calendar,
                                                calendarTimeZone: nil, fallback: zone,
                                                palette: panelPalettes[accountId])
         guard let record, generation[accountId, default: 0] == started else { return record }
+        noteLocalWrite(.init(accountId: accountId, calendarId: record.calendarId, eventId: record.eventId),
+                       .put(record, older: Set([old?.etag].compactMap { $0 })))
         try? await deps.database().write { try CalendarPanelStore.upsert($0, record, window: window) }
         refreshAgainIfRunning(accountId, window: window, zone: zone)
         panelRevision += 1
@@ -981,6 +1015,8 @@ extension CalendarIntegration {
     private func dropCached(_ event: CalendarPanelEventRecord, started: Int, window: DateInterval,
                             zone: TimeZone) async {
         guard generation[event.accountId, default: 0] == started else { return }
+        noteLocalWrite(.init(accountId: event.accountId, calendarId: event.calendarId, eventId: event.eventId),
+                       .gone)
         try? await deps.database().write {
             try CalendarPanelStore.deleteEvent($0, accountId: event.accountId, calendarId: event.calendarId,
                                                eventId: event.eventId)

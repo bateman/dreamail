@@ -38,7 +38,11 @@ struct CalendarPanelView: View {
     @State private var events: [CalendarDayEvent] = []
     @State private var unavailableOffline = false
     @State private var allDayExpanded = false
+    /// The event clicked once (highlighted), and the one whose popover is
+    /// open (a double click, Return or Space, "Open" in its menu).
     @State private var selected: String?
+    @State private var opened: String?
+    @FocusState private var focused: String?
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
@@ -58,7 +62,8 @@ struct CalendarPanelView: View {
     @State private var writing = false
     @State private var writeMessage: String?
     /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
-    /// 10 s, as Google Calendar's own): hidden here, sent when it ends.
+    /// 10 s, as Google Calendar's own): hidden here, sent when it ends or
+    /// sooner (`sendPendingDelete`).
     @State private var undoDelete: UndoDelete?
     // PR 4: "This event / All events" before a write on a series (§10.5),
     // and drags (§10.6): the event under the pointer, and events drawn at
@@ -70,11 +75,10 @@ struct CalendarPanelView: View {
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
 
-    struct UndoDelete: Equatable {
-        let id = UUID()
-        let record: CalendarPanelEventRecord
+    struct UndoDelete {
+        let delete: CalendarPanelPendingDelete
         let send: CalendarSendUpdates
-        var scope: CalendarRecurrenceScope = .thisEvent
+        var id: UUID { delete.id }
     }
 
     struct DragState: Equatable {
@@ -191,25 +195,35 @@ struct CalendarPanelView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !offline { Task { await refresh(scopeAccounts) } }
         }
-        // The delete waits out its notice; asleep, offline or closed
-        // before then, the event stays.
+        // The delete waits out its notice; closed, asleep or offline
+        // before then, it goes at once, as Gmail's (only Undo stops it).
         .task(id: undoDelete?.id) {
             guard let pending = undoDelete else { return }
             try? await Task.sleep(nanoseconds: UInt64(Self.undoWindow * 1_000_000_000))
             guard !Task.isCancelled, undoDelete?.id == pending.id else { return }
-            undoDelete = nil
-            guard !offline else { return }
-            perform(PendingWrite(kind: .delete(pending.record), editing: nil, scope: pending.scope),
-                    pending.send, now: true)
+            sendPendingDelete()
         }
         // An answer given on an invitation card: read the calendars again.
         .onChange(of: integration.cardAnswerRevision) {
             if !offline { Task { await refresh(scopeAccounts) } }
         }
-        .onChange(of: offline) { if offline { undoDelete = nil } }
-        .onDisappear { undoDelete = nil }
+        .onChange(of: offline) { if offline { sendPendingDelete() } }
+        .onDisappear { sendPendingDelete() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-            undoDelete = nil
+            sendPendingDelete()
+        }
+        // A day outside the cached window is read again once a delete
+        // has gone (its copy in memory still has the event).
+        .onChange(of: integration.panelDeleting.count) { remoteDay = nil }
+        // A delete that failed while the panel was closed: said now.
+        .onChange(of: integration.panelNotice, initial: true) { _, notice in
+            guard let notice else { return }
+            writeMessage = notice
+            integration.panelNotice = nil
+        }
+        .onChange(of: dayStart) {
+            selected = nil
+            opened = nil
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
@@ -280,7 +294,7 @@ struct CalendarPanelView: View {
     /// go on to the guest prompt.
     private func begin(_ write: PendingWrite) {
         if write.record?.recurringEventId != nil {
-            selected = nil
+            opened = nil
             scopeChoice = nil
             scopeQuestion = write
             scopeShown = true
@@ -362,7 +376,7 @@ struct CalendarPanelView: View {
             .updating($dragging) { value, state, _ in
                 state = span(value.translation.height).map { DragState(id: event.id, span: $0) }
             }
-            .onChanged { _ in if selected == event.id { selected = nil } }
+            .onChanged { _ in if opened == event.id { opened = nil } }
             .onEnded { value in
                 guard let record = event.record, let end = span(value.translation.height) else { return }
                 drop(record, eventId: event.id, to: end)
@@ -396,6 +410,7 @@ struct CalendarPanelView: View {
             return
         }
         selected = nil
+        opened = nil
         let top = CalendarDayLayout.offset(of: span.start, in: day)
         quickAnchor = CGRect(x: Self.gutterWidth, y: top, width: 40,
                              height: max(CalendarDayLayout.offset(of: span.end, in: day) - top, 12))
@@ -420,6 +435,7 @@ struct CalendarPanelView: View {
             return
         }
         selected = nil
+        opened = nil
         sheet = Editing(draft: draft, original: nil, full: true)
     }
 
@@ -428,12 +444,12 @@ struct CalendarPanelView: View {
     }
 
     private func edit(_ record: CalendarPanelEventRecord) {
-        selected = nil
+        opened = nil
         sheet = Editing(draft: CalendarEventDraft(record, zone: calendar.timeZone, calendarZone: calendarZone(of: record)), original: record, full: true)
     }
 
     private func delete(_ record: CalendarPanelEventRecord) {
-        selected = nil
+        opened = nil
         begin(PendingWrite(kind: .delete(record), editing: nil))
     }
 
@@ -463,16 +479,13 @@ struct CalendarPanelView: View {
         if editing.full { sheet = editing } else { quick = editing }
     }
 
-    /// `now`: a delete is sent at once (its notice ended); otherwise it
-    /// waits out "Event deleted · Undo" first.
-    private func perform(_ write: PendingWrite, _ send: CalendarSendUpdates, now: Bool = false) {
-        if case .delete(let record) = write.kind, !now {
+    /// A delete waits out "Event deleted · Undo" first.
+    private func perform(_ write: PendingWrite, _ send: CalendarSendUpdates) {
+        if case .delete(let record) = write.kind {
             // A new notice replaces the previous one, whose delete goes.
-            if let previous = undoDelete {
-                perform(PendingWrite(kind: .delete(previous.record), editing: nil, scope: previous.scope),
-                        previous.send, now: true)
-            }
-            undoDelete = UndoDelete(record: record, send: send, scope: write.scope)
+            sendPendingDelete()
+            undoDelete = UndoDelete(delete: CalendarPanelPendingDelete(record: record, scope: write.scope),
+                                    send: send)
             return
         }
         writing = true
@@ -489,9 +502,10 @@ struct CalendarPanelView: View {
             case .update(let record, let draft):
                 result = await integration.panelUpdate(record, to: draft, scope: write.scope, sendUpdates: send,
                                                        offline: isOffline, window: window, zone: zone)
-            case .delete(let record):
-                result = await integration.panelDelete(record, scope: write.scope, sendUpdates: send,
-                                                       offline: isOffline, window: window, zone: zone)
+            case .delete:
+                // Sent by `sendPendingDelete`, never from here.
+                writing = false
+                return
             case .respond(let record, let response):
                 result = await integration.panelRespond(record, response: response, scope: write.scope,
                                                         offline: isOffline, window: window, zone: zone)
@@ -559,6 +573,18 @@ struct CalendarPanelView: View {
             })
     }
 
+    /// The delete waiting out its notice goes now, through the integration
+    /// so it outlives the panel. Offline it is refused: the event comes
+    /// back and the banner says it was not deleted.
+    private func sendPendingDelete() {
+        guard let pending = undoDelete else { return }
+        undoDelete = nil
+        integration.panelSendDelete(pending.delete.record, scope: pending.delete.scope, sendUpdates: pending.send,
+                                    offline: offline,
+                                    window: CalendarPanelStore.window(around: Date(), calendar: calendar),
+                                    zone: calendar.timeZone)
+    }
+
     private var undoBanner: some View {
         HStack(spacing: 6) {
             Text("Event deleted")
@@ -575,20 +601,13 @@ struct CalendarPanelView: View {
         .background(Color.secondary.opacity(0.12))
     }
 
-    /// The day's events, less those waiting out a delete notice (a whole
-    /// series' instances for "All events"), each dragged one at its new
-    /// time.
+    /// The day's events, less those waiting out a delete notice or being
+    /// deleted (a whole series' instances for "All events"), each dragged
+    /// one at its new time.
     private var shownEvents: [CalendarDayEvent] {
-        var shown = events
-        if let pending = undoDelete {
-            let hidden = "\(pending.record.accountId)/\(pending.record.calendarId)/\(pending.record.eventId)"
-            let series = pending.scope == .allEvents ? pending.record.recurringEventId : nil
-            shown = shown.filter { event in
-                guard event.id != hidden else { return false }
-                guard let series, let r = event.record else { return true }
-                return !(r.accountId == pending.record.accountId && r.calendarId == pending.record.calendarId
-                    && r.recurringEventId == series)
-            }
+        let shown = events.filter { event in
+            guard let r = event.record else { return true }
+            return undoDelete?.delete.hides(r) != true && !integration.panelHides(r)
         }
         guard dragging != nil || !moved.isEmpty else { return shown }
         return shown.map { event in
@@ -1003,7 +1022,12 @@ struct CalendarPanelView: View {
     /// In the hours (`day` set), an event whose time the user may change
     /// (§10.4, §10.6) moves by dragging its body and gets longer or shorter
     /// by dragging its bottom edge, in 15-minute steps; VoiceOver has the
-    /// same as actions (§14). A click opens the popover.
+    /// same as actions (§14).
+    ///
+    /// As Gmail's: a click selects the event (one at a time); a double
+    /// click, Return or Space opens its popover; a right click shows its
+    /// actions, as the popover allows them. VoiceOver's default action
+    /// opens the popover.
     private func eventChip(_ event: CalendarDayEvent, compact: Bool, day: DateInterval? = nil) -> some View {
         let rgb = LabelRGB(hexString: event.colorHex) ?? LabelRGB(hex: 0x039BE5)
         let color = Color(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
@@ -1042,16 +1066,33 @@ struct CalendarPanelView: View {
                                                             dash: style == .tentative ? [4, 2] : []))
             }
         }
+        .overlay {
+            if selected == event.id {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(Color.primary, lineWidth: 2)
+            }
+        }
         .opacity(isPast ? 0.6 : 1)
         .clipped()
         .contentShape(Rectangle())
         // A click, as the grid's own empty slots take theirs; the drag
-        // needs some distance first, so a click is never a move.
-        .onTapGesture { selected = event.id }
+        // needs some distance first, so a click is never a move. The
+        // double click is simultaneous: the first click selects at once.
+        .onTapGesture { selectEvent(event) }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
-        .popover(isPresented: Binding(get: { selected == event.id },
-                                      set: { if !$0, selected == event.id { selected = nil } }),
+        // Focused on click: Return or Space opens the selected event.
+        .focusable(interactions: .edit)
+        .focused($focused, equals: event.id)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.return, .space]) { _ in
+            openDetails(event)
+            return .handled
+        }
+        .contextMenu { eventMenu(event, permissions: permissions) }
+        .popover(isPresented: Binding(get: { opened == event.id },
+                                      set: { if !$0, opened == event.id { opened = nil } }),
                  arrowEdge: .leading) {
             CalendarEventPopover(event: event, actions: event.record.flatMap { record -> CalendarEventPopover.Actions? in
                 record.busyOnly ? nil : CalendarEventPopover.Actions(
@@ -1066,8 +1107,9 @@ struct CalendarPanelView: View {
         .accessibilityLabel(([event.title, times ?? "All day", "calendar \(event.calendarName)"]
             + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
             .joined(separator: ", "))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { selected = event.id }
+        .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
+        .accessibilityValue(selected == event.id ? "selected" : "")
+        .accessibilityAction { openDetails(event) }
         .accessibilityActions {
             if let dragDay {
                 Button("Move 15 minutes earlier") { nudge(event, day: dragDay, steps: -1, resize: false) }
@@ -1083,6 +1125,35 @@ struct CalendarPanelView: View {
             if let dragDay {
                 ResizeEdge(title: event.title)
                     .gesture(dragGesture(event, day: dragDay, resize: true))
+            }
+        }
+    }
+
+    private func selectEvent(_ event: CalendarDayEvent) {
+        selected = event.id
+        focused = event.id
+    }
+
+    private func openDetails(_ event: CalendarDayEvent) {
+        selectEvent(event)
+        opened = event.id
+    }
+
+    /// The right click's menu: the popover's actions, with its permissions
+    /// and the same series question and guest prompt behind them.
+    @ViewBuilder
+    private func eventMenu(_ event: CalendarDayEvent, permissions: CalendarPanelPermissions?) -> some View {
+        Button("Open") { openDetails(event) }
+        if let record = event.record, !record.busyOnly, let p = permissions {
+            Button("Edit event") { edit(record) }
+                .disabled(!p.canEdit)
+            Button(p.deleteRemovesOwnCopyOnly ? "Remove from calendar" : "Delete event") { delete(record) }
+                .disabled(!p.delete)
+            if p.isGuest {
+                Divider()
+                Button("Yes") { respond(record, .accepted) }.disabled(!p.respond)
+                Button("No") { respond(record, .declined) }.disabled(!p.respond)
+                Button("Maybe") { respond(record, .tentative) }.disabled(!p.respond)
             }
         }
     }

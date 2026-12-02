@@ -276,6 +276,15 @@ final class CalendarIntegration {
     /// The last refresh failure by account, as one sentence for the
     /// panel's tooltip; nil after a success.
     var panelFailures: [String: String] = [:]
+    /// The panel's recent writes, which a refresh keeps over its read
+    /// (`CalendarPanelStore.merged`). Memory only, bounded, short-lived.
+    @ObservationIgnored var panelLocalWrites: [CalendarPanelLocalWrite.Key: CalendarPanelLocalWrite] = [:]
+    /// Deletes sent from the panel and not answered yet: hidden meanwhile,
+    /// even if the panel was closed and opened again.
+    var panelDeleting: [CalendarPanelPendingDelete] = []
+    /// A write's failure the panel has not shown yet (it was closed before
+    /// the answer came): its banner at the next opening.
+    var panelNotice: String?
     /// Bumped by an RSVP in the panel: an invitation card on screen looks
     /// its event up again, so it shows the answer (§13).
     var panelAnswerRevision = 0
@@ -422,6 +431,7 @@ final class CalendarIntegration {
         panelPalettes[accountId] = nil
         panelRateLimits[accountId] = nil
         panelFailures[accountId] = nil
+        panelLocalWrites = panelLocalWrites.filter { $0.key.accountId != accountId }
         panelRevision += 1
     }
 

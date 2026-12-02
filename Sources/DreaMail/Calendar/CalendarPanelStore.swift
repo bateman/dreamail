@@ -116,6 +116,57 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     }
 }
 
+/// A write the panel made, kept in memory for a short while so a refresh
+/// does not undo it (`CalendarPanelStore.merged`, §7.1). Bounded and
+/// short-lived (`CalendarIntegration.localWriteLifetime`), dropped on
+/// disconnect.
+struct CalendarPanelLocalWrite: Sendable {
+    enum Change: Sendable {
+        /// Created, changed, or moved into this calendar: the event as
+        /// written, and the ETags of its versions before the write.
+        case put(CalendarPanelEventRecord, older: Set<String>)
+        /// Deleted, or moved to another calendar.
+        case gone
+        /// An "All events" delete: every instance of the series (`eventId`
+        /// is the series' id).
+        case seriesGone
+    }
+
+    struct Key: Hashable, Sendable {
+        var accountId: String
+        var calendarId: String
+        var eventId: String
+        var series = false
+    }
+
+    var key: Key
+    var change: Change
+    var at: Date
+
+    /// A written event moved outside `window` counts as gone from it: it
+    /// stays out of the cache (DEC-110), and its old copy does not come back.
+    func within(_ window: DateInterval) -> CalendarPanelLocalWrite {
+        guard case .put(let event, _) = change, event.startAt >= window.end || event.endAt < window.start
+        else { return self }
+        return CalendarPanelLocalWrite(key: key, change: .gone, at: at)
+    }
+}
+
+/// A delete sent from the panel and not yet answered: its event (a whole
+/// series' instances for "All events") stays hidden meanwhile.
+struct CalendarPanelPendingDelete: Identifiable, Sendable {
+    let id = UUID()
+    let record: CalendarPanelEventRecord
+    var scope: CalendarRecurrenceScope = .thisEvent
+
+    func hides(_ event: CalendarPanelEventRecord) -> Bool {
+        guard event.accountId == record.accountId, event.calendarId == record.calendarId else { return false }
+        if event.eventId == record.eventId { return true }
+        guard scope == .allEvents, let series = record.recurringEventId else { return false }
+        return event.recurringEventId == series
+    }
+}
+
 enum CalendarPanelStore {
     static let maxAttendees = 100
     /// As `CalendarInvitePlan.importBody`'s description.
@@ -290,18 +341,52 @@ enum CalendarPanelStore {
 
     /// One calendar's window, replaced whole: what Google no longer lists
     /// (deleted, moved, outside the window) goes without tombstones.
+    /// `keeping`: the panel's own recent writes on this calendar, which the
+    /// read may not show yet (`merged`).
     static func replaceWindow(_ db: Database, accountId: String, calendarId: String,
-                              events: [CalendarPanelEventRecord], at date: Date) throws {
+                              events: [CalendarPanelEventRecord], at date: Date,
+                              keeping writes: [CalendarPanelLocalWrite] = []) throws {
         guard try isConnected(db, accountId: accountId),
               try CalendarPanelCalendarRecord.exists(
                   db, key: ["accountId": accountId, "calendarId": calendarId]) else { return }
         try clearEvents(db, accountId: accountId, calendarId: calendarId)
-        for event in events where event.accountId == accountId && event.calendarId == calendarId {
+        for event in merged(events, keeping: writes)
+        where event.accountId == accountId && event.calendarId == calendarId {
             try event.save(db)
         }
         try db.execute(sql: """
             UPDATE calendarPanelCalendar SET refreshedAt = ? WHERE accountId = ? AND calendarId = ?
             """, arguments: [date, accountId, calendarId])
+    }
+
+    /// A window as read, with the panel's own recent writes on top: a read
+    /// that began before a write, or a list Google has not updated yet,
+    /// neither brings back what was deleted or moved away, nor removes or
+    /// rolls back what was created, changed or moved in. A read carrying a
+    /// version newer than the write (another ETag than the ones before it)
+    /// wins: Google changed the event since (a Meet link made, an edit on
+    /// the web).
+    static func merged(_ read: [CalendarPanelEventRecord],
+                       keeping writes: [CalendarPanelLocalWrite]) -> [CalendarPanelEventRecord] {
+        guard !writes.isEmpty else { return read }
+        var gone = Set<String>(), goneSeries = Set<String>()
+        var put: [String: (record: CalendarPanelEventRecord, older: Set<String>)] = [:]
+        for write in writes {
+            switch write.change {
+            case .gone: gone.insert(write.key.eventId)
+            case .seriesGone: goneSeries.insert(write.key.eventId)
+            case .put(let record, let older): put[write.key.eventId] = (record, older)
+            }
+        }
+        var out: [CalendarPanelEventRecord] = read.compactMap { event in
+            if gone.contains(event.eventId) { return nil }
+            if let series = event.recurringEventId, goneSeries.contains(series) { return nil }
+            if let mine = put[event.eventId], let etag = event.etag, mine.older.contains(etag) { return mine.record }
+            return event
+        }
+        let readIds = Set(read.map(\.eventId))
+        out += put.values.map { $0.record }.filter { !readIds.contains($0.eventId) }
+        return out
     }
 
     /// The cached instances of one series (an "All events" delete).

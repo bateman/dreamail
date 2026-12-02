@@ -121,7 +121,8 @@ final class CalendarPanelEditTests: XCTestCase {
         let replies: EditReplies
     }
 
-    private func harness(scopes: [String] = CalendarScope.recommended) async throws -> Harness {
+    private func harness(scopes: [String] = CalendarScope.recommended,
+                         now: @escaping @MainActor () -> Date = { Date() }) async throws -> Harness {
         let db = try DatabaseQueue()
         try AppDatabase.migrator.migrate(db)
         let account = self.account
@@ -181,7 +182,8 @@ final class CalendarPanelEditTests: XCTestCase {
             readRefreshToken: keychain.reader,
             refresh: { _ in ("access-not-real", 3600) },
             deleteRefreshToken: { _ in errSecSuccess })
-        let h = Harness(integration: CalendarIntegration(dependencies: deps), db: db, net: net, replies: replies)
+        let h = Harness(integration: CalendarIntegration(dependencies: deps, now: now), db: db, net: net,
+                        replies: replies)
         await h.integration.panelRefresh(accountId: account, window: window, zone: utc)
         return h
     }
@@ -845,5 +847,141 @@ final class CalendarPanelEditTests: XCTestCase {
             XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar"), 1)
             XCTAssertNil(try Date.fetchOne(db, sql: "SELECT refreshedAt FROM calendarPanelCalendar"))
         }
+    }
+}
+
+/// The panel's own writes against its refreshes, and deletes that outlive
+/// the panel. The stub's lists never change: they are what a Google list
+/// lagging behind a write, or a read begun before it, returns.
+extension CalendarPanelEditTests {
+    @MainActor private final class Clock {
+        var now = Date()
+    }
+
+    private func refresh(_ h: Harness) async {
+        await h.integration.panelRefresh(accountId: account, window: window, zone: utc)
+    }
+
+    private func sendDelete(_ h: Harness, _ r: CalendarPanelEventRecord,
+                            offline: Bool = false) -> Task<CalendarPanelWriteResult, Never> {
+        h.integration.panelSendDelete(r, sendUpdates: .all, offline: offline, window: window, zone: utc)
+    }
+
+    func testARefreshDoesNotUndoTheWritesItDidNotSeeYet() async throws {
+        let clock = Clock()
+        let h = try await harness(now: { clock.now })
+        let own = try cached(h, "own")
+        var renamed = CalendarEventDraft(own, zone: utc)
+        renamed.title = "Renamed"
+        let r1 = await update(h, own, renamed)
+        XCTAssertTrue(r1.saved)
+        var moved = CalendarEventDraft(try cached(h, "rich"), zone: utc)
+        moved.calendarId = "work@example.com"
+        let r2 = await update(h, try cached(h, "rich"), moved)
+        XCTAssertTrue(r2.saved)
+        let r3 = await sendDelete(h, try cached(h, "solo")).value
+        XCTAssertTrue(r3.saved)
+        let r4 = await create(h, draft())
+        XCTAssertTrue(r4.saved)
+
+        await refresh(h)
+        XCTAssertEqual(try cached(h, "own").title, "Renamed", "an older version does not roll the edit back")
+        XCTAssertNil(try record(h, "rich"), "the move's source does not get it back")
+        XCTAssertNotNil(try record(h, "rich", calendar: "work@example.com"), "nor does its destination lose it")
+        XCTAssertNil(try record(h, "solo"), "a delete is not undone")
+        XCTAssertNotNil(try record(h, "created"), "a new event is not removed")
+        XCTAssertNotNil(try record(h, "invited"), "the rest is Google's list")
+
+        // Bounded: past the protection Google's list is the truth again.
+        clock.now = clock.now.addingTimeInterval(CalendarIntegration.localWriteLifetime + 1)
+        await refresh(h)
+        XCTAssertEqual(try cached(h, "own").title, "Event own")
+        XCTAssertNotNil(try record(h, "rich"))
+        XCTAssertNil(try record(h, "rich", calendar: "work@example.com"))
+        XCTAssertNotNil(try record(h, "solo"))
+        XCTAssertNil(try record(h, "created"))
+    }
+
+    func testOnlyAnOlderReadGivesWayToTheLocalWrite() async throws {
+        let h = try await harness()
+        let read = try cached(h, "solo")
+        var mine = read
+        mine.title = "Mine"
+        mine.etag = "\"etag-mine\""
+        let key = CalendarPanelLocalWrite.Key(accountId: account, calendarId: account, eventId: "solo")
+        let put = CalendarPanelLocalWrite(key: key, change: .put(mine, older: [read.etag ?? ""]), at: Date())
+        XCTAssertEqual(CalendarPanelStore.merged([read], keeping: [put]).map(\.title), ["Mine"], "older: kept")
+        var newer = read
+        newer.etag = "\"etag-later\""
+        newer.title = "Changed on the web"
+        XCTAssertEqual(CalendarPanelStore.merged([newer], keeping: [put]).map(\.title), ["Changed on the web"],
+                       "Google changed it since: Google's")
+        XCTAssertEqual(CalendarPanelStore.merged([], keeping: [put]).map(\.title), ["Mine"], "not listed yet: kept")
+        let gone = CalendarPanelLocalWrite(key: key, change: .gone, at: Date())
+        XCTAssertTrue(CalendarPanelStore.merged([read], keeping: [gone]).isEmpty)
+
+        // A write moved out of the window counts as gone from it.
+        var later = mine
+        later.startAt = window.end.addingTimeInterval(86_400)
+        later.endAt = later.startAt.addingTimeInterval(3_600)
+        let outside = CalendarPanelLocalWrite(key: key, change: .put(later, older: []), at: Date()).within(window)
+        XCTAssertTrue(CalendarPanelStore.merged([read], keeping: [outside]).isEmpty)
+    }
+
+    func testLocalWritesAreBoundedAndForgottenOnDisconnect() async throws {
+        let h = try await harness()
+        let record = try cached(h, "solo")
+        for i in 0...(CalendarIntegration.localWriteLimit + 10) {
+            h.integration.noteLocalWrite(.init(accountId: account, calendarId: account, eventId: "e\(i)"),
+                                         .put(record, older: []))
+        }
+        XCTAssertEqual(h.integration.panelLocalWrites.count, CalendarIntegration.localWriteLimit)
+        await h.integration.forget(accountId: account)
+        XCTAssertTrue(h.integration.panelLocalWrites.isEmpty)
+    }
+
+    func testADeleteGoesWithoutThePanelAndStaysHiddenUntilItEnds() async throws {
+        let h = try await harness()
+        let solo = try cached(h, "solo")
+        // What the panel does when it closes during the notice: hand the
+        // delete over and go away. Nothing waits on the task.
+        let task = sendDelete(h, solo)
+        XCTAssertTrue(h.integration.panelHides(solo), "hidden while Google has not answered")
+        XCTAssertEqual(h.integration.panelDeleting.count, 1)
+        let result = await task.value
+        XCTAssertTrue(result.saved)
+        XCTAssertEqual(writes(h).last?.httpMethod, "DELETE")
+        XCTAssertNil(try record(h, "solo"))
+        XCTAssertTrue(h.integration.panelDeleting.isEmpty)
+        XCTAssertTrue(h.integration.panelHides(solo), "still hidden: no flash before the panel reads its cache")
+        XCTAssertNil(h.integration.panelNotice)
+    }
+
+    func testADeleteThatDidNotGoComesBackAndIsSaid() async throws {
+        let h = try await harness()
+        h.replies.writeStatus = 412
+        let solo = try cached(h, "solo")
+        let result = await sendDelete(h, solo).value
+        XCTAssertFalse(result.saved)
+        XCTAssertNotNil(try record(h, "solo"))
+        XCTAssertFalse(h.integration.panelHides(solo), "back on the grid")
+        XCTAssertEqual(h.integration.panelNotice, CalendarIntegration.notDeletedMessage(
+            "Event solo", reason: CalendarIntegration.changedElsewhereMessage))
+        XCTAssertTrue(h.integration.panelNotice?.hasPrefix("“Event solo” was not deleted.") ?? false)
+
+        // Offline during the notice: nothing is sent, and the panel says so.
+        h.integration.panelNotice = nil
+        h.replies.writeStatus = 200
+        let before = writes(h).count
+        let offline = await sendDelete(h, solo, offline: true).value
+        XCTAssertFalse(offline.saved)
+        XCTAssertEqual(writes(h).count, before)
+        XCTAssertFalse(h.integration.panelHides(solo))
+        XCTAssertEqual(h.integration.panelNotice,
+                       "“Event solo” was not deleted. " + CalendarPanelPermissions.offlineNote)
+
+        // A request that may have reached Google is never "not deleted".
+        XCTAssertEqual(CalendarIntegration.notDeletedMessage("X", reason: CalendarIntegration.unconfirmedMessage),
+                       "Couldn't confirm that “X” was deleted. Check Google Calendar.")
     }
 }
