@@ -290,6 +290,9 @@ final class CalendarIntegration {
     /// Return and Space are the panel's (`CalendarPanelKeys`), not the
     /// mail list's.
     @ObservationIgnored var panelOwnsKeys = false
+    /// A popover of the panel is up (an event's details, quick create):
+    /// Escape closes it, never the mailbox's reading pane behind it.
+    @ObservationIgnored var panelPopoverOpen = false
     /// Sends `panelUndo` when its notice ends, panel on screen or not.
     @ObservationIgnored var panelUndoTimer: Task<Void, Never>?
     /// `undoWindow`; shorter in the tests.

@@ -1295,8 +1295,8 @@ private extension ContentView {
             // typing a date) — everything must pass through untouched. Same
             // for the bulk variant opened over a multi-select.
             if store.snoozingThread != nil || store.snoozingChecked { return event }
-            // An event selected in the Calendar panel (the last click was
-            // there): Return and Space open it, the panel's own monitor.
+            // The Calendar panel's keys: Escape while its popover is up,
+            // Return and Space on its selected event (the last click there).
             if store.calendarPanelOwnsKey(event) { return event }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs
             // before the compose-typing passthrough so it works mid-sentence.
