@@ -552,7 +552,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         XCTAssertEqual(all.httpMethod, "DELETE")
         XCTAssertTrue(all.url?.path.hasSuffix("/events/s") ?? false, "the series' master")
         XCTAssertEqual(all.value(forHTTPHeaderField: "If-Match"), "\"etag-s\"")
-        let left = try h.db.read {
+        let left = try await h.db.read {
             try CalendarPanelEventRecord.filter(Column("recurringEventId") == "s").fetchCount($0)
         }
         XCTAssertEqual(left, 0, "the series' instances leave the cache")
