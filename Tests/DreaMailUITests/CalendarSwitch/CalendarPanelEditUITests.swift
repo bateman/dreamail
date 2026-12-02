@@ -174,7 +174,7 @@ final class CalendarPanelEditUITests: XCTestCase {
         closePopover(app)
 
         popover(app, for: "Design review")
-        XCTAssertFalse(element(app, "calendarPopoverEdit").isEnabled, "an invitation: the organizer's")
+        XCTAssertTrue(element(app, "calendarPopoverEdit").isEnabled, "a guest still sets their own colour")
         let remove = element(app, "calendarPopoverDelete")
         XCTAssertTrue(remove.isEnabled, "a guest removes it from their own calendar")
         XCTAssertEqual(text(element(app, "calendarPopoverNote")), "Only the organizer can change this event.")

@@ -421,7 +421,9 @@ enum CalendarPanelStore {
             timeZone: event.start?.timeZone.map { CalendarInvite.displaySafe($0, limit: 100) },
             titleLossy: title != (event.summary ?? ""),
             locationLossy: location != (event.location ?? ""),
-            detailsLossy: details != (event.description ?? ""))
+            // A description typed here comes back HTML-escaped: not lossy.
+            detailsLossy: details != (event.description ?? "")
+                && CalendarEventBody.description(details) != (event.description ?? ""))
     }
 
     /// A busy period of a calendar whose events cannot be read.

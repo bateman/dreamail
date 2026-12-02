@@ -81,10 +81,7 @@ struct CalendarEventEditor: View {
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("calendarEditorCancel")
-                Button("Save") {
-                    draft.guests = CalendarEventBody.addresses(guestsText)
-                    onSave()
-                }
+                Button("Save", action: onSave)
                 .keyboardShortcut(.defaultAction)
                 .disabled(busy || problem != nil || !permissions.canEdit && original != nil)
                 .accessibilityIdentifier("calendarEditorSave")
@@ -96,6 +93,10 @@ struct CalendarEventEditor: View {
             guard !guestsLoaded else { return }
             guestsLoaded = true
             guestsText = draft.guests.joined(separator: ", ")
+        }
+        // In step with the draft, so "More options" takes the guests along.
+        .onChange(of: guestsText) {
+            if permissions.editGuests { draft.guests = CalendarEventBody.addresses(guestsText) }
         }
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
     }

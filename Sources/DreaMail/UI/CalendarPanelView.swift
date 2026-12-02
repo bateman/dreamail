@@ -220,9 +220,13 @@ struct CalendarPanelView: View {
         sheet = Editing(draft: draft, original: nil, full: true)
     }
 
+    private func calendarZone(of record: CalendarPanelEventRecord) -> String? {
+        calendars.first { $0.accountId == record.accountId && $0.calendarId == record.calendarId }?.timeZone
+    }
+
     private func edit(_ record: CalendarPanelEventRecord) {
         selected = nil
-        sheet = Editing(draft: CalendarEventDraft(record, zone: calendar.timeZone), original: record, full: true)
+        sheet = Editing(draft: CalendarEventDraft(record, zone: calendar.timeZone, calendarZone: calendarZone(of: record)), original: record, full: true)
     }
 
     private func delete(_ record: CalendarPanelEventRecord) {
@@ -241,7 +245,7 @@ struct CalendarPanelView: View {
         sheet = nil
         let d = item.draft
         if let original = item.original {
-            let old = CalendarEventDraft(original, zone: calendar.timeZone)
+            let old = CalendarEventDraft(original, zone: calendar.timeZone, calendarZone: calendarZone(of: original))
             let write = PendingWrite(kind: .update(original, d), editing: item)
             if let prompt = CalendarGuestPrompt.forUpdate(
                 from: old, to: d, hadHiddenGuests: original.guestsHidden || original.attendeesOmitted) {
@@ -299,8 +303,11 @@ struct CalendarPanelView: View {
             writeMessage = result.message
             // A day outside the cached window is read again.
             remoteDay = nil
-            // A new event that did not go keeps what was typed.
-            if !result.saved, case .create = write.kind, let editing = write.editing {
+            // A write that did not go keeps what was typed, unless the
+            // event changed or went meanwhile (the editor's copy is stale).
+            let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
+                .contains(result.message ?? "")
+            if !result.saved, !stale, let editing = write.editing {
                 if editing.full { sheet = editing } else { quick = editing }
             }
         }
@@ -679,16 +686,20 @@ struct CalendarPanelView: View {
     /// The new event's block while its quick-create popover is open.
     @ViewBuilder
     private func newEventPlaceholder(day: DateInterval, width: CGFloat) -> some View {
-        if let item = quick, item.draft.start < day.end, item.draft.end > day.start, !item.draft.isAllDay {
-            let top = CalendarDayLayout.offset(of: item.draft.start, in: day)
-            let bottom = CalendarDayLayout.offset(of: item.draft.end, in: day)
+        // The popover's anchor stays while the form is open: ticking All
+        // day or picking another day only hides the block.
+        if let item = quick {
+            let drawn = item.draft.start < day.end && item.draft.end > day.start && !item.draft.isAllDay
+            let top = drawn ? CalendarDayLayout.offset(of: item.draft.start, in: day) : 0
+            let bottom = drawn ? CalendarDayLayout.offset(of: item.draft.end, in: day) : 12
             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.accentColor.opacity(0.35))
+                .fill(Color.accentColor.opacity(drawn ? 0.35 : 0))
                 .frame(width: max(width - 2, 0), height: max(bottom - top - 2, 12))
                 .overlay(alignment: .topLeading) {
                     Text(item.draft.title.isEmpty ? CalendarPanelStore.untitled : item.draft.title)
                         .font(.system(size: 11, weight: .semibold))
                         .padding(4)
+                        .opacity(drawn ? 1 : 0)
                 }
                 .offset(x: Self.gutterWidth, y: top + 1)
                 .popover(isPresented: Binding(get: { quick != nil }, set: { if !$0 { quick = nil } }),

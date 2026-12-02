@@ -47,10 +47,20 @@ struct CalendarEventDraft: Equatable, Sendable {
         self.timeZone = timeZone
     }
 
-    /// The cached event, as the editor opens it.
-    init(_ record: CalendarPanelEventRecord, zone: TimeZone) {
-        self.init(accountId: record.accountId, calendarId: record.calendarId, start: record.startAt,
-                  end: record.endAt, timeZone: record.timeZone ?? zone.identifier)
+    /// The cached event, as the editor opens it. An all-day event's days
+    /// are read in its own zone (else its calendar's, `calendarZone`) and
+    /// held as midnights in the display zone, where the editor shows them
+    /// and the patch writes them: never a day off when the zones differ.
+    init(_ record: CalendarPanelEventRecord, zone: TimeZone, calendarZone: String? = nil) {
+        var start = record.startAt, end = record.endAt
+        if record.isAllDay {
+            let source = [record.timeZone, calendarZone].lazy.compactMap { $0 }
+                .compactMap(TimeZone.init(identifier:)).first ?? zone
+            start = Self.sameDay(record.startAt, from: source, to: zone)
+            end = Self.sameDay(record.endAt, from: source, to: zone)
+        }
+        self.init(accountId: record.accountId, calendarId: record.calendarId, start: start,
+                  end: end, timeZone: record.timeZone ?? zone.identifier)
         title = record.title == CalendarPanelStore.untitled ? "" : record.title
         isAllDay = record.isAllDay
         location = record.location
@@ -58,6 +68,16 @@ struct CalendarEventDraft: Equatable, Sendable {
         guests = record.attendeeList.filter { !$0.isSelf }.map(\.email)
         addMeet = false
         colorId = record.colorId
+    }
+
+    /// Midnight in `to` of the calendar day `date` falls on in `from`.
+    static func sameDay(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
+        var source = Calendar(identifier: .gregorian)
+        source.timeZone = from
+        var target = Calendar(identifier: .gregorian)
+        target.timeZone = to
+        let day = source.dateComponents([.year, .month, .day], from: date)
+        return target.date(from: day) ?? date
     }
 }
 
@@ -209,7 +229,8 @@ enum CalendarEventBody {
     /// The draft can be saved: a time span forward, guests that are
     /// addresses, nothing over Google's or the cache's bounds.
     static func problem(_ draft: CalendarEventDraft) -> String? {
-        if draft.isAllDay ? draft.end < draft.start : draft.end <= draft.start {
+        // Google takes an event that ends as it starts (a reminder).
+        if draft.end < draft.start {
             return "The event must end after it starts."
         }
         if draft.guests.count > maxGuests { return "An event can have at most \(maxGuests) guests here." }
@@ -482,7 +503,7 @@ extension CalendarIntegration {
         let sourceCalendar = await panelCalendar(event.accountId, event.calendarId)
         let p = CalendarPanelPermissions.of(event, calendar: sourceCalendar,
                                             canWrite: setup.grant.canWriteEvents, offline: offline)
-        let old = CalendarEventDraft(event, zone: zone)
+        let old = CalendarEventDraft(event, zone: zone, calendarZone: sourceCalendar?.timeZone)
         let moved = draft.calendarId != event.calendarId
         let fields = CalendarEventBody.fieldsChanged(from: old, to: draft)
         let guests = CalendarEventBody.guestsChanged(from: old, to: draft)

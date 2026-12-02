@@ -443,6 +443,40 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertEqual(Set(body(writes(h).last).keys), ["location"], "the description is not sent")
     }
 
+    func testOwnEscapedDescriptionStaysEditable() throws {
+        let owner = CalendarPanelCalendarRecord(
+            accountId: account, calendarId: account, name: "Me", colorHex: "#039be5", textHex: nil,
+            accessRole: "owner", timeZone: nil, isPrimary: true, googleSelected: true, userShown: nil,
+            position: 0, refreshedAt: nil)
+        var event = GCalendarEvent(id: "e", start: GEventDateTime(dateTime: EditFixture.time(9)),
+                                   end: GEventDateTime(dateTime: EditFixture.time(10)))
+        func cachedDetails(_ description: String) throws -> CalendarPanelEventRecord {
+            let json = #"{"id":"e","description":"\#(description)","start":{"dateTime":"\#(EditFixture.time(9))"},"#
+                + #""end":{"dateTime":"\#(EditFixture.time(10))"}}"#
+            event = try JSONDecoder().decode(GCalendarEvent.self, from: Data(json.utf8))
+            return try XCTUnwrap(CalendarPanelStore.record(event, accountId: account, calendar: owner,
+                                                           calendarTimeZone: "UTC", fallback: utc, palette: nil))
+        }
+        XCTAssertFalse(try cachedDetails("Tom &amp; Jerry &lt;3").detailsLossy, "what DreaMail itself wrote")
+        XCTAssertTrue(try cachedDetails("<b>Tom</b>").detailsLossy)
+    }
+
+    func testAllDayDaysKeepTheirDateAcrossZones() {
+        let rome = TimeZone(identifier: "Europe/Rome")!
+        let newYork = TimeZone(identifier: "America/New_York")!
+        // 1–2 December in Rome: midnight there is 18:00 the day before in New York.
+        let start = CalendarSpan.localMidnight("2026-12-01", in: rome)!
+        let end = CalendarSpan.localMidnight("2026-12-03", in: rome)!
+        XCTAssertEqual(CalendarEventDraft.sameDay(start, from: rome, to: newYork),
+                       CalendarSpan.localMidnight("2026-12-01", in: newYork))
+        XCTAssertEqual(CalendarEventBody.day(CalendarEventDraft.sameDay(end, from: rome, to: newYork), in: newYork),
+                       "2026-12-03", "the patch writes the same dates")
+    }
+
+    func testZeroLengthEventsCanBeChanged() {
+        XCTAssertNil(CalendarEventBody.problem(draft(from: 9, to: 9)))
+    }
+
     // MARK: - Delete
 
     func testDeleteSendsTheETagAndTheChoice() async throws {
