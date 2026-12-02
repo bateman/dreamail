@@ -20,6 +20,8 @@ struct CalendarDatePicker: View {
     @State private var cursor: Date
     /// True once a key moved the cursor: only then is its ring drawn.
     @State private var keyboardUsed = false
+    /// UI tests only: what the key path saw, read through `calendarPickerProbe`.
+    @State private var trail: [String] = []
 
     init(selected: Date, calendar: Calendar, onPick: @escaping (Date) -> Void,
          onClose: @escaping () -> Void) {
@@ -68,10 +70,21 @@ struct CalendarDatePicker: View {
             // AppKit's own first responder, not SwiftUI focus: the popover
             // is a window of its own, and SwiftUI's focus did not reach the
             // grid when it opened (CI: the arrows did nothing).
-            .background(PickerKeys { handle($0) })
+            .background(PickerKeys(onKey: { handle($0) }, onTrace: { step in
+                guard UITestCalendarProbe.isOn else { return }
+                trail = Array((trail + [step]).suffix(10))
+            }))
         }
         .padding(12)
         .frame(width: Self.cell * 7 + 24)
+        .overlay(alignment: .bottomLeading) {
+            if UITestCalendarProbe.isOn {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel(trail.joined(separator: " | "))
+                    .accessibilityIdentifier("calendarPickerProbe")
+            }
+        }
     }
 
     private func monthButton(_ step: Int, _ label: String, _ symbol: String,
@@ -144,28 +157,50 @@ struct CalendarDatePicker: View {
 private struct PickerKeys: NSViewRepresentable {
     enum Key { case left, right, up, down, pick, escape }
     let onKey: (Key) -> Void
+    let onTrace: (String) -> Void
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
         view.onKey = onKey
+        view.onTrace = onTrace
         return view
     }
 
-    func updateNSView(_ view: CatcherView, context: Context) { view.onKey = onKey }
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.onKey = onKey
+        view.onTrace = onTrace
+    }
 
     final class CatcherView: NSView {
         var onKey: ((Key) -> Void)?
+        var onTrace: ((String) -> Void)?
+        private var monitor: Any?
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
 
         override var acceptsFirstResponder: Bool { true }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard window != nil else { return }
+            onTrace?("in window \(type(of: window!))")
             // After the popover has finished appearing.
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window = self.window else { return }
                 window.makeKey()
-                window.makeFirstResponder(self)
+                let taken = window.makeFirstResponder(self)
+                self.onTrace?("key=\(window.isKey) responder=\(taken) first=\(type(of: window.firstResponder as Any))")
+            }
+            // UI tests: every key the app gets, and where (the mailbox's
+            // monitor runs first and may take it before this one).
+            if monitor == nil, UITestCalendarProbe.isOn {
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    let mine = event.window === self?.window
+                    self?.onTrace?("monitor code=\(event.keyCode) popoverWindow=\(mine) "
+                        + "keyIsPopover=\(self?.window?.isKey ?? false) "
+                        + "first=\(type(of: event.window?.firstResponder as Any))")
+                    return event
+                }
             }
         }
 
@@ -173,6 +208,7 @@ private struct PickerKeys: NSViewRepresentable {
             guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else {
                 return super.keyDown(with: event)
             }
+            onTrace?("keyDown code=\(event.keyCode)")
             switch event.keyCode {
             case 123: onKey?(.left)
             case 124: onKey?(.right)

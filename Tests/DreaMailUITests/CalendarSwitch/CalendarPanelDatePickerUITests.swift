@@ -100,8 +100,15 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
-        XCTAssertTrue(UITestWait.until(5) { date.label == formatter.string(from: tomorrow) },
-                      "the arrow moved one day: \(date.label)")
+        let moved = UITestWait.until(5) { date.label == formatter.string(from: tomorrow) }
+        // What the key path saw (first responder, key window, keyDown).
+        let probe = element(app, "calendarPickerProbe")
+        let trail = probe.exists ? probe.label : "(no probe)"
+        let attachment = XCTAttachment(string: trail)
+        attachment.name = "date picker key trail"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(moved, "the arrow moved one day: \(date.label); key trail: \(trail)")
     }
 
     func testColourMenuListsThePalette() {
