@@ -1,11 +1,13 @@
 # Analysis: Google Chat in the client
 
-Status: analysis, 2 December 2026. Two owner decisions are taken (same
-day): Chat is for **personal Gmail accounts only**, as Gmail web offers it
+Status: analysis, 2 December 2026, approved the same day. The owner's
+own decisions: Chat is for **personal Gmail accounts only**, as Gmail web offers it
 to them, and notifications follow Gmail's "Allow chat notifications"
 (section 13). The owner's quick check of 6.4 succeeded the same day:
 `spaces.list` answers a personal account, at least through Google's own
-client. The other decisions in section 20 wait for the owner. No app
+client. All decisions of section 20 (DEC-116 to DEC-121) were approved
+by the owner on 2 December 2026, recorded in `docs/registro-decisioni.md`.
+No app
 code changes with this document.
 
 Legend used throughout:
@@ -100,7 +102,7 @@ Example addresses and names: `example.com` only. Abbreviations for URLs:
 | `Calendar/CalendarIntegration.swift` | The only door for the UI. Per-account rate-limit pause, a per-account `generation` counter (bumped on disconnect, checked before every write back), logs nothing | Same shape: `ChatIntegration` |
 | `Calendar/CalendarPanelSync.swift`, `CalendarPanelStore.swift`, `CalendarPanelDemo.swift` | Polling, cache tables cascading from `account`, demo through a fake transport on an in-memory database | Same structure |
 | `UI/AccountRail.swift` | The strip left of the sidebar: account avatars, "+", and at the bottom the Settings gear. The comment on `bottomArea` already plans "a later link (contacts, chat, calendar) goes in the stack above it" | The Chat button goes there |
-| `Support/NotificationContent.swift`, `Support/Notifier.swift` | Generic text unless the account's "Show sender and subject in notifications" is on (DEC-014, DEC-056). Identifiers name the account as a salted hash, so removing an account withdraws its notifications. Dock badge | Same rules for Chat notifications. The Dock badge stays mail-only (20.7) |
+| `Support/NotificationContent.swift`, `Support/Notifier.swift` | Generic text unless the account's "Show sender and subject in notifications" is on (DEC-014, DEC-056). Identifiers name the account as a salted hash, so removing an account withdraws its notifications. Dock badge | Same rules for Chat notifications. The Dock badge stays mail-only (DEC-120) |
 | `Support/PlainTextLinks.swift`, `Support/ExternalLinkRecovery.swift` | Only `http`, `https`, `mailto` become links. In plain text a link's visible text is always its destination | Link rules for chat text (section 11) |
 | `Support/MarkReadOnOpen.swift` | Mark-read after a 1 s dwell on the opened thread; leaving cancels | The same policy for a conversation |
 | `Support/PollCadence.swift` | 60 s when frontmost, 180 s in the background, 300 s in Low Power Mode | The background and Low Power values |
@@ -806,8 +808,8 @@ https://support.google.com/mail/answer/7655718 (section 4).
   with ±25 % jitter: up to about 4 minutes late, 6 in Low Power Mode
   (stated in the setting's help text).
 - **Dock badge:** stays mail only (DEC-084: mail counts and badge follow
-  the mail list). The Chat count is only on the rail button. The owner
-  decides (20.7).
+  the mail list). The Chat count is only on the rail button
+  (DEC-120).
 
 ## 14. Privacy and security [P]
 
@@ -974,11 +976,11 @@ https://support.google.com/mail/answer/7655718 (section 4).
 | Workspace Events API (push) | Section 9.1 |
 | Calls and Meet from Chat | Out of the mail client's scope |
 
-## 20. Decisions for the owner
+## 20. Decisions approved by the owner
 
-Next free DEC on `origin/main` is DEC-116. The numbers below are
-proposals; the orchestrator records the approved ones, in Italian, in
-`docs/registro-decisioni.md`.
+Approved on 2 December 2026, as written below, with the owner's changes:
+personal accounts only, notifications as Gmail, Dock badge for mail only.
+Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
 
 1. **Personal accounts only; feasibility decides (owner's decision).**
    - Chat is offered only on personal @gmail.com accounts; Workspace
@@ -997,21 +999,21 @@ proposals; the orchestrator records the approved ones, in Italian, in
    shows names without it), `chat.users.readstate`, plus `userinfo.email`;
    separate per-account consent like Calendar, personal accounts only.
    Not `chat.messages`.
-   Proposed DEC-117.
+   DEC-117.
 3. **Entry and layout:** app DMs not listed (Gmail shows them in an
    "Apps" area); never-used spaces (epoch `lastActiveTime`) at the bottom;
    button in the account rail above the gear, with
    the unread-conversation badge; Chat mode with mail's
    sidebar unchanged and one conversation list in the middle column,
    conversation and compose box in the reading pane; unified view merges
-   accounts; ⌥⌘J. Proposed DEC-118.
+   accounts; ⌥⌘J. DEC-118.
 4. **Polling:** 10 s open conversation and 30 s list with Chat on screen,
    60 s app active, 180 s background, 300 s Low Power; per-account
-   backoff up to 64 s. Proposed with DEC-119.
+   backoff up to 64 s. DEC-119.
 5. **Cache:** newest 200 messages per conversation, at most 30 days;
    `HISTORY_OFF` spaces 24 h; deleted messages removed, not shown;
    unsent text not stored; deleted with account or Chat connection.
-   Proposed DEC-119.
+   DEC-119.
 6. **Lost grant:** cache kept read-only at most 7 days when the grant
    only needs reconnecting; wiped at once when Google refuses the account
    or the app (recommended, DEC-019). Part of DEC-119.
@@ -1025,14 +1027,14 @@ proposals; the orchestrator records the approved ones, in Italian, in
      are respected.
    - When off, only the indicator on the Chat button: a number for unread
      DMs and @mentions, a dot for other space activity.
-   - The Dock badge stays mail only (still to confirm).
+   - The Dock badge counts mail only.
 
    DEC-120.
 8. **Avatars:** initials only in v1 (recommended), or Google profile photos
    from Google's image hosts, downscaled into the encrypted DB as
    `AccountPhoto`. Part of DEC-118.
 9. **Privacy:** Chat data never in AI, Ask AI, MCP, mail search, logs;
-   Ask AI unavailable in Chat mode. Proposed DEC-121, the Chat twin of
+   Ask AI unavailable in Chat mode. DEC-121, the Chat twin of
    DEC-113.
 10. **Links in messages:** text plus visible host, full URL in the tooltip
     (recommended), or the bare URL as in plain-text mail. Part of DEC-121.
@@ -1130,7 +1132,7 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
 
 ## 23. Open questions, and what could not be verified
 
-Waiting for the owner: the decisions in section 20.
+The decisions of section 20 are approved (DEC-116 to DEC-121).
 
 Not verified on an official page (each [A] above; the main ones):
 
