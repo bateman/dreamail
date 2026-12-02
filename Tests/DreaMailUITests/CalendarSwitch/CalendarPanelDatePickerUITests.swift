@@ -95,8 +95,11 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         element(app, "calendarPanelDate").click()
         XCTAssertTrue(element(app, "calendarPickerGrid").appears(timeout: 5))
         // One day to the right, Return: tomorrow.
-        app.typeKey(.rightArrow, modifierFlags: [])
-        app.typeKey(.return, modifierFlags: [])
+        // To the picker's own element, as a real keyboard reaches the key
+        // window (the popover), not the main window `app.typeKey` aims at.
+        let grid = element(app, "calendarPickerGrid")
+        grid.typeKey(.rightArrow, modifierFlags: [])
+        grid.typeKey(.return, modifierFlags: [])
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
         let formatter = DateFormatter()
         formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
