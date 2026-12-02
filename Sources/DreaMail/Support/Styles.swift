@@ -93,17 +93,21 @@ extension View {
     }
 }
 
+extension Text {
+    /// The parts as one `Text`, each keeping its own style: what `Text + Text`
+    /// did before macOS 26 deprecated it in favour of interpolation.
+    static func concat(_ parts: Text...) -> Text { concat(parts) }
+
+    static func concat(_ parts: [Text]) -> Text {
+        parts.reduce(Text(verbatim: "")) { Text("\($0)\($1)") }
+    }
+}
+
 extension ToolbarContent {
-    /// Hide the macOS 26 liquid-glass shared capsule on a toolbar item so
-    /// adjacent controls don't merge into one pill that lights up on scroll.
-    /// No-op on earlier OSes (deployment target is 14).
-    @ToolbarContentBuilder
+    /// Hide the liquid-glass shared capsule on a toolbar item so adjacent
+    /// controls don't merge into one pill that lights up on scroll.
     func pmHideSharedBackground() -> some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            self.sharedBackgroundVisibility(.hidden)
-        } else {
-            self
-        }
+        sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -238,13 +242,7 @@ extension View {
     /// that background in the content colour over the rail's top band, so
     /// the band's top 52 pt showed white (dark: grey) instead of the rail
     /// colour (TopBandSeamUITests, at the default window and split state).
-    /// Before macOS 15 there is no such switch, and nothing to hide.
-    @ViewBuilder
     func pmToolbarBackgroundHidden(_ hidden: Bool) -> some View {
-        if #available(macOS 15.0, *) {
-            self.toolbarBackgroundVisibility(hidden ? .hidden : .automatic, for: .windowToolbar)
-        } else {
-            self
-        }
+        toolbarBackgroundVisibility(hidden ? .hidden : .automatic, for: .windowToolbar)
     }
 }

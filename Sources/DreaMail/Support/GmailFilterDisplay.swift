@@ -88,23 +88,23 @@ enum GmailFilterDisplay {
     }
 
     static func styledSentence(conditions: [Phrase], actions: [Phrase]) -> Text {
-        var t = Text("If mail ").foregroundColor(.secondary)
+        var parts = [Text("If mail ").foregroundColor(.secondary)]
         for (i, c) in conditions.enumerated() {
-            if i > 0 { t = t + Text(" and ").foregroundColor(.secondary) }
-            t = t + styled(c)
+            if i > 0 { parts.append(Text(" and ").foregroundColor(.secondary)) }
+            parts.append(styled(c))
         }
-        t = t + Text(", then ").foregroundColor(.secondary)
+        parts.append(Text(", then ").foregroundColor(.secondary))
         for (i, a) in actions.enumerated() {
-            if i > 0 { t = t + Text(" and ").foregroundColor(.secondary) }
-            t = t + styled(a)
+            if i > 0 { parts.append(Text(" and ").foregroundColor(.secondary)) }
+            parts.append(styled(a))
         }
-        return t
+        return Text.concat(parts)
     }
 
     private static func styled(_ phrase: Phrase) -> Text {
         let lead = Text(phrase.plain).foregroundColor(.primary)
         guard !phrase.value.isEmpty else { return lead }
-        return lead + Text(phrase.value).foregroundStyle(.accentTextOrSystem)
+        return Text.concat(lead, Text(phrase.value).foregroundStyle(.accentTextOrSystem))
     }
 }
 

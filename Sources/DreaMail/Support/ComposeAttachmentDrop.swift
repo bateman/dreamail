@@ -89,7 +89,7 @@ enum ComposeAttachmentDrop {
 
     /// Load file URLs from SwiftUI/NSItemProvider drops (async providers).
     /// Preserves provider order (indexed slots) so multi-file drops don't
-    /// reorder when loadItem completions race.
+    /// reorder when loadObject completions race.
     static func fileURLs(from providers: [NSItemProvider],
                          completion: @escaping ([URL]) -> Void) {
         let fileProviders = providers.filter {
@@ -104,18 +104,8 @@ enum ComposeAttachmentDrop {
         var slots: [URL?] = Array(repeating: nil, count: fileProviders.count)
         for (index, provider) in fileProviders.enumerated() {
             group.enter()
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 defer { group.leave() }
-                let url: URL?
-                if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else if let u = item as? URL {
-                    url = u
-                } else if let u = item as? NSURL {
-                    url = u as URL
-                } else {
-                    url = nil
-                }
                 guard let url, url.isFileURL else { return }
                 lock.lock()
                 slots[index] = url

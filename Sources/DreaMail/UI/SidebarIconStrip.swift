@@ -142,13 +142,8 @@ struct SidebarIconStrip: View {
     }
 
     /// The open view keeps the selection colour (DEC-077), as its row does
-    /// in the full sidebar; before macOS 26, the system's unemphasized fill.
-    @ViewBuilder private func selection(_ selected: Bool) -> some View {
-        if accent.keepsSelectionColor {
-            AccentSelectionBackground(selected: selected, accent: accent)
-        } else if selected {
-            Rectangle()
-                .fill(Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
-        }
+    /// in the full sidebar.
+    private func selection(_ selected: Bool) -> some View {
+        AccentSelectionBackground(selected: selected, accent: accent)
     }
 }

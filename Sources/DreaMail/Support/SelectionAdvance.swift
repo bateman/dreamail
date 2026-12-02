@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Why list focus changed. Browsing deliberately coalesces the expensive
 /// reading pane; clicks, explicit opens, and destructive auto-advance must
@@ -348,5 +348,25 @@ enum ThreadListOptimistic {
         if let activeAccountId, threadAccountId != activeAccountId { return false }
         if committedSearchActive { return false }
         return true
+    }
+}
+
+/// What a write from `List(selection:)` means. A click in the list opens the
+/// row, as before, and so does a key press that moves an existing selection.
+/// Otherwise it is the list choosing a row by itself, a quiet highlight, as
+/// Gmail opens nothing on its own: macOS 27 selects the first row when the
+/// list takes focus with nothing selected, with no event behind it or during
+/// an unrelated key press (→ that reveals the sidebar).
+enum ListSelectionSource {
+    static func intent(for event: NSEvent.EventType?, hadSelection: Bool) -> ThreadSelectionIntent {
+        switch event {
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return .click
+        case .keyDown, .keyUp:
+            return hadSelection ? .click : .quiet
+        default:
+            return .quiet
+        }
     }
 }

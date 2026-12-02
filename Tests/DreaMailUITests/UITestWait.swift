@@ -16,14 +16,10 @@ enum UITestWait {
 extension XCUICoordinate {
     /// A mouse drag from here to `end`. On macOS 27
     /// `press(forDuration:thenDragTo:)` does not drag and
-    /// `click(forDuration:thenDragTo:)` does (CONTRIBUTING.md); macOS 26
-    /// keeps the press the suite was written with.
+    /// `click(forDuration:thenDragTo:)` does (CONTRIBUTING.md). Every drag in
+    /// the suite goes through here.
     func drag(to end: XCUICoordinate, holding seconds: TimeInterval = 0.2) {
-        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
-            click(forDuration: seconds, thenDragTo: end)
-        } else {
-            press(forDuration: seconds, thenDragTo: end)
-        }
+        click(forDuration: seconds, thenDragTo: end)
     }
 }
 

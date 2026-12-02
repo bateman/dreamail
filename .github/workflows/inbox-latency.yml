@@ -10,9 +10,19 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
+    env:
+      # DreaMail requires macOS 27; the same Xcode as ci.yml.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

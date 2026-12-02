@@ -81,10 +81,11 @@ private struct OutboxRow: View {
                 .lineLimit(1)
                 .frame(width: 170, alignment: .leading)
 
-            (Text(draft.subject.isEmpty ? "(no subject)" : draft.subject)
-                .fontWeight(.medium)
-             + Text("  \(draft.body.replacingOccurrences(of: "\n", with: " "))")
-                .foregroundColor(.secondary))
+            Text.concat(
+                Text(draft.subject.isEmpty ? "(no subject)" : draft.subject)
+                    .fontWeight(.medium),
+                Text("  \(draft.body.replacingOccurrences(of: "\n", with: " "))")
+                    .foregroundColor(.secondary))
                 .font(.system(size: 13))
                 .lineLimit(1)
 
