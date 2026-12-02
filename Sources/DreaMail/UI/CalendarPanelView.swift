@@ -1354,7 +1354,6 @@ struct CalendarPanelButton: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .tint(shown ? Color.accentColor : nil)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
         // XCUITest on macOS does not read `isSelected` from the trait: the
         // value says it too.

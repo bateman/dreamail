@@ -384,9 +384,9 @@ panel's window only (proposed DEC-110).
   title bar, but drawn like the sidebar and reading-pane toolbar buttons of
   macOS 27: `.buttonStyle(.glass)` with a capsule shape, the symbol at the
   control's own size and weight (no fixed font or frame), the system's hover
-  and pressed states. While the panel is open the glass is tinted with the
-  accent colour (the "on" state), and the button's accessibility value is
-  "on" / "off". A toolbar item would match for free but is excluded: it
+  and pressed states. Like the sidebar and reading-pane buttons it does not change
+  colour while the panel is open; the "on" state is the accessibility value
+  "on" / "off" and the selected trait only. A toolbar item would match for free but is excluded: it
   broke the split dividers (#182, `SplitDividerUITests`). The UI test
   `CalendarPanelDatePickerUITests` attaches the top 60 pt of the window, kept
   always, with the three buttons side by side (closed and open), to compare
