@@ -1,8 +1,10 @@
 # Analysis: Google Chat in the client
 
-Status: analysis, 2 December 2026. Nothing here is decided yet: the
-decisions in section 20 wait for the owner. No app code changes with this
-document.
+Status: analysis, 2 December 2026. Two owner decisions are taken (same
+day): Chat is for **personal Gmail accounts only**, as Gmail web offers it
+to them, and notifications follow Gmail's "Allow chat notifications"
+(section 13). The other decisions in section 20 wait for the owner. No app
+code changes with this document.
 
 Legend used throughout:
 
@@ -18,24 +20,32 @@ Example addresses and names: `example.com` only. Abbreviations for URLs:
 
 ## 1. Summary
 
-1. **[V] Google's prerequisite: a Workspace account for the developer.**
-   Every Chat API guide lists "A Business or Enterprise Google Workspace
-   account with access to Google Chat" as a prerequisite, and
-   `DG/troubleshoot-chat-apps` says "To build a Chat app or use the Chat
-   API, you must use a Google Workspace account." The same page says
-   "Google Chat users can use Chat apps without a Google Workspace
-   account". **[A] No official page says whether a personal @gmail.com
-   user can be the signed-in user of a client whose Cloud project belongs
-   to Workspace.** This is the main feasibility risk. PR 1 (section 21) is
-   built so the owner can test it on a real personal account (C-129)
-   before any UI work.
+1. **Personal accounts only, and that is the blocking question.**
+   - **Owner's decision:** Chat in DreaMail is for personal @gmail.com
+     accounts. Workspace accounts are out of scope. The owner does not use
+     them, and supporting them would add admin controls and policy errors
+     to design and test.
+   - **[V] Google's prerequisite:** every Chat API guide lists "A Business
+     or Enterprise Google Workspace account with access to Google Chat" as
+     a prerequisite. `DG/troubleshoot-chat-apps` says "To build a Chat app
+     or use the Chat API, you must use a Google Workspace account." The
+     same page says "Google Chat users can use Chat apps without a Google
+     Workspace account".
+   - **[A] No official page says whether a personal @gmail.com user can
+     call the Chat API through a client in a personal Cloud project.**
+   - **If C-129 shows it cannot, the feature is not built,** and that is
+     recorded (DEC-116). There is no fallback to Workspace.
+   - **Two checks before any UI:** a quick check the owner can do now,
+     without code (6.4), then PR 1, built only to answer the question on
+     DreaMail's own project (C-129).
 2. **[V] Sending and marking read need a "configured Chat app".**
    Read-only calls with user authentication need only the API enabled and
    an OAuth client. Create and update calls (`spaces.messages.create`,
    `updateSpaceReadState`) also need the Chat API's configuration page
    filled in (name, avatar, description) (`DG/configure-chat-api`). The
    owner does this once, in the project that holds DreaMail's OAuth client
-   (section 6.3).
+   (section 6.3). [A] Whether a personal Cloud project can fill in that
+   page is part of the blocking question.
 3. **[V] Reading messages always needs a *restricted* scope**
    (`chat.messages.readonly`). That is the same class as the existing
    `gmail.modify`, so the project's verification status does not change:
@@ -56,16 +66,20 @@ Example addresses and names: `example.com` only. Abbreviations for URLs:
 6. **[V] No unread count in the API.** There is only
    `SpaceReadState.lastReadTime`. A space is unread when its newest message
    from someone else is later than that time. **[P]** A dot per
-   conversation and, on the rail button, the number of unread
-   conversations. Opening a conversation marks it read after the mail
+   conversation and, on the rail button, a count of unread DMs and
+   @mentions, or a dot for other unread space activity (10.1). Opening a conversation marks it read after the mail
    pane's 1 s dwell.
-7. **[P] Privacy as DEC-113.** Chat content never reaches AI, MCP, mail
-   search, logs or notification text. Notifications are generic by
-   default ("New chat message"), as DEC-014 does for mail. The cache lives
+7. **Notifications as Gmail (owner's decision).** A per-account "Allow
+   chat notifications", on by default. When on, chat notifications are
+   mail notifications: the same system and the same generic rule
+   (DEC-014, DEC-056), with macOS Focus respected. When off, only the
+   indicator on the Chat button remains (section 13).
+8. **[P] Privacy as DEC-113.** Chat content never reaches AI, MCP, mail
+   search, logs or notification text. The cache lives
    in the encrypted database, bounded (30 days, 200 messages per
    conversation, 24 h for spaces with history off), and is deleted with
    the account or the Chat connection (DEC-019).
-8. **[P] Behind `DREAMAIL_CHAT`**, off until complete, built like
+9. **[P] Behind `DREAMAIL_CHAT`**, off until complete, built like
    `DREAMAIL_CALENDAR`. Six PRs, each testable in CI with a fake transport.
 
 ## 2. State of the code [V]
@@ -101,9 +115,10 @@ nothing there.
 
 | Request | Proposal | Limit or remark |
 |---|---|---|
+| Personal Gmail accounts only (owner's decision, 2 December) | "Connect Google Chat" is offered only for accounts whose address is `@gmail.com` or `@googlemail.com`. In a Gmail client every personal account has such an address; a Workspace account has its own domain [A] | Workspace accounts: no Chat button content, no consent, no admin handling. The rail button hides when no personal account exists [P] |
 | Entry point: a button in the sidebar, above Settings | The account rail's bottom area, directly above the gear (2.1). Section 10.1 | The gear sits in the account rail, the strip left of the sidebar. "Sidebar" is read as that strip |
 | Chat in the main area: list in the middle column, conversation in the reading pane | Yes, a "Chat" mode of the main window (10.2) | Gmail web's Chat opens the conversation in place of the list, not beside it [A]. The owner's layout is kept: it is DreaMail's three-pane mail layout |
-| v1: list DMs and spaces, read, send text, unread markers and badge | Yes (sections 9–12) | Group chats (`GROUP_CHAT`) count as DMs, as Gmail lists them [A] |
+| v1: list DMs and spaces, read, send text, unread markers and badge | Yes (sections 9–13) | Group chats (`GROUP_CHAT`) count as DMs, as Gmail lists them [A] |
 | Deferred items | Section 19, each with its reason | |
 | Per-account consent like Calendar | Yes. The pattern is DEC-042's separate consent (`CalendarAuthorization`). DEC-112 is "no new scope", which Chat cannot follow: it is all new scopes, on a new grant | |
 | Owner adds the scopes to the consent screen | Exact list in 6.3 | Plus enabling the API and the Chat configuration page (6.3) |
@@ -122,6 +137,8 @@ nothing there.
 | Mark as read / Mark as unread from a conversation's More options; an unread conversation has "a dot … next to it in your conversation list"; an "Unread" line in the conversation; Home's "Unread" filter | [V] https://support.google.com/chat/answer/9965883 |
 | Unread rows in bold; number badge on Gmail's Chat icon; separate mentions badge | [A] not in the pages read |
 | Notification levels: "All", "For you" (@mentions and followed threads), "None" (only an indicator for @mentions) | [V] https://support.google.com/chat/answer/7655718 |
+| Gmail on the computer: Settings → See all settings → Chat and Meet → Manage chat settings → under "Desktop notifications", "Allow chat notifications". "By default, you receive notifications when: Someone @ mentions you / Someone reacts or responds to your message." Per space: "All", "Main conversations", "For you", "None"; per DM: "All", "None" (group DMs also "Only @mentions"). "If you mute a specific conversation or set your Chat status to 'Do not disturb,' you won't receive notifications." | [V] https://support.google.com/mail/answer/7655718 |
+| Default of "Allow chat notifications" | [A] the page does not state it; on, per the owner |
 | Keys: Enter "Send reply"; Shift+Enter "Insert new line in message"; Ctrl/⌘+S focus the reply box; ↑ edit the previous message; Shift+↑/↓ "previous or next unread space or direct message"; `/` search; `q` or Ctrl/⌘+Shift+K new chat | [V] https://support.google.com/chat/answer/7649271 |
 | History: "save your conversation or have it automatically deleted after 24 hours"; personal users choose, work users as their organization allows | [V] https://support.google.com/chat/answer/7664687 |
 
@@ -279,48 +296,68 @@ In the project that holds DreaMail's OAuth client:
 4. **Test users**: every account that connects Chat, as today for Gmail.
 
 Per §1, item 1, steps 1–3 may need the project to belong to a Workspace
-organization, or be done from a Workspace account. If the owner's project
-is not one, decision 20.1 applies.
+organization, or be done from a Workspace account [A]. If the owner's
+personal project cannot do them, the feature is not built (DEC-116).
 
-## 7. Workspace admin controls [V]
+### 6.4 Quick check before PR 1, without code [P]
 
-- **API access controls** (https://support.google.com/a/answer/7281227,
-  now redirecting to knowledge.workspace.google.com): each third-party app
-  is Trusted, Limited, Specific Google data, or Blocked. "For Gmail,
-  Google Drive, and Google Chat, you can specifically restrict access to
-  high-risk scopes". For Chat these include `chat.messages.readonly` and
-  `chat.messages`. An admin can also block all unconfigured third-party
-  apps.
-- **Chat apps setting** (https://support.google.com/a/answer/7651360):
-  "Apps must be turned on for the top organizational unit to work with the
-  Chat API."
-- **How it shows:**
-  - At consent: `admin_policy_enforced`, "unable to authorize one or more
-    scopes requested due to the policies of their Google Workspace
-    administrator" (`oauth2/native-app` page).
-  - A refresh token stops working with the same error "If an admin set any
-    of the services requested in your app's scopes to Restricted"
-    (`oauth2` page).
-  - `[A]` 403 `PERMISSION_DENIED` from the API when Chat or Chat apps are
-    off for the user.
+The owner can test the API with a personal account in a few minutes:
 
-**[P] App behaviour.**
+1. Open the method page
+   https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces/list
+   and its "Try it!" panel (the APIs Explorer).
+2. Leave the request empty, tick Google OAuth 2.0 with the scope
+   `chat.spaces.readonly`, click Execute, and sign in with the personal
+   @gmail.com account.
+3. Read the result:
+   - a list of spaces (or an empty list) means that the Chat API answers
+     a personal account;
+   - a 403 or 400 saying the account or the app is not allowed means it
+     probably does not.
+4. Optionally repeat with `spaces.messages.list` (scope
+   `chat.messages.readonly`) on one of the listed spaces.
 
-- At consent: Settings → Accounts says "Your organization's administrator
-  doesn't allow DreaMail to use Google Chat for this account." No retry
-  loop. The Chat button shows no badge for that account.
-- On refresh or API refusal with `admin_policy_enforced` or a policy 403:
-  the grant is marked unusable, polling stops for that account, and **the
-  account's Chat cache is wiped at once** (DEC-019). The admin has
-  withdrawn access to restricted data; keeping a copy would defeat it.
-  The Chat list shows the same sentence with "Reconnect" (Settings).
+Limits of this check. It must not be read as more than it is:
+
+- **The panel runs on Google's own project and OAuth client, not on
+  DreaMail's** [A: the panel's contents were not in the page text read,
+  but the APIs Explorer is Google's client]. A success does not show that
+  DreaMail's personal, unverified project may call the API: Google may
+  require a Workspace-owned project, or a configured Chat app, that its
+  own project has.
+- **Only read calls are tested.** `messages.create` and
+  `updateSpaceReadState` need the configured Chat app (§1, item 2), which
+  the panel cannot test.
+- **A failure is stronger evidence than a success:** if Google's own
+  client is refused for a personal account, DreaMail's will be too [A].
+
+So: failure → stop here and record it (DEC-116). Success → go on to PR 1
+and C-129, which test DreaMail's own project.
+
+## 7. Workspace accounts and admin controls: out of scope
+
+Excluded by the owner's decision (§1, item 1). A Workspace admin can block
+third-party apps or Chat's high-risk scopes (`chat.messages.readonly`
+included) [V https://support.google.com/a/answer/7281227], so supporting
+Workspace would mean designing and testing for policy errors the owner
+cannot reproduce. DreaMail does not offer Chat on Workspace accounts at
+all (section 3).
+
+**[P] Grant states for personal accounts.**
+
 - A grant that needs reconnecting (401, `invalid_grant`, the 7-day Testing
   expiry) keeps its cache read-only for at most 7 days, then wipes it.
-- A partial grant (scopes unticked or restricted) is read as in
-  `CalendarGrant`: without `chat.messages.readonly` there is no Chat; without
-  `chat.messages.create` the compose box says "Sending isn't allowed for
-  this account" and stays disabled; without `chat.users.readstate` unread
-  dots are computed but nothing is marked read on Google.
+- A 403 that is not a rate limit (Google refused the account or the app):
+  polling stops for the account, the cache is wiped (DEC-019), and the
+  list says "Google Chat isn't available for this account" with the
+  reason token in the details. No retry loop.
+- A partial grant (scopes unticked at consent) is read as in
+  `CalendarGrant`:
+  - without `chat.messages.readonly` there is no Chat;
+  - without `chat.messages.create` the compose box says "Sending isn't
+    allowed for this account" and stays disabled;
+  - without `chat.users.readstate` unread dots are computed, but nothing
+    is marked read on Google.
 
 ## 8. Architecture [P]
 
@@ -444,7 +481,7 @@ Per account with Chat connected:
 
 | Table | Content | Kept |
 |---|---|---|
-| `chatGrant` | Scopes granted, state (usable, admin-refused, needs reconnect) | Until disconnect |
+| `chatGrant` | Scopes granted, state (usable, refused, needs reconnect) | Until disconnect |
 | `chatSpace` | id, `spaceType`, `displayName` (or the DM's other member), `lastActiveTime`, `lastReadTime`, `spaceHistoryState`, `singleUserBotDm`, newest message id seen, last successful poll | While listed by `spaces.list`. Gone when absent from a **complete** listing (last page without `nextPageToken`); a listing cut by an error deletes nothing |
 | `chatMember` | Per space: user id, display name, type (human or app), whether it is the user. Avatar URL **not** stored in v1 (20.8) | With its space |
 | `chatMessage` | id, space, sender id, `createTime`, `lastUpdateTime`, `text` (capped at 32,000 bytes, the API's own maximum), annotations needed for rendering (mentions, link ranges), flags: has cards, has attachment (name only), is thread reply, quoted, deleted | The newest 200 per space and at most 30 days old. In `HISTORY_OFF` spaces, 24 h after `createTime`, as Google |
@@ -489,11 +526,17 @@ Per account with Chat connected:
   - Its "on" state while Chat is shown: accessibility value and selected
     trait, plus the rail's selection ring [A: to match the account avatars'
     style].
-- **Badge:** the number of unread conversations of the accounts the rail
-  shows (all accounts with Chat connected, or the selected one), as a small
-  badge like the account avatars' unread badge. Nothing when zero; "99+"
-  above 99.
-- **Absent** with the switch off. With the switch on but no account
+- **Badge:** as Gmail [A: Gmail's exact drawing]. For the accounts the
+  rail shows (all accounts with Chat connected, or the selected one):
+  - a number: unread DMs and group chats, plus spaces with an unread
+    @mention of the user. Drawn like the account avatars' unread badge,
+    "99+" above 99;
+  - a plain dot: other unread space activity, when the number is zero;
+  - nothing: when nothing is unread.
+
+  The same with notifications on or off (section 13).
+- **Absent** with the switch off, and when DreaMail has no personal
+  (`@gmail.com`) account. With the switch on and a personal account not yet
   connected, the button opens Chat with "Connect Google Chat in Settings".
 - **Menu and keys:** View → "Chat" (⌥⌘J [A: free in DreaMail, which uses
   ⌥⌘0, E, K, M, S; to check against macOS text views]). Going back to
@@ -668,34 +711,59 @@ The main window gets a **Chat mode**, with the same columns as mail:
 
 ## 13. Notifications [P]
 
-- **What:** a notification for:
-  - a new message in a DM or group chat;
+As Gmail (owner's decision, 2 December 2026). Source:
+https://support.google.com/mail/answer/7655718 (section 4).
+
+- **Setting:** a per-account switch "Allow chat notifications" in
+  Settings → Accounts (Gmail's label), **on by default** as in Gmail [A:
+  the page does not state the default; the owner's choice].
+- **Switch on: chat notifications are mail notifications.**
+  - Same path: `Notifier`, `UNUserNotificationCenter`.
+  - Same text rule (DEC-014, DEC-056): generic by default, "New chat
+    message" (or "N new chat messages"), no sender, no space name, no
+    text. The account's existing "Show sender and subject in
+    notifications" also applies to chat: with it on, the sender's name
+    and the space name appear (the closest thing to a subject). The
+    message text never does, as the mail snippet never does. The
+    setting's help text says that space names then show on the lock
+    screen.
+  - No new setting for chat details.
+  - Focus and Do Not Disturb: respected, because the notifications are
+    ordinary ones (no time-sensitive or critical level) [A: macOS
+    behaviour for ordinary notifications].
+  - Google Chat's own "Do not disturb" status and per-conversation mute
+    are not read in v1 [A: no read API for them in the v1 scopes]. A user
+    who mutes a space in Gmail can still be notified by DreaMail.
+- **What notifies:**
+  - every new message in a DM or group chat;
   - an @mention of the user in a space.
 
-  This is Chat's "For you" level for spaces and "All" for DMs [V levels; A
-  Chat's defaults]. Per-space notification settings are not read in v1 [A:
-  an API for them exists, under another scope]. Nothing is notified for:
+  This is "All" for DMs and Gmail's stated default for spaces ("Someone
+  @ mentions you") [V]. "Someone reacts or responds to your message"
+  needs reactions and threads, both deferred (section 19).
+
+  Nothing is notified for:
   - the user's own messages;
   - messages already read;
   - messages while that conversation is open and the window key.
-- **Text:** generic by default: title "DreaMail", body "New chat message"
-  (or "N new chat messages"), no sender, no space name, no text.
-  - A per-account setting "Show sender in chat notifications" (off by
-    default, as DEC-014 and DEC-056) adds the sender's name and the space
-    name, never the message text. Its help text says that space names then
-    show on the lock screen. Mail's snippet is never shown either.
+- **Switch off: only the indicator remains, as Gmail.**
+  - No system notification.
+  - The Chat button still shows its badge (10.1): the count of unread DMs
+    and group chats plus spaces with an unread @mention.
+  - Other unread space activity shows only as a dot on the button, as
+    Gmail keeps an indicator for @mentions under "None" [V] [A: Gmail's
+    exact drawing].
 - **Identifiers:** salted hashes of account and space, as
   `NotificationContent`. Withdrawn when the conversation is read, when the
   message is deleted, when the space returns 404 or leaves `spaces.list`,
-  on disconnect and on account removal (DEC-019).
-- **On by default** (Gmail web notifies for chat by default [A]). No
-  separate per-account on/off switch in v1: macOS's own notification
-  settings turn DreaMail's notifications off.
+  when the switch is turned off, on disconnect and on account removal
+  (DEC-019).
 - **Background:** notifications in the background rely on the 180 s poll
   with ±25 % jitter: up to about 4 minutes late, 6 in Low Power Mode
-  (state it in Settings' help text).
-- **Dock badge:** stays mail only (DEC-084: mail counts and badge follow the mail list).
-  The Chat count is only on the rail button. The owner decides (20.7).
+  (stated in the setting's help text).
+- **Dock badge:** stays mail only (DEC-084: mail counts and badge follow
+  the mail list). The Chat count is only on the rail button. The owner
+  decides (20.7).
 
 ## 14. Privacy and security [P]
 
@@ -754,9 +822,8 @@ The main window gets a **Chat mode**, with the same columns as mail:
 | Offline (`ConnectivityMonitor`) | Cached list and messages, read-only; header "Offline · as of 10:42"; Send disabled; no polling |
 | Stale data (last poll older than two periods) | "Updated 10:42" in the list header, per account in the unified view |
 | 401, `invalid_grant` (7-day Testing expiry included) | Grant marked "needs reconnect"; banner "Reconnect Google Chat for this account" opening Settings; cache kept read-only for at most 7 days, then wiped (section 7) |
-| `admin_policy_enforced`, 403 from policy | Section 7 |
+| 403 that is not a rate limit | Section 7: polling stops, cache wiped, "Google Chat isn't available for this account" |
 | 403 with a rate-limit reason (`rateLimitExceeded`, `userRateLimitExceeded`) | As 429, like `CalendarClient` |
-| 403 other reason | Polling for the account stops for this run; "Google Chat isn't available for this account" with the reason token in the details |
 | 404 on a space | Space and its messages removed from the cache (left or deleted) |
 | 429, `RESOURCE_EXHAUSTED` | Per-account pause with backoff (9.2); the list header says "Google Chat is busy. Retrying in N s" only after a minute |
 | 5xx, timeout on read | Next round; backoff after two |
@@ -830,12 +897,11 @@ The main window gets a **Chat mode**, with the same columns as mail:
 
 | Risk | Mitigation |
 |---|---|
-| Personal @gmail.com users cannot use the API through this client (§1, item 1) | PR 1 is a small connect-and-count build; C-129 on a real personal account before any UI. If it fails: Chat for Workspace accounts only, decided by the owner (20.1) |
-| The owner's Cloud project is not under Workspace, so sending and mark-read cannot be configured (§1, item 2) | Decision 20.1: a Workspace-owned project, or a read-only v1 |
+| Personal @gmail.com users cannot use the API through this client (§1, item 1) | Quick check 6.4 first, then PR 1 (small) and C-129 before any UI. If it fails, the feature is not built and that is recorded (DEC-116) |
+| The owner's personal project cannot configure the Chat app, so sending and mark-read are impossible (§1, item 2) | Part of C-129; same outcome as above (DEC-116) |
 | Restricted scope: weekly re-consent in Testing, verification before any public release | Same as Gmail today; stated in Settings' help text. No server, so no security assessment clause [A] |
-| Admin blocks the app or the high-risk scopes | Clear message, no retry loop, cache wiped (section 7) |
 | Disconnect leaves the grant live at Google | Revoke when C-129 shows it is safe for Gmail; otherwise say so in Settings (section 14) |
-| Polling latency (up to 10 s on screen, 3 min in background) feels slow next to Gmail's push | Cadence table 9.2; the owner can tighten it within quota; Events API rejected for cause (9.1) |
+| Polling latency (up to 10 s on screen, about 4 min in background) feels slow next to Gmail's push | Cadence table 9.2; the owner can tighten it within quota; Events API rejected for cause (9.1) |
 | Quota is per project, shared by all test users | At most 100 users; 9.2's worst case, counted per bucket (message reads, read-state reads), stays well below 3,000 each; backoff per account |
 | Unread disagreement with Google for thread replies | Stated limit (12); C-131; thread read state with threads |
 | Message text from others (links, look-alike text, bidi tricks) | Native rendering, link host shown, invisible characters stripped (11) |
@@ -869,17 +935,23 @@ Next free DEC on `origin/main` is DEC-116. The numbers below are
 proposals; the orchestrator records the approved ones, in Italian, in
 `docs/registro-decisioni.md`.
 
-1. **Feasibility and accounts.** Recommendation: build PR 1 first (connect
-   and count only) and run C-129 with one personal and one Workspace
-   account. If personal accounts are refused, ship Chat for Workspace
-   accounts only, with "Google Chat isn't available for this account" on
-   personal ones. If the owner's Cloud project cannot configure the Chat
-   app (§1, item 2), ship a read-only v1 until it can: no Send and no
-   mark-read on Google (unread dots then clear only from the web). Proposed DEC-116.
+1. **Personal accounts only; feasibility decides (owner's decision).**
+   - Chat is offered only on personal @gmail.com accounts; Workspace
+     accounts are excluded, with their admin controls.
+   - Order: the quick check of 6.4 first, then PR 1 (connect and count
+     only), then C-129 on DreaMail's own project.
+   - If the check or C-129 shows that a personal account cannot use the
+     Chat API with DreaMail's client, the feature is not built, and that
+     is recorded. The same applies if the personal project cannot
+     configure the Chat app (no send, no mark-read). No fallback to
+     Workspace.
+
+   DEC-116.
 2. **Scopes:** `chat.spaces.readonly`, `chat.messages.readonly`,
    `chat.messages.create`, `chat.memberships.readonly` (dropped if C-129
    shows names without it), `chat.users.readstate`, plus `userinfo.email`;
-   separate per-account consent like Calendar. Not `chat.messages`.
+   separate per-account consent like Calendar, personal accounts only.
+   Not `chat.messages`.
    App DMs (Chat apps) listed but read-only. Proposed DEC-117.
 3. **Entry and layout:** button in the account rail above the gear, with
    the unread-conversation badge; Chat mode with mail's
@@ -893,14 +965,22 @@ proposals; the orchestrator records the approved ones, in Italian, in
    `HISTORY_OFF` spaces 24 h; deleted messages removed, not shown;
    unsent text not stored; deleted with account or Chat connection.
    Proposed DEC-119.
-6. **Admin block and lost grant:** cache wiped at once on an admin block
-   (recommended, DEC-019), kept read-only at most 7 days when the grant
-   only needs reconnecting. Alternative: keep it until the user
-   disconnects. Part of DEC-119.
-7. **Notifications and badge:** generic "New chat message" by default for
-   DMs, group chats and @mentions; per-account "Show sender in chat
-   notifications", off; never message text; Dock badge stays mail only.
-   Proposed DEC-120.
+6. **Lost grant:** cache kept read-only at most 7 days when the grant
+   only needs reconnecting; wiped at once when Google refuses the account
+   or the app (recommended, DEC-019). Part of DEC-119.
+7. **Notifications and badge (owner's decision):**
+   - Per account, "Allow chat notifications", on by default, as Gmail
+     (https://support.google.com/mail/answer/7655718).
+   - When on, notifications for DMs, group chats and @mentions. They are
+     mail notifications: the same system and the same generic rule
+     (DEC-014, DEC-056; sender and space name only with "Show sender and
+     subject in notifications"; never the text). Focus and Do Not Disturb
+     are respected.
+   - When off, only the indicator on the Chat button: a number for unread
+     DMs and @mentions, a dot for other space activity.
+   - The Dock badge stays mail only (still to confirm).
+
+   DEC-120.
 8. **Avatars:** initials only in v1 (recommended), or Google profile photos
    from Google's image hosts, downscaled into the encrypted DB as
    `AccountPhoto`. Part of DEC-118.
@@ -917,24 +997,26 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CHAT`.
 
 | # | PR (branch) | Content | Tier | Size | Tests |
 |---|---|---|---|---|---|
-| 1 | `feature/chat-connect` | `ChatFeatures`, `ChatAuthorization` and `ChatGrant`, Keychain token, Settings → Accounts "Connect Google Chat" / "Disconnect"; `ChatClient.spaces` and `readState`; after connecting, Settings shows "N conversations, M unread" (counts only, nothing stored, nothing shown of content). Enough for C-129 | Standard (auth, network) | S | Fake transport: grant parsing, partial grants, `admin_policy_enforced`, 401/403/429, switch off refuses everything, account-mismatch refused |
+| 1 | `feature/chat-connect` | `ChatFeatures`, `ChatAuthorization` and `ChatGrant`, Keychain token, Settings → Accounts "Connect Google Chat" / "Disconnect"; `ChatClient.spaces` and `readState`; after connecting, Settings shows "N conversations, M unread" (counts only, nothing stored, nothing shown of content). Enough for C-129 | Standard (auth, network) | S | Fake transport: grant parsing, partial grants, 401/403/429, switch off refuses everything, account-mismatch refused, not offered on non-`gmail.com` accounts |
 | 2 | `feature/chat-shell` | Rail button and badge (from demo), Chat mode, list and conversation views, compose box (Send wired to the fake only), markup renderer and link rule, demo data, CI UI job with `DREAMAIL_CHAT=YES`. No real network, no storage | Standard (CI change) | M | UI: button above the gear, modes, dividers in Chat mode; unit: markup parser, link rule, bidi stripping, key bindings in Chat mode |
 | 3 | `feature/chat-readonly` | Cache migration, `ChatSync` polling and backoff, generation checks, read state, unread dots and badge, mark read on open, Mark as read, offline and staleness, purge rules, no-logging and no-AI/MCP tests | Standard (network, storage, deletion) | L | Fake transport: merges, a failed page of `spaces.list` deletes nothing, 200/30-day caps, `HISTORY_OFF`, deletes, disconnect and account removal purge, unread rules, cadence |
 | 4 | `feature/chat-send` | `messages.create` with `client-` id and `requestId`, sending/failed states, retry, length limit, read state after send | Standard (network, writes) | S | Request bodies, idempotent retry, 400/429/5xx, offline disabled, no send without the scope |
-| 5 | `feature/chat-notifications` | Generic notifications, per-account switches, background cadence, withdrawal on read/disconnect/removal | Standard (notifications, privacy) | S | Notification text per setting, identifiers hashed, withdrawal |
+| 5 | `feature/chat-notifications` | "Allow chat notifications" per account (on by default), chat through the mail notification path and its generic rule, indicator only when off, background cadence, withdrawal on read/switch off/disconnect/removal | Standard (notifications, privacy) | S | Text per "Show sender and subject" setting, nothing posted when off, identifiers hashed, withdrawal |
 | 6 | `feature/chat-accessibility` | VoiceOver labels and announcements, Shift+↑/↓, ⌘S, final keyboard pass | Low risk | S | UI tests by identifier and label |
 
-PR 1 comes first because it answers the feasibility question (§1, item 1) for
-the price of a small PR. If C-129 fails for personal accounts, PRs 2–6
-continue for Workspace accounts only.
+PR 1 comes first, after the quick check of 6.4, because it answers the
+feasibility question (§1, item 1) for the price of a small PR. If C-129
+fails, PRs 2–6 are not done and PR 1 is reverted (the switch keeps it out
+of the shipped build meanwhile).
 
 ## 22. Manual checks (proposed C-ids)
 
 Next free after C-128 on `origin/main` (checked 2 December 2026).
 
 - **C-129** Feasibility (PR 1): the owner's project has the Chat API
-  enabled, the scopes of 6.3 and the Chat configuration. Connect Chat on
-  (a) a personal account and (b) a Workspace account. For each, note:
+  enabled, the scopes of 6.3 and the Chat configuration (note whether the
+  personal project could save that page). Connect Chat on a personal
+  @gmail.com account. Note:
   - the consent screen's scope list;
   - whether consent succeeds;
   - the counts shown;
@@ -945,7 +1027,8 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
   Chat refresh token at `oauth2.googleapis.com/revoke` and check whether
   the Gmail sign-in of the same account still works (decides section 14's
   revoke on disconnect).
-- **C-130** Layout and list against Gmail web, same account side by side:
+- **C-130** Layout and list against Gmail web, same account side by side
+  (a Workspace account in DreaMail offers no Chat connection):
   - rail button above the gear, badge count;
   - list order, names of DMs, group chats and spaces;
   - last-message line;
@@ -971,19 +1054,24 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
   - the message appears on the web once (also with Wi-Fi cut during the
     send and restored);
   - over-long text refused;
-  - offline Send disabled;
-  - a Workspace account whose admin restricts Chat scopes shows the admin
-    message.
+  - offline Send disabled.
 - **C-134** Offline and deletion:
   - Wi-Fi off: cached conversations readable, staleness note;
   - a `HISTORY_OFF` DM's messages gone after 24 h;
   - disconnect Chat and remove an account: list, badge, notifications and
     cache empty.
-- **C-135** Notifications:
+- **C-135** Notifications, against Gmail web's chat settings:
+  - "Allow chat notifications" is on for a newly connected account;
   - generic text by default, on the lock screen too;
-  - sender shown only with the setting on;
+  - sender and space name shown only with "Show sender and subject in
+    notifications" on, never the text;
+  - a DM and a mention in a space notify; an ordinary space message does
+    not;
   - no notification for the open conversation or own messages;
-  - a mention in a space notifies, an ordinary space message does not;
+  - with a macOS Focus on, nothing appears; it shows in Notification
+    Center afterwards as a mail notification would;
+  - switch off: no notification, the Chat button still shows its number
+    for a DM and a mention and a dot for other space activity;
   - background delay within about 4 minutes.
 - **C-136** Privacy and VoiceOver:
   - Ask AI unavailable in Chat mode;
@@ -1000,17 +1088,20 @@ Not verified on an official page (each [A] above; the main ones):
 
 1. Whether a personal @gmail.com account can use the Chat API through
    DreaMail's client (§1, item 1). C-129 answers it.
-2. Whether a Workspace for Education account counts as the "Business or
-   Enterprise" account the guides ask for. C-129 answers it with the
-   owner's own project.
+2. Whether a personal Cloud project can fill in the Chat API
+   configuration page (needed to send and mark read). C-129 answers it.
 3. Whether `updateSpaceReadState` accepts a time earlier than the newest
    message (needed for a later "Mark as unread").
-4. The exact API error when Chat or Chat apps are off for a user.
+4. What the "Try it!" panel of 6.4 uses (Google's project and client is
+   assumed), and the exact error a personal account would get if refused.
 5. Whether `displayName` is populated for DM members with user auth (the
    two official pages disagree in wording, 5.2).
-6. Gmail web details: bold unread rows, the Chat badge's number, the
-   mention marker, list order, notification defaults.
+6. Gmail web details: bold unread rows, how the Chat badge draws the
+   number and the dot, list order, the default of "Allow chat
+   notifications" (on, per the owner).
 7. How messages of `HISTORY_OFF` spaces disappear from `messages.list`
    after 24 h (assumed: they stop being listed).
 8. Whether Chat events in the Workspace Events API are GA and open to
    personal accounts (not needed with polling).
+9. Whether DreaMail's notifications are silenced by Google Chat's own "Do
+   not disturb" status or a muted space (they are not in v1: section 13).
