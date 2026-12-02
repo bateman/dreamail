@@ -176,8 +176,10 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     static func of(_ event: CalendarPanelEventRecord, calendar: CalendarPanelCalendarRecord?,
                    canWrite: Bool, offline: Bool) -> CalendarPanelPermissions {
         var p = CalendarPanelPermissions()
-        p.isGuest = isGuest(event)
-        p.respondNote = answerRefusal(event, calendar: calendar, canWrite: canWrite, offline: offline)
+        let attendees = event.attendeeList
+        p.isGuest = isGuest(event, attendees: attendees)
+        p.respondNote = answerRefusal(event, attendees: attendees, calendar: calendar, canWrite: canWrite,
+                                      offline: offline)
         p.respond = p.isGuest && p.respondNote == nil
         guard !offline else { p.note = offlineNote; return p }
         guard canWrite else { p.note = noWriteNote; return p }
@@ -221,8 +223,8 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     }
 
     /// Invited, not organizing: the user's own attendee entry is there.
-    static func isGuest(_ event: CalendarPanelEventRecord) -> Bool {
-        !event.busyOnly && !event.organizerIsSelf && event.attendeeList.contains { $0.isSelf }
+    static func isGuest(_ event: CalendarPanelEventRecord, attendees: [CalendarPanelAttendee]? = nil) -> Bool {
+        !event.busyOnly && !event.organizerIsSelf && (attendees ?? event.attendeeList).contains { $0.isSelf }
     }
 
     /// Why the user cannot answer here, as the invitation card's rules
@@ -230,13 +232,14 @@ struct CalendarPanelPermissions: Equatable, Sendable {
     /// Google's `self` is the user, and never on a copy, which Google
     /// answers nobody for (the invitation's e-mail answers instead). Nil
     /// for an event the user is not a guest of.
-    static func answerRefusal(_ event: CalendarPanelEventRecord, calendar: CalendarPanelCalendarRecord?,
-                              canWrite: Bool, offline: Bool) -> String? {
-        guard isGuest(event) else { return nil }
+    static func answerRefusal(_ event: CalendarPanelEventRecord, attendees: [CalendarPanelAttendee]? = nil,
+                              calendar: CalendarPanelCalendarRecord?, canWrite: Bool, offline: Bool) -> String? {
+        let attendees = attendees ?? event.attendeeList
+        guard isGuest(event, attendees: attendees) else { return nil }
         if offline { return offlineNote }
         if !canWrite { return noWriteNote }
         if event.importedCopy { return copyAnswerNote }
-        let mine = event.attendeeList.contains {
+        let mine = attendees.contains {
             $0.isSelf && $0.email.caseInsensitiveCompare(event.accountId) == .orderedSame
         }
         guard calendar?.isPrimary == true, mine else { return otherCalendarAnswerNote }
@@ -921,13 +924,20 @@ extension CalendarIntegration {
     /// Google's own still (its cached ETag): a series changed elsewhere
     /// fails as a 412, as a single event does, and nothing is overwritten.
     /// The master's own ETag then guards its write.
+    /// An instance or master no longer found (404/410) also counts as
+    /// changed elsewhere (a series moved on the web gets new ids): only the
+    /// write's own 404 means "already gone".
     private func currentSeries(_ event: CalendarPanelEventRecord, seriesId: String,
                                client: CalendarClient) async throws -> GCalendarEvent {
-        let instance = try await client.event(calendarId: event.calendarId, eventId: event.eventId)
-        guard instance.etag != nil, instance.etag == event.etag else {
+        do {
+            let instance = try await client.event(calendarId: event.calendarId, eventId: event.eventId)
+            guard instance.etag != nil, instance.etag == event.etag else {
+                throw CalendarError.http(412, reason: "etagChanged")
+            }
+            return try await client.event(calendarId: event.calendarId, eventId: seriesId)
+        } catch CalendarError.http(let code, _) where code == 404 || code == 410 {
             throw CalendarError.http(412, reason: "etagChanged")
         }
-        return try await client.event(calendarId: event.calendarId, eventId: seriesId)
     }
 
     private func dropSeries(_ event: CalendarPanelEventRecord, seriesId: String, started: Int,

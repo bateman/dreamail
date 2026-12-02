@@ -107,6 +107,14 @@ private final class RSVPState: @unchecked Sendable {
         set { lock.withLock { _instanceETag = newValue } }
     }
 
+    private var _instanceGone = false
+
+    /// The series instance is no longer found (the series moved on the web).
+    var instanceGone: Bool {
+        get { lock.withLock { _instanceGone } }
+        set { lock.withLock { _instanceGone = newValue } }
+    }
+
     var writeStatus: Int {
         get { lock.withLock { _writeStatus } }
         set { lock.withLock { _writeStatus = newValue } }
@@ -172,6 +180,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
                 switch id {
                 case "s": return (200, RSVPFixture.master, [:])
                 case "gs": return (200, RSVPFixture.guestMaster(state.answer("gs") ?? "needsAction"), [:])
+                case "series_1" where state.instanceGone: return (404, #"{"error":{"errors":[{"reason":"notFound"}]}}"#, [:])
                 default:
                     let listed = (try? JSONSerialization.jsonObject(
                         with: Data(RSVPFixture.primaryEvents(state).utf8))) as? [String: Any]
@@ -509,6 +518,20 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         let r2 = await delete(h, instance, scope: .allEvents)
         XCTAssertEqual(r2, .refused(CalendarIntegration.changedElsewhereMessage))
         XCTAssertTrue(writes(h).isEmpty, "nothing written over the newer series")
+    }
+
+    func testASeriesWhoseInstanceIsGoneIsNotCalledDeleted() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        h.state.instanceGone = true
+        let result = await delete(h, instance, scope: .allEvents)
+        XCTAssertEqual(result, .refused(CalendarIntegration.changedElsewhereMessage),
+                       "a read's 404 is not the delete's: the series may still be there")
+        XCTAssertTrue(writes(h).isEmpty, "no DELETE sent")
+        var d = CalendarEventDraft(instance, zone: utc)
+        d.title = "Renamed"
+        let r2 = await update(h, instance, d, scope: .allEvents)
+        XCTAssertEqual(r2, .refused(CalendarIntegration.changedElsewhereMessage))
     }
 
     func testDeleteThisEventOrAllEvents() async throws {

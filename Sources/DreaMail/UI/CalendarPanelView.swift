@@ -51,6 +51,10 @@ struct CalendarPanelView: View {
     @State private var sheet: Editing?
     @State private var pendingPrompt: CalendarGuestPrompt?
     @State private var pendingWrite: PendingWrite?
+    /// The guest prompt is up; `promptAnswer` is its button's choice, read
+    /// once it has gone (nil: "Back", Esc, or closed another way).
+    @State private var promptShown = false
+    @State private var promptAnswer: CalendarSendUpdates?
     @State private var writing = false
     @State private var writeMessage: String?
     /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
@@ -60,6 +64,8 @@ struct CalendarPanelView: View {
     // and drags (§10.6): the event under the pointer, and events drawn at
     // their dropped time until their write ends (a failed one goes back).
     @State private var scopeQuestion: PendingWrite?
+    @State private var scopeShown = false
+    @State private var scopeChoice: CalendarRecurrenceScope?
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
@@ -213,33 +219,50 @@ struct CalendarPanelView: View {
                                           set: { sheet?.draft = $0 }))
         }
         .alert(pendingPrompt?.title ?? "",
-               isPresented: Binding(get: { pendingPrompt != nil }, set: { if !$0 { pendingPrompt = nil } }),
-               presenting: pendingPrompt) { prompt in
+               isPresented: $promptShown, presenting: pendingPrompt) { prompt in
             if prompt.asksSend {
-                Button("Send") { resolve(.all) }
+                Button("Send") { promptAnswer = .all }
                     .accessibilityIdentifier("calendarPromptSend")
-                Button("Don't send") { resolve(.none) }
+                Button("Don't send") { promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptDontSend")
             } else {
-                Button("Remove", role: .destructive) { resolve(.none) }
+                Button("Remove", role: .destructive) { promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptRemove")
             }
             // A drag or a delete has no editor to go back to.
-            Button(pendingWrite?.editing == nil ? "Cancel" : prompt.backLabel, role: .cancel) { back() }
+            Button(pendingWrite?.editing == nil ? "Cancel" : prompt.backLabel, role: .cancel) { promptAnswer = nil }
                 .accessibilityIdentifier("calendarPromptBack")
+        }
+        // However the prompt went away: its answer, else back (a drag goes
+        // back to where it was, an edit to its editor).
+        .onChange(of: promptShown) { _, shown in
+            guard !shown, let write = pendingWrite else { return }
+            pendingWrite = nil
+            let answer = promptAnswer
+            promptAnswer = nil
+            if let answer { perform(write, answer) } else { back(write) }
         }
         // Before a write on an instance of a series (§10.5). "This and
         // following" comes with PR 5.
         .confirmationDialog(scopeQuestion.map(Self.scopeTitle) ?? "",
-                            isPresented: Binding(get: { scopeQuestion != nil },
-                                                 set: { if !$0 { scopeQuestion = nil } }),
-                            titleVisibility: .visible, presenting: scopeQuestion) { write in
-            Button("This event") { chooseScope(.thisEvent, write) }
+                            isPresented: $scopeShown, titleVisibility: .visible,
+                            presenting: scopeQuestion) { _ in
+            Button("This event") { scopeChoice = .thisEvent }
                 .accessibilityIdentifier("calendarScopeThis")
-            Button("All events") { chooseScope(.allEvents, write) }
+            Button("All events") { scopeChoice = .allEvents }
                 .accessibilityIdentifier("calendarScopeAll")
-            Button("Cancel", role: .cancel) { cancelScope(write) }
+            Button("Cancel", role: .cancel) { scopeChoice = nil }
                 .accessibilityIdentifier("calendarScopeCancel")
+        }
+        // However the dialog went away: on with the choice, else back.
+        .onChange(of: scopeShown) { _, shown in
+            guard !shown, var write = scopeQuestion else { return }
+            scopeQuestion = nil
+            let choice = scopeChoice
+            scopeChoice = nil
+            guard let choice else { cancelScope(write); return }
+            write.scope = choice
+            proceed(write)
         }
     }
 
@@ -258,25 +281,15 @@ struct CalendarPanelView: View {
     private func begin(_ write: PendingWrite) {
         if write.record?.recurringEventId != nil {
             selected = nil
+            scopeChoice = nil
             scopeQuestion = write
+            scopeShown = true
         } else {
             proceed(write)
         }
     }
 
-    private func chooseScope(_ scope: CalendarRecurrenceScope, _ write: PendingWrite) {
-        scopeQuestion = nil
-        var chosen = write
-        chosen.scope = scope
-        // After the dialog has gone: the guest prompt is a second alert.
-        Task {
-            try? await Task.sleep(nanoseconds: 250_000_000)
-            proceed(chosen)
-        }
-    }
-
     private func cancelScope(_ write: PendingWrite) {
-        scopeQuestion = nil
         if let id = write.dragged { moved[id] = nil }
         guard let editing = write.editing else { return }
         if editing.full { sheet = editing } else { quick = editing }
@@ -286,6 +299,11 @@ struct CalendarPanelView: View {
     /// write. An answer never asks: Google tells the organizer, as the
     /// invitation card's answer does (DEC-100).
     private func proceed(_ write: PendingWrite) {
+        // Another write finished its way here meanwhile: this one is dropped.
+        guard !writing else {
+            if let id = write.dragged { moved[id] = nil }
+            return
+        }
         let prompt: CalendarGuestPrompt?
         switch write.kind {
         case .create(let d):
@@ -433,22 +451,15 @@ struct CalendarPanelView: View {
     private func ask(_ prompt: CalendarGuestPrompt, _ write: PendingWrite) {
         pendingWrite = write
         pendingPrompt = prompt
+        promptAnswer = nil
+        promptShown = true
     }
 
-    private func resolve(_ send: CalendarSendUpdates) {
-        guard let write = pendingWrite else { return }
-        pendingWrite = nil
-        pendingPrompt = nil
-        perform(write, send)
-    }
-
-    /// "Back to editing": the editor again, with what was typed.
-    private func back() {
-        let write = pendingWrite
-        pendingWrite = nil
-        pendingPrompt = nil
-        if let id = write?.dragged { moved[id] = nil }
-        guard let editing = write?.editing else { return }
+    /// "Back to editing": the editor again, with what was typed; a drag
+    /// goes back where it was.
+    private func back(_ write: PendingWrite) {
+        if let id = write.dragged { moved[id] = nil }
+        guard let editing = write.editing else { return }
         if editing.full { sheet = editing } else { quick = editing }
     }
 
@@ -487,14 +498,15 @@ struct CalendarPanelView: View {
             }
             writing = false
             writeMessage = result.message
+            // A day outside the cached window is read again (before the
+            // reload below, or it would draw the old copy).
+            remoteDay = nil
             // A dropped event stays at its new time until the cache has it;
             // a write that did not go puts it back where it was.
             if let id = write.dragged {
                 if result.saved { await reload() }
                 moved[id] = nil
             }
-            // A day outside the cached window is read again.
-            remoteDay = nil
             // A write that did not go keeps what was typed, unless the
             // event changed or went meanwhile (the editor's copy is stale).
             let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
@@ -1040,6 +1052,12 @@ struct CalendarPanelView: View {
         // A click, as the grid's own empty slots take theirs; the drag
         // needs some distance first, so a click is never a move.
         .onTapGesture { selected = event.id }
+        // Reachable with Full Keyboard Access, as the Button it replaces.
+        .focusable()
+        .onKeyPress(keys: [.return, .space]) { _ in
+            selected = event.id
+            return .handled
+        }
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
         .popover(isPresented: Binding(get: { selected == event.id },

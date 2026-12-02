@@ -32,6 +32,8 @@ struct CalendarInviteCard: View {
     /// with `MailStore.calendarUIEnabled`). In memory: nothing is stored.
     @State private var calendarChecks: [String: CalendarInviteCheck] = [:]
     @State private var addingToCalendar: String?
+    /// The panel's answer count last seen (`panelAnswerRevision`).
+    @State private var seenPanelAnswer: Int?
 
     var body: some View {
         Group {
@@ -59,13 +61,16 @@ struct CalendarInviteCard: View {
             await loadInvite()
         }
         // An answer given in the side panel: look the event up again, so
-        // the card shows it (§13).
-        .onChange(of: CalendarIntegration.shared.panelAnswerRevision) {
-            guard store.calendarUIEnabled, case .loaded(let invites) = load else { return }
-            Task {
-                for invite in invites.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
-                    await checkCalendar(invite)
-                }
+        // the card shows it (§13). The findings held stay meanwhile, so the
+        // buttons keep their route (DEC-100) while it looks.
+        .task(id: CalendarIntegration.shared.panelAnswerRevision) {
+            let revision = CalendarIntegration.shared.panelAnswerRevision
+            defer { seenPanelAnswer = revision }
+            guard let seen = seenPanelAnswer, seen != revision, store.calendarUIEnabled,
+                  case .loaded(let invites) = load else { return }
+            for invite in invites.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
+                guard !Task.isCancelled else { return }
+                await checkCalendar(invite, keepingFindings: true)
             }
         }
     }
@@ -478,9 +483,11 @@ struct CalendarInviteCard: View {
 
     // MARK: - Google Calendar (step 4A)
 
-    private func checkCalendar(_ invite: CalendarInvite) async {
+    /// `keepingFindings`: findings already held stay on screen (and route
+    /// the buttons) until the new ones come.
+    private func checkCalendar(_ invite: CalendarInvite, keepingFindings: Bool = false) async {
         let key = rsvpKey(invite)
-        calendarChecks[key] = .checking
+        if !(keepingFindings && calendarChecks[key]?.findings != nil) { calendarChecks[key] = .checking }
         let check = await CalendarIntegration.shared.check(
             CalendarInviteFacts(invite), occurrence: invite.recurrenceIdLine,
             messageId: message.id, accountId: message.accountId)
