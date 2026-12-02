@@ -433,6 +433,8 @@ Aggiornato il 1° dicembre 2026.
 
 ### Da verificare
 
+- `MoveToInboxUITests.testArchiveThenMoveBackToInboxFromAllMail` (riga 86) instabile su macOS 27: il pulsante Archive della riga compare solo al passaggio del mouse e a volte non viene trovato; fallito sul push di `main` dopo #184 (corsa 46793371967), verde al rilancio. Da correggere la causa (passaggio del mouse non rilevato), non solo rilanciare.
+
 - Possibile blocco dell'app scorrendo la barra laterale (SettingsWindowUITests, densità): 3 run su 400 tra il 26 e il 30/11 mostrano l'app ferma ~7 s e poi chiusa, senza crash report; prove nell'artifact `ui-test-failure-shard-1` della corsa 46504377816. Da indagare (PR #181).
 
 - DNS prefetch / preconnect in WebKit: non è verificato se il visualizzatore HTML, mostrando un messaggio, contatta in anticipo i server dei link (`<link rel=dns-prefetch>`, `<link rel=preconnect>`, prefetch dei link). Non è coperto dalla CSP né dalla regola che blocca le immagini; riguarda tutta la posta HTML, non solo OpenPGP (emerso nella revisione di #176). Prova sul Mac con un registro DNS locale; se trapela, disattivare la preferenza di WebKit o togliere quei tag.
