@@ -743,31 +743,36 @@ struct CalendarPanelView: View {
         }
     }
 
-    /// The new event's block while its quick-create popover is open.
-    @ViewBuilder
+    /// The new event's block while its quick-create popover is open. The
+    /// anchor is always there (empty when nothing is being created): a
+    /// popover asked for in the same update that creates its anchor may
+    /// never show on macOS.
     private func newEventPlaceholder(day: DateInterval, width: CGFloat) -> some View {
-        // The popover's anchor stays while the form is open: ticking All
-        // day or picking another day only hides the block.
-        if let item = quick {
-            let drawn = item.draft.start < day.end && item.draft.end > day.start && !item.draft.isAllDay
-            let top = drawn ? CalendarDayLayout.offset(of: item.draft.start, in: day) : 0
-            let bottom = drawn ? CalendarDayLayout.offset(of: item.draft.end, in: day) : 12
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.accentColor.opacity(drawn ? 0.35 : 0))
-                .frame(width: max(width - 2, 0), height: max(bottom - top - 2, 12))
-                .overlay(alignment: .topLeading) {
+        let item = quick
+        // The form stays open when All day is ticked or another day picked:
+        // only the block hides.
+        let drawn = item.map { $0.draft.start < day.end && $0.draft.end > day.start && !$0.draft.isAllDay } ?? false
+        let top = drawn ? CalendarDayLayout.offset(of: item!.draft.start, in: day) : 0
+        let bottom = drawn ? CalendarDayLayout.offset(of: item!.draft.end, in: day) : 12
+        return RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Color.accentColor.opacity(drawn ? 0.35 : 0))
+            .frame(width: max(width - 2, 0), height: max(bottom - top - 2, 12))
+            .overlay(alignment: .topLeading) {
+                if drawn, let item {
                     Text(item.draft.title.isEmpty ? CalendarPanelStore.untitled : item.draft.title)
                         .font(.system(size: 11, weight: .semibold))
                         .padding(4)
-                        .opacity(drawn ? 1 : 0)
                 }
-                .offset(x: Self.gutterWidth, y: top + 1)
-                .popover(isPresented: Binding(get: { quick != nil }, set: { if !$0 { quick = nil } }),
-                         arrowEdge: .leading) {
+            }
+            .allowsHitTesting(false)
+            .offset(x: Self.gutterWidth, y: top + 1)
+            .popover(isPresented: Binding(get: { quick != nil }, set: { if !$0 { quick = nil } }),
+                     arrowEdge: .leading) {
+                if let item = quick {
                     editor(item, binding: Binding(get: { quick?.draft ?? item.draft },
                                                   set: { quick?.draft = $0 }))
                 }
-        }
+            }
     }
 
     private func scroll(_ reader: ScrollViewProxy, day: DateInterval) {
