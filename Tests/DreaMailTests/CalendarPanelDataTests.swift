@@ -17,7 +17,7 @@ private enum PanelFixture {
          "backgroundColor":"#33b679","selected":false}
         """)
 
-    static let colors = #"{"calendar":{},"event":{"11":{"background":"#d50000","foreground":"#ffffff"}}}"#
+    static let colors = ##"{"calendar":{},"event":{"11":{"background":"#d50000","foreground":"#ffffff"}}}"##
 
     static func event(_ id: String, hour: Int = 10) -> String {
         """
