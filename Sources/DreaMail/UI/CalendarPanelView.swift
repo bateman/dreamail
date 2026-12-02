@@ -233,6 +233,11 @@ struct CalendarPanelView: View {
             integration.panelOwnsKeys = selected != nil
             Self.trace($selectionTrail, "now \(selected ?? "nil")")
         }
+        .onChange(of: opened) {
+            integration.panelPopoverOpen = opened != nil || quick != nil
+            Self.trace($selectionTrail, "popover \(opened ?? "closed")")
+        }
+        .onChange(of: quick == nil) { integration.panelPopoverOpen = opened != nil || quick != nil }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -1013,7 +1018,11 @@ struct CalendarPanelView: View {
     }
 
     private func scroll(_ reader: ScrollViewProxy, day: DateInterval) {
-        let row = CalendarDayLayout.initialScrollRow(day: day, now: Date(), calendar: calendar)
+        // UI tests open every day at 8:00, as another day: scrolled to now,
+        // the demo's morning events went off the top after midday (UTC on
+        // CI) and the tests' clicks landed on the header above them.
+        let now = UITestCalendarProbe.isOn ? Date.distantPast : Date()
+        let row = CalendarDayLayout.initialScrollRow(day: day, now: now, calendar: calendar)
         // After the first layout, or the rows are not there to scroll to.
         DispatchQueue.main.async { reader.scrollTo(row, anchor: .top) }
     }
@@ -1077,7 +1086,10 @@ struct CalendarPanelView: View {
         // needs some distance first, so a click is never a move. The
         // double click is simultaneous: the first click selects at once.
         .onTapGesture { selectEvent(event) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            Self.trace($selectionTrail, "double \(event.id)")
+            openDetails(event)
+        })
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
         .contextMenu { eventMenu(event, permissions: permissions) }
@@ -1148,9 +1160,7 @@ struct CalendarPanelView: View {
         .clipped()
         .contentShape(Rectangle())
         // The element is the drawn block, made before the gestures, the
-        // menu and the popover: made after them, its frame came out wider
-        // than the block, and XCUITest's click at its centre landed on the
-        // neighbouring event (CI, the selection probe's trail).
+        // menu and the popover, so its frame is where the block is drawn.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityAddTraits(traits)
@@ -1177,7 +1187,7 @@ struct CalendarPanelView: View {
     /// The probe's trail, kept short; nothing outside the UI tests.
     private static func trace(_ trail: Binding<[String]>, _ step: String) {
         guard UITestCalendarProbe.isOn else { return }
-        trail.wrappedValue = Array((trail.wrappedValue + [step]).suffix(8))
+        trail.wrappedValue = Array((trail.wrappedValue + [step]).suffix(16))
     }
 
     /// The mailbox's key monitor runs first and takes Return and Space for
@@ -1188,6 +1198,7 @@ struct CalendarPanelView: View {
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         let selected = $selected, opened = $opened, frame = $panelFrame, trail = $selectionTrail
+        let integration = integration
         let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
             guard event.type == .keyDown else {
@@ -1195,8 +1206,20 @@ struct CalendarPanelView: View {
                 let inside = CalendarPanelKeys.isInside(event.locationInWindow,
                                                         contentHeight: content.bounds.height,
                                                         panel: frame.wrappedValue)
-                Self.trace(trail, "mouse \(inside ? "in" : "out") at \(event.locationInWindow) "
-                    + "of \(content.bounds.height) panel \(frame.wrappedValue) was \(selected.wrappedValue ?? "nil")")
+                if UITestCalendarProbe.isOn {
+                    let place: String = inside ? "in" : "out"
+                    let window: String = event.window.map { String(describing: type(of: $0)) } ?? "nil"
+                    let key: String = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"
+                    let was: String = selected.wrappedValue ?? "nil"
+                    // The AppKit view the click goes to: a platform view over
+                    // the blocks would take it before SwiftUI's gestures.
+                    let hit = content.superview?.hitTest(event.locationInWindow)
+                        ?? content.hitTest(content.convert(event.locationInWindow, from: nil))
+                    let hitName: String = hit.map { String(describing: type(of: $0)) } ?? "nil"
+                    let step = "mouse\(event.clickCount) \(place) at \(event.locationInWindow) window \(window) "
+                    Self.trace(trail, step + "key \(key) hit \(hitName) was \(was) "
+                        + "popoverOpen \(integration.panelPopoverOpen)")
+                }
                 if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
             }
@@ -1213,6 +1236,7 @@ struct CalendarPanelView: View {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         integration.panelOwnsKeys = false
+        integration.panelPopoverOpen = false
     }
 
     private func openDetails(_ event: CalendarDayEvent) {
