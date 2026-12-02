@@ -101,7 +101,7 @@ struct SidebarIconStrip: View {
                              selected: false, help: open ? "Less" : "More",
                              label: open ? "Less" : "More", value: "") { disclosure.moreOpen.toggle() }
                     } else if let view = SidebarSystemOrder.view(for: id) {
-                        let selected = store.selectedView == view
+                        let selected = store.highlightedView == view
                         let count = system.badge(view)
                         let total = SidebarSystemRows.countsTotal(view)
                         item(id: "sidebarStrip.\(id)", glyph: view.icon(selected: selected),
