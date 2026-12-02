@@ -17,7 +17,7 @@ private enum EditFixture {
          {"id":"holidays@example.com","summary":"Holidays","accessRole":"reader","backgroundColor":"#f4511e","selected":true}]}
         """#
 
-    static let colors = #"{"calendar":{},"event":{"11":{"background":"#d50000","foreground":"#ffffff"}}}"#
+    static let colors = ##"{"calendar":{},"event":{"11":{"background":"#d50000","foreground":"#ffffff"}}}"##
 
     static let mine = #","organizer":{"email":"a@example.com","self":true}"#
     static let other = #","organizer":{"email":"o@example.com"}"#
