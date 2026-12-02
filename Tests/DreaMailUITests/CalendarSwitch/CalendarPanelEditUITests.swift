@@ -1,0 +1,187 @@
+import XCTest
+
+/// The Calendar side panel's writes (PR 3 of the plan), with the demo's
+/// calendars: the fake transport keeps what is written in memory for the
+/// app's run, never the network. Needs `DREAMAIL_CALENDAR=YES`: CI's
+/// Calendar UI job only.
+///
+/// - Create from the "+" button, edit and delete an event without guests:
+///   no guest prompt.
+/// - With a guest: Gmail's prompt on create ("Don't send") and on delete
+///   ("Send").
+/// - Quick create from a click on an empty slot, then "More options".
+/// - Read-only calendar, recurring event and an invitation: edit refused,
+///   with the reason in the popover.
+final class CalendarPanelEditUITests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-showUnifiedInbox", "YES"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func open(_ app: XCUIApplication) {
+        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
+        XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
+        XCTAssertTrue(waitFor(app, "Design review", count: 1), "the demo day is in")
+    }
+
+    private func events(_ app: XCUIApplication, titled title: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "calendarEvent")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
+    }
+
+    private func waitFor(_ app: XCUIApplication, _ title: String, count: Int,
+                         timeout: TimeInterval = 10) -> Bool {
+        UITestWait.until(timeout) { self.events(app, titled: title).count == count }
+    }
+
+    private func type(_ app: XCUIApplication, into id: String, _ text: String, replacing: Bool = false) {
+        let field = element(app, id)
+        XCTAssertTrue(field.appears(timeout: 5), id)
+        field.click()
+        if replacing { field.typeKey("a", modifierFlags: .command) }
+        field.typeText(text)
+    }
+
+    private func save(_ app: XCUIApplication) {
+        let save = element(app, "calendarEditorSave")
+        XCTAssertTrue(save.appears(timeout: 5))
+        XCTAssertTrue(UITestWait.until(5) { save.isEnabled }, "Save is enabled")
+        save.click()
+    }
+
+    private func popover(_ app: XCUIApplication, for title: String) {
+        let event = events(app, titled: title).firstMatch
+        XCTAssertTrue(event.appears(timeout: 10), title)
+        event.click()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "popover of \(title)")
+    }
+
+    private func closePopover(_ app: XCUIApplication) {
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEventPopover").exists })
+    }
+
+    private func text(_ element: XCUIElement) -> String {
+        element.value as? String ?? element.label
+    }
+
+    func testCreateEditDeleteWithoutGuests() {
+        let app = launch()
+        open(app)
+        element(app, "calendarPanelCreate").click()
+        XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "the full editor")
+        XCTAssertTrue(element(app, "calendarEditorZone").exists, "the time zone is shown")
+        type(app, into: "calendarEditorTitle", "Demo planning")
+        save(app)
+        XCTAssertTrue(waitFor(app, "Demo planning", count: 1), "created, no prompt without guests")
+        XCTAssertFalse(app.sheets.buttons["Send"].exists)
+
+        popover(app, for: "Demo planning")
+        let edit = element(app, "calendarPopoverEdit")
+        XCTAssertTrue(edit.isEnabled, "the organizer edits")
+        edit.click()
+        type(app, into: "calendarEditorTitle", "Demo review", replacing: true)
+        save(app)
+        XCTAssertTrue(waitFor(app, "Demo review", count: 1), "renamed")
+        XCTAssertTrue(waitFor(app, "Demo planning", count: 0))
+
+        popover(app, for: "Demo review")
+        element(app, "calendarPopoverDelete").click()
+        XCTAssertTrue(waitFor(app, "Demo review", count: 0), "deleted, no prompt without guests")
+    }
+
+    func testGuestPromptOnCreateAndDelete() {
+        let app = launch()
+        open(app)
+        element(app, "calendarPanelCreate").click()
+        type(app, into: "calendarEditorTitle", "Guest check")
+        type(app, into: "calendarEditorGuests", "kim@example.com")
+        save(app)
+        let invite = app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@",
+            "send invitation emails to Google Calendar guests", "send invitation emails to Google Calendar guests"))
+            .firstMatch
+        XCTAssertTrue(invite.appears(timeout: 5), "Gmail's invitation prompt")
+        let dontSend = app.buttons["Don't send"].firstMatch
+        XCTAssertTrue(dontSend.exists)
+        XCTAssertTrue(app.buttons["Send"].firstMatch.exists)
+        dontSend.click()
+        XCTAssertTrue(waitFor(app, "Guest check", count: 1))
+
+        popover(app, for: "Guest check")
+        element(app, "calendarPopoverDelete").click()
+        let cancel = app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "cancellation emails", "cancellation emails"))
+            .firstMatch
+        XCTAssertTrue(cancel.appears(timeout: 5), "Gmail's cancellation prompt")
+        app.buttons["Send"].firstMatch.click()
+        XCTAssertTrue(waitFor(app, "Guest check", count: 0))
+    }
+
+    /// Another day opens at 8:00: the slot at 8:00 is empty in the demo.
+    func testQuickCreateFromAnEmptySlot() {
+        let app = launch()
+        open(app)
+        element(app, "calendarPanelNext").click()
+        let grid = element(app, "calendarPanelGrid")
+        XCTAssertTrue(grid.appears(timeout: 5))
+        XCTAssertTrue(waitFor(app, "Design review", count: 1), "the next demo day")
+        let slot = grid.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 120, dy: 8.25 * 48))
+        slot.click()
+        XCTAssertTrue(element(app, "calendarQuickCreate").appears(timeout: 5), "quick create")
+        type(app, into: "calendarEditorTitle", "Quick one")
+        element(app, "calendarEditorMoreOptions").click()
+        XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "More options: the full editor")
+        let title = element(app, "calendarEditorTitle")
+        XCTAssertEqual(text(title), "Quick one", "what was typed goes along")
+        type(app, into: "calendarEditorLocation", "Room 3")
+        save(app)
+        XCTAssertTrue(waitFor(app, "Quick one", count: 1))
+    }
+
+    func testReadOnlyRecurringAndInvitationsAreRefusedWithAReason() {
+        let app = launch()
+        open(app)
+
+        popover(app, for: "Example Day")
+        XCTAssertFalse(element(app, "calendarPopoverEdit").isEnabled, "holidays: read-only")
+        XCTAssertFalse(element(app, "calendarPopoverDelete").isEnabled)
+        XCTAssertEqual(text(element(app, "calendarPopoverNote")), "This calendar is read-only.")
+        closePopover(app)
+
+        popover(app, for: "Daily stand-up")
+        XCTAssertFalse(element(app, "calendarPopoverEdit").isEnabled, "recurring: PR 4")
+        XCTAssertTrue(text(element(app, "calendarPopoverNote")).hasPrefix("Recurring events can't be changed"))
+        closePopover(app)
+
+        popover(app, for: "Design review")
+        XCTAssertFalse(element(app, "calendarPopoverEdit").isEnabled, "an invitation: the organizer's")
+        let remove = element(app, "calendarPopoverDelete")
+        XCTAssertTrue(remove.isEnabled, "a guest removes it from their own calendar")
+        XCTAssertEqual(text(element(app, "calendarPopoverNote")), "Only the organizer can change this event.")
+        remove.click()
+        XCTAssertTrue(app.buttons["Remove"].firstMatch.appears(timeout: 5),
+                      "Remove this event from your calendar? The organizer is not notified.")
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1), "cancelled: still there")
+    }
+}

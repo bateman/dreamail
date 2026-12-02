@@ -13,6 +13,15 @@ import AppKit
 /// Nothing logs (DEC-113).
 struct CalendarEventPopover: View {
     let event: CalendarDayEvent
+    /// Edit and delete (PR 3), as the permission table allows; nil for a
+    /// busy block.
+    var actions: Actions? = nil
+
+    struct Actions {
+        let permissions: CalendarPanelPermissions
+        let onEdit: () -> Void
+        let onDelete: () -> Void
+    }
 
     private var record: CalendarPanelEventRecord? { event.record }
 
@@ -30,6 +39,18 @@ struct CalendarEventPopover: View {
                 Text(Self.when(event))
                     .font(.system(size: 12))
                     .accessibilityIdentifier("calendarPopoverTime")
+                if let actions { actionRow(actions) }
+                switch record?.conferenceStatus {
+                case "pending"?:
+                    Label("Meet link pending", systemImage: "video")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("calendarPopoverMeetPending")
+                case "failure"?:
+                    Label("Saved without a Google Meet link", systemImage: "video.slash")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                default:
+                    EmptyView()
+                }
                 if record?.recurringEventId != nil {
                     Label("Part of a recurring series", systemImage: "repeat")
                         .font(.system(size: 12))
@@ -56,6 +77,37 @@ struct CalendarEventPopover: View {
         }
         .frame(maxHeight: 480)
         .accessibilityIdentifier("calendarEventPopover")
+    }
+
+    /// Edit and delete, dimmed with the reason when the table refuses them
+    /// (§10.4): read-only calendars, recurring events, offline, a guest.
+    private func actionRow(_ actions: Actions) -> some View {
+        let p = actions.permissions
+        let removeOnly = p.deleteRemovesOwnCopyOnly
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Button(action: actions.onEdit) { Label("Edit event", systemImage: "pencil") }
+                    .disabled(!p.canEdit)
+                    .help(p.canEdit ? "Edit event" : (p.note ?? "Edit event"))
+                    .accessibilityIdentifier("calendarPopoverEdit")
+                Button(action: actions.onDelete) {
+                    Label(removeOnly ? "Remove from calendar" : "Delete event", systemImage: "trash")
+                }
+                .disabled(!p.delete)
+                .help(p.delete ? (removeOnly ? "Remove from calendar" : "Delete event") : (p.note ?? "Delete event"))
+                .accessibilityIdentifier("calendarPopoverDelete")
+            }
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(.borderless)
+            .font(.system(size: 12))
+            if let note = p.note {
+                Text(note)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("calendarPopoverNote")
+            }
+        }
     }
 
     @ViewBuilder

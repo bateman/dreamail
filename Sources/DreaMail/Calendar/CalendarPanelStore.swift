@@ -82,6 +82,19 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     var htmlLink: String?
     /// A busy period from freebusy.query: no title, no details.
     var busyOnly: Bool
+    // v81, for the panel's edits (PR 3, §10.4).
+    /// Google's ETag: every patch, move and delete sends it as `If-Match`.
+    var etag: String? = nil
+    var guestsCanModify: Bool = false
+    /// Google fixed the event's text and times (`locked`).
+    var locked: Bool = false
+    /// A private copy of someone else's event (`privateCopy`).
+    var privateCopy: Bool = false
+    /// A Meet link asked for at creation: "pending" or "failure" until
+    /// Google made it; nil otherwise.
+    var conferenceStatus: String? = nil
+    /// The event's own time zone (`start.timeZone`), shown in the editor.
+    var timeZone: String? = nil
 
     var attendeeList: [CalendarPanelAttendee] {
         (try? JSONDecoder().decode([CalendarPanelAttendee].self, from: Data(attendees.utf8))) ?? []
@@ -154,6 +167,23 @@ enum CalendarPanelStore {
         }
         try db.create(index: "calendarPanelEvent_time", on: CalendarPanelEventRecord.databaseTableName,
                       columns: ["startAt", "endAt"])
+    }
+
+    /// Migration v81: what editing needs (§7.2, left out of v80 on
+    /// purpose). The cached events go, and their calendars count as never
+    /// refreshed: every row read again has its ETag, so no write is sent
+    /// without one, and the staleness note does not vouch for an empty grid.
+    static func addEditColumns(_ db: Database) throws {
+        try db.alter(table: CalendarPanelEventRecord.databaseTableName) { t in
+            t.add(column: "etag", .text)
+            t.add(column: "guestsCanModify", .boolean).notNull().defaults(to: false)
+            t.add(column: "locked", .boolean).notNull().defaults(to: false)
+            t.add(column: "privateCopy", .boolean).notNull().defaults(to: false)
+            t.add(column: "conferenceStatus", .text)
+            t.add(column: "timeZone", .text)
+        }
+        try db.execute(sql: "DELETE FROM calendarPanelEvent")
+        try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
     }
 
     // MARK: Window
@@ -247,6 +277,28 @@ enum CalendarPanelStore {
         try db.execute(sql: """
             UPDATE calendarPanelCalendar SET refreshedAt = ? WHERE accountId = ? AND calendarId = ?
             """, arguments: [date, accountId, calendarId])
+    }
+
+    /// One event a write returned, put in the cache at once (§7.1: no
+    /// window read after a write). Only for a connected account and a shown
+    /// calendar, and only inside the cached window (DEC-110); an event that
+    /// moved out of it leaves the cache.
+    static func upsert(_ db: Database, _ event: CalendarPanelEventRecord, window: DateInterval) throws {
+        guard try isConnected(db, accountId: event.accountId),
+              let calendar = try CalendarPanelCalendarRecord.fetchOne(
+                  db, key: ["accountId": event.accountId, "calendarId": event.calendarId]),
+              calendar.shown else { return }
+        guard event.startAt < window.end, event.endAt >= window.start else {
+            try deleteEvent(db, accountId: event.accountId, calendarId: event.calendarId,
+                            eventId: event.eventId)
+            return
+        }
+        try event.save(db)
+    }
+
+    static func deleteEvent(_ db: Database, accountId: String, calendarId: String, eventId: String) throws {
+        _ = try CalendarPanelEventRecord.deleteOne(
+            db, key: ["accountId": accountId, "calendarId": calendarId, "eventId": eventId])
     }
 
     static func clearEvents(_ db: Database, accountId: String, calendarId: String) throws {
@@ -348,7 +400,14 @@ enum CalendarPanelStore {
             hangoutLink: event.hangoutLink.map { CalendarInvite.displaySafe($0, limit: maxLine) },
             entryPoints: json(Array(points)),
             htmlLink: event.htmlLink.map { CalendarInvite.displaySafe($0, limit: maxLine) },
-            busyOnly: false)
+            busyOnly: false,
+            etag: event.etag.map { String($0.prefix(maxLine)) },
+            guestsCanModify: event.guestsCanModify == true,
+            locked: event.locked == true,
+            privateCopy: event.privateCopy == true,
+            conferenceStatus: event.conferenceData?.createRequest?.status?.statusCode
+                .flatMap { ["pending", "failure"].contains($0) ? $0 : nil },
+            timeZone: event.start?.timeZone.map { CalendarInvite.displaySafe($0, limit: 100) })
     }
 
     /// A busy period of a calendar whose events cannot be read.

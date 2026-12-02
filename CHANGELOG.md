@@ -7,6 +7,25 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Calendar side panel, create, edit and delete (behind the Calendar build
+  switch).** In a build with `DREAMAIL_CALENDAR = YES`, click an empty time
+  in the panel for a one-hour event, or drag for a span, and fill in the
+  title, time, calendar, guests and "Add Google Meet video conferencing";
+  "More options" (or the + button) opens the full editor with all-day,
+  place, description, colour and the time zone shown. Click an event to
+  edit it, move it to another of the account's calendars, or delete it.
+  With guests, DreaMail asks as Google Calendar does whether to send
+  invitation, update or cancellation emails; colour changes tell nobody.
+  On an invitation you only change your colour, or remove it from your
+  own calendar without telling the organizer, unless the organizer lets
+  guests modify it. Holiday, subscribed and other read-only calendars,
+  recurring events (for now) and focus time or out-of-office events say
+  why they cannot be changed. If the event changed in Google Calendar
+  meanwhile, nothing is overwritten: the panel reads it again and says so.
+  Nothing is changed offline, and nothing is queued. A new Meet link shows
+  "Meet link pending" until Google has made it. No new Google permission
+  is asked.
+
 - **Calendar side panel, your events (behind the Calendar build switch).**
   In a build with `DREAMAIL_CALENDAR = YES`, the panel now shows the
   events of your Google calendars, read-only, in Google's colours (an

@@ -1,0 +1,704 @@
+import XCTest
+import GRDB
+import Security
+
+/// Fixed Calendar API answers for the panel's writes, outside the main-actor
+/// test class so the stub transport's `@Sendable` closures can read them.
+private enum EditFixture {
+    static let account = "a@example.com"
+    static let start = ISO8601DateFormatter().date(from: "2026-12-01T00:00:00Z")!
+
+    static func time(_ hour: Int) -> String { "2026-12-01T\(String(format: "%02d", hour)):00:00Z" }
+
+    static let calendarList = #"""
+        {"items":[
+         {"id":"a@example.com","summary":"Me","primary":true,"accessRole":"owner","backgroundColor":"#039be5","selected":true},
+         {"id":"work@example.com","summary":"Work","accessRole":"owner","backgroundColor":"#33b679","selected":true},
+         {"id":"holidays@example.com","summary":"Holidays","accessRole":"reader","backgroundColor":"#f4511e","selected":true}]}
+        """#
+
+    static let colors = #"{"calendar":{},"event":{"11":{"background":"#d50000","foreground":"#ffffff"}}}"#
+
+    static let mine = #","organizer":{"email":"a@example.com","self":true}"#
+    static let other = #","organizer":{"email":"o@example.com"}"#
+
+    static func event(_ id: String, hour: Int, _ extra: String = "") -> String {
+        #"{"id":"\#(id)","etag":"\"etag-\#(id)\"","status":"confirmed","summary":"Event \#(id)","#
+            + #""start":{"dateTime":"\#(time(hour))","timeZone":"Europe/Rome"},"#
+            + #""end":{"dateTime":"\#(time(hour + 1))"}\#(extra)}"#
+    }
+
+    static let selfGuest = #"{"email":"a@example.com","self":true,"organizer":true,"responseStatus":"accepted"}"#
+    static let invitedSelf = #"{"email":"a@example.com","self":true,"responseStatus":"needsAction"}"#
+
+    static let primaryEvents = """
+        {"timeZone":"UTC","items":[
+        \(event("own", hour: 9, mine + #","attendees":[\#(selfGuest),{"email":"g1@example.com","responseStatus":"needsAction"},{"email":"room@example.com","resource":true,"responseStatus":"accepted"}]"#)),
+        \(event("solo", hour: 10, mine)),
+        \(event("invited", hour: 11, other + #","attendees":[\#(invitedSelf)]"#)),
+        \(event("modifiable", hour: 12, other + #","guestsCanModify":true,"attendees":[\#(invitedSelf),{"email":"g2@example.com"}]"#)),
+        \(event("series", hour: 13, mine + #","recurringEventId":"s"#)),
+        \(event("locked", hour: 14, mine + #","locked":true"#)),
+        \(event("focus", hour: 15, mine + #","eventType":"focusTime"#))
+        ]}
+        """
+
+    static let holidayEvents = #"{"timeZone":"UTC","items":[\#(event("hol", hour: 8))]}"#
+
+    /// The event Google would answer a write with: the request's body over
+    /// a default event, a new ETag, a pending Meet link when one was asked.
+    static func echo(_ request: URLRequest, id: String) -> String {
+        let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+        var event: [String: Any] = [
+            "id": id, "etag": "\"etag-written\"", "status": "confirmed",
+            "organizer": ["email": account, "self": true] as [String: Any],
+            "start": ["dateTime": time(10)], "end": ["dateTime": time(11)],
+        ]
+        if id == "own" {
+            event["attendees"] = [["email": account, "self": true, "organizer": true, "responseStatus": "accepted"],
+                                  ["email": "g1@example.com", "responseStatus": "needsAction"]]
+        }
+        for (key, value) in body where !(value is NSNull) { event[key] = value }
+        if body["conferenceData"] != nil {
+            event["conferenceData"] = ["createRequest": ["status": ["statusCode": "pending"]]]
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: event)) ?? Data()
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+}
+
+/// What the stub answers writes with; the closures read it.
+private final class EditReplies: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _writeStatus = 200
+    private var _attendeesETag = "\"etag-own\""
+
+    var writeStatus: Int {
+        get { lock.withLock { _writeStatus } }
+        set { lock.withLock { _writeStatus = newValue } }
+    }
+
+    var attendeesETag: String {
+        get { lock.withLock { _attendeesETag } }
+        set { lock.withLock { _attendeesETag = newValue } }
+    }
+}
+
+/// The side panel's writes (PR 3 of the plan): request bodies for create
+/// (with and without guests and Meet), edits, guest-list merges, move and
+/// delete; `sendUpdates` per choice; `If-Match` and 412; the permission
+/// table (read-only calendars, guests, recurring, offline); the guest
+/// prompt; the v81 migration. Hostless: stub transport, Keychain and
+/// consent; nothing reaches Google.
+@MainActor
+final class CalendarPanelEditTests: XCTestCase {
+    private let account = EditFixture.account
+    private let utc = TimeZone(identifier: "UTC")!
+    private var window: DateInterval {
+        DateInterval(start: EditFixture.start.addingTimeInterval(-7 * 86_400),
+                     end: EditFixture.start.addingTimeInterval(31 * 86_400))
+    }
+
+    private struct Harness {
+        let integration: CalendarIntegration
+        let db: DatabaseQueue
+        let net: CalendarStubTransport
+        let replies: EditReplies
+    }
+
+    private func harness(scopes: [String] = CalendarScope.recommended) async throws -> Harness {
+        let db = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(db)
+        let account = self.account
+        try await db.write { db in
+            try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+            try CalendarStore.saveGrant(db, accountId: account, scopes: scopes.joined(separator: " "),
+                                        at: Date())
+        }
+        let net = CalendarStubTransport()
+        let replies = EditReplies()
+        net.respond = { request, _ in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+            if path.hasSuffix("/users/me/calendarList") { return (200, EditFixture.calendarList, [:]) }
+            if path.hasSuffix("/colors") { return (200, EditFixture.colors, [:]) }
+            if method == "GET", path.hasSuffix("/events") {
+                if path.contains("/calendars/a@example.com/") { return (200, EditFixture.primaryEvents, [:]) }
+                if path.contains("/calendars/holidays@example.com/") { return (200, EditFixture.holidayEvents, [:]) }
+                return (200, #"{"timeZone":"UTC","items":[]}"#, [:])
+            }
+            if method == "GET" {
+                return (200, #"{"etag":"\#(replies.attendeesETag)","attendees":["#
+                    + #"\#(EditFixture.selfGuest),{"email":"g1@example.com","responseStatus":"accepted"},"#
+                    + #"{"email":"room@example.com","resource":true,"responseStatus":"accepted"}]}"#, [:])
+            }
+            guard replies.writeStatus == 200 else {
+                return (replies.writeStatus, #"{"error":{"errors":[{"reason":"conditionNotMet"}]}}"#, [:])
+            }
+            let parts = path.components(separatedBy: "/")
+            switch method {
+            case "DELETE":
+                return (204, "", [:])
+            case "POST" where path.hasSuffix("/move"):
+                return (200, EditFixture.echo(request, id: parts[parts.count - 2]), [:])
+            case "POST":
+                return (200, EditFixture.echo(request, id: "created"), [:])
+            default:
+                return (200, EditFixture.echo(request, id: parts.last ?? ""), [:])
+            }
+        }
+        let keychain = CalendarStubKeychain()
+        let deps = CalendarIntegration.Dependencies(
+            enabled: true, database: { db }, steps: CalendarStubSteps().steps,
+            transport: net.transport, readRefreshToken: keychain.reader,
+            refresh: { _ in ("access-not-real", 3600) },
+            deleteRefreshToken: { _ in errSecSuccess })
+        let h = Harness(integration: CalendarIntegration(dependencies: deps), db: db, net: net, replies: replies)
+        await h.integration.panelRefresh(accountId: account, window: window, zone: utc)
+        return h
+    }
+
+    private func record(_ h: Harness, _ id: String,
+                        calendar: String = EditFixture.account) throws -> CalendarPanelEventRecord? {
+        try h.db.read {
+            try CalendarPanelEventRecord.fetchOne(
+                $0, key: ["accountId": self.account, "calendarId": calendar, "eventId": id])
+        }
+    }
+
+    private func cached(_ h: Harness, _ id: String) throws -> CalendarPanelEventRecord {
+        try XCTUnwrap(try record(h, id), "\(id) is cached")
+    }
+
+    private func writes(_ h: Harness) -> [URLRequest] {
+        h.net.requests.filter { $0.httpMethod != "GET" && !($0.url?.path.hasSuffix("/freeBusy") ?? false) }
+    }
+
+    private func body(_ request: URLRequest?) -> [String: Any] {
+        request?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
+    }
+
+    private func query(_ request: URLRequest?) -> [String: String] {
+        guard let url = request?.url,
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return [:] }
+        return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func at(_ hour: Int) -> Date { EditFixture.start.addingTimeInterval(TimeInterval(hour) * 3_600) }
+
+    private func draft(_ calendarId: String = EditFixture.account, from: Int = 14, to: Int = 15) -> CalendarEventDraft {
+        CalendarEventDraft(accountId: account, calendarId: calendarId, start: at(from), end: at(to),
+                           timeZone: "Europe/Rome")
+    }
+
+    private func create(_ h: Harness, _ d: CalendarEventDraft, send: CalendarClient.SendUpdates = .all,
+                        offline: Bool = false) async -> CalendarPanelWriteResult {
+        await h.integration.panelCreate(d, sendUpdates: send, offline: offline, window: window, zone: utc)
+    }
+
+    private func update(_ h: Harness, _ r: CalendarPanelEventRecord, _ d: CalendarEventDraft,
+                        send: CalendarClient.SendUpdates = .all, offline: Bool = false) async -> CalendarPanelWriteResult {
+        await h.integration.panelUpdate(r, to: d, sendUpdates: send, offline: offline, window: window, zone: utc)
+    }
+
+    private func delete(_ h: Harness, _ r: CalendarPanelEventRecord, send: CalendarClient.SendUpdates = .all,
+                        offline: Bool = false) async -> CalendarPanelWriteResult {
+        await h.integration.panelDelete(r, sendUpdates: send, offline: offline, window: window, zone: utc)
+    }
+
+    // MARK: - Create
+
+    func testCreateWithoutGuestsTellsNobodyAndCachesTheEvent() async throws {
+        let h = try await harness()
+        var d = draft()
+        d.title = "Plan the week"
+        let result = await create(h, d, send: .all)
+        XCTAssertEqual(result, CalendarPanelWriteResult(saved: true, message: nil))
+        let request = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertTrue(request.url?.path.hasSuffix("/calendars/a@example.com/events") ?? false)
+        XCTAssertEqual(query(request)["sendUpdates"], "none", "no guest: nobody to tell")
+        XCTAssertNil(query(request)["conferenceDataVersion"])
+        XCTAssertEqual(query(request)["fields"], CalendarClient.eventFields)
+        let b = body(request)
+        XCTAssertEqual(b["summary"] as? String, "Plan the week")
+        XCTAssertEqual((b["start"] as? [String: Any])?["dateTime"] as? String, "2026-12-01T14:00:00Z")
+        XCTAssertEqual((b["start"] as? [String: Any])?["timeZone"] as? String, "Europe/Rome")
+        XCTAssertEqual((b["end"] as? [String: Any])?["dateTime"] as? String, "2026-12-01T15:00:00Z")
+        XCTAssertNil(b["attendees"])
+        XCTAssertNil(b["conferenceData"])
+        XCTAssertNil(b["description"], "empty fields are not sent")
+        XCTAssertEqual(try cached(h, "created").title, "Plan the week", "in the cache without a re-read")
+        XCTAssertEqual(try cached(h, "created").etag, "\"etag-written\"")
+    }
+
+    func testCreateWithGuestsAndMeet() async throws {
+        let h = try await harness()
+        var d = draft()
+        d.title = "Kick-off"
+        d.guests = ["g@example.com"]
+        d.addMeet = true
+        d.details = "Agenda <b>1</b> & more"
+        let result = await create(h, d, send: .all)
+        XCTAssertTrue(result.saved)
+        let request = writes(h).last
+        XCTAssertEqual(query(request)["sendUpdates"], "all")
+        XCTAssertEqual(query(request)["conferenceDataVersion"], "1")
+        let b = body(request)
+        XCTAssertEqual((b["attendees"] as? [[String: Any]])?.compactMap { $0["email"] as? String }, ["g@example.com"])
+        let meet = (b["conferenceData"] as? [String: Any])?["createRequest"] as? [String: Any]
+        XCTAssertEqual((meet?["conferenceSolutionKey"] as? [String: Any])?["type"] as? String, "hangoutsMeet")
+        XCTAssertFalse((meet?["requestId"] as? String ?? "").isEmpty)
+        XCTAssertEqual(b["description"] as? String, "Agenda &lt;b&gt;1&lt;/b&gt; &amp; more",
+                       "Calendar reads descriptions as HTML: typed text stays text")
+        XCTAssertEqual(try cached(h, "created").conferenceStatus, "pending", "the popover says Meet link pending")
+
+        // "Don't send".
+        _ = await create(h, d, send: .none)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+    }
+
+    func testAllDayCreateSendsDatesWithAnExclusiveEnd() async throws {
+        let h = try await harness()
+        var d = draft(from: 0, to: 48)
+        d.isAllDay = true
+        _ = await create(h, d)
+        let b = body(writes(h).last)
+        XCTAssertEqual(b["start"] as? [String: String], ["date": "2026-12-01"])
+        XCTAssertEqual(b["end"] as? [String: String], ["date": "2026-12-03"])
+    }
+
+    func testCreateOnAReadOnlyCalendarIsRefusedBeforeAnyRequest() async throws {
+        let h = try await harness()
+        let result = await create(h, draft("holidays@example.com"))
+        XCTAssertEqual(result, .refused(CalendarPanelPermissions.readOnlyNote))
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    func testBadDraftsAreRefused() async throws {
+        let h = try await harness()
+        var d = draft(from: 15, to: 14)
+        let r1 = await create(h, d).message
+        XCTAssertEqual(r1, "The event must end after it starts.")
+        d = draft()
+        d.guests = ["not an address"]
+        let r2 = await create(h, d).saved
+        XCTAssertFalse(r2)
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    // MARK: - Edit
+
+    func testEditSendsOnlyWhatChangedUnderTheETag() async throws {
+        let h = try await harness()
+        let solo = try cached(h, "solo")
+        XCTAssertEqual(solo.etag, "\"etag-solo\"")
+        XCTAssertEqual(solo.timeZone, "Europe/Rome")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.title = "Renamed"
+        d.location = "Room 1"
+        d.start = at(11)
+        d.end = at(12)
+        let result = await update(h, solo, d, send: .all)
+        XCTAssertTrue(result.saved)
+        let request = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(request.httpMethod, "PATCH")
+        XCTAssertTrue(request.url?.path.hasSuffix("/calendars/a@example.com/events/solo") ?? false)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-solo\"")
+        XCTAssertEqual(query(request)["sendUpdates"], "none", "no guests: nobody to tell")
+        let b = body(request)
+        XCTAssertEqual(Set(b.keys), ["summary", "location", "start", "end"])
+        XCTAssertEqual((b["start"] as? [String: Any])?["timeZone"] as? String, "Europe/Rome",
+                       "the event keeps its own zone")
+        XCTAssertEqual(try cached(h, "solo").title, "Renamed")
+        XCTAssertEqual(try cached(h, "solo").etag, "\"etag-written\"")
+    }
+
+    func testEditWithGuestsUsesTheUsersChoice() async throws {
+        let h = try await harness()
+        let own = try cached(h, "own")
+        var d = CalendarEventDraft(own, zone: utc)
+        XCTAssertEqual(d.guests, ["g1@example.com"], "the user's own entry and rooms are not guests to edit")
+        d.title = "Moved agenda"
+        _ = await update(h, own, d, send: .all)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "all")
+        let again = try cached(h, "own")
+        var d2 = CalendarEventDraft(again, zone: utc)
+        d2.title = "Moved again"
+        _ = await update(h, again, d2, send: .none)
+        XCTAssertEqual(writes(h).count, 2)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+    }
+
+    func testColourChangeTellsNobody() async throws {
+        let h = try await harness()
+        let own = try cached(h, "own")
+        var d = CalendarEventDraft(own, zone: utc)
+        d.colorId = "11"
+        _ = await update(h, own, d, send: .all)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+        XCTAssertEqual(body(writes(h).last) as? [String: String], ["colorId": "11"])
+        XCTAssertEqual(try cached(h, "own").colorHex, "#d50000", "the event palette's colour")
+
+        // Back to the calendar's colour: cleared, not left as it was.
+        let coloured = try cached(h, "own")
+        d = CalendarEventDraft(coloured, zone: utc)
+        d.colorId = nil
+        _ = await update(h, coloured, d)
+        XCTAssertTrue(body(writes(h).last)["colorId"] is NSNull)
+    }
+
+    func testGuestEditIsMergedIntoGooglesOwnList() async throws {
+        let h = try await harness()
+        let own = try cached(h, "own")
+        var d = CalendarEventDraft(own, zone: utc)
+        d.guests = ["new@example.com"]
+        let result = await update(h, own, d, send: .all)
+        XCTAssertTrue(result.saved)
+        let read = h.net.requests.last { $0.httpMethod == "GET" && ($0.url?.path.hasSuffix("/events/own") ?? false) }
+        XCTAssertEqual(query(read)["fields"], "attendees,etag")
+        let attendees = (body(writes(h).last)["attendees"] as? [[String: Any]]) ?? []
+        let emails = attendees.compactMap { $0["email"] as? String }
+        XCTAssertEqual(Set(emails), ["a@example.com", "room@example.com", "new@example.com"],
+                       "removed g1, added new; the user and the room kept")
+        XCTAssertEqual(attendees.first { $0["email"] as? String == "room@example.com" }?["resource"] as? Bool, true,
+                       "Google's entries are sent back whole")
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "all")
+    }
+
+    func testGuestEditOnAnEventChangedSinceItWasReadIsRefused() async throws {
+        let h = try await harness()
+        h.replies.attendeesETag = "\"etag-newer\""
+        let own = try cached(h, "own")
+        var d = CalendarEventDraft(own, zone: utc)
+        d.guests = ["new@example.com"]
+        let result = await update(h, own, d)
+        XCTAssertEqual(result, .refused(CalendarIntegration.changedElsewhereMessage))
+        XCTAssertTrue(writes(h).isEmpty, "nothing merged into a newer list")
+    }
+
+    func testPreconditionFailedRefreshesAndNeverOverwrites() async throws {
+        let h = try await harness()
+        h.replies.writeStatus = 412
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.title = "Mine"
+        let listsBefore = h.net.requests.filter { $0.url?.path.hasSuffix("/events") ?? false }.count
+        let result = await update(h, solo, d)
+        XCTAssertEqual(result, .refused(CalendarIntegration.changedElsewhereMessage))
+        XCTAssertEqual(writes(h).count, 1, "one try, no second write without If-Match")
+        XCTAssertGreaterThan(h.net.requests.filter { $0.url?.path.hasSuffix("/events") ?? false }.count, listsBefore,
+                             "the account is read again")
+        XCTAssertEqual(try cached(h, "solo").title, "Event solo", "Google's version, not the user's")
+
+        // Delete too.
+        let deleted = await delete(h, try cached(h, "solo"))
+        XCTAssertEqual(deleted, .refused(CalendarIntegration.changedElsewhereMessage))
+        XCTAssertNotNil(try record(h, "solo"))
+    }
+
+    func testMoveUsesEventsMoveUnderTheETag() async throws {
+        let h = try await harness()
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.calendarId = "work@example.com"
+        let result = await update(h, solo, d)
+        XCTAssertTrue(result.saved)
+        XCTAssertEqual(writes(h).count, 1, "nothing else changed: no patch")
+        let request = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertTrue(request.url?.path.hasSuffix("/calendars/a@example.com/events/solo/move") ?? false)
+        XCTAssertEqual(query(request)["destination"], "work@example.com")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-solo\"")
+        XCTAssertNil(try record(h, "solo"))
+        XCTAssertNotNil(try record(h, "solo", calendar: "work@example.com"))
+
+        // A change and a move: the patch first, the move under its new ETag.
+        let moved = try XCTUnwrap(try record(h, "solo", calendar: "work@example.com"))
+        var back = CalendarEventDraft(moved, zone: utc)
+        back.calendarId = account
+        back.title = "Back home"
+        _ = await update(h, moved, back)
+        let last = writes(h).suffix(2)
+        XCTAssertEqual(last.map(\.httpMethod), ["PATCH", "POST"])
+        XCTAssertEqual(last.last?.value(forHTTPHeaderField: "If-Match"), "\"etag-written\"")
+    }
+
+    // MARK: - Delete
+
+    func testDeleteSendsTheETagAndTheChoice() async throws {
+        let h = try await harness()
+        let result = await delete(h, try cached(h, "own"), send: .all)
+        XCTAssertTrue(result.saved)
+        let request = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(request.httpMethod, "DELETE")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "If-Match"), "\"etag-own\"")
+        XCTAssertEqual(query(request)["sendUpdates"], "all")
+        XCTAssertNil(try record(h, "own"))
+
+        _ = await delete(h, try cached(h, "solo"), send: .all)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none", "no guests: nobody to tell")
+    }
+
+    func testAGuestsDeleteNeverNotifies() async throws {
+        let h = try await harness()
+        let result = await delete(h, try cached(h, "invited"), send: .all)
+        XCTAssertTrue(result.saved)
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+    }
+
+    func testDeletingAnEventAlreadyGoneIsDone() async throws {
+        let h = try await harness()
+        h.replies.writeStatus = 404
+        let result = await delete(h, try cached(h, "solo"))
+        XCTAssertTrue(result.saved)
+        XCTAssertNil(try record(h, "solo"))
+    }
+
+    // MARK: - Permission table
+
+    func testReadOnlyCalendarRefusesEveryWrite() async throws {
+        let h = try await harness()
+        let hol = try XCTUnwrap(try record(h, "hol", calendar: "holidays@example.com"))
+        var d = CalendarEventDraft(hol, zone: utc)
+        d.title = "Mine now"
+        let r3 = await update(h, hol, d)
+        XCTAssertEqual(r3, .refused(CalendarPanelPermissions.readOnlyNote))
+        let r4 = await delete(h, hol)
+        XCTAssertEqual(r4, .refused(CalendarPanelPermissions.readOnlyNote))
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    func testGuestLimits() async throws {
+        let h = try await harness()
+        let invited = try cached(h, "invited")
+        var d = CalendarEventDraft(invited, zone: utc)
+        d.title = "Not mine to rename"
+        let r5 = await update(h, invited, d)
+        XCTAssertEqual(r5, .refused(CalendarPanelPermissions.guestNote))
+        d = CalendarEventDraft(invited, zone: utc)
+        d.calendarId = "work@example.com"
+        let r6 = await update(h, invited, d).saved
+        XCTAssertFalse(r6, "only the organizer moves an event")
+        XCTAssertTrue(writes(h).isEmpty)
+        d = CalendarEventDraft(invited, zone: utc)
+        d.colorId = "11"
+        let r7 = await update(h, invited, d).saved
+        XCTAssertTrue(r7, "the colour is the guest's own")
+        XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+
+        // Guests who may modify: as the organizer, short of moving it.
+        let modifiable = try cached(h, "modifiable")
+        let calendars = await h.integration.panelCalendars(accountIds: [account])
+        let p = h.integration.panelPermissions(modifiable, calendars: calendars, offline: false)
+        XCTAssertTrue(p.editFields && p.editGuests && p.deleteRemovesOwnCopyOnly)
+        XCTAssertFalse(p.move || p.addMeet)
+        d = CalendarEventDraft(modifiable, zone: utc)
+        d.title = "Shared edit"
+        let r8 = await update(h, modifiable, d).saved
+        XCTAssertTrue(r8)
+    }
+
+    func testRecurringEventsStayReadOnly() async throws {
+        let h = try await harness()
+        let series = try cached(h, "series")
+        var d = CalendarEventDraft(series, zone: utc)
+        d.title = "One of many"
+        let r9 = await update(h, series, d)
+        XCTAssertEqual(r9, .refused(CalendarPanelPermissions.recurringNote))
+        let r10 = await delete(h, series)
+        XCTAssertEqual(r10, .refused(CalendarPanelPermissions.recurringNote))
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    func testNoWriteOffline() async throws {
+        let h = try await harness()
+        let before = h.net.requests.count
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.title = "Offline edit"
+        let offline = CalendarPanelWriteResult.refused(CalendarPanelPermissions.offlineNote)
+        let r11 = await create(h, draft(), offline: true)
+        XCTAssertEqual(r11, offline)
+        let r12 = await update(h, solo, d, offline: true)
+        XCTAssertEqual(r12, offline)
+        let r13 = await delete(h, solo, offline: true)
+        XCTAssertEqual(r13, offline)
+        XCTAssertEqual(h.net.requests.count, before, "no request at all, and no queue (DEC-110)")
+    }
+
+    func testPermissionTable() throws {
+        let owner = CalendarPanelCalendarRecord(
+            accountId: account, calendarId: account, name: "Me", colorHex: "#039be5", textHex: nil,
+            accessRole: "owner", timeZone: nil, isPrimary: true, googleSelected: true, userShown: nil,
+            position: 0, refreshedAt: nil)
+        var reader = owner
+        reader.accessRole = "reader"
+        let base = try XCTUnwrap(CalendarPanelStore.record(
+            GCalendarEvent(id: "e", start: GEventDateTime(dateTime: EditFixture.time(9)),
+                           end: GEventDateTime(dateTime: EditFixture.time(10)),
+                           organizer: GEventOrganizer(email: account, isSelf: true)),
+            accountId: account, calendar: owner, calendarTimeZone: "UTC", fallback: utc, palette: nil))
+        func of(_ event: CalendarPanelEventRecord, _ calendar: CalendarPanelCalendarRecord? = nil,
+                canWrite: Bool = true, offline: Bool = false) -> CalendarPanelPermissions {
+            CalendarPanelPermissions.of(event, calendar: calendar ?? owner, canWrite: canWrite, offline: offline)
+        }
+        let full = of(base)
+        XCTAssertTrue(full.editFields && full.editGuests && full.addMeet && full.changeColor && full.move && full.delete)
+        XCTAssertFalse(full.deleteRemovesOwnCopyOnly)
+        XCTAssertNil(full.note)
+
+        XCTAssertEqual(of(base, reader), CalendarPanelPermissions(note: CalendarPanelPermissions.readOnlyNote))
+        XCTAssertEqual(of(base, canWrite: false).note, CalendarPanelPermissions.noWriteNote)
+        XCTAssertEqual(of(base, offline: true).note, CalendarPanelPermissions.offlineNote)
+        var writerNoPrivate = owner
+        writerNoPrivate.accessRole = "writerWithoutPrivateAccess"
+        XCTAssertTrue(of(base, writerNoPrivate).editFields)
+
+        var locked = base
+        locked.locked = true
+        XCTAssertEqual(of(locked), CalendarPanelPermissions(changeColor: true, delete: true,
+                                                            note: CalendarPanelPermissions.lockedNote))
+        var copy = base
+        copy.privateCopy = true
+        copy.organizerIsSelf = false
+        XCTAssertEqual(of(copy), CalendarPanelPermissions(changeColor: true, delete: true,
+                                                          deleteRemovesOwnCopyOnly: true,
+                                                          note: CalendarPanelPermissions.privateCopyNote))
+        var focus = base
+        focus.eventType = "focusTime"
+        XCTAssertEqual(of(focus), CalendarPanelPermissions(delete: true,
+                                                           note: CalendarPanelPermissions.specialTypeDeleteNote))
+        var birthday = base
+        birthday.eventType = "birthday"
+        XCTAssertEqual(of(birthday), CalendarPanelPermissions(note: CalendarPanelPermissions.specialTypeNote))
+        var busy = base
+        busy.busyOnly = true
+        XCTAssertFalse(of(busy).canEdit || of(busy).delete)
+    }
+
+    // MARK: - Guest prompt
+
+    func testGuestPromptAsGmail() throws {
+        var d = draft()
+        XCTAssertNil(CalendarGuestPrompt.forCreate(d), "no guests: no question")
+        d.guests = ["g@example.com"]
+        XCTAssertEqual(CalendarGuestPrompt.forCreate(d), .invite)
+        XCTAssertEqual(CalendarGuestPrompt.invite.title,
+                       "Would you like to send invitation emails to Google Calendar guests?")
+
+        var recoloured = d
+        recoloured.colorId = "11"
+        XCTAssertNil(CalendarGuestPrompt.forUpdate(from: d, to: recoloured), "colour never asks")
+        var moved = d
+        moved.calendarId = "work@example.com"
+        XCTAssertNil(CalendarGuestPrompt.forUpdate(from: d, to: moved), "calendar never asks")
+        var retimed = d
+        retimed.start = at(16)
+        retimed.end = at(17)
+        XCTAssertEqual(CalendarGuestPrompt.forUpdate(from: d, to: retimed), .update)
+        var alone = draft()
+        let renamed: CalendarEventDraft = { var r = alone; r.title = "x"; return r }()
+        XCTAssertNil(CalendarGuestPrompt.forUpdate(from: alone, to: renamed))
+        alone.guests = []
+        var invited = alone
+        invited.guests = ["new@example.com"]
+        XCTAssertEqual(CalendarGuestPrompt.forUpdate(from: alone, to: invited), .update, "a new guest hears of it")
+        XCTAssertTrue(CalendarGuestPrompt.update.title.contains("update emails"))
+        XCTAssertTrue(CalendarGuestPrompt.cancel.title.contains("cancellation emails"))
+        XCTAssertFalse(CalendarGuestPrompt.removeOwnCopy.asksSend)
+        XCTAssertEqual(CalendarGuestPrompt.removeOwnCopy.title,
+                       "Remove this event from your calendar? The organizer is not notified.")
+    }
+
+    // MARK: - Quick create and drafts
+
+    func testClickAndDragOnTheGrid() {
+        let day = DateInterval(start: EditFixture.start, duration: 86_400)
+        let hour = CalendarDayLayout.hourHeight
+        let click = CalendarPanelNewEvent.span(fromY: 10.7 * hour, toY: 10.7 * hour + 2, day: day)
+        XCTAssertEqual(click.start, at(10).addingTimeInterval(1_800), "the half hour clicked")
+        XCTAssertEqual(click.duration, 3_600, "an hour (DEC-112)")
+        let drag = CalendarPanelNewEvent.span(fromY: 9.2 * hour, toY: 10.3 * hour, day: day)
+        XCTAssertEqual(drag.start, at(9))
+        XCTAssertEqual(drag.end, at(10).addingTimeInterval(1_800), "15-minute steps")
+        let upward = CalendarPanelNewEvent.span(fromY: 10.3 * hour, toY: 9.2 * hour, day: day)
+        XCTAssertEqual(upward, drag)
+        let late = CalendarPanelNewEvent.span(fromY: 23.9 * hour, toY: 23.9 * hour, day: day)
+        XCTAssertEqual(late.end, day.end, "never past midnight")
+    }
+
+    func testNewEventsGoToTheOpenConversationsAccount() {
+        func calendar(_ account: String, _ id: String, primary: Bool) -> CalendarPanelCalendarRecord {
+            CalendarPanelCalendarRecord(accountId: account, calendarId: id, name: id, colorHex: "#039be5",
+                                        textHex: nil, accessRole: "owner", timeZone: nil, isPrimary: primary,
+                                        googleSelected: true, userShown: nil, position: 0, refreshedAt: nil)
+        }
+        let writable = [calendar("a@example.com", "work@example.com", primary: false),
+                        calendar("a@example.com", "a@example.com", primary: true),
+                        calendar("b@example.com", "b@example.com", primary: true)]
+        let order = ["a@example.com", "b@example.com"]
+        XCTAssertEqual(CalendarPanelNewEvent.defaultCalendar(writable, preferredAccount: "b@example.com",
+                                                             accountOrder: order)?.calendarId, "b@example.com")
+        XCTAssertEqual(CalendarPanelNewEvent.defaultCalendar(writable, preferredAccount: nil,
+                                                             accountOrder: order)?.calendarId, "a@example.com")
+        XCTAssertNil(CalendarPanelNewEvent.defaultCalendar([], preferredAccount: nil, accountOrder: order))
+    }
+
+    func testGuestAddresses() {
+        XCTAssertEqual(CalendarEventBody.addresses("A@Example.com, b@example.com;\nZoe Doe <z@example.com> a@example.com"),
+                       ["a@example.com", "b@example.com", "z@example.com"], "a name before <address> is dropped")
+        XCTAssertEqual(CalendarEventBody.addresses("A@Example.com, b@example.com; <z@example.com>, a@example.com"),
+                       ["a@example.com", "b@example.com", "z@example.com"])
+        XCTAssertTrue(CalendarEventBody.isAddress("g@example.com"))
+        for bad in ["g", "g@", "@example.com", "g@example", "g @example.com", "g@example.com>", "g@.com"] {
+            XCTAssertFalse(CalendarEventBody.isAddress(bad), bad)
+        }
+    }
+
+    // MARK: - Scope (DEC-112)
+
+    func testWritesNeedOnlyTheGrantedEventsScope() async throws {
+        XCTAssertTrue(CalendarScope.recommended.contains(CalendarScope.events))
+        XCTAssertTrue(CalendarGrant(scopes: [CalendarScope.events]).canWriteEvents,
+                      "calendar.events covers insert, patch, move and delete")
+        let h = try await harness(scopes: [CalendarScope.eventsFreeBusy, CalendarScope.calendarListReadOnly])
+        let r14 = await create(h, draft())
+        XCTAssertEqual(r14, .refused(CalendarPanelPermissions.noWriteNote))
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    // MARK: - Migration v81
+
+    func testMigrationV81AddsTheEditColumnsAndEmptiesTheCache() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v80")
+        let account = self.account
+        try q.write { db in
+            try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+            try CalendarStore.saveGrant(db, accountId: account, scopes: CalendarScope.events, at: Date())
+            try db.execute(sql: """
+                INSERT INTO calendarPanelCalendar (accountId, calendarId, name, colorHex, refreshedAt)
+                VALUES (?, ?, 'Me', '#039be5', ?)
+                """, arguments: [account, account, Date()])
+            try db.execute(sql: """
+                INSERT INTO calendarPanelEvent (accountId, calendarId, eventId, startAt, endAt, isAllDay, title,
+                    location, details, organizerIsSelf, attendees, attendeesOmitted, guestsHidden, colorHex,
+                    entryPoints, busyOnly)
+                VALUES (?, ?, 'e', ?, ?, 0, 'T', '', '', 1, '[]', 0, 0, '#039be5', '[]', 0)
+                """, arguments: [account, account, Date(), Date()])
+        }
+        try AppDatabase.migrator.migrate(q)
+        try q.read { db in
+            let columns = Set(try db.columns(in: "calendarPanelEvent").map(\.name))
+            XCTAssertTrue(columns.isSuperset(of: ["etag", "guestsCanModify", "locked", "privateCopy",
+                                                  "conferenceStatus", "timeZone"]))
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelEvent"), 0,
+                           "read again with ETags at the next refresh")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar"), 1)
+            XCTAssertNil(try Date.fetchOne(db, sql: "SELECT refreshedAt FROM calendarPanelCalendar"))
+        }
+    }
+}

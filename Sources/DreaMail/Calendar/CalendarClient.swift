@@ -302,7 +302,21 @@ struct GEntryPoint: Codable, Equatable, Sendable {
 }
 
 struct GConferenceData: Decodable, Equatable, Sendable {
+    /// A Meet link asked for at creation: Google makes it asynchronously.
+    struct CreateRequest: Decodable, Equatable, Sendable {
+        struct Status: Decodable, Equatable, Sendable {
+            /// "pending" | "success" | "failure".
+            let statusCode: String?
+        }
+        let status: Status?
+    }
     let entryPoints: [GEntryPoint]?
+    let createRequest: CreateRequest?
+
+    init(entryPoints: [GEntryPoint]?, createRequest: CreateRequest? = nil) {
+        self.entryPoints = entryPoints
+        self.createRequest = createRequest
+    }
 }
 
 /// An event's `extendedProperties`; only the private ones are read.
@@ -341,6 +355,13 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let conferenceData: GConferenceData?
     let attendeesOmitted: Bool?
     let guestsCanSeeOtherGuests: Bool?
+    // Read by the panel's edits (PR 3): the If-Match value and the
+    // permission table (§10.4).
+    let etag: String?
+    /// Guests may change the event (default false).
+    let guestsCanModify: Bool?
+    /// Summary, description, location, start, end and recurrence are fixed.
+    let locked: Bool?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
@@ -369,6 +390,9 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.conferenceData = nil
         self.attendeesOmitted = nil
         self.guestsCanSeeOtherGuests = nil
+        self.etag = nil
+        self.guestsCanModify = nil
+        self.locked = nil
     }
 
     /// Not the invitation Google delivered but a copy, for which Google
@@ -504,10 +528,15 @@ actor CalendarClient {
     }
 
     static let panelMaxPages = 8
-    static let panelFields = "nextPageToken,timeZone,items(id,status,summary,description,location,"
-        + "colorId,eventType,htmlLink,hangoutLink,conferenceData(entryPoints(entryPointType,uri,label)),"
-        + "start,end,recurringEventId,guestsCanSeeOtherGuests,attendeesOmitted,organizer(email,self),"
-        + "attendees(email,displayName,self,organizer,resource,responseStatus))"
+    static let panelFields = "nextPageToken,timeZone,items(\(eventFields))"
+    /// One event as the panel keeps it; also what a write asks back, so the
+    /// cache takes the written event without reading the window again.
+    static let eventFields = "id,etag,status,summary,description,location,"
+        + "colorId,eventType,htmlLink,hangoutLink,"
+        + "conferenceData(createRequest(status),entryPoints(entryPointType,uri,label)),"
+        + "start,end,recurringEventId,guestsCanSeeOtherGuests,guestsCanModify,locked,privateCopy,"
+        + "attendeesOmitted,organizer(email,self),"
+        + "attendees(email,displayName,self,organizer,resource,responseStatus)"
 
     /// colors.get: the palettes `colorId` refers to. Google accepts
     /// `calendar.calendarlist.readonly` or `calendar.events.freebusy` for it,
@@ -593,6 +622,77 @@ actor CalendarClient {
             }
             return try Self.decode(GCalendarEvent.self, try await send("POST", path, jsonBody: plain))
         }
+    }
+
+    // MARK: Panel writes (§10.3, §10.4)
+
+    /// How Google tells guests about a write. Always sent: the insert page's
+    /// stated default is inconsistent (§5).
+    enum SendUpdates: String, Sendable {
+        case all, none
+    }
+
+    /// events.insert. `conference`: the body asks for a Meet link
+    /// (`conferenceData.createRequest`), which needs `conferenceDataVersion=1`.
+    func insertEvent(calendarId: String, body: [String: Any], sendUpdates: SendUpdates,
+                     conference: Bool) async throws -> GCalendarEvent {
+        try require(.writeEvents)
+        var query = ["sendUpdates": sendUpdates.rawValue, "fields": Self.eventFields]
+        if conference { query["conferenceDataVersion"] = "1" }
+        let data = try await send("POST", "/calendars/\(Self.pathSegment(calendarId))/events",
+                                  query: query, jsonBody: body)
+        return try Self.decode(GCalendarEvent.self, data)
+    }
+
+    /// events.patch under the cached ETag: a change made elsewhere since
+    /// fails with 412, never overwritten.
+    func patchEvent(calendarId: String, eventId: String, etag: String, body: [String: Any],
+                    sendUpdates: SendUpdates, conference: Bool) async throws -> GCalendarEvent {
+        try require(.writeEvents)
+        var query = ["sendUpdates": sendUpdates.rawValue, "fields": Self.eventFields]
+        if conference { query["conferenceDataVersion"] = "1" }
+        let data = try await send("PATCH", Self.eventPath(calendarId, eventId), query: query,
+                                  headers: ["If-Match": etag], jsonBody: body)
+        return try Self.decode(GCalendarEvent.self, data)
+    }
+
+    /// events.delete under the cached ETag.
+    func deleteEvent(calendarId: String, eventId: String, etag: String,
+                     sendUpdates: SendUpdates) async throws {
+        try require(.writeEvents)
+        _ = try await send("DELETE", Self.eventPath(calendarId, eventId),
+                           query: ["sendUpdates": sendUpdates.rawValue], headers: ["If-Match": etag])
+    }
+
+    /// events.move to another calendar (`default` events only, §5), under
+    /// the ETag as the other writes [A: Google documents If-Match for the
+    /// resource, not this method by name].
+    func moveEvent(calendarId: String, eventId: String, etag: String, destination: String,
+                   sendUpdates: SendUpdates) async throws -> GCalendarEvent {
+        try require(.writeEvents)
+        let data = try await send("POST", Self.eventPath(calendarId, eventId) + "/move",
+                                  query: ["destination": destination, "sendUpdates": sendUpdates.rawValue,
+                                          "fields": Self.eventFields],
+                                  headers: ["If-Match": etag])
+        return try Self.decode(GCalendarEvent.self, data)
+    }
+
+    /// The event's attendees as Google has them, whole (resources, guests
+    /// past the panel's cap, every field), with its ETag: a guest-list edit
+    /// is merged into this, since Calendar replaces arrays on patch.
+    func attendeesForEdit(calendarId: String, eventId: String) async throws
+        -> (etag: String?, attendees: [[String: Any]]) {
+        try require(.writeEvents)
+        let data = try await send("GET", Self.eventPath(calendarId, eventId),
+                                  query: ["fields": "attendees,etag"])
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw CalendarError.badResponse
+        }
+        return (object["etag"] as? String, object["attendees"] as? [[String: Any]] ?? [])
+    }
+
+    private static func eventPath(_ calendarId: String, _ eventId: String) -> String {
+        "/calendars/\(pathSegment(calendarId))/events/\(pathSegment(eventId))"
     }
 
     // MARK: Free/busy

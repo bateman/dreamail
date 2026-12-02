@@ -764,6 +764,26 @@ database with a fake transport. Not built in PR 2: the panel's keyboard
 keys (§8.3), Maps on the location, a recurrence summary (the popover says
 "Part of a recurring series").
 
+As built (PR 3): migration v81 adds `etag`, `guestsCanModify`, `locked`,
+`privateCopy`, the Meet request's state and the event's own zone to
+`calendarPanelEvent`, and empties the cache once so every row has its
+ETag. A write puts Google's answer straight into the cache (no window
+read); a 412, or a guest list read for merging whose ETag differs from the
+cached one, reads the account again and says "This event changed in
+Google Calendar. Check it and try again." Guest edits are merged into
+Google's own attendee list (rooms and guests past the cache's cap kept).
+A move with other changes is a patch, then `events.move` under the new
+ETag; `sendUpdates` on the move itself is `none`. Prompt labels follow
+Google Calendar's create prompt as reported ("Would you like to send
+invitation emails to Google Calendar guests?", [A] for update and cancel),
+with "Back to editing" / "Don't send" / "Send". Guests are typed as
+addresses separated by commas (no contact completion yet). A delete
+without guests asks nothing, as Gmail, and there is no undo (§16). The
+"+" button in the panel opens the full editor at the next full hour (a
+keyboard and VoiceOver way to create; §8.3 keys and §14's custom actions
+are still to come). Recurring events: edit and delete disabled with a note
+until PR 4.
+
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the
 riskiest part for C-100); recurrence "this and following" is split from
