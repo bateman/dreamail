@@ -1342,8 +1342,9 @@ struct CalendarPanelButton: View {
     var body: some View {
         // The look of the sidebar and reading-pane toolbar buttons on
         // macOS 27: an icon in a glass capsule, at the control's own size
-        // and symbol weight, with the system's hover and pressed states. The
-        // open panel tints the glass (the "on" state). A toolbar item would
+        // and symbol weight, with the system's hover and pressed states. Like
+        // those two, it keeps its colour while the panel is open (the "on"
+        // state is for accessibility only). A toolbar item would
         // get this for free, but this is a title-bar accessory: a toolbar
         // item broke the split dividers (#182).
         Button {
