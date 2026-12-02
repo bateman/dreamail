@@ -86,7 +86,7 @@ struct ThreadDetailToolbar: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-                .navigationTitle(store.selectedView.title)
+                .navigationTitle(store.isSearchActive ? "Search" : store.selectedView.title)
                 // `.navigation` placement pins to the window's far leading edge
                 // (traffic lights / above the sidebar) on macOS 26. Use
                 // `.principal` so the close/prev/next trio sits in the detail
