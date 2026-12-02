@@ -1957,6 +1957,17 @@ struct Sidebar: View {
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
+
+    /// The sidebar List's selection. Under UI tests every write is recorded
+    /// with the event behind it (UITestBreadcrumbs): on macOS 27 the list
+    /// was seen moving to the next label after a context menu closed.
+    private var selectedViewBinding: Binding<MailboxView> {
+        Binding(get: { store.selectedView }, set: { new in
+            UITestBreadcrumbs.record("sidebar selection \(store.selectedView) -> \(new), "
+                + "event \(NSApp.currentEvent.map { String(describing: $0.type) } ?? "none")")
+            store.selectedView = new
+        })
+    }
     @ObservedObject private var updates = UpdateChecker.shared
     @State private var viewToDelete: SavedView?
     /// Shared with the icon strip (`ContentView` owns it).
@@ -1997,7 +2008,7 @@ struct Sidebar: View {
                 .accessibilityIdentifier("composeButton")
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
-            List(selection: bound.selectedView) {
+            List(selection: selectedViewBinding) {
                 // Gmail's system views, in Gmail's order unless dragged.
                 Section {
                     ForEach(systemRows, id: \.self) { id in

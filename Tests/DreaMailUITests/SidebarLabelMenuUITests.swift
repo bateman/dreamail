@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The sidebar's label menu, as Gmail's (demo mailbox: `Vendors` with the
@@ -124,6 +125,16 @@ final class SidebarLabelMenuUITests: XCTestCase {
         research.click()
         let row = element("threadRow.\(account):t2", in: app)
         XCTAssertTrue(row.appears(timeout: 5))
+        if !row.exists || app.windows.firstMatch.title != "Research" {
+            // Evidence for macOS 27: who moved the sidebar off Research.
+            let pasteboard = NSPasteboard(
+                name: NSPasteboard.Name("io.github.bateman.dreamail.uitest.breadcrumbs"))
+            let attachment = XCTAttachment(string: "window \(app.windows.firstMatch.title)\n"
+                + (pasteboard.string(forType: .string) ?? "(no breadcrumbs)"))
+            attachment.name = "Breadcrumbs: sidebar selection"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
         row.click()
         let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
         XCTAssertTrue(subject.appears(timeout: 5), "the conversation is open")
