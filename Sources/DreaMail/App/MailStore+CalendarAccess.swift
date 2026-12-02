@@ -19,10 +19,16 @@ extension MailStore {
         demoMode ? CalendarPanelDemo.integration : .shared
     }
 
-    /// The mailbox's key monitor lets Return and Space through while an
-    /// event is selected in the panel (`CalendarPanelKeys`), outside text.
+    /// The mailbox's key monitor lets through Escape while a popover of the
+    /// panel is up (it closes the popover; the mailbox's Escape ladder would
+    /// hide the reading pane behind it and rebuild the panel), and Return
+    /// and Space while an event is selected (`CalendarPanelKeys`), outside
+    /// text.
     func calendarPanelOwnsKey(_ event: NSEvent) -> Bool {
-        CalendarFeatures.isEnabled && calendarPanelIntegration.panelOwnsKeys
+        guard CalendarFeatures.isEnabled else { return false }
+        let calendar = calendarPanelIntegration
+        if event.keyCode == 53, calendar.panelPopoverOpen { return true }
+        return calendar.panelOwnsKeys
             && CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags)
             && !TextFocus.isEditing(event.window?.firstResponder)
     }

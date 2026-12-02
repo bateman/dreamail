@@ -61,7 +61,8 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         XCTAssertTrue(event.appears(timeout: 10), title)
         // A click selects; a double click opens (as Gmail's).
         event.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "popover of \(title)")
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5),
+                      "popover of \(title); selection trail: " + element(app, "calendarPanelSelectionProbe").label)
     }
 
     private func closePopover(_ app: XCUIApplication) {
