@@ -391,6 +391,15 @@ struct ThreadListView: View {
                     Text("· \(store.threads.count)")
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
                     Spacer()
+                    // Pulls matches from Gmail beyond the local cache.
+                    Button { store.searchAllGmail() } label: {
+                        Text(store.serverSearching ? "Searching…" : "Search all of Gmail")
+                            .font(.system(size: 11.5))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(store.serverSearching)
+                    .accessibilityIdentifier("searchAllGmail")
+                    .help("Pull matching messages from Gmail, beyond the local cache")
                     Button {
                         store.clearSearch()
                     } label: {
@@ -467,29 +476,20 @@ struct ThreadListView: View {
             } // ScrollViewReader
         }
         .background(Color.mailContent)
-        .navigationTitle(store.selectedView.title)
+        .navigationTitle(isSearching ? "Search" : store.selectedView.title)
         .toolbar {
             // View glyph next to the title: the filled form, as on the
             // selected sidebar row, in the same neutral tint. Shared glass is
             // hidden so it stays a bare icon — no capsule, no scroll-edge
             // flicker with the detail nav trio.
             ToolbarItem(placement: .navigation) {
-                Image(systemName: store.selectedView.selectedIcon)
+                // While searching, no folder stays as context (as Gmail web):
+                // the search covers all mail except Trash and Spam.
+                Image(systemName: isSearching ? "magnifyingglass" : store.selectedView.selectedIcon)
                     .foregroundStyle(.mailIcon(selected: false))
                     .accessibilityHidden(true)
             }
             .pmHideSharedBackground()
-            // While searching, let the user reach past the local cache to Gmail.
-            if !store.committedSearch.trimmingCharacters(in: .whitespaces).isEmpty {
-                ToolbarItem(placement: .automatic) {
-                    Button { store.searchAllGmail() } label: {
-                        Label(store.serverSearching ? "Searching…" : "Search all of Gmail",
-                              systemImage: "magnifyingglass.circle")
-                    }
-                    .disabled(store.serverSearching)
-                    .help("Pull matching messages from Gmail, beyond the local cache")
-                }
-            }
         }
         .overlay {
             if groupedThreadCount == 0 && !showsEncryptedDrafts {
@@ -497,6 +497,10 @@ struct ThreadListView: View {
             }
         }
         // Undo toast and notice toast (both bottom-leading) live in ContentView.
+    }
+
+    private var isSearching: Bool {
+        !store.committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     private var showsEncryptedDrafts: Bool {
