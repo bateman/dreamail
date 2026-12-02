@@ -1,12 +1,13 @@
 import SwiftUI
 import AppKit
 
-/// An event's details, read-only (§10.2 of
+/// An event's details (§10.2 of
 /// `docs/calendar-side-panel-analysis.md`): title, time with zone, a note
 /// for a series, place, "Join with Google Meet" (https on meet.google.com
 /// only), other video links and phone numbers as plain text, attendees with
 /// their answers, the description as plain text with its links in view,
-/// calendar and account, and "Open in Google Calendar".
+/// calendar and account, and "Open in Google Calendar". With `actions`: edit
+/// and delete (PR 3), and Yes / No / Maybe for an invitation (PR 4).
 ///
 /// Everything here was written by whoever made the event (an invitation's
 /// sender): no HTML is rendered and every link shows where it goes.
@@ -21,6 +22,8 @@ struct CalendarEventPopover: View {
         let permissions: CalendarPanelPermissions
         let onEdit: () -> Void
         let onDelete: () -> Void
+        /// Yes / No / Maybe (PR 4): the invitation card's calendar path.
+        var onRespond: (CalendarResponse) -> Void = { _ in }
     }
 
     private var record: CalendarPanelEventRecord? { event.record }
@@ -40,6 +43,7 @@ struct CalendarEventPopover: View {
                     .font(.system(size: 12))
                     .accessibilityIdentifier("calendarPopoverTime")
                 if let actions { actionRow(actions) }
+                if let actions, actions.permissions.isGuest, let record { answerRow(actions, record: record) }
                 switch record?.conferenceStatus {
                 case "pending"?:
                     Label("Meet link pending", systemImage: "video")
@@ -108,6 +112,55 @@ struct CalendarEventPopover: View {
                     .accessibilityIdentifier("calendarPopoverNote")
             }
         }
+    }
+
+    private struct Answer {
+        let response: CalendarResponse
+        let title: String
+        let identifier: String
+    }
+
+    private static let answers = [
+        Answer(response: .accepted, title: "Yes", identifier: "calendarPopoverRSVPYes"),
+        Answer(response: .declined, title: "No", identifier: "calendarPopoverRSVPNo"),
+        Answer(response: .tentative, title: "Maybe", identifier: "calendarPopoverRSVPMaybe"),
+    ]
+
+    /// "Going?" with Yes / No / Maybe, as Google Calendar's popover, the
+    /// user's answer selected. Dimmed with the reason where the invitation
+    /// card would answer by e-mail instead (DEC-100) or offline.
+    private func answerRow(_ actions: Actions, record: CalendarPanelEventRecord) -> some View {
+        let p = actions.permissions
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Going?").font(.system(size: 12, weight: .medium))
+                ForEach(Self.answers, id: \.title) { answer in
+                    let chosen = record.selfResponse == answer.response.rawValue
+                    Button { actions.onRespond(answer.response) } label: {
+                        HStack(spacing: 3) {
+                            if chosen { Image(systemName: "checkmark") }
+                            Text(answer.title)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(chosen ? .accentColor : nil)
+                    .controlSize(.small)
+                    .disabled(!p.respond)
+                    .accessibilityValue(chosen ? "selected" : "")
+                    .help(p.respond ? answer.title : (p.respondNote ?? answer.title))
+                    .accessibilityIdentifier(answer.identifier)
+                }
+            }
+            if let note = p.respondNote {
+                Text(note)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("calendarPopoverRSVPNote")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("calendarPopoverRSVP")
     }
 
     @ViewBuilder

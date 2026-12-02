@@ -796,6 +796,40 @@ keyboard and VoiceOver way to create; §8.3 keys and §14's custom actions
 are still to come). Recurring events: edit and delete disabled with a note
 until PR 4.
 
+As built (PR 4): RSVP in the popover ("Going?" Yes / No / Maybe) takes
+the invitation card's own calendar write (`CalendarClient.respond`: a
+fresh read, the user's attendee entry only, `If-Match` of that read,
+`sendUpdates=all`), so Google tells the organizer once and no e-mail goes
+(DEC-100). It is offered only where the card would answer on the calendar
+too: the event on the account's primary calendar, the user's own
+attendee entry there, not a copy Google answers nobody for (DreaMail's
+import, an event the user created, a private copy: migration v82 adds
+`importedCopy` and empties the cache once). Elsewhere the buttons are
+dimmed with the reason. The card now shows Google's own answer when it
+answers on the calendar (`CalendarInviteFindings.calendarAnswer`), so an
+answer given in the panel or on the web shows on the card; after an
+answer in the panel the card's held locations are dropped and a card on
+screen looks again; after an answer (or an import) on the card the panel
+reads its accounts again. Drag: the body moves within the day, the
+bottom 6 pt resize, both in 15-minute steps of elapsed time since
+midnight (a DST day included); only timed events inside the day whose
+time the table lets the user change; the block stays at its drop until
+the write ends and goes back if it fails. The VoiceOver actions of §14
+("Move 15 minutes earlier/later", "Make 15 minutes shorter/longer") do
+the same. Recurring events: edit, delete, drag and RSVP ask "This event"
+or "All events" (Google Calendar's labels; "This and following" is PR
+5). "This event" writes the instance under its own ETag. "All events"
+first reads the instance and refuses as a 412 if its ETag is not the
+cached one, then reads the master and writes it under the master's ETag:
+the instance's changed fields, and a new time of day and length on the
+master's own date (wall clock in the event's zone); never `recurrence`,
+never an instance, so instances changed on their own keep their changes
+[A: Google's behaviour for an exception whose own field the series then
+changes, to check on C-123]. "All events" refuses a move to another day
+and a switch between all-day and timed (Google Calendar would change
+the rule). An instance or series is never moved to another calendar.
+The §8.3 keys are still not built.
+
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the
 riskiest part for C-100); recurrence "this and following" is split from

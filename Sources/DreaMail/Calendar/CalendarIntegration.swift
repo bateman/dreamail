@@ -95,6 +95,22 @@ struct CalendarInviteFindings: Equatable, Sendable {
             && canAddToCalendar(facts, organizerIsSender: organizerIsSender)
     }
 
+    /// The answer the card shows when Google Calendar holds this very event
+    /// and the card answers there (`route` is `.calendar`): Google's own,
+    /// wherever it was given (the side panel, Google Calendar on the web),
+    /// so the card and the panel agree (§13). Nil when not answered there
+    /// yet, or when the e-mail is the route: the answer the card stored
+    /// then stands.
+    func calendarAnswer(for facts: CalendarInviteFacts) -> CalendarInvite.RSVP? {
+        guard case .calendar = route(for: facts) else { return nil }
+        switch event?.selfResponse {
+        case "accepted"?: return .accepted
+        case "declined"?: return .declined
+        case "tentative"?: return .tentative
+        default: return nil
+        }
+    }
+
     /// After the e-mail reply, the user's copy of this event (imported, or
     /// their own) gets the new answer too, as Gmail keeps its copy in step,
     /// without notifying anybody (`CalendarClient.setOwnResponseQuietly`).
@@ -260,6 +276,12 @@ final class CalendarIntegration {
     /// The last refresh failure by account, as one sentence for the
     /// panel's tooltip; nil after a success.
     var panelFailures: [String: String] = [:]
+    /// Bumped by an RSVP in the panel: an invitation card on screen looks
+    /// its event up again, so it shows the answer (§13).
+    var panelAnswerRevision = 0
+    /// Bumped when the invitation card wrote the calendar (an answer, a
+    /// copy's answer, an import): the panel reads its accounts again.
+    var cardAnswerRevision = 0
 
     let deps: Dependencies
     @ObservationIgnored private var tokenSources: [String: CalendarTokenSource] = [:]
@@ -502,10 +524,22 @@ final class CalendarIntegration {
             if isPaused(accountId) {
                 result.calendarFailure = Self.slowDownMessage
             } else {
+                let started = generation[accountId, default: 0]
                 let service = CalendarInviteService(client: client(accountId, grant), grant: grant)
                 let outcome = await service.respond(response, facts: facts, event: findings.event)
                 if !outcome.needsEmail {
                     result.calendarWritten = true
+                    // The card shows Google's answer (`calendarAnswer`):
+                    // now this one, also at its next look.
+                    var updated = findings
+                    updated.event?.selfResponse = response.rawValue
+                    result.findings = updated
+                    // Not for an account disconnected or removed meanwhile.
+                    guard generation[accountId, default: 0] == started else { return result }
+                    if let event = updated.event {
+                        remember(event, for: LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence))
+                    }
+                    cardAnswerRevision += 1
                     return result
                 }
                 result.eventGone = outcome.eventGone
@@ -520,6 +554,13 @@ final class CalendarIntegration {
             }
         }
         result.emailSent = await sendEmail()
+        // The calendar did not take the answer and the e-mail sent it: the
+        // card must not keep showing Google's earlier answer over it.
+        if result.emailSent, result.calendarFailure != nil, var stale = findings {
+            stale.event?.selfResponse = nil
+            result.findings = stale
+            located[LocateKey(accountId: accountId, uid: facts.uid, occurrence: occurrence)] = nil
+        }
         guard result.emailSent, deps.enabled,
               case .connected(let grant) = status(for: accountId) else { return result }
         var base = findings ?? CalendarInviteFindings(grant: grant)
@@ -538,6 +579,7 @@ final class CalendarIntegration {
             do {
                 try await service.updateCopy(event, response: response)
                 result.copyUpdated = true
+                cardAnswerRevision += 1
             } catch {
                 noteFailure(error, accountId: accountId)
                 result.copyFailure = Self.message(for: error)
@@ -582,6 +624,7 @@ final class CalendarIntegration {
             remember(updated.event, for: key)
             result.findings = updated
             result.calendarAdded = imported
+            if imported { cardAnswerRevision += 1 }
         } catch {
             noteFailure(error, accountId: accountId)
             result.addFailure = Self.message(for: error)
@@ -623,7 +666,10 @@ final class CalendarIntegration {
                     Self.importable(facts), response: response, messageId: messageId,
                     accountId: accountId)
             }
-            if generation[accountId, default: 0] == started { remember(updated.event, for: key) }
+            if generation[accountId, default: 0] == started {
+                remember(updated.event, for: key)
+                cardAnswerRevision += 1
+            }
             return updated
         } catch {
             noteFailure(error, accountId: accountId)
@@ -706,7 +752,9 @@ final class CalendarIntegration {
         located[key] = (event, time)
     }
 
-    private func forgetLocated(_ accountId: String) {
+    /// Also after an RSVP in the side panel: the card's next check reads
+    /// Google's answer, not the one held from before.
+    func forgetLocated(_ accountId: String) {
         located = located.filter { $0.key.accountId != accountId }
     }
 

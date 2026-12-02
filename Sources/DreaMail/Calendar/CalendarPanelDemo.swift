@@ -21,6 +21,8 @@ enum CalendarPanelDemo {
     }
 
     static let you = DemoSeed.account
+    /// The demo's one series: the daily stand-up on the user's calendar.
+    static let standupSeries = "standup"
     static let zoe = DemoSeed.secondAccount
 
     /// Google Calendar's default palette ("Peacock", "Sage", "Tangerine",
@@ -191,7 +193,7 @@ enum CalendarPanelDemo {
         for midnight in dayStarts(from: min, to: max, zone: zone) {
             items += dayItems(calendarId: calendarId, midnight: midnight, calendar: calendar)
         }
-        items = writes.applied(to: items, calendarId: calendarId)
+        items = writes.applied(to: items, calendarId: calendarId, zone: zone)
             .filter { overlaps($0, min: min, max: max, zone: zone) }
         let list: [String: Any] = ["items": items, "timeZone": zone.identifier]
         return (try? JSONSerialization.data(withJSONObject: list)) ?? Data()
@@ -231,8 +233,8 @@ enum CalendarPanelDemo {
         switch calendarId {
         case you:
             return [
-                timed("standup", "Daily stand-up", at(9), at(9, 15), [
-                    "recurringEventId": "standup",
+                timed(standupSeries, "Daily stand-up", at(9), at(9, 15), [
+                    "recurringEventId": standupSeries,
                     "organizer": ["email": you, "self": true] as [String: Any]]),
                 timed("review", "Design review", at(10), at(11, 30), [
                     "location": "Room 2, example.com HQ",
@@ -281,7 +283,10 @@ enum CalendarPanelDemo {
     // MARK: Writes (PR 3)
 
     /// The demo's writes for this run of the app: created events, edits
-    /// (whole items) and deletions. Memory only; never the network.
+    /// (whole items) and deletions, answers (a patch of the attendees), and
+    /// a series' master (PR 4): its edits reach every instance not changed
+    /// on its own, its deletion takes them all. Memory only; never the
+    /// network.
     static let writes = DemoWrites()
 
     final class DemoWrites: @unchecked Sendable {
@@ -295,13 +300,52 @@ enum CalendarPanelDemo {
 
         /// The generated day with edits and deletions applied, plus the
         /// events created on the calendar.
-        func applied(to items: [[String: Any]], calendarId: String) -> [[String: Any]] {
+        func applied(to items: [[String: Any]], calendarId: String, zone: TimeZone) -> [[String: Any]] {
             lock.withLock {
                 items.compactMap { item -> [String: Any]? in
-                    guard let id = item["id"] as? String, !deleted.contains(key(calendarId, id)) else { return nil }
-                    return edited[key(calendarId, id)] ?? item
+                    guard let id = item["id"] as? String, !deleted.contains(key(calendarId, id)),
+                          !seriesDeleted(item, calendarId: calendarId) else { return nil }
+                    return edited[key(calendarId, id)] ?? seriesApplied(item, calendarId: calendarId, zone: zone)
                 } + (created[calendarId] ?? [])
             }
+        }
+
+        /// The item's series was deleted: its instances go with it, those
+        /// changed on their own too, as Google's. Called under the lock.
+        private func seriesDeleted(_ item: [String: Any], calendarId: String) -> Bool {
+            (item["recurringEventId"] as? String).map { deleted.contains(key(calendarId, $0)) } ?? false
+        }
+
+        /// An instance as its series' master now has it: gone with the
+        /// master; else its text and time of day (on its own date) from the
+        /// master's edit, if any. Called under the lock.
+        private func seriesApplied(_ item: [String: Any], calendarId: String, zone: TimeZone) -> [String: Any]? {
+            guard let series = item["recurringEventId"] as? String else { return item }
+            guard !deleted.contains(key(calendarId, series)) else { return nil }
+            guard let master = edited[key(calendarId, series)] else { return item }
+            var next = item
+            for field in ["summary", "location", "description", "colorId", "attendees"] {
+                next[field] = master[field]
+            }
+            func instant(_ value: Any?) -> Date? {
+                ((value as? [String: Any])?["dateTime"] as? String).flatMap(CalendarClient.parseDateTime)
+            }
+            if let masterStart = instant(master["start"]), let masterEnd = instant(master["end"]),
+               let start = instant(item["start"]) {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = zone
+                var parts = calendar.dateComponents([.year, .month, .day], from: start)
+                let clock = calendar.dateComponents([.hour, .minute], from: masterStart)
+                parts.hour = clock.hour
+                parts.minute = clock.minute
+                let moved = calendar.date(from: parts) ?? start
+                next["start"] = ["dateTime": CalendarClient.rfc3339(moved)]
+                next["end"] = ["dateTime": CalendarClient.rfc3339(
+                    moved.addingTimeInterval(masterEnd.timeIntervalSince(masterStart)))]
+            }
+            let version = (master["etag"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            next["etag"] = "\"s\(version)\""
+            return next
         }
 
         /// Nil when the client-made id is taken (Google's 409).
@@ -335,11 +379,15 @@ enum CalendarPanelDemo {
         }
 
         /// The item as it stands, or nil when deleted or never there.
-        func current(calendarId: String, eventId: String, generated: [String: Any]?) -> [String: Any]? {
+        func current(calendarId: String, eventId: String, generated: [String: Any]?,
+                     zone: TimeZone) -> [String: Any]? {
             lock.withLock {
                 guard !deleted.contains(key(calendarId, eventId)) else { return nil }
                 if let item = created[calendarId]?.first(where: { $0["id"] as? String == eventId }) { return item }
-                return edited[key(calendarId, eventId)] ?? generated
+                if let item = edited[key(calendarId, eventId)] {
+                    return seriesDeleted(item, calendarId: calendarId) ? nil : item
+                }
+                return generated.flatMap { seriesApplied($0, calendarId: calendarId, zone: zone) }
             }
         }
 
@@ -406,7 +454,7 @@ enum CalendarPanelDemo {
         guard let eventId = parts[2].removingPercentEncoding,
               let item = writes.current(calendarId: calendarId, eventId: eventId,
                                         generated: generated(calendarId: calendarId, eventId: eventId,
-                                                             zone: zone)) else {
+                                                             zone: zone), zone: zone) else {
             return (404, Data())
         }
         let ifMatch = request.value(forHTTPHeaderField: "If-Match")
@@ -432,14 +480,26 @@ enum CalendarPanelDemo {
         }
     }
 
-    /// A generated event by id: its last eight characters are its day.
+    /// A generated event by id: its last eight characters are its day. The
+    /// daily stand-up's series id is its master: today's instance without
+    /// its series id, with a daily rule.
     private static func generated(calendarId: String, eventId: String, zone: TimeZone) -> [String: Any]? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        if eventId == standupSeries {
+            let today = calendar.startOfDay(for: Date())
+            let suffix = CalendarEventBody.day(today, in: zone).replacingOccurrences(of: "-", with: "")
+            guard var master = dayItems(calendarId: calendarId, midnight: today, calendar: calendar)
+                .first(where: { $0["id"] as? String == standupSeries + suffix }) else { return nil }
+            master["id"] = standupSeries
+            master["recurringEventId"] = nil
+            master["recurrence"] = ["RRULE:FREQ=DAILY"]
+            return master
+        }
         guard eventId.count > 8 else { return nil }
         let digits = String(eventId.suffix(8))
         let day = "\(digits.prefix(4))-\(digits.dropFirst(4).prefix(2))-\(digits.suffix(2))"
         guard let midnight = CalendarSpan.localMidnight(day, in: zone) else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
         return dayItems(calendarId: calendarId, midnight: midnight, calendar: calendar)
             .first { $0["id"] as? String == eventId }
     }

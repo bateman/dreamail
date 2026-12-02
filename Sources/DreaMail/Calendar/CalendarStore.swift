@@ -70,11 +70,17 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
     var summary: String
     var location: String
     var checkedAt: Date
+    /// The user's own answer as Google Calendar has it (the `self`
+    /// attendee's `responseStatus`), so the card shows what the calendar
+    /// says, wherever the answer was given (the side panel, Google
+    /// Calendar on the web).
+    var selfResponse: String?
 
     init(messageId: String, accountId: String, calendarId: String, eventId: String,
          iCalUID: String, organizerEmail: String?, span: CalendarSpan?,
          isImportedCopy: Bool = false, organizerIsSelf: Bool = false,
-         summary: String = "", location: String = "", checkedAt: Date) {
+         summary: String = "", location: String = "", checkedAt: Date,
+         selfResponse: String? = nil) {
         self.messageId = messageId
         self.accountId = accountId
         self.calendarId = calendarId
@@ -89,6 +95,7 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
         self.summary = summary
         self.location = location
         self.checkedAt = checkedAt
+        self.selfResponse = selfResponse
     }
 
     /// From Google's event. Its time is read in the event's (or the
@@ -102,7 +109,7 @@ struct CalendarInviteEventRecord: Equatable, Sendable {
                   isImportedCopy: event.isImportedCopy,
                   organizerIsSelf: event.organizer?.isSelf == true,
                   summary: event.summary ?? "", location: event.location ?? "",
-                  checkedAt: checkedAt)
+                  checkedAt: checkedAt, selfResponse: event.selfResponse)
     }
 
     var span: CalendarSpan? {
