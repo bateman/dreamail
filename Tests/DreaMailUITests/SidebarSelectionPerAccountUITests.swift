@@ -104,8 +104,10 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertTrue(row.appears(timeout: 5))
         row.click()
         XCTAssertTrue(subject.appears(timeout: 5), "t2 is shown")
-        let opened = subject.label
-        XCTAssertFalse(opened.isEmpty)
+        // Selectable text exposes its string as `value`, not `label`.
+        func text() -> String { (subject.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? subject.label }
+        let opened = text()
+        XCTAssertFalse(opened.isEmpty, "the subject is readable (value: \(String(describing: subject.value)))")
 
         b.click()
         XCTAssertTrue(UITestWait.until(5) { b.isSelected && !subject.exists },
@@ -113,6 +115,6 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         a.click()
         XCTAssertTrue(UITestWait.until(5) { a.isSelected })
         XCTAssertTrue(subject.appears(timeout: 5), "A shows its conversation again")
-        XCTAssertEqual(subject.label, opened, "the same one")
+        XCTAssertEqual(text(), opened, "the same one")
     }
 }
