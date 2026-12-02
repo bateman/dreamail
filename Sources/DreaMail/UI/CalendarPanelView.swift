@@ -709,7 +709,13 @@ struct CalendarPanelView: View {
                             .contentShape(Rectangle())
                             .frame(width: width, height: height)
                             .offset(x: Self.gutterWidth)
-                            .gesture(DragGesture(minimumDistance: 0).onEnded { value in
+                            // A click: SpatialTapGesture (a zero-distance drag
+                            // is not reliably reported for a plain click in a
+                            // scroll view). A drag: its span.
+                            .onTapGesture(coordinateSpace: .local) { point in
+                                newEvent(fromY: point.y, toY: point.y, day: shownDay)
+                            }
+                            .gesture(DragGesture(minimumDistance: 4).onEnded { value in
                                 newEvent(fromY: value.startLocation.y, toY: value.location.y, day: shownDay)
                             })
                             .accessibilityHidden(true)
