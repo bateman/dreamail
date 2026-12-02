@@ -63,7 +63,7 @@ enum CalendarError: LocalizedError, Equatable {
             return .rateLimited(retryAfter: retryAfter(retryAfterHeader))
         case 403:
             if let reason, reason.lowercased().contains("ratelimitexceeded")
-                || reason == "quotaExceeded" {
+                || reason == "quotaExceeded" || reason == "dailyLimitExceeded" {
                 return .rateLimited(retryAfter: retryAfter(retryAfterHeader))
             }
             if let reason, ["insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
@@ -193,6 +193,39 @@ struct GCalendarListEntry: Decodable, Equatable, Sendable {
     let primary: Bool?
     /// "freeBusyReader" | "reader" | "writer" | "owner".
     let accessRole: String?
+    /// The user's own name for the calendar, over `summary`.
+    let summaryOverride: String?
+    /// `#rrggbb`; supersede `colorId` (calendar palette).
+    let backgroundColor: String?
+    let foregroundColor: String?
+    let colorId: String?
+    /// Shown in Google Calendar's UI: the panel's default (DEC-112).
+    let selected: Bool?
+
+    init(id: String, summary: String?, timeZone: String?, primary: Bool?, accessRole: String?,
+         summaryOverride: String? = nil, backgroundColor: String? = nil,
+         foregroundColor: String? = nil, colorId: String? = nil, selected: Bool? = nil) {
+        self.id = id
+        self.summary = summary
+        self.timeZone = timeZone
+        self.primary = primary
+        self.accessRole = accessRole
+        self.summaryOverride = summaryOverride
+        self.backgroundColor = backgroundColor
+        self.foregroundColor = foregroundColor
+        self.colorId = colorId
+        self.selected = selected
+    }
+}
+
+/// colors.get: the calendar and event palettes, by `colorId`.
+struct GColors: Decodable, Equatable, Sendable {
+    struct Pair: Decodable, Equatable, Sendable {
+        let background: String?
+        let foreground: String?
+    }
+    let calendar: [String: Pair]?
+    let event: [String: Pair]?
 }
 
 struct GCalendarList: Decodable, Sendable {
@@ -220,15 +253,23 @@ struct GEventAttendee: Decodable, Equatable, Sendable {
     let isSelf: Bool?
     /// "needsAction" | "declined" | "tentative" | "accepted".
     let responseStatus: String?
+    let displayName: String?
+    let organizer: Bool?
+    /// A room or other resource, not a person.
+    let resource: Bool?
 
-    init(email: String?, isSelf: Bool? = nil, responseStatus: String?) {
+    init(email: String?, isSelf: Bool? = nil, responseStatus: String?, displayName: String? = nil,
+         organizer: Bool? = nil, resource: Bool? = nil) {
         self.email = email
         self.isSelf = isSelf
         self.responseStatus = responseStatus
+        self.displayName = displayName
+        self.organizer = organizer
+        self.resource = resource
     }
 
     private enum CodingKeys: String, CodingKey {
-        case email, responseStatus
+        case email, responseStatus, displayName, organizer, resource
         case isSelf = "self"
     }
 }
@@ -238,16 +279,30 @@ struct GEventOrganizer: Decodable, Equatable, Sendable {
     let email: String?
     /// True when it is the authenticated user.
     let isSelf: Bool?
+    let displayName: String?
 
-    init(email: String?, isSelf: Bool? = nil) {
+    init(email: String?, isSelf: Bool? = nil, displayName: String? = nil) {
         self.email = email
         self.isSelf = isSelf
+        self.displayName = displayName
     }
 
     private enum CodingKeys: String, CodingKey {
-        case email
+        case email, displayName
         case isSelf = "self"
     }
+}
+
+/// One way into an event's conference (`conferenceData.entryPoints`).
+struct GEntryPoint: Codable, Equatable, Sendable {
+    /// "video" | "phone" | "sip" | "more".
+    let entryPointType: String?
+    let uri: String?
+    let label: String?
+}
+
+struct GConferenceData: Decodable, Equatable, Sendable {
+    let entryPoints: [GEntryPoint]?
 }
 
 /// An event's `extendedProperties`; only the private ones are read.
@@ -275,6 +330,17 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let creator: GEventOrganizer?
     let privateCopy: Bool?
     let extendedProperties: GExtendedProperties?
+    // Read by the side panel only (`CalendarClient.panelFields`).
+    let description: String?
+    let colorId: String?
+    /// "default" | "birthday" | "focusTime" | "fromGmail" | "outOfOffice" |
+    /// "workingLocation".
+    let eventType: String?
+    let htmlLink: String?
+    let hangoutLink: String?
+    let conferenceData: GConferenceData?
+    let attendeesOmitted: Bool?
+    let guestsCanSeeOtherGuests: Bool?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
@@ -295,6 +361,14 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.creator = nil
         self.privateCopy = nil
         self.extendedProperties = nil
+        self.description = nil
+        self.colorId = nil
+        self.eventType = nil
+        self.htmlLink = nil
+        self.hangoutLink = nil
+        self.conferenceData = nil
+        self.attendeesOmitted = nil
+        self.guestsCanSeeOtherGuests = nil
     }
 
     /// Not the invitation Google delivered but a copy, for which Google
@@ -412,6 +486,37 @@ actor CalendarClient {
             "timeMin": Self.rfc3339(interval.start),
             "timeMax": Self.rfc3339(interval.end),
         ], maxPages: Self.availabilityMaxPages, truncate: true)
+    }
+
+    /// The side panel's window (§7.1 of the analysis): what the grid and the
+    /// popover show, at most `panelMaxPages` pages; past that the window is
+    /// read in part (`truncated`).
+    func panelEvents(calendarId: String, in interval: DateInterval) async throws -> CalendarEventPage {
+        try require(.events)
+        return try await pagedEvents(calendarId: calendarId, query: [
+            "singleEvents": "true",
+            "timeMin": Self.rfc3339(interval.start),
+            "timeMax": Self.rfc3339(interval.end),
+            "fields": Self.panelFields,
+            // Earliest first: a window cut at the page cap keeps the near days.
+            "orderBy": "startTime",
+        ], maxPages: Self.panelMaxPages, truncate: true)
+    }
+
+    static let panelMaxPages = 8
+    static let panelFields = "nextPageToken,timeZone,items(id,status,summary,description,location,"
+        + "colorId,eventType,htmlLink,hangoutLink,conferenceData(entryPoints(entryPointType,uri,label)),"
+        + "start,end,recurringEventId,guestsCanSeeOtherGuests,attendeesOmitted,organizer(email,self),"
+        + "attendees(email,displayName,self,organizer,resource,responseStatus))"
+
+    /// colors.get: the palettes `colorId` refers to. Google accepts
+    /// `calendar.calendarlist.readonly` or `calendar.events.freebusy` for it,
+    /// not `calendar.events` alone.
+    func colors() async throws -> GColors {
+        guard grant.canListCalendars || grant.canReadAvailability else {
+            throw CalendarError.notGranted(.calendarList)
+        }
+        return try await get("/colors", query: [:])
     }
 
     /// `truncate`: at `maxPages`, return what was read (`truncated`) rather

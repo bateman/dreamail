@@ -13,6 +13,32 @@ minor versions may still change behavior.
   is gone. The in-app updater no longer installs an update that needs a
   newer macOS than the Mac runs: it opens the release page instead.
 
+- **Calendar side panel, your events (behind the Calendar build switch).**
+  In a build with `DREAMAIL_CALENDAR = YES`, the panel now shows the
+  events of your Google calendars, read-only, in Google's colours (an
+  event's own colour when it has one). The unified view merges the shown
+  calendars of every account with Calendar connected; one account's view
+  shows only that account's. A calendar two accounts can see shows once.
+  "Calendars" in the panel's header picks which calendars are shown, per
+  account: at first the ones shown in Google Calendar; the choice stays on
+  this Mac, is never sent to Google, and is separate from the calendars
+  counted for invitation conflicts. Click an event for its time, place,
+  "Join with Google Meet", other video links and phone numbers, guests and
+  their answers, the description as plain text, and "Open in Google
+  Calendar". Your own answer shows on each event: declined struck through,
+  not answered outlined, maybe dashed; past events are faded. Calendars
+  you can only see as free/busy, and accounts that did not grant event
+  access, show grey "Busy" blocks. The panel refreshes when it opens,
+  every five minutes or so while it is open and the app is in front, and
+  on Refresh; it asks Google for no new permission. Events from a week
+  ago to a month ahead are kept in the encrypted database, so the panel
+  works offline, read-only, with "Offline · events as of …"; a day
+  outside that window says "Not available offline". When Google asks to
+  slow down, that account waits and its events stay as they were, with
+  "Updated …" in the header. Disconnecting Calendar or removing the
+  account deletes its calendars and events at once. Event data never
+  reaches Ask AI, MCP tools, search, notifications or logs.
+
 - **The top band keeps its colour with a conversation open.** With a
   conversation filling the window (a window narrower than three panes), the
   window toolbar painted its own background over the first 52 pt of the

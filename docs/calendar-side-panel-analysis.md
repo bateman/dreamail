@@ -749,6 +749,21 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CALENDAR`.
 | 5 | `feature/calendar-panel-recurrence-split` | "This and following" (UNTIL patch + new series), with its limits | Standard | M | Split bodies, first occurrence hides the option |
 | 6 | `feature/calendar-create-from-message` | "Create event" in the message's More menu, prefill, encrypted-message rule | Standard (sends mail text to Google) | S | Prefill from fixtures; Bcc never; PGP empty description |
 
+As built (PR 2): the cache is migration v80 (`calendarPanelCalendar`,
+`calendarPanelEvent`), with only the columns the read-only panel uses
+(PR 3 adds what editing needs: etag, guest permissions, `locked`, …).
+Each event stores its resolved colour (event palette, else calendar
+colour) at refresh, so the palette itself stays in memory. Events are read
+`orderBy=startTime`; past 8 pages the window keeps its earliest events and
+the header's tooltip says "Some events could not be shown". In the unified
+view a shared calendar goes to the account with the higher *effective*
+access (an account whose grant reads only busy periods counts as
+free/busy). The panel refreshes as well when the app becomes active or the
+Mac wakes. The demo runs the real integration and cache on an in-memory
+database with a fake transport. Not built in PR 2: the panel's keyboard
+keys (§8.3), Maps on the location, a recurrence summary (the popover says
+"Part of a recurring series").
+
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the
 riskiest part for C-100); recurrence "this and following" is split from

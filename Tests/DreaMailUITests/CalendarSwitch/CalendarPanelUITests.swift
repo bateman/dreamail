@@ -110,14 +110,35 @@ final class CalendarPanelUITests: XCTestCase {
                           file: file, line: line)
         XCTAssertLessThan(frame.minY - window.frame.minY, 60,
                           "\(when): in the toolbar (\(frame), window \(window.frame))", file: file, line: line)
-        let right = window.buttons.allElementsBoundByIndex.filter {
-            $0.frame.minX >= frame.maxX - 1 && $0.frame.midY > frame.minY
-                && $0.frame.midY < frame.maxY && $0.exists && $0.isHittable
+        // One snapshot of the window's tree, not elements bound by index: a
+        // layout still settling (the centre peek's card) added or removed
+        // buttons between the query and the read, and index 40 was gone.
+        var snapshot: XCUIElementSnapshot?
+        XCTAssertTrue(UITestWait.until(5) {
+            snapshot = try? window.snapshot()
+            return snapshot != nil
+        }, "\(when): the window's accessibility tree", file: file, line: line)
+        let windowFrame = window.frame
+        let right = (snapshot.map(Self.buttons(in:)) ?? []).filter {
+            $0.frame.minX >= frame.maxX - 1 && $0.frame.midY > frame.minY && $0.frame.midY < frame.maxY
+                // On screen in the window, as `isHittable` checked.
+                && $0.frame.width > 0 && $0.frame.height > 0 && $0.frame.maxX <= windowFrame.maxX + 1
         }
         XCTAssertTrue(right.isEmpty, "\(when): the last toolbar item, but "
                       + right.map { "\($0.identifier)/\($0.label)" }.joined(separator: ", ")
                       + " is to its right", file: file, line: line)
         return frame
+    }
+
+    /// Every button in a snapshot's tree.
+    private static func buttons(in root: XCUIElementSnapshot) -> [XCUIElementSnapshot] {
+        var found: [XCUIElementSnapshot] = []
+        var stack = [root]
+        while let next = stack.popLast() {
+            if next.elementType == .button { found.append(next) }
+            stack += next.children
+        }
+        return found
     }
 
     /// Opening and closing leave the button where it is.
@@ -375,6 +396,14 @@ final class CalendarPanelUITests: XCTestCase {
         assertButtonStill(app, "centre peek, list")
         row.click()
         XCTAssertTrue(app.buttons["exitFocusButton"].appears(timeout: 5), "the peek card is open")
+        // The card animates in: wait until it stops moving.
+        let card = app.buttons["exitFocusButton"]
+        var last = card.frame
+        XCTAssertTrue(UITestWait.until(5) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            defer { last = card.frame }
+            return card.frame == last
+        }, "the peek card settled")
         assertButtonStill(app, "centre peek, card open")
         XCTAssertEqual(app.buttons.matching(identifier: "calendarPanelButton").count, 1,
                        "one Calendar toggle, not one per toolbar")
