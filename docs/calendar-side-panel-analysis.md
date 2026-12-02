@@ -716,7 +716,8 @@ timed, multi-day resize.
 
 ## 16. Out of scope
 
-Week, month, schedule views; search; undo of edits and deletes; reminders and notifications;
+Week, month, schedule views; search; undo of edits (a delete has its
+10 s "Undo" notice, PR 3); reminders and notifications;
 secondary time zone (3.4); offline edit queue; `syncToken` and push;
 tasks; room booking; "Propose a new time"; writing the calendar choice back
 to Google; creating calendars.
@@ -744,7 +745,7 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CALENDAR`.
 |---|---|---|---|---|---|
 | 1 | `feature/calendar-panel-shell` | Button, panel placement inside the last column, width taken from list and pane by moving divider 1 (8.2), width/handle/persistence, Ask AI exclusivity, overlay when it does not fit, day grid with layout and overlap packing, demo calendars through a fake transport, CI UI job with the switch on. No network, no storage | Low risk | M | UI: button position in all modes, sidebar width unchanged and proportion restored across open/close, mode unchanged, divider drag with panel open (C-100), overlay fallbacks; unit: packing |
 | 2 | `feature/calendar-panel-readonly` | `calendarList` colours, `colors.get`, window polling, cache tables (migration), staleness, offline read-only, calendar picker, unified/single view, popover (read-only parts), "Open in Google Calendar", no-logging test | Standard (network, storage) | L | Fake transport: window replace, account removal/disconnect purge, 410/429, picker defaults; UI with demo data |
-| 3 | `feature/calendar-panel-edit` | Quick create, full editor, Meet, guest prompt and `sendUpdates`, edit/delete single events, permission table, `If-Match`/412, undo, `events.move` | Standard (network, deletion) | L | Request bodies per case; no write offline; read-only calendars refuse |
+| 3 | `feature/calendar-panel-edit` | Quick create, full editor, Meet, guest prompt and `sendUpdates`, edit/delete single events, permission table, `If-Match`/412, undo of a delete (10 s notice before sending), `events.move` | Standard (network, deletion) | L | Request bodies per case; no write offline; read-only calendars refuse |
 | 4 | `feature/calendar-panel-rsvp-drag` | RSVP in the popover (shared with the invite card), drag move/resize, recurrence "This event / All events" for edit, delete, RSVP | Standard | M | Instance vs series bodies; card ↔ panel agreement |
 | 5 | `feature/calendar-panel-recurrence-split` | "This and following" (UNTIL patch + new series), with its limits | Standard | M | Split bodies, first occurrence hides the option |
 | 6 | `feature/calendar-create-from-message` | "Create event" in the message's More menu, prefill, encrypted-message rule | Standard (sends mail text to Google) | S | Prefill from fixtures; Bcc never; PGP empty description |
@@ -763,6 +764,37 @@ Mac wakes. The demo runs the real integration and cache on an in-memory
 database with a fake transport. Not built in PR 2: the panel's keyboard
 keys (§8.3), Maps on the location, a recurrence summary (the popover says
 "Part of a recurring series").
+
+As built (PR 3): migration v81 adds `etag`, `guestsCanModify`, `locked`,
+`privateCopy`, the Meet request's state and the event's own zone to
+`calendarPanelEvent`, and empties the cache once so every row has its
+ETag. A write puts Google's answer straight into the cache (no window
+read); a 412, or a guest list read for merging whose ETag differs from the
+cached one, reads the account again and says "This event changed in
+Google Calendar. Check it and try again." Guest edits are merged into
+Google's own attendee list (rooms and guests past the cache's cap kept).
+A move with other changes is a patch, then `events.move` under the new
+ETag; `sendUpdates` on the move itself is `none`. Prompt labels follow
+Google Calendar's create prompt as reported ("Would you like to send
+invitation emails to Google Calendar guests?", [A] for update and cancel),
+with "Back to editing" / "Don't send" / "Send". Guests are typed as
+addresses separated by commas (no contact completion yet). A delete (after
+the guest prompt, when there are guests) hides the event and shows "Event
+deleted · Undo" for 10 s (DEC-095's notice, as Google Calendar web); the
+delete is sent only when the notice ends, and sleep, going offline or
+closing the panel before then leave the event in place. A new event
+carries a client-made id (Google's base32hex), so a retry after a timeout
+gets 409 and counts as saved; a write that times out, loses its
+connection or gets a 5xx says "Couldn't confirm the change. Check Google
+Calendar." and reads the account again. A refused Meet request (400/403)
+saves the event without it. `events.move` keeps `If-Match` [A]: if Google
+ignored it, the worst case is a move of an event changed meanwhile, with
+its content intact; a separate read just before the move would still
+race, so C-122 checks it on a real account instead. The
+"+" button in the panel opens the full editor at the next full hour (a
+keyboard and VoiceOver way to create; §8.3 keys and §14's custom actions
+are still to come). Recurring events: edit and delete disabled with a note
+until PR 4.
 
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the

@@ -86,8 +86,9 @@ enum CalendarPanelDemo {
         return queue
     }
 
-    /// Answers calendarList, colors, events and freeBusy from fixed data;
-    /// anything else is a 404. Never touches the network.
+    /// Answers calendarList, colors, events and freeBusy from fixed data,
+    /// and the panel's writes (PR 3) into `writes`, in memory for the
+    /// app's run; anything else is a 404. Never touches the network.
     static func transport(zone: TimeZone) -> CalendarTransport {
         CalendarTransport { request in
             guard let url = request.url,
@@ -101,6 +102,9 @@ enum CalendarPanelDemo {
                 (components.queryItems ?? []).map { ($0.name, $0.value ?? "") },
                 uniquingKeysWith: { first, _ in first })
             let body: Data
+            if let write = writeReply(request, path: path, query: query, zone: zone) {
+                return try reply(url, status: write.status, body: write.body)
+            }
             if path.hasSuffix("/users/me/calendarList") {
                 body = calendarListJSON(account: account)
             } else if path.hasSuffix("/colors") {
@@ -187,6 +191,8 @@ enum CalendarPanelDemo {
         for midnight in dayStarts(from: min, to: max, zone: zone) {
             items += dayItems(calendarId: calendarId, midnight: midnight, calendar: calendar)
         }
+        items = writes.applied(to: items, calendarId: calendarId)
+            .filter { overlaps($0, min: min, max: max, zone: zone) }
         let list: [String: Any] = ["items": items, "timeZone": zone.identifier]
         return (try? JSONSerialization.data(withJSONObject: list)) ?? Data()
     }
@@ -208,11 +214,13 @@ enum CalendarPanelDemo {
                    _ extra: [String: Any] = [:]) -> [String: Any] {
             let base: [String: Any] = [
                 "id": "\(id)\(suffix)", "status": "confirmed", "summary": title, "htmlLink": link,
+                "etag": "\"1\"", "organizer": ["email": calendarId, "self": true] as [String: Any],
                 "start": ["dateTime": start], "end": ["dateTime": end]]
             return base.merging(extra) { _, new in new }
         }
         func allDay(_ id: String, _ title: String, _ from: Int, _ to: Int) -> [String: Any] {
             ["id": "\(id)\(suffix)", "status": "confirmed", "summary": title, "htmlLink": link,
+             "etag": "\"1\"", "organizer": ["email": calendarId, "self": true] as [String: Any],
              "start": ["date": day(from)], "end": ["date": day(to)]]
         }
         func guests(_ me: String, _ others: [(String, String)], organizer: String) -> [[String: Any]] {
@@ -268,5 +276,182 @@ enum CalendarPanelDemo {
         default:
             return []
         }
+    }
+
+    // MARK: Writes (PR 3)
+
+    /// The demo's writes for this run of the app: created events, edits
+    /// (whole items) and deletions. Memory only; never the network.
+    static let writes = DemoWrites()
+
+    final class DemoWrites: @unchecked Sendable {
+        private let lock = NSLock()
+        private var created: [String: [[String: Any]]] = [:]
+        private var edited: [String: [String: Any]] = [:]
+        private var deleted: Set<String> = []
+        private var counter = 0
+
+        private func key(_ calendarId: String, _ eventId: String) -> String { calendarId + "\n" + eventId }
+
+        /// The generated day with edits and deletions applied, plus the
+        /// events created on the calendar.
+        func applied(to items: [[String: Any]], calendarId: String) -> [[String: Any]] {
+            lock.withLock {
+                items.compactMap { item -> [String: Any]? in
+                    guard let id = item["id"] as? String, !deleted.contains(key(calendarId, id)) else { return nil }
+                    return edited[key(calendarId, id)] ?? item
+                } + (created[calendarId] ?? [])
+            }
+        }
+
+        /// Nil when the client-made id is taken (Google's 409).
+        func insert(_ body: [String: Any], calendarId: String) -> [String: Any]? {
+            lock.withLock {
+                counter += 1
+                let id = body["id"] as? String ?? "created\(counter)"
+                guard !created.values.joined().contains(where: { $0["id"] as? String == id }) else { return nil }
+                var item = body
+                item["id"] = id
+                item["status"] = "confirmed"
+                item["etag"] = "\"1\""
+                item["organizer"] = ["email": calendarId, "self": true] as [String: Any]
+                item["htmlLink"] = "https://www.google.com/calendar/event?eid=created\(counter)"
+                if let guests = body["attendees"] as? [[String: Any]] {
+                    item["attendees"] = guests.map { $0.merging(["responseStatus": "needsAction"]) { old, _ in old } }
+                }
+                // Google makes the Meet link later: the insert says pending,
+                // the next read has the link.
+                var stored = item
+                if body["conferenceData"] != nil {
+                    item["conferenceData"] = ["createRequest": ["status": ["statusCode": "pending"]]]
+                    stored["conferenceData"] = ["entryPoints": [[
+                        "entryPointType": "video", "uri": "https://meet.google.com/new-demo-mtg",
+                        "label": "meet.google.com/new-demo-mtg"]]]
+                    stored["hangoutLink"] = "https://meet.google.com/new-demo-mtg"
+                }
+                created[calendarId, default: []].append(stored)
+                return item
+            }
+        }
+
+        /// The item as it stands, or nil when deleted or never there.
+        func current(calendarId: String, eventId: String, generated: [String: Any]?) -> [String: Any]? {
+            lock.withLock {
+                guard !deleted.contains(key(calendarId, eventId)) else { return nil }
+                if let item = created[calendarId]?.first(where: { $0["id"] as? String == eventId }) { return item }
+                return edited[key(calendarId, eventId)] ?? generated
+            }
+        }
+
+        /// A patch's keys over the item (null clears), a new ETag.
+        func patch(_ item: [String: Any], with body: [String: Any], calendarId: String) -> [String: Any] {
+            lock.withLock {
+                var next = item
+                for (name, value) in body {
+                    if value is NSNull {
+                        next[name] = nil
+                    } else if let fields = value as? [String: Any], var inner = next[name] as? [String: Any],
+                              name == "start" || name == "end" {
+                        for (field, part) in fields { inner[field] = part is NSNull ? nil : part }
+                        next[name] = inner
+                    } else {
+                        next[name] = value
+                    }
+                }
+                let version = Int((item["etag"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))) ?? 1
+                next["etag"] = "\"\(version + 1)\""
+                store(next, calendarId: calendarId)
+                return next
+            }
+        }
+
+        func delete(calendarId: String, eventId: String) {
+            lock.withLock {
+                created[calendarId]?.removeAll { $0["id"] as? String == eventId }
+                edited[key(calendarId, eventId)] = nil
+                deleted.insert(key(calendarId, eventId))
+            }
+        }
+
+        func add(_ item: [String: Any], calendarId: String) {
+            lock.withLock { created[calendarId, default: []].append(item) }
+        }
+
+        private func store(_ item: [String: Any], calendarId: String) {
+            guard let id = item["id"] as? String else { return }
+            if let index = created[calendarId]?.firstIndex(where: { $0["id"] as? String == id }) {
+                created[calendarId]?[index] = item
+            } else {
+                edited[key(calendarId, id)] = item
+            }
+        }
+    }
+
+    /// insert, patch, delete, move and the guest-list read, on the demo's
+    /// own calendars. Nil for anything else (the read routes answer).
+    private static func writeReply(_ request: URLRequest, path: String, query: [String: String],
+                                   zone: TimeZone) -> (status: Int, body: Data)? {
+        let method = request.httpMethod ?? "GET"
+        let parts = path.components(separatedBy: "/calendars/").last?.components(separatedBy: "/") ?? []
+        guard parts.count >= 2, parts[1] == "events",
+              let calendarId = parts[0].removingPercentEncoding,
+              calendars.contains(where: { $0.id == calendarId }) else { return nil }
+        let object = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        func json(_ value: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
+        if parts.count == 2 {
+            guard method == "POST", let object else { return nil }
+            guard let item = writes.insert(object, calendarId: calendarId) else { return (409, Data()) }
+            return (200, json(item))
+        }
+        guard let eventId = parts[2].removingPercentEncoding,
+              let item = writes.current(calendarId: calendarId, eventId: eventId,
+                                        generated: generated(calendarId: calendarId, eventId: eventId,
+                                                             zone: zone)) else {
+            return (404, Data())
+        }
+        let ifMatch = request.value(forHTTPHeaderField: "If-Match")
+        if method != "GET", let ifMatch, ifMatch != item["etag"] as? String { return (412, Data()) }
+        switch (method, parts.count) {
+        case ("GET", 3):
+            return (200, json(item))
+        case ("PATCH", 3):
+            return (200, json(writes.patch(item, with: object ?? [:], calendarId: calendarId)))
+        case ("DELETE", 3):
+            writes.delete(calendarId: calendarId, eventId: eventId)
+            return (204, Data())
+        case ("POST", 4) where parts[3] == "move":
+            guard let destination = query["destination"],
+                  calendars.contains(where: { $0.id == destination }) else { return (404, Data()) }
+            writes.delete(calendarId: calendarId, eventId: eventId)
+            var moved = item
+            moved["organizer"] = ["email": destination, "self": true] as [String: Any]
+            writes.add(moved, calendarId: destination)
+            return (200, json(moved))
+        default:
+            return nil
+        }
+    }
+
+    /// A generated event by id: its last eight characters are its day.
+    private static func generated(calendarId: String, eventId: String, zone: TimeZone) -> [String: Any]? {
+        guard eventId.count > 8 else { return nil }
+        let digits = String(eventId.suffix(8))
+        let day = "\(digits.prefix(4))-\(digits.dropFirst(4).prefix(2))-\(digits.suffix(2))"
+        guard let midnight = CalendarSpan.localMidnight(day, in: zone) else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return dayItems(calendarId: calendarId, midnight: midnight, calendar: calendar)
+            .first { $0["id"] as? String == eventId }
+    }
+
+    private static func overlaps(_ item: [String: Any], min: Date, max: Date, zone: TimeZone) -> Bool {
+        func time(_ key: String) -> GEventDateTime? {
+            guard let field = item[key] as? [String: Any] else { return nil }
+            return GEventDateTime(date: field["date"] as? String, dateTime: field["dateTime"] as? String,
+                                  timeZone: field["timeZone"] as? String)
+        }
+        guard let span = CalendarSpan.from(start: time("start"), end: time("end"), calendarTimeZone: nil,
+                                           fallback: zone) else { return false }
+        return span.start < max && span.end > min
     }
 }
