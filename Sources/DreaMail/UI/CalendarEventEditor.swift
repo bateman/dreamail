@@ -98,6 +98,8 @@ struct CalendarEventEditor: View {
         .onChange(of: guestsText) {
             if permissions.editGuests { draft.guests = CalendarEventBody.addresses(guestsText) }
         }
+        // A container: its identifier must not replace the fields' own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
     }
 
