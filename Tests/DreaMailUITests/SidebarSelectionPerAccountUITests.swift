@@ -97,18 +97,22 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         a.click()
         XCTAssertTrue(UITestWait.until(5) { a.isSelected })
 
+        // In the narrow default window the conversation replaces the list, so
+        // the thread is read from its subject, not from the row.
+        let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
         let row = element(app, "threadRow.you@example.com:t2")
         XCTAssertTrue(row.appears(timeout: 5))
         row.click()
-        XCTAssertTrue(UITestWait.until(5) { row.isSelected }, "t2 is selected")
-        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "and shown")
+        XCTAssertTrue(subject.appears(timeout: 5), "t2 is shown")
+        let opened = subject.label
+        XCTAssertFalse(opened.isEmpty)
 
         b.click()
-        XCTAssertTrue(UITestWait.until(5) { b.isSelected && !row.exists }, "B is on screen")
+        XCTAssertTrue(UITestWait.until(5) { b.isSelected && !subject.exists },
+                      "B is on screen with no conversation")
         a.click()
         XCTAssertTrue(UITestWait.until(5) { a.isSelected })
-        XCTAssertTrue(row.appears(timeout: 5))
-        XCTAssertTrue(UITestWait.until(5) { row.isSelected }, "t2 is selected again")
-        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "and shown again")
+        XCTAssertTrue(subject.appears(timeout: 5), "A shows its conversation again")
+        XCTAssertEqual(subject.label, opened, "the same one")
     }
 }
