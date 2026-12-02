@@ -141,11 +141,7 @@ struct CalendarEventEditor: View {
 
     /// Moving the start keeps the length, as Google Calendar does.
     private var startBinding: Binding<Date> {
-        Binding(get: { draft.start }, set: { newStart in
-            let length = draft.end.timeIntervalSince(draft.start)
-            draft.start = draft.isAllDay ? calendar.startOfDay(for: newStart) : newStart
-            draft.end = draft.start.addingTimeInterval(max(length, 0))
-        })
+        Binding(get: { draft.start }, set: { draft = draft.movingStart(to: $0, calendar: calendar) })
     }
 
     /// An all-day event's last day; the draft keeps the exclusive end.

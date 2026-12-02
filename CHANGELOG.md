@@ -22,7 +22,13 @@ minor versions may still change behavior.
   recurring events (for now) and focus time or out-of-office events say
   why they cannot be changed. If the event changed in Google Calendar
   meanwhile, nothing is overwritten: the panel reads it again and says so.
-  Nothing is changed offline, and nothing is queued. A new Meet link shows
+  A deleted event goes from the panel at once with "Event deleted · Undo";
+  Google Calendar is told only when the notice ends, ten seconds later
+  (asleep, offline or with the panel closed before then, the event
+  stays). When Google cannot be reached mid-save, the panel says it could
+  not confirm the change rather than that nothing changed, and a retried
+  new event is never made twice. Nothing is changed offline, and nothing
+  is queued. A new Meet link shows
   "Meet link pending" until Google has made it. No new Google permission
   is asked.
 

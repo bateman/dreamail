@@ -105,7 +105,19 @@ final class CalendarPanelEditUITests: XCTestCase {
 
         popover(app, for: "Demo review")
         element(app, "calendarPopoverDelete").click()
-        XCTAssertTrue(waitFor(app, "Demo review", count: 0), "deleted, no prompt without guests")
+        XCTAssertTrue(waitFor(app, "Demo review", count: 0), "hidden at once, no prompt without guests")
+        let undo = element(app, "calendarPanelUndo")
+        XCTAssertTrue(undo.appears(timeout: 5), "Event deleted · Undo")
+        undo.click()
+        XCTAssertTrue(waitFor(app, "Demo review", count: 1), "Undo: back, nothing was sent")
+
+        popover(app, for: "Demo review")
+        element(app, "calendarPopoverDelete").click()
+        XCTAssertTrue(waitFor(app, "Demo review", count: 0))
+        XCTAssertTrue(UITestWait.until(15) { !self.element(app, "calendarPanelUndo").exists },
+                      "the notice ends after 10 s")
+        element(app, "calendarPanelRefresh").click()
+        XCTAssertTrue(waitFor(app, "Demo review", count: 0), "deleted in the (demo) calendar")
     }
 
     func testGuestPromptOnCreateAndDelete() {

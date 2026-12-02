@@ -73,6 +73,20 @@ private final class EditReplies: @unchecked Sendable {
     private let lock = NSLock()
     private var _writeStatus = 200
     private var _attendeesETag = "\"etag-own\""
+    private var _rejectMeet = false
+    private var _timeout = false
+
+    /// A create asking for a Meet link gets 400.
+    var rejectMeet: Bool {
+        get { lock.withLock { _rejectMeet } }
+        set { lock.withLock { _rejectMeet = newValue } }
+    }
+
+    /// Every write times out (it may or may not have reached Google).
+    var timeout: Bool {
+        get { lock.withLock { _timeout } }
+        set { lock.withLock { _timeout = newValue } }
+    }
 
     var writeStatus: Int {
         get { lock.withLock { _writeStatus } }
@@ -134,6 +148,10 @@ final class CalendarPanelEditTests: XCTestCase {
                     + #"\#(EditFixture.selfGuest),{"email":"g1@example.com","responseStatus":"accepted"},"#
                     + #"{"email":"room@example.com","resource":true,"responseStatus":"accepted"}]}"#, [:])
             }
+            if replies.rejectMeet, method == "POST", (request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? "")
+                .contains("conferenceData") {
+                return (400, #"{"error":{"errors":[{"reason":"invalid"}]}}"#, [:])
+            }
             guard replies.writeStatus == 200 else {
                 return (replies.writeStatus, #"{"error":{"errors":[{"reason":"conditionNotMet"}]}}"#, [:])
             }
@@ -152,7 +170,15 @@ final class CalendarPanelEditTests: XCTestCase {
         let keychain = CalendarStubKeychain()
         let deps = CalendarIntegration.Dependencies(
             enabled: true, database: { db }, steps: CalendarStubSteps().steps,
-            transport: net.transport, readRefreshToken: keychain.reader,
+            transport: CalendarTransport { request in
+                if replies.timeout, request.httpMethod != "GET",
+                   !(request.url?.path.hasSuffix("/freeBusy") ?? false) {
+                    _ = try await net.transport.data(request)
+                    throw URLError(.timedOut)
+                }
+                return try await net.transport.data(request)
+            },
+            readRefreshToken: keychain.reader,
             refresh: { _ in ("access-not-real", 3600) },
             deleteRefreshToken: { _ in errSecSuccess })
         let h = Harness(integration: CalendarIntegration(dependencies: deps), db: db, net: net, replies: replies)
@@ -230,8 +256,11 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertNil(b["attendees"])
         XCTAssertNil(b["conferenceData"])
         XCTAssertNil(b["description"], "empty fields are not sent")
-        XCTAssertEqual(try cached(h, "created").title, "Plan the week", "in the cache without a re-read")
-        XCTAssertEqual(try cached(h, "created").etag, "\"etag-written\"")
+        XCTAssertEqual(b["id"] as? String, d.newEventId, "a client-made id: a retry cannot duplicate")
+        XCTAssertTrue(d.newEventId.allSatisfy { ("a"..."v").contains($0) || ("0"..."9").contains($0) },
+                      "Google's base32hex")
+        XCTAssertEqual(try cached(h, d.newEventId).title, "Plan the week", "in the cache without a re-read")
+        XCTAssertEqual(try cached(h, d.newEventId).etag, "\"etag-written\"")
     }
 
     func testCreateWithGuestsAndMeet() async throws {
@@ -253,11 +282,69 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertFalse((meet?["requestId"] as? String ?? "").isEmpty)
         XCTAssertEqual(b["description"] as? String, "Agenda &lt;b&gt;1&lt;/b&gt; &amp; more",
                        "Calendar reads descriptions as HTML: typed text stays text")
-        XCTAssertEqual(try cached(h, "created").conferenceStatus, "pending", "the popover says Meet link pending")
+        XCTAssertEqual(try cached(h, d.newEventId).conferenceStatus, "pending", "the popover says Meet link pending")
 
         // "Don't send".
         _ = await create(h, d, send: .none)
         XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+    }
+
+    func testARetriedCreateIsNeverADuplicate() async throws {
+        let h = try await harness()
+        h.replies.timeout = true
+        var d = draft()
+        d.title = "Maybe sent"
+        let lost = await create(h, d)
+        XCTAssertEqual(lost, .refused(CalendarIntegration.unconfirmedMessage),
+                       "it may have reached Google: never \"nothing was changed\"")
+        h.replies.timeout = false
+        h.replies.writeStatus = 409
+        let retried = await create(h, d)
+        XCTAssertTrue(retried.saved, "Google has the id already: saved")
+        XCTAssertEqual(Set(writes(h).compactMap { body($0)["id"] as? String }), [d.newEventId], "the same id twice")
+    }
+
+    func testServerErrorIsUnconfirmedAndReadsAgain() async throws {
+        let h = try await harness()
+        h.replies.writeStatus = 503
+        let lists = h.net.requests.filter { $0.url?.path.hasSuffix("/events") ?? false }.count
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.title = "Maybe"
+        let result = await update(h, solo, d)
+        XCTAssertEqual(result, .refused(CalendarIntegration.unconfirmedMessage))
+        XCTAssertGreaterThan(h.net.requests.filter { $0.url?.path.hasSuffix("/events") ?? false }.count, lists)
+    }
+
+    func testRefusedMeetCreatesTheEventWithoutIt() async throws {
+        let h = try await harness()
+        h.replies.rejectMeet = true
+        var d = draft()
+        d.addMeet = true
+        let result = await create(h, d)
+        XCTAssertEqual(result, CalendarPanelWriteResult(saved: true, message: CalendarIntegration.meetFailedMessage))
+        XCTAssertEqual(writes(h).count, 2)
+        XCTAssertNil(body(writes(h).last)["conferenceData"])
+        XCTAssertNil(query(writes(h).last)["conferenceDataVersion"])
+    }
+
+    func testAllDayLengthIsKeptInDaysAcrossDST() {
+        var rome = Calendar(identifier: .gregorian)
+        rome.timeZone = TimeZone(identifier: "Europe/Rome")!
+        func midnight(_ m: Int, _ d: Int) -> Date { rome.date(from: DateComponents(year: 2026, month: m, day: d))! }
+        // Two days over 25 October (25 hours) and over 29 March (23 hours).
+        for (from, to) in [((10, 24), (10, 26)), ((3, 28), (3, 30))] {
+            var d = draft(from: 0, to: 1)
+            d.isAllDay = true
+            d.start = midnight(10, 1)
+            d.end = midnight(10, 3)
+            let moved = d.movingStart(to: midnight(from.0, from.1), calendar: rome)
+            XCTAssertEqual(moved.start, midnight(from.0, from.1))
+            XCTAssertEqual(moved.end, midnight(to.0, to.1), "two days, not 48 hours")
+        }
+        var timed = draft(from: 9, to: 10)
+        timed = timed.movingStart(to: at(12), calendar: rome)
+        XCTAssertEqual(timed.end, at(13))
     }
 
     func testAllDayCreateSendsDatesWithAnExclusiveEnd() async throws {

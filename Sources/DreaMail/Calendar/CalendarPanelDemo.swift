@@ -304,11 +304,14 @@ enum CalendarPanelDemo {
             }
         }
 
-        func insert(_ body: [String: Any], calendarId: String) -> [String: Any] {
+        /// Nil when the client-made id is taken (Google's 409).
+        func insert(_ body: [String: Any], calendarId: String) -> [String: Any]? {
             lock.withLock {
                 counter += 1
+                let id = body["id"] as? String ?? "created\(counter)"
+                guard !created.values.joined().contains(where: { $0["id"] as? String == id }) else { return nil }
                 var item = body
-                item["id"] = "created\(counter)"
+                item["id"] = id
                 item["status"] = "confirmed"
                 item["etag"] = "\"1\""
                 item["organizer"] = ["email": calendarId, "self": true] as [String: Any]
@@ -397,7 +400,8 @@ enum CalendarPanelDemo {
         func json(_ value: [String: Any]) -> Data { (try? JSONSerialization.data(withJSONObject: value)) ?? Data() }
         if parts.count == 2 {
             guard method == "POST", let object else { return nil }
-            return (200, json(writes.insert(object, calendarId: calendarId)))
+            guard let item = writes.insert(object, calendarId: calendarId) else { return (409, Data()) }
+            return (200, json(item))
         }
         guard let eventId = parts[2].removingPercentEncoding,
               let item = writes.current(calendarId: calendarId, eventId: eventId,

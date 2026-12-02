@@ -50,6 +50,17 @@ struct CalendarPanelView: View {
     @State private var pendingWrite: PendingWrite?
     @State private var writing = false
     @State private var writeMessage: String?
+    /// A delete waiting out its "Event deleted · Undo" notice (DEC-095's
+    /// 10 s, as Google Calendar's own): hidden here, sent when it ends.
+    @State private var undoDelete: UndoDelete?
+
+    struct UndoDelete: Equatable {
+        let id = UUID()
+        let record: CalendarPanelEventRecord
+        let send: CalendarClient.SendUpdates
+    }
+
+    static let undoWindow: TimeInterval = 10
 
     struct Editing: Identifiable {
         let id = UUID()
@@ -109,6 +120,7 @@ struct CalendarPanelView: View {
         VStack(spacing: 0) {
             header
             statusRow
+            if undoDelete != nil { undoBanner }
             if let writeMessage { writeBanner(writeMessage) }
             Divider()
             allDayBand
@@ -144,6 +156,21 @@ struct CalendarPanelView: View {
         // Back in front, or awake again: refresh now, not at the next tick.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !offline { Task { await refresh(scopeAccounts) } }
+        }
+        // The delete waits out its notice; asleep, offline or closed
+        // before then, the event stays.
+        .task(id: undoDelete?.id) {
+            guard let pending = undoDelete else { return }
+            try? await Task.sleep(nanoseconds: UInt64(Self.undoWindow * 1_000_000_000))
+            guard !Task.isCancelled, undoDelete?.id == pending.id else { return }
+            undoDelete = nil
+            guard !offline else { return }
+            perform(PendingWrite(kind: .delete(pending.record), editing: nil), pending.send, now: true)
+        }
+        .onChange(of: offline) { if offline { undoDelete = nil } }
+        .onDisappear { undoDelete = nil }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            undoDelete = nil
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
@@ -280,7 +307,17 @@ struct CalendarPanelView: View {
         if editing.full { sheet = editing } else { quick = editing }
     }
 
-    private func perform(_ write: PendingWrite, _ send: CalendarClient.SendUpdates) {
+    /// `now`: a delete is sent at once (its notice ended); otherwise it
+    /// waits out "Event deleted · Undo" first.
+    private func perform(_ write: PendingWrite, _ send: CalendarClient.SendUpdates, now: Bool = false) {
+        if case .delete(let record) = write.kind, !now {
+            // A new notice replaces the previous one, whose delete goes.
+            if let previous = undoDelete {
+                perform(PendingWrite(kind: .delete(previous.record), editing: nil), previous.send, now: true)
+            }
+            undoDelete = UndoDelete(record: record, send: send)
+            return
+        }
         writing = true
         writeMessage = nil
         let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
@@ -353,6 +390,29 @@ struct CalendarPanelView: View {
                 quick = nil
                 sheet = more
             })
+    }
+
+    private var undoBanner: some View {
+        HStack(spacing: 6) {
+            Text("Event deleted")
+                .font(.system(size: 11))
+                .accessibilityIdentifier("calendarPanelUndoNotice")
+            Spacer(minLength: 0)
+            Button("Undo") { undoDelete = nil }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11, weight: .semibold))
+                .accessibilityIdentifier("calendarPanelUndo")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.secondary.opacity(0.12))
+    }
+
+    /// The day's events, less one waiting out its delete notice.
+    private var shownEvents: [CalendarDayEvent] {
+        guard let pending = undoDelete?.record else { return events }
+        let hidden = "\(pending.accountId)/\(pending.calendarId)/\(pending.eventId)"
+        return events.filter { $0.id != hidden }
     }
 
     private func writeBanner(_ message: String) -> some View {
@@ -578,7 +638,7 @@ struct CalendarPanelView: View {
     // MARK: All-day band
 
     private var allDayBand: some View {
-        let all = CalendarDayLayout.allDayEvents(events, on: day)
+        let all = CalendarDayLayout.allDayEvents(shownEvents, on: day)
         let limit = CalendarDayLayout.allDayRows
         let shown = allDayExpanded || all.count <= limit ? all : Array(all.prefix(limit - 1))
         return HStack(alignment: .top, spacing: 0) {
@@ -654,7 +714,7 @@ struct CalendarPanelView: View {
                             })
                             .accessibilityHidden(true)
                         newEventPlaceholder(day: shownDay, width: width)
-                        ForEach(CalendarDayLayout.layout(events, on: shownDay), id: \.event.id) { placed in
+                        ForEach(CalendarDayLayout.layout(shownEvents, on: shownDay), id: \.event.id) { placed in
                             eventChip(placed.event, compact: placed.isShort)
                                 .frame(width: max(placed.width * width - 2, 0),
                                        height: max(placed.height - 2, 0))

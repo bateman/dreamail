@@ -632,27 +632,47 @@ actor CalendarClient {
         case all, none
     }
 
-    /// events.insert. `conference`: the body asks for a Meet link
+    /// events.insert of a JSON body (`CalendarEventBody.insert`, which sets
+    /// the client-made `id`). `conference`: the body asks for a Meet link
     /// (`conferenceData.createRequest`), which needs `conferenceDataVersion=1`.
-    func insertEvent(calendarId: String, body: [String: Any], sendUpdates: SendUpdates,
+    func insertEvent(calendarId: String, body: Data, sendUpdates: SendUpdates,
                      conference: Bool) async throws -> GCalendarEvent {
         try require(.writeEvents)
         var query = ["sendUpdates": sendUpdates.rawValue, "fields": Self.eventFields]
         if conference { query["conferenceDataVersion"] = "1" }
         let data = try await send("POST", "/calendars/\(Self.pathSegment(calendarId))/events",
-                                  query: query, jsonBody: body)
+                                  query: query, rawBody: body)
         return try Self.decode(GCalendarEvent.self, data)
     }
 
-    /// events.patch under the cached ETag: a change made elsewhere since
-    /// fails with 412, never overwritten.
-    func patchEvent(calendarId: String, eventId: String, etag: String, body: [String: Any],
-                    sendUpdates: SendUpdates, conference: Bool) async throws -> GCalendarEvent {
+    /// events.patch of a JSON body under the cached ETag: a change made
+    /// elsewhere since fails with 412, never overwritten. `guests`: the
+    /// guest list changed from `old` to `new`; Google's own attendee list is
+    /// read first and the change merged into it (Calendar replaces arrays
+    /// on patch), and a list whose ETag is not `etag` fails as a 412 too.
+    func patchEvent(calendarId: String, eventId: String, etag: String, body: Data,
+                    guests: (old: [String], new: [String])?, sendUpdates: SendUpdates,
+                    conference: Bool) async throws -> GCalendarEvent {
         try require(.writeEvents)
+        var payload = body
+        if let guests {
+            let read = try await send("GET", Self.eventPath(calendarId, eventId),
+                                      query: ["fields": "attendees,etag"])
+            guard let current = (try? JSONSerialization.jsonObject(with: read)) as? [String: Any],
+                  var object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else {
+                throw CalendarError.badResponse
+            }
+            guard current["etag"] as? String == etag else {
+                throw CalendarError.http(412, reason: "etagChanged")
+            }
+            object["attendees"] = CalendarEventBody.mergedAttendees(
+                current["attendees"] as? [[String: Any]] ?? [], oldGuests: guests.old, newGuests: guests.new)
+            payload = try JSONSerialization.data(withJSONObject: object)
+        }
         var query = ["sendUpdates": sendUpdates.rawValue, "fields": Self.eventFields]
         if conference { query["conferenceDataVersion"] = "1" }
         let data = try await send("PATCH", Self.eventPath(calendarId, eventId), query: query,
-                                  headers: ["If-Match": etag], jsonBody: body)
+                                  headers: ["If-Match": etag], rawBody: payload)
         return try Self.decode(GCalendarEvent.self, data)
     }
 
@@ -675,20 +695,6 @@ actor CalendarClient {
                                           "fields": Self.eventFields],
                                   headers: ["If-Match": etag])
         return try Self.decode(GCalendarEvent.self, data)
-    }
-
-    /// The event's attendees as Google has them, whole (resources, guests
-    /// past the panel's cap, every field), with its ETag: a guest-list edit
-    /// is merged into this, since Calendar replaces arrays on patch.
-    func attendeesForEdit(calendarId: String, eventId: String) async throws
-        -> (etag: String?, attendees: [[String: Any]]) {
-        try require(.writeEvents)
-        let data = try await send("GET", Self.eventPath(calendarId, eventId),
-                                  query: ["fields": "attendees,etag"])
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw CalendarError.badResponse
-        }
-        return (object["etag"] as? String, object["attendees"] as? [[String: Any]] ?? [])
     }
 
     private static func eventPath(_ calendarId: String, _ eventId: String) -> String {
@@ -841,7 +847,7 @@ actor CalendarClient {
 
     private func send(_ method: String, _ path: String, query: [String: String] = [:],
                       headers: [String: String] = [:],
-                      jsonBody: [String: Any]? = nil) async throws -> Data {
+                      jsonBody: [String: Any]? = nil, rawBody: Data? = nil) async throws -> Data {
         var refreshedAfter401 = false
         while true {
             var request = URLRequest(url: try Self.url(path: path, query: query))
@@ -851,6 +857,9 @@ actor CalendarClient {
             if let jsonBody {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONSerialization.data(withJSONObject: jsonBody)
+            } else if let rawBody {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = rawBody
             }
             let (data, response) = try await transport.data(request)
             let http = response as? HTTPURLResponse

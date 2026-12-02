@@ -38,6 +38,10 @@ struct CalendarEventDraft: Equatable, Sendable {
     /// A timed event's zone: the event's own when editing, else the
     /// display zone (the Mac's, DEC-112).
     var timeZone: String
+    /// A new event's id, made here and sent with the insert: a retry after
+    /// a timeout finds the event already there (409) instead of making a
+    /// second one. Lower-case hex, within Google's base32hex (a–v, 0–9).
+    var newEventId = CalendarEventDraft.makeEventId()
 
     init(accountId: String, calendarId: String, start: Date, end: Date, timeZone: String) {
         self.accountId = accountId
@@ -45,6 +49,26 @@ struct CalendarEventDraft: Equatable, Sendable {
         self.start = start
         self.end = end
         self.timeZone = timeZone
+    }
+
+    static func makeEventId() -> String {
+        UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    /// The start moved, the length kept: in whole days for an all-day event
+    /// (a 23- or 25-hour day in between changes nothing), else in seconds.
+    func movingStart(to newStart: Date, calendar: Calendar) -> CalendarEventDraft {
+        var moved = self
+        if isAllDay {
+            let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start),
+                                               to: calendar.startOfDay(for: end)).day ?? 1
+            moved.start = calendar.startOfDay(for: newStart)
+            moved.end = calendar.date(byAdding: .day, value: max(days, 0), to: moved.start) ?? moved.start
+        } else {
+            moved.start = newStart
+            moved.end = newStart.addingTimeInterval(max(end.timeIntervalSince(start), 0))
+        }
+        return moved
     }
 
     /// The cached event, as the editor opens it. An all-day event's days
@@ -60,7 +84,7 @@ struct CalendarEventDraft: Equatable, Sendable {
             end = Self.sameDay(record.endAt, from: source, to: zone)
         }
         self.init(accountId: record.accountId, calendarId: record.calendarId, start: start,
-                  end: end, timeZone: record.timeZone ?? zone.identifier)
+                  end: end, timeZone: record.timeZone ?? calendarZone ?? zone.identifier)
         title = record.title == CalendarPanelStore.untitled ? "" : record.title
         isAllDay = record.isAllDay
         location = record.location
@@ -219,7 +243,7 @@ enum CalendarGuestPrompt: Equatable, Sendable {
 enum CalendarEventBody {
     /// Guests per event, as the panel caches them (§7.2).
     static let maxGuests = CalendarPanelStore.maxAttendees
-    static let maxTitle = 1_000
+    static let maxTitle = CalendarPanelStore.maxLine
     static let maxDescription = CalendarPanelStore.maxDetails
 
     static func hasGuests(_ event: CalendarPanelEventRecord) -> Bool {
@@ -304,9 +328,10 @@ enum CalendarEventBody {
         ["createRequest": ["requestId": requestId, "conferenceSolutionKey": ["type": "hangoutsMeet"]]]
     }
 
-    /// events.insert: only the fields the user filled.
+    /// events.insert: the client-made id and the fields the user filled.
     static func insert(_ d: CalendarEventDraft, displayZone: TimeZone, requestId: String) -> [String: Any] {
         var body: [String: Any] = [
+            "id": d.newEventId,
             "start": time(d.start, allDay: d.isAllDay, eventZone: d.timeZone, displayZone: displayZone,
                           clearing: false),
             "end": time(d.end, allDay: d.isAllDay, eventZone: d.timeZone, displayZone: displayZone,
@@ -362,18 +387,19 @@ enum CalendarEventBody {
     /// Google's attendee entries, whole, minus the guests the user removed,
     /// plus the ones added: rooms, guests past the panel's cap and every
     /// answer stay as they are.
-    static func mergedAttendees(_ current: [[String: Any]], from old: CalendarEventDraft,
-                                to new: CalendarEventDraft) -> [[String: Any]] {
-        let before = Set(old.guests.map { $0.lowercased() })
-        let after = Set(new.guests.map { $0.lowercased() })
+    static func mergedAttendees(_ current: [[String: Any]], oldGuests: [String],
+                                newGuests: [String]) -> [[String: Any]] {
+        let before = Set(oldGuests.map { $0.lowercased() })
+        let after = Set(newGuests.map { $0.lowercased() })
         let removed = before.subtracting(after)
+        let added = after.subtracting(before)
         var kept = current.filter { entry in
             guard let email = (entry["email"] as? String)?.lowercased() else { return true }
             return !removed.contains(email) || (entry["self"] as? Bool) == true
         }
-        let present = Set(kept.compactMap { ($0["email"] as? String)?.lowercased() })
-        for email in new.guests where after.subtracting(before).contains(email.lowercased())
-            && !present.contains(email.lowercased()) {
+        var present = Set(kept.compactMap { ($0["email"] as? String)?.lowercased() })
+        for email in newGuests where added.contains(email.lowercased())
+            && present.insert(email.lowercased()).inserted {
             kept.append(["email": email])
         }
         return kept
@@ -438,7 +464,8 @@ struct CalendarPanelWriteResult: Equatable, Sendable {
 extension CalendarIntegration {
     static let changedElsewhereMessage = "This event changed in Google Calendar. Check it and try again."
     static let goneMessage = "This event is no longer in Google Calendar."
-    static let offlineWriteMessage = "You're offline. Nothing was changed in Google Calendar."
+    /// The request may have reached Google: never "nothing was changed".
+    static let unconfirmedMessage = "Couldn't confirm the change. Check Google Calendar."
     static let meetFailedMessage = "The event was saved without a Google Meet link."
     static let notAllowedMessage = "This change isn't allowed for this event."
     static let lossyTextMessage = "This text has formatting or length DreaMail can't keep. "
@@ -461,44 +488,57 @@ extension CalendarIntegration {
                                            offline: offline)
     }
 
-    /// Quick create and "More options" → Save.
+    /// Quick create and "More options" → Save. The draft's own event id
+    /// makes a retry safe: Google answers 409 for an id it already has.
     func panelCreate(_ draft: CalendarEventDraft, sendUpdates: CalendarClient.SendUpdates, offline: Bool,
                      window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
-        switch await writeSetup(accountId: draft.accountId, offline: offline) {
-        case .failure(let refusal): return refusal.result
-        case .success(let value): setup = value
+        do { setup = try await writeSetup(accountId: draft.accountId, offline: offline) } catch {
+            return Self.refusal(error)
         }
         guard let calendar = await panelCalendar(draft.accountId, draft.calendarId),
               CalendarPanelPermissions.isWritable(calendar) else {
             return .refused(CalendarPanelPermissions.readOnlyNote)
         }
         if let problem = CalendarEventBody.problem(draft) { return .refused(problem) }
-        let body = CalendarEventBody.insert(draft, displayZone: zone, requestId: UUID().uuidString)
+        let notify: CalendarClient.SendUpdates = draft.guests.isEmpty ? .none : sendUpdates
+        var body = CalendarEventBody.insert(draft, displayZone: zone, requestId: UUID().uuidString)
+        var message: String?
         do {
-            let event = try await setup.client.insertEvent(calendarId: draft.calendarId, body: body,
-                                                           sendUpdates: draft.guests.isEmpty ? .none : sendUpdates,
-                                                           conference: draft.addMeet)
+            let event: GCalendarEvent
+            do {
+                event = try await setup.client.insertEvent(calendarId: draft.calendarId, body: Self.json(body),
+                                                           sendUpdates: notify, conference: draft.addMeet)
+            } catch CalendarError.http(let code, _) where draft.addMeet && (code == 400 || code == 403) {
+                // Google refused the Meet link: the event without it, as
+                // "Add to Calendar" does (`CalendarClient.importEvent`).
+                body["conferenceData"] = nil
+                event = try await setup.client.insertEvent(calendarId: draft.calendarId, body: Self.json(body),
+                                                           sendUpdates: notify, conference: false)
+                message = Self.meetFailedMessage
+            }
             let record = await cache(event, accountId: draft.accountId, calendar: calendar, zone: zone,
                                      window: window, started: setup.started)
-            return CalendarPanelWriteResult(saved: true,
-                                            message: record?.conferenceStatus == "failure"
-                                                ? Self.meetFailedMessage : nil)
+            if record?.conferenceStatus == "failure" { message = Self.meetFailedMessage }
+            return CalendarPanelWriteResult(saved: true, message: message)
+        } catch CalendarError.http(409, _) {
+            // A retry of a create that went: it is there already.
+            await panelRefresh(accountId: draft.accountId, window: window, zone: zone)
+            return CalendarPanelWriteResult(saved: true, message: nil)
         } catch {
             return await writeFailure(error, accountId: draft.accountId, window: window, zone: zone)
         }
     }
 
     /// The editor's Save on an existing event: a patch of what changed
-    /// (guests merged into Google's own list), then a move when the
-    /// calendar changed, each under the ETag it was read with.
+    /// (guests merged into Google's own list by the client), then a move
+    /// when the calendar changed, each under the ETag it was read with.
     func panelUpdate(_ event: CalendarPanelEventRecord, to draft: CalendarEventDraft,
                      sendUpdates: CalendarClient.SendUpdates, offline: Bool,
                      window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
-        switch await writeSetup(accountId: event.accountId, offline: offline) {
-        case .failure(let refusal): return refusal.result
-        case .success(let value): setup = value
+        do { setup = try await writeSetup(accountId: event.accountId, offline: offline) } catch {
+            return Self.refusal(error)
         }
         let sourceCalendar = await panelCalendar(event.accountId, event.calendarId)
         let p = CalendarPanelPermissions.of(event, calendar: sourceCalendar,
@@ -533,51 +573,37 @@ extension CalendarIntegration {
         let notify: CalendarClient.SendUpdates =
             CalendarGuestPrompt.forUpdate(from: old, to: draft, hadHiddenGuests: event.guestsHidden
                                               || event.attendeesOmitted) == nil ? .none : sendUpdates
-        var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        let body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
         var current = etag
-        var patched: GCalendarEvent?
-        do {
-            if guests {
-                let read = try await setup.client.attendeesForEdit(calendarId: event.calendarId,
-                                                                   eventId: event.eventId)
-                // Changed since the panel read it: never merged into.
-                guard read.etag == etag else {
-                    await panelRefresh(accountId: event.accountId, window: window, zone: zone)
-                    return .refused(Self.changedElsewhereMessage)
-                }
-                body["attendees"] = CalendarEventBody.mergedAttendees(read.attendees, from: old, to: draft)
-            }
-            if !body.isEmpty {
+        var patched = false
+        if !body.isEmpty || guests {
+            do {
                 let written = try await setup.client.patchEvent(
-                    calendarId: event.calendarId, eventId: event.eventId, etag: etag, body: body,
+                    calendarId: event.calendarId, eventId: event.eventId, etag: etag, body: Self.json(body),
+                    guests: guests ? (old: old.guests, new: draft.guests) : nil,
                     sendUpdates: notify, conference: meet)
-                patched = written
+                patched = true
                 current = written.etag ?? etag
-                _ = await cache(written, accountId: event.accountId, calendar: source, zone: zone,
-                                window: window, started: setup.started)
+                await cache(written, accountId: event.accountId, calendar: source, zone: zone,
+                            window: window, started: setup.started)
+            } catch {
+                return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
+                                          event: event)
             }
-        } catch {
-            return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
-                                      event: event)
         }
         guard let destination else { return CalendarPanelWriteResult(saved: true, message: nil) }
         do {
             let written = try await setup.client.moveEvent(calendarId: event.calendarId, eventId: event.eventId,
                                                            etag: current, destination: destination.calendarId,
                                                            sendUpdates: .none)
-            if generation[event.accountId, default: 0] == setup.started {
-                try? await deps.database().write {
-                    try CalendarPanelStore.deleteEvent($0, accountId: event.accountId,
-                                                       calendarId: event.calendarId, eventId: event.eventId)
-                }
-            }
-            _ = await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
-                            window: window, started: setup.started)
+            await dropCached(event, started: setup.started, window: window, zone: zone)
+            await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
+                        window: window, started: setup.started)
             return CalendarPanelWriteResult(saved: true, message: nil)
         } catch {
             let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                              event: event)
-            guard patched != nil else { return failure }
+            guard patched else { return failure }
             // The changes went; only the move did not.
             return CalendarPanelWriteResult(
                 saved: true, message: "Saved, but not moved to \(destination.name). " + (failure.message ?? ""))
@@ -585,12 +611,12 @@ extension CalendarIntegration {
     }
 
     /// Delete, or a guest's "remove from my calendar" (`sendUpdates=none`).
+    /// The panel sends it once its "Event deleted · Undo" notice ends.
     func panelDelete(_ event: CalendarPanelEventRecord, sendUpdates: CalendarClient.SendUpdates,
                      offline: Bool, window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let setup: WriteSetup
-        switch await writeSetup(accountId: event.accountId, offline: offline) {
-        case .failure(let refusal): return refusal.result
-        case .success(let value): setup = value
+        do { setup = try await writeSetup(accountId: event.accountId, offline: offline) } catch {
+            return Self.refusal(error)
         }
         let calendar = await panelCalendar(event.accountId, event.calendarId)
         let p = CalendarPanelPermissions.of(event, calendar: calendar, canWrite: setup.grant.canWriteEvents,
@@ -611,7 +637,7 @@ extension CalendarIntegration {
             return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                       event: event)
         }
-        await dropCached(event, started: setup.started)
+        await dropCached(event, started: setup.started, window: window, zone: zone)
         return CalendarPanelWriteResult(saved: true, message: nil)
     }
 
@@ -623,32 +649,46 @@ extension CalendarIntegration {
         let started: Int
     }
 
+    /// A write refused before any request, with the panel's sentence.
     struct WriteRefusal: Error {
-        let result: CalendarPanelWriteResult
+        let message: String
+    }
+
+    static func refusal(_ error: Error) -> CalendarPanelWriteResult {
+        .refused((error as? WriteRefusal)?.message ?? notAllowedMessage)
+    }
+
+    /// A body for the client: JSON bytes, so no dictionary crosses into its
+    /// actor.
+    static func json(_ body: [String: Any]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: body)
     }
 
     /// Every write's first checks, before any request: the switch, no
     /// network (DEC-110: no queue), a connected account whose grant writes
     /// events, no rate-limit pause.
-    private func writeSetup(accountId: String, offline: Bool) async -> Result<WriteSetup, WriteRefusal> {
-        guard deps.enabled else { return .failure(WriteRefusal(result: .refused(CalendarFeatures.disabledMessage))) }
-        guard !offline else { return .failure(WriteRefusal(result: .refused(CalendarPanelPermissions.offlineNote))) }
+    private func writeSetup(accountId: String, offline: Bool) async throws -> WriteSetup {
+        guard deps.enabled else { throw WriteRefusal(message: CalendarFeatures.disabledMessage) }
+        guard !offline else { throw WriteRefusal(message: CalendarPanelPermissions.offlineNote) }
         if !loaded.contains(accountId) { await load(accountId: accountId) }
         guard case .connected(let grant) = status(for: accountId) else {
-            return .failure(WriteRefusal(result: .refused(CalendarError.notGranted(nil).errorDescription ?? "")))
+            throw WriteRefusal(message: CalendarError.notGranted(nil).errorDescription ?? Self.notAllowedMessage)
         }
-        guard grant.canWriteEvents else {
-            return .failure(WriteRefusal(result: .refused(CalendarPanelPermissions.noWriteNote)))
-        }
-        guard !isPaused(accountId) else { return .failure(WriteRefusal(result: .refused(Self.slowDownMessage))) }
-        return .success(WriteSetup(client: client(accountId, grant), grant: grant,
-                                   started: generation[accountId, default: 0]))
+        guard grant.canWriteEvents else { throw WriteRefusal(message: CalendarPanelPermissions.noWriteNote) }
+        guard !isPaused(accountId) else { throw WriteRefusal(message: Self.slowDownMessage) }
+        return WriteSetup(client: client(accountId, grant), grant: grant, started: generation[accountId, default: 0])
     }
 
     private func panelCalendar(_ accountId: String, _ calendarId: String) async -> CalendarPanelCalendarRecord? {
         try? await deps.database().read {
             try CalendarPanelCalendarRecord.fetchOne($0, key: ["accountId": accountId, "calendarId": calendarId])
         }
+    }
+
+    /// A refresh under way read the window before this write: it would put
+    /// the old version back, so the account is read once more after it.
+    private func refreshAgainIfRunning(_ accountId: String, window: DateInterval, zone: TimeZone) {
+        if panelRefreshing.contains(accountId) { panelRefreshAgain[accountId] = (window, zone) }
     }
 
     /// The written event into the cache at once, unless the account was
@@ -661,22 +701,27 @@ extension CalendarIntegration {
                                                palette: panelPalettes[accountId])
         guard let record, generation[accountId, default: 0] == started else { return record }
         try? await deps.database().write { try CalendarPanelStore.upsert($0, record, window: window) }
+        refreshAgainIfRunning(accountId, window: window, zone: zone)
         panelRevision += 1
         return record
     }
 
-    private func dropCached(_ event: CalendarPanelEventRecord, started: Int) async {
+    private func dropCached(_ event: CalendarPanelEventRecord, started: Int, window: DateInterval,
+                            zone: TimeZone) async {
         guard generation[event.accountId, default: 0] == started else { return }
         try? await deps.database().write {
             try CalendarPanelStore.deleteEvent($0, accountId: event.accountId, calendarId: event.calendarId,
                                                eventId: event.eventId)
         }
+        refreshAgainIfRunning(event.accountId, window: window, zone: zone)
         panelRevision += 1
     }
 
     /// A failed write: 412 reads the account again and says the event
     /// changed; a vanished event leaves the cache; a rate limit pauses the
-    /// account; no network is said as such and nothing is retried.
+    /// account; a timeout, a lost connection or a server error may have
+    /// reached Google, so the account is read again and the panel says it
+    /// could not confirm. Nothing is retried.
     private func writeFailure(_ error: Error, accountId: String, window: DateInterval, zone: TimeZone,
                               event: CalendarPanelEventRecord? = nil) async -> CalendarPanelWriteResult {
         switch error as? CalendarError {
@@ -684,16 +729,23 @@ extension CalendarIntegration {
             await panelRefresh(accountId: accountId, window: window, zone: zone)
             return .refused(Self.changedElsewhereMessage)
         case .http(let code, _)? where code == 404 || code == 410:
-            if let event { await dropCached(event, started: generation[accountId, default: 0]) }
+            if let event {
+                await dropCached(event, started: generation[accountId, default: 0], window: window, zone: zone)
+            }
             return .refused(Self.goneMessage)
+        case .http(let code, _)? where code >= 500:
+            await panelRefresh(accountId: accountId, window: window, zone: zone)
+            return .refused(Self.unconfirmedMessage)
         case .rateLimited?:
             notePanelFailure(error, accountId: accountId)
             return .refused(Self.slowDownMessage)
         case .notGranted(.none)?:
             notePanelFailure(error, accountId: accountId)
             return .refused(Self.message(for: error))
+        case nil where TransientNetworkError.isTransient(error):
+            await panelRefresh(accountId: accountId, window: window, zone: zone)
+            return .refused(Self.unconfirmedMessage)
         default:
-            if TransientNetworkError.isTransient(error) { return .refused(Self.offlineWriteMessage) }
             return .refused(Self.message(for: error))
         }
     }
