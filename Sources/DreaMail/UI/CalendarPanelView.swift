@@ -231,6 +231,7 @@ struct CalendarPanelView: View {
             integration.panelOwnsKeys = selected != nil
             Self.trace($selectionTrail, "now \(selected ?? "nil")")
         }
+        .onChange(of: opened) { Self.trace($selectionTrail, "popover \(opened ?? "closed")") }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -1052,7 +1053,10 @@ struct CalendarPanelView: View {
         // needs some distance first, so a click is never a move. The
         // double click is simultaneous: the first click selects at once.
         .onTapGesture { selectEvent(event) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { openDetails(event) })
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            Self.trace($selectionTrail, "double \(event.id)")
+            openDetails(event)
+        })
         .gesture(dragGesture(event, day: dragDay ?? DateInterval(), resize: false),
                  including: dragDay == nil ? .subviews : .all)
         .contextMenu { eventMenu(event, permissions: permissions) }
@@ -1150,7 +1154,7 @@ struct CalendarPanelView: View {
     /// The probe's trail, kept short; nothing outside the UI tests.
     private static func trace(_ trail: Binding<[String]>, _ step: String) {
         guard UITestCalendarProbe.isOn else { return }
-        trail.wrappedValue = Array((trail.wrappedValue + [step]).suffix(8))
+        trail.wrappedValue = Array((trail.wrappedValue + [step]).suffix(16))
     }
 
     /// The mailbox's key monitor runs first and takes Return and Space for
@@ -1168,8 +1172,14 @@ struct CalendarPanelView: View {
                 let inside = CalendarPanelKeys.isInside(event.locationInWindow,
                                                         contentHeight: content.bounds.height,
                                                         panel: frame.wrappedValue)
-                Self.trace(trail, "mouse \(inside ? "in" : "out") at \(event.locationInWindow) "
-                    + "of \(content.bounds.height) panel \(frame.wrappedValue) was \(selected.wrappedValue ?? "nil")")
+                if UITestCalendarProbe.isOn {
+                    let place: String = inside ? "in" : "out"
+                    let window: String = event.window.map { String(describing: type(of: $0)) } ?? "nil"
+                    let key: String = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil"
+                    let was: String = selected.wrappedValue ?? "nil"
+                    let step = "mouse\(event.clickCount) \(place) at \(event.locationInWindow) window \(window) "
+                    Self.trace(trail, step + "key \(key) was \(was)")
+                }
                 if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
             }
