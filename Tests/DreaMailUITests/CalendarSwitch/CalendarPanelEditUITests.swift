@@ -148,7 +148,8 @@ final class CalendarPanelEditUITests: XCTestCase {
         XCTAssertTrue(waitFor(app, "Guest check", count: 0))
     }
 
-    /// Another day opens at 8:00: the slot at 8:00 is empty in the demo.
+    /// Another day opens at 8:00. 12:00–13:00 is empty in the demo and in
+    /// the middle of the visible hours, away from the scroll view's edges.
     func testQuickCreateFromAnEmptySlot() {
         let app = launch()
         open(app)
@@ -157,9 +158,10 @@ final class CalendarPanelEditUITests: XCTestCase {
         XCTAssertTrue(grid.appears(timeout: 5))
         XCTAssertTrue(waitFor(app, "Design review", count: 1), "the next demo day")
         let slot = grid.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 120, dy: 8.25 * 48))
+            .withOffset(CGVector(dx: 120, dy: 12.25 * 48))
         slot.click()
-        XCTAssertTrue(element(app, "calendarQuickCreate").appears(timeout: 5), "quick create")
+        XCTAssertTrue(element(app, "calendarQuickCreate").appears(timeout: 5),
+                      "quick create (write message shown: \(element(app, "calendarPanelWriteMessage").exists))")
         type(app, into: "calendarEditorTitle", "Quick one")
         element(app, "calendarEditorMoreOptions").click()
         XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "More options: the full editor")
