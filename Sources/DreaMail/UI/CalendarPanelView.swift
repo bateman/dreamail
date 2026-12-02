@@ -1079,6 +1079,28 @@ struct CalendarPanelView: View {
         .opacity(isPast ? 0.6 : 1)
         .clipped()
         .contentShape(Rectangle())
+        // The element is the drawn block, made before the gestures, the
+        // menu and the popover: made after them, its frame came out wider
+        // than the block, and XCUITest's click at its centre landed on the
+        // neighbouring event (CI, the selection probe's trail).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([event.title, times ?? "All day", "calendar \(event.calendarName)"]
+            + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
+            .joined(separator: ", "))
+        .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
+        // XCUITest on macOS does not read `isSelected` from the trait: the
+        // value says it too, as the popover's answer buttons do.
+        .accessibilityValue(selected == event.id ? "selected" : "")
+        .accessibilityAction { openDetails(event) }
+        .accessibilityActions {
+            if let dragDay {
+                Button("Move 15 minutes earlier") { nudge(event, day: dragDay, steps: -1, resize: false) }
+                Button("Move 15 minutes later") { nudge(event, day: dragDay, steps: 1, resize: false) }
+                Button("Make 15 minutes shorter") { nudge(event, day: dragDay, steps: -1, resize: true) }
+                Button("Make 15 minutes longer") { nudge(event, day: dragDay, steps: 1, resize: true) }
+            }
+        }
+        .accessibilityIdentifier("calendarEvent")
         // A click, as the grid's own empty slots take theirs; the drag
         // needs some distance first, so a click is never a move. The
         // double click is simultaneous: the first click selects at once.
@@ -1099,24 +1121,6 @@ struct CalendarPanelView: View {
             })
         }
         .help([event.title, times, event.calendarName].compactMap { $0 }.joined(separator: "\n"))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([event.title, times ?? "All day", "calendar \(event.calendarName)"]
-            + [CalendarEventPopover.responseLabel(response)].compactMap { $0 })
-            .joined(separator: ", "))
-        .accessibilityAddTraits(selected == event.id ? [.isButton, .isSelected] : .isButton)
-        // XCUITest on macOS does not read `isSelected` from the trait: the
-        // value says it too, as the popover's answer buttons do.
-        .accessibilityValue(selected == event.id ? "selected" : "")
-        .accessibilityAction { openDetails(event) }
-        .accessibilityActions {
-            if let dragDay {
-                Button("Move 15 minutes earlier") { nudge(event, day: dragDay, steps: -1, resize: false) }
-                Button("Move 15 minutes later") { nudge(event, day: dragDay, steps: 1, resize: false) }
-                Button("Make 15 minutes shorter") { nudge(event, day: dragDay, steps: -1, resize: true) }
-                Button("Make 15 minutes longer") { nudge(event, day: dragDay, steps: 1, resize: true) }
-            }
-        }
-        .accessibilityIdentifier("calendarEvent")
         // The bottom edge, over the block (its own element, outside the
         // block's gestures): its drag changes the end.
         .overlay(alignment: .bottom) {

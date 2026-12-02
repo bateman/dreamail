@@ -132,7 +132,8 @@ final class CalendarPanelEditUITests: XCTestCase {
         XCTAssertTrue(review.appears(timeout: 10))
         review.click()
         XCTAssertTrue(UITestWait.until(5) { self.text(review) == "selected" },
-                      "a click selects; value \(text(review)); selection trail: "
+                      "a click selects; value \(text(review)); frame \(review.frame); "
+                      + "Team sync \(events(app, titled: "Team sync").firstMatch.frame); selection trail: "
                       + element(app, "calendarPanelSelectionProbe").label)
         XCTAssertFalse(element(app, "calendarEventPopover").appears(timeout: 2), "and opens nothing")
         app.typeKey(.return, modifierFlags: [])
