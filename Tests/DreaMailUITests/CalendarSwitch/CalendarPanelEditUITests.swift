@@ -161,7 +161,8 @@ final class CalendarPanelEditUITests: XCTestCase {
             .withOffset(CGVector(dx: 120, dy: 12.25 * 48))
         slot.click()
         XCTAssertTrue(element(app, "calendarQuickCreate").appears(timeout: 5),
-                      "quick create (write message shown: \(element(app, "calendarPanelWriteMessage").exists))")
+                      "quick create (click handled: \(element(app, "calendarNewEventBlock").exists), "
+                      + "write message: \(element(app, "calendarPanelWriteMessage").exists))")
         type(app, into: "calendarEditorTitle", "Quick one")
         element(app, "calendarEditorMoreOptions").click()
         XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "More options: the full editor")
