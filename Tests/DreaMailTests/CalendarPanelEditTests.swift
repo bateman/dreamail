@@ -1025,6 +1025,19 @@ extension CalendarPanelEditTests {
         XCTAssertFalse(CalendarPanelKeys.opens(keyCode: 14, modifiers: []), "e: archive, the mailbox's")
     }
 
+    func testAClickIsInsideThePanelInWindowCoordinates() {
+        // A 1200 × 800 content view (title bar included), the panel the
+        // right 300 points under a 52-point toolbar.
+        let panel = CGRect(x: 900, y: 52, width: 300, height: 748)
+        XCTAssertTrue(CalendarPanelKeys.isInside(CGPoint(x: 1000, y: 100), contentHeight: 800, panel: panel),
+                      "near the bottom: AppKit's y counts from the bottom")
+        XCTAssertTrue(CalendarPanelKeys.isInside(CGPoint(x: 950, y: 700), contentHeight: 800, panel: panel))
+        XCTAssertFalse(CalendarPanelKeys.isInside(CGPoint(x: 950, y: 790), contentHeight: 800, panel: panel),
+                       "the toolbar above the panel")
+        XCTAssertFalse(CalendarPanelKeys.isInside(CGPoint(x: 400, y: 400), contentHeight: 800, panel: panel),
+                       "the mail list")
+    }
+
     func testADeleteThatDidNotGoComesBackAndIsSaid() async throws {
         let h = try await harness()
         h.replies.writeStatus = 412

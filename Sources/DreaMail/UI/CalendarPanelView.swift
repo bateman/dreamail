@@ -47,6 +47,9 @@ struct CalendarPanelView: View {
     @State private var keyMonitor: Any?
     /// The panel's frame in the window, for that click.
     @State private var panelFrame = CGRect.zero
+    /// UI tests only (`UITestCalendarProbe`): what changed the selection
+    /// last, read from `calendarPanelSelectionProbe`. Demo ids, no titles.
+    @State private var selectionTrail: [String] = []
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
@@ -169,6 +172,15 @@ struct CalendarPanelView: View {
                 .accessibilityLabel(pushed ? "pushed" : "overlay")
                 .accessibilityIdentifier("calendarPanelPlacement")
         }
+        .overlay(alignment: .topTrailing) {
+            if UITestCalendarProbe.isOn {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel(selectionTrail.joined(separator: " | "))
+                    .accessibilityIdentifier("calendarPanelSelectionProbe")
+            }
+        }
         .task(id: ReloadKey(day: dayStart, revision: integration.panelRevision, scope: scope,
                             accounts: accountIds, offline: offline)) {
             await reload()
@@ -215,7 +227,10 @@ struct CalendarPanelView: View {
             selected = nil
             opened = nil
         }
-        .onChange(of: selected) { integration.panelOwnsKeys = selected != nil }
+        .onChange(of: selected) {
+            integration.panelOwnsKeys = selected != nil
+            Self.trace($selectionTrail, "now \(selected ?? "nil")")
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -403,6 +418,7 @@ struct CalendarPanelView: View {
             return
         }
         selected = nil
+        Self.trace($selectionTrail, "new event")
         opened = nil
         let top = CalendarDayLayout.offset(of: span.start, in: day)
         quickAnchor = CGRect(x: Self.gutterWidth, y: top, width: 40,
@@ -428,6 +444,7 @@ struct CalendarPanelView: View {
             return
         }
         selected = nil
+        Self.trace($selectionTrail, "create button")
         opened = nil
         sheet = Editing(draft: draft, original: nil, full: true)
     }
@@ -1112,6 +1129,13 @@ struct CalendarPanelView: View {
 
     private func selectEvent(_ event: CalendarDayEvent) {
         selected = event.id
+        Self.trace($selectionTrail, "tap \(event.id)")
+    }
+
+    /// The probe's trail, kept short; nothing outside the UI tests.
+    private static func trace(_ trail: Binding<[String]>, _ step: String) {
+        guard UITestCalendarProbe.isOn else { return }
+        trail.wrappedValue = Array((trail.wrappedValue + [step]).suffix(8))
     }
 
     /// The mailbox's key monitor runs first and takes Return and Space for
@@ -1121,15 +1145,17 @@ struct CalendarPanelView: View {
     /// the panel clears the selection, and the keys are the mail's again.
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
-        let selected = $selected, opened = $opened, frame = $panelFrame
+        let selected = $selected, opened = $opened, frame = $panelFrame, trail = $selectionTrail
         let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
             guard event.type == .keyDown else {
-                if let content = event.window?.contentView, selected.wrappedValue != nil {
-                    let point = CGPoint(x: event.locationInWindow.x,
-                                        y: content.bounds.height - event.locationInWindow.y)
-                    if !frame.wrappedValue.contains(point) { selected.wrappedValue = nil }
-                }
+                guard let content = event.window?.contentView else { return event }
+                let inside = CalendarPanelKeys.isInside(event.locationInWindow,
+                                                        contentHeight: content.bounds.height,
+                                                        panel: frame.wrappedValue)
+                Self.trace(trail, "mouse \(inside ? "in" : "out") at \(event.locationInWindow) "
+                    + "of \(content.bounds.height) panel \(frame.wrappedValue) was \(selected.wrappedValue ?? "nil")")
+                if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
             }
             guard let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,

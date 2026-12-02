@@ -556,6 +556,14 @@ enum CalendarPanelKeys {
         [36, 76, 49].contains(keyCode)
             && modifiers.intersection([.command, .option, .control, .shift]).isEmpty
     }
+
+    /// A click's place in the window (AppKit: origin bottom-left) is in the
+    /// panel's frame (SwiftUI's global space: origin top-left of the
+    /// window's content view, which with a full-size content view includes
+    /// the title bar).
+    static func isInside(_ locationInWindow: CGPoint, contentHeight: CGFloat, panel: CGRect) -> Bool {
+        panel.contains(CGPoint(x: locationInWindow.x, y: contentHeight - locationInWindow.y))
+    }
 }
 
 // MARK: - Quick create (§10.3)
