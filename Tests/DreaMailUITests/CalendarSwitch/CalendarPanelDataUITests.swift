@@ -86,7 +86,9 @@ final class CalendarPanelDataUITests: XCTestCase {
         XCTAssertTrue(review.label.contains("not answered"), "the answer is in the label: \(review.label)")
         review.click()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5))
-        XCTAssertEqual(element(app, "calendarPopoverTitle").label, "Design review")
+        // A static text carries its string as its value on macOS.
+        let title = element(app, "calendarPopoverTitle")
+        XCTAssertEqual(title.value as? String ?? title.label, "Design review")
         XCTAssertTrue(element(app, "calendarPopoverLocation").exists)
         XCTAssertTrue(element(app, "calendarPopoverJoin").exists, "Meet: Join")
         XCTAssertTrue(element(app, "calendarPopoverGuests").exists)
