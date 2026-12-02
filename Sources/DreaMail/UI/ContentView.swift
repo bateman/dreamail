@@ -2865,7 +2865,11 @@ private extension ContentView {
     func calendarPanel(width: CGFloat, pushed: Bool) -> some View {
         HStack(spacing: 0) {
             Divider()
-            CalendarPanelView(demo: store.demoMode, pushed: pushed,
+            // The demo's calendars come from its own integration, over a
+            // fake transport and an in-memory database: never the network.
+            CalendarPanelView(integration: store.demoMode ? CalendarPanelDemo.integration : .shared,
+                              accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
+                              offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false })
         }
         .overlay(alignment: .bottomLeading) {

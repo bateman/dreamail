@@ -1112,9 +1112,11 @@ final class CalendarIntegrationTests: XCTestCase {
 
     // MARK: - The UI only reaches Calendar behind the switch
 
-    /// Outside the Calendar folder only the store's Calendar actions and two
-    /// UI files use `CalendarIntegration`, and the UI's entry points sit
-    /// behind `calendarUIEnabled`, which requires the build switch.
+    /// Outside the Calendar folder only the store's Calendar actions and
+    /// three UI files use `CalendarIntegration`, and the UI's entry points sit
+    /// behind `calendarUIEnabled`, which requires the build switch. The side
+    /// panel is reached only from ContentView's switch-gated column
+    /// (`CalendarPanelDemoTests.testPanelIsReachedOnlyBehindTheSwitch`).
     func testCalendarUIIsBehindTheSwitch() throws {
         let sources = ForkIdentityTests.repoRoot.appendingPathComponent("Sources/DreaMail")
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?
@@ -1128,7 +1130,7 @@ final class CalendarIntegrationTests: XCTestCase {
             }
         }
         XCTAssertEqual(users, ["App/MailStore+CalendarAccess.swift", "UI/CalendarInviteCard.swift",
-                               "UI/CalendarAccountSettings.swift"])
+                               "UI/CalendarAccountSettings.swift", "UI/CalendarPanelView.swift"])
 
         let access = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+CalendarAccess.swift")
         XCTAssertTrue(access.contains("CalendarFeatures.isEnabled && !demoMode"))
