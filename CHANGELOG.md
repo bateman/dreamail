@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Accepted invitations are added even without DMARC, as Gmail.** Yes or
+  Maybe by e-mail now adds the event to the primary calendar also when
+  Gmail did not authenticate the sender, as happens to an invitation that
+  reached a forwarding address. Every other check stays: the organizer is
+  the sender, no series, write access, and no event with that UID, even a
+  deleted one, in the primary calendar.
+
 - **Calendar side panel: answer invitations, drag events, recurring events
   (behind the Calendar build switch).** In a build with
   `DREAMAIL_CALENDAR = YES`, an invitation's popover has "Going?" with
