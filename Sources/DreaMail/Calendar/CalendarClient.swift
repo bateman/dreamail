@@ -536,7 +536,10 @@ actor CalendarClient {
         + "conferenceData(createRequest(status),entryPoints(entryPointType,uri,label)),"
         + "start,end,recurringEventId,guestsCanSeeOtherGuests,guestsCanModify,locked,privateCopy,"
         + "attendeesOmitted,organizer(email,self),"
-        + "attendees(email,displayName,self,organizer,resource,responseStatus)"
+        + "attendees(email,displayName,self,organizer,resource,responseStatus),"
+        // Whether Google answers the organizer for this event at all
+        // (`GCalendarEvent.isImportedCopy`): the panel's RSVP (PR 4).
+        + "creator(self),extendedProperties(private)"
 
     /// colors.get: the palettes `colorId` refers to. Google accepts
     /// `calendar.calendarlist.readonly` or `calendar.events.freebusy` for it,
@@ -695,6 +698,14 @@ actor CalendarClient {
                                           "fields": Self.eventFields],
                                   headers: ["If-Match": etag])
         return try Self.decode(GCalendarEvent.self, data)
+    }
+
+    /// events.get of one event as the panel keeps it: a series' master
+    /// before an "All events" write (its own ETag and times), or an
+    /// instance whose cached ETag is checked first.
+    func event(calendarId: String, eventId: String) async throws -> GCalendarEvent {
+        try require(.events)
+        return try await get(Self.eventPath(calendarId, eventId), query: ["fields": Self.eventFields])
     }
 
     private static func eventPath(_ calendarId: String, _ eventId: String) -> String {

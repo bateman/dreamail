@@ -639,15 +639,20 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertTrue(r8)
     }
 
-    func testRecurringEventsStayReadOnly() async throws {
+    /// PR 4 opened recurring events ("This event" / "All events",
+    /// `CalendarPanelRSVPDragTests`); only moving to another calendar stays
+    /// closed for them.
+    func testRecurringEventsAreEditableButNeverMoved() async throws {
         let h = try await harness()
         let series = try cached(h, "series")
+        let p = h.integration.panelPermissions(series, calendars: await h.integration.panelCalendars(
+            accountIds: [account]), offline: false)
+        XCTAssertTrue(p.editFields && p.delete)
+        XCTAssertFalse(p.move)
         var d = CalendarEventDraft(series, zone: utc)
-        d.title = "One of many"
+        d.calendarId = "work@example.com"
         let r9 = await update(h, series, d)
-        XCTAssertEqual(r9, .refused(CalendarPanelPermissions.recurringNote))
-        let r10 = await delete(h, series)
-        XCTAssertEqual(r10, .refused(CalendarPanelPermissions.recurringNote))
+        XCTAssertEqual(r9, .refused(CalendarIntegration.notAllowedMessage))
         XCTAssertTrue(writes(h).isEmpty)
     }
 

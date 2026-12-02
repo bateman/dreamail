@@ -58,6 +58,16 @@ struct CalendarInviteCard: View {
         .task(id: "\(message.id)|\(attachment.id ?? 0)") {
             await loadInvite()
         }
+        // An answer given in the side panel: look the event up again, so
+        // the card shows it (§13).
+        .onChange(of: CalendarIntegration.shared.panelAnswerRevision) {
+            guard store.calendarUIEnabled, case .loaded(let invites) = load else { return }
+            Task {
+                for invite in invites.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
+                    await checkCalendar(invite)
+                }
+            }
+        }
     }
 
     private var loadingRow: some View {
@@ -185,8 +195,8 @@ struct CalendarInviteCard: View {
                 rsvpButton(status, invite: invite)
             }
             Spacer(minLength: 0)
-            if let local = localRSVPByKey[key] {
-                statusPill(local.subjectPrefix, color: tint(for: local))
+            if let shown = shownAnswer(invite, key: key) {
+                statusPill(shown.subjectPrefix, color: tint(for: shown))
             }
             fileActions
         }
@@ -240,6 +250,13 @@ struct CalendarInviteCard: View {
         }
     }
 
+    /// Google Calendar's own answer when the card answers there (given in
+    /// the side panel or on the web too), else the one this card sent.
+    private func shownAnswer(_ invite: CalendarInvite, key: String) -> CalendarInvite.RSVP? {
+        currentCheck(invite)?.findings?.calendarAnswer(for: CalendarInviteFacts(invite))
+            ?? localRSVPByKey[key]
+    }
+
     private func rsvpKey(_ invite: CalendarInvite) -> String {
         CalendarInvite.rsvpDefaultsKey(
             accountId: message.accountId, uid: invite.uid,
@@ -291,7 +308,7 @@ struct CalendarInviteCard: View {
     private func rsvpButton(_ status: CalendarInvite.RSVP,
                             invite: CalendarInvite) -> some View {
         let key = rsvpKey(invite)
-        let selected = localRSVPByKey[key] == status
+        let selected = shownAnswer(invite, key: key) == status
         // An answer and "Add to Calendar" wait for each other.
         let busy = sending != nil || addingToCalendar != nil
         let thisSending = sending?.key == key && sending?.status == status

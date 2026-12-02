@@ -33,6 +33,15 @@ extension CalendarDayEvent {
     }
 }
 
+extension CalendarDayEvent {
+    /// The same event drawn at another time: a drag under way, or a drop
+    /// whose write has not ended (§10.6).
+    func moved(to span: DateInterval) -> CalendarDayEvent {
+        CalendarDayEvent(id: id, title: title, start: span.start, end: span.end, isAllDay: isAllDay,
+                         colorHex: colorHex, calendarName: calendarName, textHex: textHex, record: record)
+    }
+}
+
 /// Pure geometry of the panel's day view (§3.2 and §10.1 of
 /// `docs/calendar-side-panel-analysis.md`): the hour rows of one day in the
 /// display zone, where each event goes, and how overlapping events share

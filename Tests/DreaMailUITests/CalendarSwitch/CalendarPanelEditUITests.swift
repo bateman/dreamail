@@ -173,7 +173,7 @@ final class CalendarPanelEditUITests: XCTestCase {
         XCTAssertTrue(waitFor(app, "Quick one", count: 1))
     }
 
-    func testReadOnlyRecurringAndInvitationsAreRefusedWithAReason() {
+    func testReadOnlyAndInvitationsAreRefusedWithAReason() {
         let app = launch()
         open(app)
 
@@ -184,8 +184,8 @@ final class CalendarPanelEditUITests: XCTestCase {
         closePopover(app)
 
         popover(app, for: "Daily stand-up")
-        XCTAssertFalse(element(app, "calendarPopoverEdit").isEnabled, "recurring: PR 4")
-        XCTAssertTrue(text(element(app, "calendarPopoverNote")).hasPrefix("Recurring events can't be changed"))
+        XCTAssertTrue(element(app, "calendarPopoverEdit").isEnabled,
+                      "recurring: \"This event\" or \"All events\" (PR 4)")
         closePopover(app)
 
         popover(app, for: "Design review")
