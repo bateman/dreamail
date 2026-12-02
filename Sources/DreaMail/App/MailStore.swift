@@ -1837,7 +1837,8 @@ struct ComposeRequest: Identifiable {
         // for a removed account), and the new scope gets back its own:
         // the Inbox the first time, or when that view is gone.
         if activeAccountId.map(isKnownAccount) ?? true {
-            sidebarSelections.remember(selectedView, for: activeAccountId)
+            sidebarSelections.remember(selectedView, for: activeAccountId,
+                                       threadId: selectedThreadId)
         }
         activeAccountId = id
         let restored = keepView
@@ -1853,9 +1854,39 @@ struct ComposeRequest: Identifiable {
         refreshCategoryChips()
         clearSelection()
         clearCheckedThreads()
+        // The thread left selected there comes back with the reload, if it
+        // is still in that view. A setting change (`keepView`) restores none.
+        pendingThreadRestore = keepView ? nil : sidebarSelections
+            .threadId(for: id, in: next)
+            .map { ThreadRestore(threadId: $0, view: next, account: id) }
         readStateKeepIds.removeAll()
         starStateKeepIds.removeAll()
         reloadThreads()
+    }
+
+    /// Selection to bring back after an account switch: applied by the first
+    /// reload that lands for that scope and view, found or not.
+    private struct ThreadRestore {
+        let threadId: String
+        let view: MailboxView
+        let account: String?
+    }
+    @ObservationIgnored private var pendingThreadRestore: ThreadRestore?
+    /// One-shot request for the list to scroll this row into view.
+    var scrollToThreadId: String?
+
+    /// Opens the remembered thread like a programmatic opening
+    /// (`.explicitOpen`: never mistaken for the quiet highlight macOS 27
+    /// makes by itself). Nothing else is selected when it is gone.
+    private func applyPendingThreadRestore(in list: [MailThread]) {
+        guard let restore = pendingThreadRestore else { return }
+        // Any reload that lands ends the wait, so a stale one never fires later.
+        pendingThreadRestore = nil
+        guard restore.view == selectedView, restore.account == activeAccountId,
+              selectedThreadId == nil, list.contains(where: { $0.id == restore.threadId })
+        else { return }
+        selectThread(restore.threadId, intent: .explicitOpen)
+        scrollToThreadId = restore.threadId
     }
 
     func clearCheckedThreads() {
@@ -3388,6 +3419,7 @@ struct ComposeRequest: Identifiable {
                 // poll that changed nothing would otherwise re-run the list's
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
+                self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
                     self.trashViewProjectedIds = payload.trashProjected
                 }

@@ -73,4 +73,42 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertTrue(labeled.appears(timeout: 5) && UITestWait.until(5) { !unlabeled.exists },
                       "A comes back to Work")
     }
+
+    /// A selects a thread, B, back to A: the same row is selected and the
+    /// conversation is on screen.
+    func testSelectedThreadComesBackWithTheAccount() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-showUnifiedInbox", "YES"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        let a = element(app, "accountRail.account.you@example.com")
+        let b = element(app, "accountRail.account.zoe@example.com")
+        XCTAssertTrue(a.appears(timeout: 10) && b.exists, "two accounts in the rail")
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected })
+
+        let row = element(app, "threadRow.you@example.com:t2")
+        XCTAssertTrue(row.appears(timeout: 5))
+        row.click()
+        XCTAssertTrue(UITestWait.until(5) { row.isSelected }, "t2 is selected")
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "and shown")
+
+        b.click()
+        XCTAssertTrue(UITestWait.until(5) { b.isSelected && !row.exists }, "B is on screen")
+        a.click()
+        XCTAssertTrue(UITestWait.until(5) { a.isSelected })
+        XCTAssertTrue(row.appears(timeout: 5))
+        XCTAssertTrue(UITestWait.until(5) { row.isSelected }, "t2 is selected again")
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "and shown again")
+    }
 }
