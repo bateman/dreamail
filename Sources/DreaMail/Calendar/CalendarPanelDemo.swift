@@ -46,21 +46,15 @@ enum CalendarPanelDemo {
     @MainActor static let integration: CalendarIntegration = makeIntegration()
 
     @MainActor static func makeIntegration(zone: TimeZone = .current) -> CalendarIntegration {
-        // In memory, demo only: a failure here is a broken build.
-        let queue = try! DatabaseQueue()
-        try! AppDatabase.migrator.migrate(queue)
-        try! queue.write { db in
-            for account in [you, zoe] {
-                try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
-                            senderName: "").insert(db)
-                try CalendarStore.saveGrant(db, accountId: account,
-                                            scopes: CalendarScope.recommended.joined(separator: " "),
-                                            at: Date())
-            }
-        }
+        // In memory, demo only. Should it fail, the demo panel is off: an
+        // integration that is not enabled never opens its database.
+        let queue = try? demoDatabase()
         let deps = CalendarIntegration.Dependencies(
-            enabled: true,
-            database: { queue },
+            enabled: queue != nil,
+            database: {
+                if let queue { return queue }
+                return AppDatabase.shared.dbPool
+            },
             steps: CalendarAuthorization.Steps(
                 authorize: { _, _ in throw CalendarError.switchedOff },
                 signedInEmail: { _ in throw CalendarError.switchedOff },
@@ -74,6 +68,22 @@ enum CalendarPanelDemo {
             refresh: { account in ("demo:\(account)", 3_600) },
             deleteRefreshToken: { _ in errSecSuccess })
         return CalendarIntegration(dependencies: deps)
+    }
+
+    /// The schema in memory, with both demo accounts connected.
+    private static func demoDatabase() throws -> DatabaseQueue {
+        let queue = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(queue)
+        try queue.write { db in
+            for account in [you, zoe] {
+                try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                            senderName: "").insert(db)
+                try CalendarStore.saveGrant(db, accountId: account,
+                                            scopes: CalendarScope.recommended.joined(separator: " "),
+                                            at: Date())
+            }
+        }
+        return queue
     }
 
     /// Answers calendarList, colors, events and freeBusy from fixed data;
