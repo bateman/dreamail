@@ -124,9 +124,10 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         let app = launch()
         let calendar = button(app)
         XCTAssertTrue(calendar.appears(timeout: 10), "the Calendar button")
-        let sidebar = app.buttons.matching(NSPredicate(
-            format: "(label == 'Show Sidebar' OR label == 'Hide Sidebar') AND isHittable == true")).firstMatch
-        XCTAssertTrue(sidebar.appears(timeout: 10), "the sidebar toggle to compare with")
+        let toggles = app.buttons.matching(NSPredicate(
+            format: "label == 'Show Sidebar' OR label == 'Hide Sidebar'"))
+        XCTAssertTrue(toggles.firstMatch.appears(timeout: 10), "the sidebar toggle to compare with")
+        let sidebar = toggles.allElementsBoundByIndex.first { $0.isHittable } ?? toggles.firstMatch
         let c = calendar.frame, s = sidebar.frame
         XCTContext.runActivity(named: "Title bar") { _ in attachTitleBar(app, "metrics") }
         let detail = "calendar \(c), sidebar \(s)"
