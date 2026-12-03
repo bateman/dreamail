@@ -325,7 +325,8 @@ final class ChatShellTests: XCTestCase {
     }
 
     func testTheBarNeverVanishes() {
-        let tiny = ChatPanelLayout.frame(host: CGSize(width: 600, height: 700), fullScreen: false,
+        // 400 − (316 + 12) − 16 = 56 pt of room: the bar keeps its minimum.
+        let tiny = ChatPanelLayout.frame(host: CGSize(width: 400, height: 700), fullScreen: false,
                                          composeSpan: 316)
         XCTAssertTrue(tiny.collapsed)
         XCTAssertEqual(tiny.width, ChatPanelLayout.barMinWidth)
