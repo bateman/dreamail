@@ -5392,7 +5392,11 @@ struct ComposeRequest: Identifiable {
         if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
             let g = try await client(for: message.accountId)
                 .getMessage(id: message.gmailId, format: "full")
-            rows = MessageParser.forwardAttachments(g, accountId: message.accountId)
+            let accountId = message.accountId
+            // The whole body is parsed again: off the main actor.
+            rows = await Task.detached(priority: .userInitiated) {
+                MessageParser.forwardAttachments(g, accountId: accountId)
+            }.value
         }
         var out: [MIMEBuilder.Attachment] = []
         for att in rows {

@@ -244,8 +244,7 @@ enum MessageParser {
             collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
                          attachments: &innerFiles, inlineBlobs: &inlineBlobs,
                          path: path + [0], skipping: skipping,
-                         embedded: &nested, depth: depth + 1,
-                         listsAttachedMessageFiles: listsAttachedMessageFiles)
+                         embedded: &nested, depth: depth + 1)
             // Its files are listed with the outer message's, as Gmail does;
             // a forward leaves them out: they are inside the .eml already.
             if listsAttachedMessageFiles { attachments += innerFiles }
