@@ -329,6 +329,52 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    func testLabelChipQueryFindsNestedSpacedAndNonASCIILabels() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "nested", userLabels: ["Label_1"])
+            try seed(db, "parent", userLabels: ["Label_2"])
+            try seed(db, "accent", userLabels: ["Label_3"])
+            try seed(db, "none")
+        }
+        let context = SearchThreadQuery.Context(labels: [
+            label("Projects/Alpha Beta", "Label_1"),
+            label("Projects", "Label_2"),
+            label("Città Ñandú", "Label_3"),
+        ])
+        try q.read { db in
+            let chip = { (id: String, name: String) in
+                try self.ids(db, LabelChipSearch.query(labelId: id, name: name), context)
+            }
+            XCTAssertEqual(try chip("Label_1", "Projects/Alpha Beta"), ["a:nested"])
+            // The parent's search does not take in its sublabels (Gmail's).
+            XCTAssertEqual(try chip("Label_2", "Projects"), ["a:parent"])
+            XCTAssertEqual(try chip("Label_3", "Città Ñandú"), ["a:accent"])
+            // Typed by hand: any case, and the full name quoted still works.
+            XCTAssertEqual(try ids(db, "label:PROJECTS-alpha-BETA", context), ["a:nested"])
+            XCTAssertEqual(try ids(db, "label:\"Projects/Alpha Beta\"", context), ["a:nested"])
+        }
+    }
+
+    func testSystemChipQueries() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "inbox", labelIds: "INBOX")
+            try seed(db, "important", labelIds: "IMPORTANT")
+            try seed(db, "updates", labelIds: "INBOX CATEGORY_UPDATES")
+            try seed(db, "forums", labelIds: "CATEGORY_FORUMS")
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "in:inbox").sorted(), ["a:inbox", "a:updates"])
+            XCTAssertEqual(try ids(db, "is:important"), ["a:important"])
+            XCTAssertEqual(try ids(db, "category:updates"), ["a:updates"])
+            XCTAssertEqual(try ids(db, "category:forums"), ["a:forums"])
+            // A user label spelled like a system id does not take its place.
+            let shadow = SearchThreadQuery.Context(labels: [label("Important", "Label_5")])
+            XCTAssertEqual(try ids(db, "is:important", shadow), ["a:important"])
+        }
+    }
+
     // MARK: - Combination
 
     func testOperatorsCombineWithText() throws {
