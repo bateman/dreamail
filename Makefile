@@ -323,6 +323,13 @@ ui-test-ci:
 # (`python3 .github/scripts/ui-shards.py chat`).
 # UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
 # that must not exist yet, instead of under DerivedData's Logs/Test.
+# A hung test fails alone after UI_TEST_ALLOWANCE seconds, with a spindump
+# in the result bundle, and the run goes on to the next test. The slowest
+# test took about 90 s on CI (December 2026); XCTest rounds up to a minute.
+UI_TEST_ALLOWANCE ?= 300
+UI_TIMEOUT_FLAGS = -test-timeouts-enabled YES \
+	-maximum-test-execution-time-allowance $(UI_TEST_ALLOWANCE)
+
 ui-test: gen
 	@if [ "$$CI" != "true" ] && [ "$(UI_TEST_LOCAL)" != "1" ]; then \
 		echo "ui-test is CI-only: XCUITest takes over the desktop while it runs."; \
@@ -353,6 +360,7 @@ ui-test: gen
 	set -x; \
 	xcodebuild test -project $(PROJECT) -scheme DreaMailUITests \
 		-destination '$(DESTINATION)' -derivedDataPath $(UI_DD) $(WARNING_FLAGS) $$flags \
+		$(UI_TIMEOUT_FLAGS) \
 		$(UI_PACKAGE_FLAGS) DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
 		$(if $(filter 1,$(UI_CALENDAR)),DREAMAIL_CALENDAR=YES) \
 		$(if $(filter 1,$(UI_CHAT)),DREAMAIL_CHAT=YES) \

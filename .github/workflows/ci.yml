@@ -202,8 +202,9 @@ jobs:
     # Each shard restores the unit-test job's build cache (read-only, below)
     # and runs about half of the suite's measured time. The limit is
     # headroom for slow runners; a shard regularly over fifteen minutes
-    # wants another shard, not a higher limit.
-    timeout-minutes: 25
+    # wants another shard, not a higher limit. The test step stops at 24,
+    # leaving time to upload the failure diagnostics.
+    timeout-minutes: 30
     # Separate job so a UI hang or desktop hijack cannot hide unit-test results.
     env:
       # The image's default is 27.1; 27.2 is what the owner builds with. The
@@ -262,7 +263,7 @@ jobs:
       - name: Run UI smoke test
         # Under the job's limit: a hung test fails this step, not the
         # whole job, so the failure diagnostics below still run.
-        timeout-minutes: 22
+        timeout-minutes: 24
         env:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
