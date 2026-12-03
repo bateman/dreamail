@@ -117,6 +117,7 @@ enum ChatPanelLayout {
     static let conversationMinWidth: CGFloat = 420
     /// The title bar alone (collapsed), as the minimized compose strip.
     static let barWidth: CGFloat = 220
+    static let barMinWidth: CGFloat = 100
     static let barHeight: CGFloat = 40
 
     struct Frame: Equatable {
@@ -138,10 +139,12 @@ enum ChatPanelLayout {
         let pad = ComposePlacement.floatingTrailingPadding
         let bottom = ComposePlacement.floatingBottomPadding
         if fullScreen {
-            let width = max(0, host.width - pad * 2)
+            // Left of an open compose card here too: never under it.
+            let trailing = composeSpan.map { $0 > 0 ? $0 + gap : pad } ?? pad
+            let width = max(0, host.width - trailing - pad)
             return Frame(width: width,
                          height: ComposePlacement.fullScreenCardHeight(hostHeight: host.height),
-                         trailing: pad, bottom: bottom,
+                         trailing: trailing, bottom: bottom,
                          sideBySide: width >= listWidth + conversationMinWidth)
         }
         let measured = host.width > 1
@@ -156,7 +159,7 @@ enum ChatPanelLayout {
             return Frame(width: cardWidth, height: height, trailing: trailing, bottom: bottom,
                          sideBySide: false)
         }
-        return Frame(width: max(0, min(barWidth, room)), height: barHeight, trailing: trailing,
+        return Frame(width: max(barMinWidth, min(barWidth, room)), height: barHeight, trailing: trailing,
                      bottom: bottom, sideBySide: false, collapsed: true)
     }
 }
@@ -278,7 +281,8 @@ final class ChatShell {
     /// compose card never fits in it, even where the card covers part of it.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
         guard panelShown else { return false }
-        if listFocused, (responder as? NSView)?.window ?? panelWindow === panelWindow { return true }
+        let responderWindow = (responder as? NSWindow) ?? (responder as? NSView)?.window
+        if listFocused, responderWindow != nil, responderWindow === panelWindow { return true }
         guard panelWindowFrame.width > 0, let view = responder as? NSView,
               let window = view.window, window === panelWindow else { return false }
         let rect = view.convert(view.visibleRect, to: nil)

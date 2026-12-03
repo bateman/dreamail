@@ -335,11 +335,6 @@ struct ComposeView: View {
     private func setMinimized(_ value: Bool) {
         guard !didFinish, store.composeRequest?.id == request.id, isMinimized != value else { return }
         store.composeMode = value ? .minimized : .expanded
-        if value {
-            bodyFocused = false
-            accessory = nil
-            NSApp.keyWindow?.makeFirstResponder(nil)
-        }
     }
 
     /// The complete message body: what's in the editor plus the collapsed
@@ -1010,6 +1005,13 @@ struct ComposeView: View {
         // Minimize keeps the card mounted (no onDisappear) — stop a live
         // suggestion stream instead of paying for chips nobody can see.
         .onChange(of: isMinimized) { _, minimized in
+            // However it was minimized (its own button, the Chat bar), the
+            // card gives the focus back so mailbox keys work again.
+            if minimized {
+                bodyFocused = false
+                accessory = nil
+                NSApp.keyWindow?.makeFirstResponder(nil)
+            }
             if minimized, drafting { stopAIProposal() }
             guard minimized, suggestions.loading else { return }
             dismissSuggestions()

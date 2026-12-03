@@ -1017,12 +1017,22 @@ struct ContentView: View {
     /// Its collapsed bar opens it again by minimizing the compose card.
     private var chatPanel: some View {
         let shell = ChatShell.shared
-        let frame = ChatPanelLayout.frame(host: composeHostFrame.size, fullScreen: shell.fullScreen,
+        // The Calendar panel's width is not the cards' room (as compose).
+        let host = CGSize(width: max(0, composeHostFrame.width - calendarComposeInset),
+                          height: composeHostFrame.height)
+        let frame = ChatPanelLayout.frame(host: host, fullScreen: shell.fullScreen,
                                           composeSpan: composeSpan)
         return ChatPanelView(shell: shell, frame: frame, onExpand: {
-            guard store.composeRequest != nil, !store.composeFinishing else { return }
-            store.composeFullScreen = false
-            store.composeMode = .minimized
+            // Make room by minimizing a floating compose card; when nothing
+            // is left to free, open Chat full screen beside it.
+            if let request = store.composeRequest, !store.composeFinishing, !store.composeMinimized,
+               ComposePlacement.resolvedPresentation(request.presentation,
+                                                     paneHeight: readingPaneFrame.height) == .floating {
+                store.composeFullScreen = false
+                store.composeMode = .minimized
+            } else {
+                shell.fullScreen = true
+            }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1341,7 +1351,11 @@ private extension ContentView {
                 let responder = event.window?.firstResponder
                 switch ChatPanelKeys.route(
                     keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift),
-                    panelShown: shell.panelShown, panelHasFocus: shell.ownsFocus(responder),
+                    panelShown: shell.panelShown,
+                    // Full screen hides the mail columns: their keys stay out
+                    // (a compose field beside it keeps its own).
+                    panelHasFocus: shell.ownsFocus(responder)
+                        || (shell.fullScreen && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder)) {
                 case .mail: break
                 case .panel: return event

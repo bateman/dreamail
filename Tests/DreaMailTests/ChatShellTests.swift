@@ -307,13 +307,35 @@ final class ChatShellTests: XCTestCase {
 
     func testFullScreenFillsTheHostAndShowsTwoColumnsWhenTheyFit() {
         let wide = ChatPanelLayout.frame(host: CGSize(width: 1000, height: 700), fullScreen: true,
-                                         composeSpan: 636)
+                                         composeSpan: nil)
         XCTAssertEqual(wide.width, 1000 - ComposePlacement.floatingTrailingPadding * 2)
         XCTAssertEqual(wide.height, ComposePlacement.fullScreenCardHeight(hostHeight: 700))
         XCTAssertTrue(wide.sideBySide)
         let narrow = ChatPanelLayout.frame(host: CGSize(width: 700, height: 700), fullScreen: true,
                                            composeSpan: nil)
         XCTAssertFalse(narrow.sideBySide)
+    }
+
+    func testFullScreenStaysLeftOfAComposeCard() {
+        let pad = ComposePlacement.floatingTrailingPadding
+        let full = ChatPanelLayout.frame(host: CGSize(width: 1400, height: 700), fullScreen: true,
+                                         composeSpan: pad + 620)
+        XCTAssertEqual(full.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertEqual(full.trailing + full.width + pad, 1400, "fills the rest, never under compose")
+    }
+
+    func testTheBarNeverVanishes() {
+        let tiny = ChatPanelLayout.frame(host: CGSize(width: 600, height: 700), fullScreen: false,
+                                         composeSpan: 316)
+        XCTAssertTrue(tiny.collapsed)
+        XCTAssertEqual(tiny.width, ChatPanelLayout.barMinWidth)
+    }
+
+    func testHostsAreBoundedBeforePunycode() {
+        XCTAssertNil(ChatLinkRule.asciiHost(String(repeating: "é", count: 64) + ".example"))
+        XCTAssertNil(ChatLinkRule.asciiHost("paypal%2Ecom"))
+        XCTAssertNil(ChatLinkRule.asciiHost("a/b.example"))
+        XCTAssertEqual(ChatLinkRule.asciiHost("Docs.Example.com"), "docs.example.com")
     }
 
     func testClosingLeavesFullScreen() {

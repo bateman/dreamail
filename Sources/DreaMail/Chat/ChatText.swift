@@ -118,10 +118,15 @@ enum ChatLinkRule {
     /// look-alike Unicode host cannot pass for an ASCII one. Nil for an
     /// empty or malformed host.
     static func asciiHost(_ host: String) -> String? {
-        let decoded = host.removingPercentEncoding ?? host
-        guard !decoded.isEmpty, !decoded.contains(where: { $0 == "@" || $0 == " " }) else { return nil }
+        // `URLComponents.host` is already decoded: no second decoding, and
+        // no host with characters a host name cannot hold. DNS bounds
+        // (253, 63) also bound the punycode encoder's work.
+        guard !host.isEmpty, host.unicodeScalars.count <= 253,
+              !host.unicodeScalars.contains(where: { "@ %/\\".unicodeScalars.contains($0)
+                  || $0.properties.generalCategory == .control }) else { return nil }
         var labels: [String] = []
-        for label in decoded.lowercased().split(separator: ".", omittingEmptySubsequences: false) {
+        for label in host.lowercased().split(separator: ".", omittingEmptySubsequences: false) {
+            guard label.unicodeScalars.count <= 63 else { return nil }
             if label.unicodeScalars.allSatisfy(\.isASCII) {
                 labels.append(String(label))
             } else {

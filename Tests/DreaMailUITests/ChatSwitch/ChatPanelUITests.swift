@@ -212,7 +212,9 @@ final class ChatPanelUITests: XCTestCase {
         let bar = element(app, "chatPanel.bar")
         XCTAssertTrue(bar.waitForExistence(timeout: 5), "in a narrow window Chat is only its bar")
         XCTAssertFalse(panel(app).exists)
-        XCTAssertLessThanOrEqual(bar.frame.maxX, composeEdge.frame.minX, "Chat sits left of compose")
+        // The compose card's left edge: 620 pt wide, 16 pt from the window's edge.
+        let composeLeft = window.frame.maxX - 16 - 620
+        XCTAssertLessThanOrEqual(bar.frame.maxX, composeLeft + 1, "Chat sits left of compose, never over it")
         attachScreenshot(app, "chat-panel-collapsed-beside-compose")
         bar.click()
         XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "a click on the bar opens Chat again")
