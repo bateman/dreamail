@@ -8,6 +8,8 @@ struct GoogleUserInfo: Decodable, Equatable {
     var name: String?
     /// The account's own profile photo URL (lh3.googleusercontent.com).
     var picture: String?
+    /// The Google account id (`sub`): Chat names the user `users/{id}`.
+    var id: String?
 
     static func decode(_ data: Data) throws -> GoogleUserInfo {
         try JSONDecoder().decode(GoogleUserInfo.self, from: data)

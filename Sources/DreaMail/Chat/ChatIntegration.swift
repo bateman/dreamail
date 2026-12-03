@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Observation
 import Security
 
@@ -13,22 +14,19 @@ enum ChatAccountStatus: Equatable, Sendable {
     /// Google no longer accepts the grant (revoked, or the 7-day Testing
     /// expiry). Reconnecting fixes it.
     case needsConsent
+    /// Connected with the PR 1 consent (list and count only): reading the
+    /// conversations needs new permissions, so a new consent (§6.2).
+    case needsUpgrade
     /// Google refused the account or the app (403): with its reason token.
     case unavailable(String)
 }
 
-/// The counts Settings shows after connecting. Memory only.
-enum ChatCountsState: Equatable, Sendable {
-    case counting
-    case counted(ChatCounts)
-    case failed(String)
-}
-
-/// The Chat folder's only door for the UI (PR 1: connect, disconnect,
-/// count). Nothing of Chat is stored but the refresh token in the Keychain;
-/// the counts live in memory. Logs nothing. With the switch off, or for an
-/// account that is not personal, every method refuses before any request,
-/// Keychain read or browser.
+/// The Chat folder's only door for the UI: connect, disconnect, the cached
+/// conversations, opening one, marking read, and the polling of `ChatSync`.
+/// The cache is `ChatStore`, in the encrypted database; this object holds
+/// what the views show, read from it. Logs nothing. With the switch off, or
+/// for an account that is not personal, every method refuses before any
+/// request, Keychain read or browser.
 @MainActor
 @Observable
 final class ChatIntegration {
@@ -36,6 +34,7 @@ final class ChatIntegration {
 
     struct Dependencies {
         var enabled: Bool
+        var database: @MainActor () -> any DatabaseWriter
         var steps: ChatAuthorization.Steps
         var transport: ChatTransport
         var readRefreshToken: ChatTokenSource.ReadRefreshToken
@@ -45,6 +44,7 @@ final class ChatIntegration {
 
         static let live = Dependencies(
             enabled: ChatFeatures.isEnabled,
+            database: { AppDatabase.shared.dbPool },
             steps: .live,
             transport: .live,
             readRefreshToken: { Keychain.read($0) },
@@ -57,25 +57,41 @@ final class ChatIntegration {
     /// Accounts with a saved Chat token, as last seen.
     private(set) var connected: Set<String> = []
     private(set) var needingConsent: Set<String> = []
+    var needingUpgrade: Set<String> = []
     /// Google refused the account or the app: the reason token.
     private(set) var refused: [String: String] = [:]
     /// Accounts whose Chat consent is open in the browser.
     private(set) var connecting: Set<String> = []
-    private(set) var counts: [String: ChatCountsState] = [:]
+
+    /// The cached conversations of the connected accounts, as the list
+    /// shows them.
+    private(set) var spaces: [ChatSpaceItem] = []
+    /// The open conversation's cached messages, by `ChatSpaceItem.id`.
+    var messages: [String: [ChatMessageItem]] = [:]
+    /// Last complete poll per account: the staleness note.
+    private(set) var polledAt: [String: Date] = [:]
+    /// A failure the panel names, per account; never a response body.
+    var failures: [String: String] = [:]
 
     let deps: Dependencies
-    @ObservationIgnored private var tokenSources: [String: ChatTokenSource] = [:]
-    /// No Chat request for the account before this time (rate limit).
+    @ObservationIgnored var tokenSources: [String: ChatTokenSource] = [:]
+    /// No Chat request for the account before this time (rate limit, or
+    /// failures in a row).
     @ObservationIgnored private(set) var pausedUntil: [String: Date] = [:]
+    /// Rate limits and server failures in a row: the backoff's exponent.
+    @ObservationIgnored var failuresInARow: [String: Int] = [:]
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
-    @ObservationIgnored private var generation: [String: Int] = [:]
+    @ObservationIgnored var generation: [String: Int] = [:]
+    /// Accounts whose read states were all read since launch (§12).
+    @ObservationIgnored var swept: Set<String> = []
+    /// Accounts with a list poll running: one at a time per account.
+    @ObservationIgnored var refreshing: Set<String> = []
+    /// The conversation open in the panel: its messages are kept loaded.
+    @ObservationIgnored var openKey: (accountId: String, space: String)?
+    @ObservationIgnored var syncTask: Task<Void, Never>?
+    @ObservationIgnored var pollRequested = false
     let now: @MainActor () -> Date
-
-    /// When Google says to slow down without saying for how long.
-    static let defaultPause: TimeInterval = 60
-    /// A Retry-After longer than this is not taken at its word (§9).
-    static let maxPause: TimeInterval = 900
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
         deps = dependencies
@@ -87,6 +103,7 @@ final class ChatIntegration {
         guard ChatFeatures.isOffered(accountId: accountId) else { return .notOffered }
         guard connected.contains(accountId) else { return .notConnected }
         if needingConsent.contains(accountId) { return .needsConsent }
+        if needingUpgrade.contains(accountId) { return .needsUpgrade }
         if let reason = refused[accountId] { return .unavailable(reason) }
         return .connected
     }
@@ -102,7 +119,7 @@ final class ChatIntegration {
     }
 
     /// The separate Chat consent in the browser, on an explicit user
-    /// action, then the counts. False when a consent for the account is
+    /// action, then a first poll. False when a consent for the account is
     /// already open (nothing was done).
     @discardableResult
     func connect(accountId: String) async throws -> Bool {
@@ -112,8 +129,8 @@ final class ChatIntegration {
         connecting.insert(accountId)
         defer { connecting.remove(accountId) }
         let started = generation[accountId, default: 0]
-        _ = try await ChatAuthorization.request(accountId: accountId, enabled: deps.enabled,
-                                                steps: deps.steps)
+        let connection = try await ChatAuthorization.request(accountId: accountId, enabled: deps.enabled,
+                                                             steps: deps.steps)
         // The account was removed (or disconnected) while the browser was
         // open: the token just saved must not outlive it (DEC-019).
         guard generation[accountId, default: 0] == started else {
@@ -126,16 +143,29 @@ final class ChatIntegration {
         tokenSources[accountId] = nil
         connected.insert(accountId)
         needingConsent.remove(accountId)
+        needingUpgrade.remove(accountId)
         refused[accountId] = nil
         pausedUntil[accountId] = nil
-        counts[accountId] = nil
-        await count(accountId: accountId)
+        failuresInARow[accountId] = nil
+        failures[accountId] = nil
+        swept.remove(accountId)
+        // The cache's row: a removal meanwhile deletes it (or the account
+        // row is already gone and the insert fails), a disconnect too.
+        do {
+            try await deps.database().write {
+                try ChatStore.connect($0, accountId: accountId, userName: connection.userName)
+            }
+        } catch {
+            failures[accountId] = Self.message(for: error)
+            return true
+        }
+        await refresh(accountId: accountId)
         return true
     }
 
-    /// Forgets the token first, so nothing can use it, then the memory.
-    /// The grant stays live at Google until C-129 shows that revoking it
-    /// leaves the Gmail sign-in alone (§14).
+    /// Forgets the token first, so nothing can use it, then the cache and
+    /// the memory. The grant stays live at Google until C-129 shows that
+    /// revoking it leaves the Gmail sign-in alone (§14).
     func disconnect(accountId: String) async throws {
         guard deps.enabled else { throw ChatError.switchedOff }
         let status = deps.deleteRefreshToken(accountId)
@@ -145,67 +175,124 @@ final class ChatIntegration {
         await forget(accountId: accountId)
     }
 
-    /// Account removal and disconnect: the account leaves memory. The
-    /// Keychain token goes with the account purge.
+    /// Account removal and disconnect: the account's cache rows (the
+    /// removal's purge deletes them too, through `account`) and its memory.
+    /// The Keychain token goes with the account purge.
     func forget(accountId: String) async {
         generation[accountId, default: 0] += 1
-        await tokenSources[accountId]?.invalidate()
-        tokenSources[accountId] = nil
         connected.remove(accountId)
         needingConsent.remove(accountId)
+        needingUpgrade.remove(accountId)
         refused[accountId] = nil
         pausedUntil[accountId] = nil
-        counts[accountId] = nil
-    }
-
-    /// Counts the account's conversations and unread ones. Nothing is
-    /// stored and no name or content is kept: only two numbers.
-    func count(accountId: String) async {
-        guard status(for: accountId) == .connected else { return }
-        if let until = pausedUntil[accountId], until > now() {
-            counts[accountId] = .failed(ChatError.rateLimited(retryAfter: nil).localizedDescription)
-            return
-        }
-        let started = generation[accountId, default: 0]
-        counts[accountId] = .counting
-        let tokens = tokenSource(accountId)
-        let result: Result<ChatCounts, Error>
-        do {
-            let grant = try await tokens.currentGrant()
-            result = .success(try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-                .counts(isCurrent: { [weak self] in await self?.isCurrent(accountId, started) ?? false }))
-        } catch {
-            result = .failure(error)
-        }
-        guard generation[accountId, default: 0] == started else { return }
-        switch result {
-        case .success(let value):
-            counts[accountId] = .counted(value)
-        case .failure(let error):
-            noteFailure(error, accountId: accountId)
+        failuresInARow[accountId] = nil
+        failures[accountId] = nil
+        polledAt[accountId] = nil
+        refreshing.remove(accountId)
+        swept.remove(accountId)
+        spaces.removeAll { $0.accountId == accountId }
+        messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
+        if openKey?.accountId == accountId { openKey = nil }
+        let source = tokenSources.removeValue(forKey: accountId)
+        await source?.invalidate()
+        if deps.enabled {
+            try? await deps.database().write { try ChatStore.forget($0, accountId: accountId) }
         }
     }
 
-    private func isCurrent(_ accountId: String, _ started: Int) -> Bool {
-        generation[accountId, default: 0] == started
+    // MARK: What the views read
+
+    /// The cache read again into `spaces`, the open conversation's
+    /// `messages` and `polledAt`. Only connected accounts are shown.
+    func reload() async {
+        guard deps.enabled else { return }
+        let open = openKey
+        let read = try? await deps.database().read { db in
+            try (ChatStore.spaces(db),
+                 ChatAccountRecord.fetchAll(db),
+                 open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) })
+        }
+        guard let read else { return }
+        spaces = read.0.filter { connected.contains($0.accountId) }
+        polledAt = Dictionary(read.1.compactMap { row in row.polledAt.map { (row.accountId, $0) } },
+                              uniquingKeysWith: { a, _ in a })
+        if let open, let list = read.2, openKey.map({ $0 == open }) == true {
+            messages = [open.accountId + "|" + open.space: list]
+        }
     }
 
-    private func noteFailure(_ error: Error, accountId: String) {
-        let chatError = error as? ChatError
-        switch chatError {
+    /// Settings' line: "29 conversations, 2 unread", from the cache the
+    /// polling keeps; nil before the first poll.
+    func summary(accountId: String) -> String? {
+        guard polledAt[accountId] != nil else { return nil }
+        let listed = spaces.filter { $0.accountId == accountId && !$0.isBotDm }
+        let conversations = listed.count == 1 ? "1 conversation" : "\(listed.count) conversations"
+        return "\(conversations), \(listed.filter(\.unread).count) unread"
+    }
+
+    // MARK: Failures
+
+    /// A rate limit or failures in a row pause the account (backoff);
+    /// Google refusing the grant marks it as needing consent (the cache
+    /// stays read-only, 7 days at most); Google refusing the account or the
+    /// app wipes its cache at once (DEC-119). Being offline is no failure.
+    /// Messages carry no response body.
+    func noteFailure(_ error: Error, accountId: String) async {
+        let at = now()
+        switch error as? ChatError {
         case .notGranted?:
             needingConsent.insert(accountId)
-            counts[accountId] = nil
+            failures[accountId] = nil
+            try? await deps.database().write { try ChatStore.markLost($0, accountId: accountId, at: at) }
         case .rateLimited(let retryAfter)?:
-            pausedUntil[accountId] = now().addingTimeInterval(min(retryAfter ?? Self.defaultPause, Self.maxPause))
-            counts[accountId] = .failed(Self.message(for: error))
+            pause(accountId, retryAfter: retryAfter)
+            failures[accountId] = Self.busyMessage
         case .some(let e) where e.isRefusal:
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
-            counts[accountId] = nil
+            failures[accountId] = nil
+            try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
+            await reload()
+        case .http(let code, _)? where code >= 500:
+            skipRound(accountId)
         default:
-            counts[accountId] = .failed(Self.message(for: error))
+            if error is CancellationError { break }
+            if TransientNetworkError.isTransient(error) {
+                skipRound(accountId)
+            } else {
+                failures[accountId] = Self.message(for: error)
+            }
         }
     }
+
+    /// A server failure or a timeout skips this round; two in a row start
+    /// the backoff (§9.2).
+    private func skipRound(_ accountId: String) {
+        if failuresInARow[accountId, default: 0] >= 1 {
+            pause(accountId, retryAfter: nil)
+        } else {
+            failuresInARow[accountId] = 1
+        }
+    }
+
+    private func pause(_ accountId: String, retryAfter: TimeInterval?) {
+        let attempt = failuresInARow[accountId, default: 0] + 1
+        failuresInARow[accountId] = attempt
+        pausedUntil[accountId] = now().addingTimeInterval(ChatPolling.backoff(
+            attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1)))
+    }
+
+    func isPaused(_ accountId: String) -> Bool {
+        (pausedUntil[accountId] ?? .distantPast) > now()
+    }
+
+    /// A poll that worked: the backoff starts again from the beginning.
+    func noteSuccess(_ accountId: String) {
+        failuresInARow[accountId] = nil
+        pausedUntil[accountId] = nil
+        failures[accountId] = nil
+    }
+
+    static let busyMessage = "Google Chat is busy. DreaMail will try again shortly."
 
     /// One sentence for the UI, never a response body: an OAuth failure
     /// can carry the token endpoint's body, so it is not repeated.
@@ -216,7 +303,11 @@ final class ChatIntegration {
         return "Google Chat could not be read."
     }
 
-    private func tokenSource(_ accountId: String) -> ChatTokenSource {
+    func isCurrent(_ accountId: String, _ started: Int) -> Bool {
+        generation[accountId, default: 0] == started
+    }
+
+    func tokenSource(_ accountId: String) -> ChatTokenSource {
         if let source = tokenSources[accountId] { return source }
         let source = ChatTokenSource(accountId: accountId, enabled: deps.enabled,
                                      readRefreshToken: deps.readRefreshToken, refresh: deps.refresh)
