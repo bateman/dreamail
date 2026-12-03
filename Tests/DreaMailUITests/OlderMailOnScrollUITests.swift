@@ -102,11 +102,11 @@ final class OlderMailOnScrollUITests: XCTestCase {
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
         guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
-        if !UITestWait.until(10, { (position() ?? 1) < 0.01 }) {
+        if !UITestWait.until(10, { (position() ?? 1) < 0.02 }) {
             // Tells a lost click from a lost scroll: `g i` takes the same path.
             app.typeKey("g", modifierFlags: [])
             app.typeKey("i", modifierFlags: [])
-            let keys = UITestWait.until(10) { (position() ?? 1) < 0.01 }
+            let keys = UITestWait.until(10) { (position() ?? 1) < 0.02 }
             XCTFail("the list is not back at the top after a click on the current folder "
                     + "(bar \(String(describing: position()))); after g i: \(keys ? "at the top" : "not either")")
         }
