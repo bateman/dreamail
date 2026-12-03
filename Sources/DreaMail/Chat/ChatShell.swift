@@ -1,0 +1,315 @@
+import AppKit
+import Foundation
+import Observation
+
+// MARK: - What the panel shows
+
+enum ChatSpaceKind: Equatable, Sendable {
+    case directMessage, groupChat, space
+
+    var title: String {
+        switch self {
+        case .directMessage: return "Direct message"
+        case .groupChat: return "Group chat"
+        case .space: return "Space"
+        }
+    }
+}
+
+/// One conversation as the list shows it. Memory only (no storage in PR 2).
+struct ChatSpaceItem: Identifiable, Equatable, Sendable {
+    /// `account|spaces/…`: two accounts can share a space.
+    var id: String { accountId + "|" + name }
+    let accountId: String
+    /// The API's resource name, `spaces/…`.
+    let name: String
+    var kind: ChatSpaceKind
+    var displayName: String
+    /// `lastActiveTime`; nil or the Unix epoch for a space never used.
+    var lastActive: Date?
+    /// Last message's sender first name and text, already plain.
+    var preview: String?
+    var unread = false
+    /// An unread @mention of the user (counts in the badge for spaces).
+    var mentioned = false
+    /// A DM with a Chat app (`singleUserBotDm`): never listed in v1.
+    var isBotDm = false
+    var historyOff = false
+    var memberCount: Int?
+}
+
+struct ChatMessageItem: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable { case sent, sending, failed }
+
+    let id: String
+    let senderName: String
+    let isOwn: Bool
+    let created: Date
+    var text: String
+    var syntax: ChatMarkup.Syntax = .chat
+    var edited = false
+    /// Content the client cannot show: "Message with a card",
+    /// "Attachment: report.pdf".
+    var placeholder: String?
+    var threadReply = false
+    var state: State = .sent
+}
+
+/// List order (§10.3, DEC-118): newest first; never-used spaces (no time,
+/// or the Unix epoch) at the bottom; DMs with apps left out.
+enum ChatSpaceOrder {
+    static func isNeverUsed(_ date: Date?) -> Bool {
+        guard let date else { return true }
+        return date.timeIntervalSince1970 <= 0
+    }
+
+    static func listed(_ spaces: [ChatSpaceItem]) -> [ChatSpaceItem] {
+        let shown = spaces.filter { !$0.isBotDm }
+        let used = shown.filter { !isNeverUsed($0.lastActive) }
+            .sorted { ($0.lastActive!, $1.id) > ($1.lastActive!, $0.id) }
+        let never = shown.filter { isNeverUsed($0.lastActive) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        return used + never
+    }
+}
+
+/// The rail button's indicator (§10.1, DEC-118): a number for unread DMs
+/// and group chats plus spaces with an unread @mention; a dot for other
+/// unread space activity when the number is zero; nothing otherwise.
+enum ChatBadge: Equatable {
+    case none, dot, count(Int)
+
+    static func value(_ spaces: [ChatSpaceItem]) -> ChatBadge {
+        let listed = spaces.filter { $0.unread && !$0.isBotDm }
+        let counted = listed.filter { $0.kind != .space || $0.mentioned }.count
+        if counted > 0 { return .count(counted) }
+        return listed.isEmpty ? .none : .dot
+    }
+
+    /// "3 unread conversations", for VoiceOver.
+    var accessibilityValue: String {
+        switch self {
+        case .none: return ""
+        case .dot: return "new activity in spaces"
+        case .count(let n): return n == 1 ? "1 unread conversation" : "\(n) unread conversations"
+        }
+    }
+}
+
+// MARK: - Panel geometry
+
+/// Where the Chat panel sits (owner's change of 3 December 2026 to
+/// DEC-118): a card docked at the window's bottom-trailing corner, like
+/// the compose card (DEC-105), never a replacement of the mail columns.
+/// With a floating or minimized compose card open, the Chat card sits to
+/// its left, Gmail's order for chat windows beside a new message; where
+/// both cannot fit, the Chat card keeps the corner and the compose card,
+/// drawn above it, overlaps it. Full screen fills the host as the
+/// compose card's Full screen does, list and conversation side by side
+/// when both fit.
+enum ChatPanelLayout {
+    static let cardWidth: CGFloat = 360
+    /// Between the Chat card and a compose card beside it.
+    static let gap: CGFloat = 12
+    static let listWidth: CGFloat = 320
+    static let conversationMinWidth: CGFloat = 420
+
+    struct Frame: Equatable {
+        var width: CGFloat
+        var height: CGFloat
+        /// From the host's trailing edge.
+        var trailing: CGFloat
+        var bottom: CGFloat
+        /// Full screen only: list and conversation in two columns.
+        var sideBySide: Bool
+    }
+
+    /// `composeCardWidth`: the floating or minimized compose card's width,
+    /// nil when none is docked in the corner.
+    static func frame(host: CGSize, fullScreen: Bool, composeCardWidth: CGFloat?) -> Frame {
+        let pad = ComposePlacement.floatingTrailingPadding
+        let bottom = ComposePlacement.floatingBottomPadding
+        if fullScreen {
+            let width = max(0, host.width - pad * 2)
+            return Frame(width: width,
+                         height: ComposePlacement.fullScreenCardHeight(hostHeight: host.height),
+                         trailing: pad, bottom: bottom,
+                         sideBySide: width >= listWidth + conversationMinWidth)
+        }
+        let measured = host.width > 1
+        let width = measured ? max(0, min(cardWidth, host.width - pad * 2)) : cardWidth
+        var trailing = pad
+        if let compose = composeCardWidth, compose > 0 {
+            let beside = pad + compose + gap
+            if !measured || beside + width + pad <= host.width { trailing = beside }
+        }
+        return Frame(width: width,
+                     height: ComposePlacement.effectiveFloatingCardHeight(hostHeight: host.height),
+                     trailing: trailing, bottom: bottom, sideBySide: false)
+    }
+}
+
+// MARK: - Keys
+
+/// Who gets a key press while the Chat panel is open. The mail columns stay
+/// usable beside the panel, so a key goes to mail unless the focus is in
+/// the panel; there, no mail shortcut fires on a chat row (§16).
+enum ChatPanelKeys {
+    enum Route: Equatable {
+        /// Not the panel's: the mail key handling runs as without Chat.
+        case mail
+        /// The panel's own views handle it (list keys, typing).
+        case panel
+        /// Esc while not typing (owner's change of 3 December 2026).
+        case closePanel
+        /// Esc in the compose box: leave the box, the panel stays.
+        case leaveCompose
+        /// Shift+Return in the compose box: a new line (Return sends, §10.5).
+        case newLine
+    }
+
+    static let escape: UInt16 = 53
+    static let returnKey: UInt16 = 36
+
+    static func route(keyCode: UInt16, shift: Bool, panelShown: Bool, panelHasFocus: Bool,
+                      editingText: Bool) -> Route {
+        guard panelShown, panelHasFocus else { return .mail }
+        if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
+        if keyCode == returnKey, shift, editingText { return .newLine }
+        return .panel
+    }
+}
+
+// MARK: - Panel state
+
+/// The Chat panel's state and data (PR 2: demo data only, no network, no
+/// storage). Under `DREAMAIL_DEMO=1` it shows `ChatDemo`'s fictional
+/// conversations and sends through `ChatDemo.transport`, a fake that
+/// echoes; otherwise the list is empty and Send is off until PR 3 and 4.
+@MainActor
+@Observable
+final class ChatShell {
+    static let shared = ChatShell(demo: DemoSeed.isActive)
+
+    var panelShown = false {
+        didSet { if !panelShown { fullScreen = false } }
+    }
+    var fullScreen = false
+    /// The open conversation; nil shows the list.
+    var openedId: String?
+    /// The compose box's text per conversation, in memory only (§10.5).
+    var drafts: [String: String] = [:]
+    private(set) var spaces: [ChatSpaceItem]
+    private(set) var messages: [String: [ChatMessageItem]]
+    /// The fake transport in the demo; nil: Send is off.
+    let transport: ChatTransport?
+    /// The panel card's frame in its window's coordinates, for key routing.
+    @ObservationIgnored var panelWindowFrame: CGRect = .zero
+
+    init(demo: Bool, now: Date = Date()) {
+        if demo {
+            spaces = ChatDemo.spaces(now: now)
+            messages = ChatDemo.messages(now: now)
+            transport = ChatDemo.transport
+        } else {
+            spaces = []
+            messages = [:]
+            transport = nil
+        }
+    }
+
+    /// The rail button: with the switch on, in the demo, or with a personal
+    /// account (§10.1); never with the switch off.
+    static func railShown(enabled: Bool, demo: Bool, accountIds: [String]) -> Bool {
+        enabled && (demo || accountIds.contains(where: ChatFeatures.isOffered(accountId:)))
+    }
+
+    /// The rail's scope: every account (nil), or one.
+    func listed(scope: String?) -> [ChatSpaceItem] {
+        ChatSpaceOrder.listed(spaces.filter { scope == nil || $0.accountId == scope })
+    }
+
+    func badge(scope: String?) -> ChatBadge {
+        ChatBadge.value(spaces.filter { scope == nil || $0.accountId == scope })
+    }
+
+    func space(_ id: String) -> ChatSpaceItem? { spaces.first { $0.id == id } }
+
+    func toggle() { panelShown.toggle() }
+
+    /// Opens a conversation. The demo marks it read in memory; real read
+    /// state comes with PR 3.
+    func open(_ id: String) {
+        guard let index = spaces.firstIndex(where: { $0.id == id }) else { return }
+        openedId = id
+        spaces[index].unread = false
+        spaces[index].mentioned = false
+    }
+
+    func back() { openedId = nil }
+
+    /// Whether the key window's first responder is inside the panel card.
+    func ownsFocus(_ responder: NSResponder?) -> Bool {
+        guard panelShown, panelWindowFrame.width > 0, let view = responder as? NSView,
+              view.window != nil else { return false }
+        let rect = view.convert(view.visibleRect, to: nil)
+        return panelWindowFrame.contains(CGPoint(x: rect.midX, y: rect.midY))
+    }
+
+    var canSend: Bool { transport != nil }
+
+    /// "Open in Google Chat" (§10.4): built from the space id, never taken
+    /// from the server, and only for an id of letters, digits, `_` and `-`.
+    nonisolated static func webURL(spaceName: String, kind: ChatSpaceKind) -> URL? {
+        guard spaceName.hasPrefix("spaces/") else { return nil }
+        let id = spaceName.dropFirst("spaces/".count)
+        guard !id.isEmpty, id.unicodeScalars.allSatisfy({ $0.isASCII
+            && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }) else { return nil }
+        return URL(string: "https://chat.google.com/\(kind == .directMessage ? "dm" : "room")/\(id)")
+    }
+
+    /// Sends the conversation's draft: shown at once as "Sending…", then as
+    /// the transport returns it. `client-` message id as §10.5.
+    func send(_ id: String) async {
+        let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let transport, !text.isEmpty, text.utf8.count <= 32_000,
+              let space = space(id) else { return }
+        let messageId = "client-" + UUID().uuidString.lowercased()
+        drafts[id] = nil
+        let local = ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
+                                    created: Date(), text: text, state: .sending)
+        messages[id, default: []].append(local)
+        let result = await Self.post(text: text, space: space.name, messageId: messageId,
+                                     transport: transport)
+        guard let index = messages[id]?.firstIndex(where: { $0.id == messageId }) else { return }
+        if let sent = result {
+            messages[id]?[index].text = sent
+            messages[id]?[index].state = .sent
+            if let at = spaces.firstIndex(where: { $0.id == id }) {
+                spaces[at].lastActive = Date()
+                spaces[at].preview = "You: " + ChatText.line(sent)
+            }
+        } else {
+            messages[id]?[index].state = .failed
+        }
+    }
+
+    /// `spaces.messages.create` through the given transport. The text the
+    /// server returns, or nil on any failure.
+    nonisolated static func post(text: String, space: String, messageId: String,
+                                 transport: ChatTransport) async -> String? {
+        var components = URLComponents(string: ChatClient.base + "/" + space + "/messages")
+        components?.queryItems = [URLQueryItem(name: "messageId", value: messageId)]
+        guard let url = components?.url,
+              let body = try? JSONSerialization.data(withJSONObject: ["text": text]) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        guard let reply = try? await transport.data(request),
+              (reply.1 as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: reply.0) as? [String: Any],
+              let sent = json["text"] as? String else { return nil }
+        return sent
+    }
+}

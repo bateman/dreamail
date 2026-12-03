@@ -384,3 +384,71 @@ jobs:
           path: ${{ runner.temp }}/ui-failure
           retention-days: 7
           if-no-files-found: warn
+
+  # The Google Chat panel's UI tests (DEC-118), as the Calendar job above:
+  # a build with DREAMAIL_CHAT=YES on its xcodebuild line only, running
+  # Tests/DreaMailUITests/ChatSwitch/ (dividers with the panel open
+  # included). Same trigger, runner and Xcode; a cold build.
+  ui-test-chat:
+    name: UI tests with Google Chat on
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      # As the other macOS jobs: 27.2 is what the owner builds with.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+          sw_vers
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
+
+      - name: Run the Chat UI tests
+        run: |
+          set -o pipefail
+          make ui-test UI_CHAT=1 WARNINGS_AS_ERRORS=1 \
+            UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
+
+      - name: Check that every Chat UI class ran
+        run: python3 .github/scripts/ui-shards.py check-chat "$RUNNER_TEMP/ui-tests.log"
+
+      - name: Check that no UI test skipped unexpectedly
+        run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
+
+      # As in `ui-test`: only on failure, seven days, the fictional demo
+      # inbox only, DreaMail* reports only.
+      - name: Collect DreaMail crash and hang reports
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            [ -d "$dir" ] || continue
+            find "$dir" -maxdepth 2 -type f -name 'DreaMail*' \
+              -exec cp {} "$RUNNER_TEMP/ui-failure/DiagnosticReports/" \; 2>/dev/null || true
+          done
+          if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
+            mv "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/ui-failure/"
+          fi
+          echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
+
+      - name: Upload the failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-failure-chat
+          path: ${{ runner.temp }}/ui-failure
+          retention-days: 7
+          if-no-files-found: warn

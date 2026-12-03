@@ -527,6 +527,28 @@ class UIShardsTests(TempFiles):
             self.assertEqual(ui_shards.check_calendar(self.case("PanelUITests"), classes), 1)
         self.assertIn("SplitDividerUITests is part of the Calendar UI job but ran no test", out.getvalue())
 
+    def test_chat_switch_classes_stay_out_of_the_shards(self):
+        root = Path(self._dir.name)
+        (root / "CalendarSwitch").mkdir()
+        (root / "ChatSwitch").mkdir()
+        self.write("Plain.swift", "final class PlainUITests: XCTestCase {}\n")
+        self.write("CalendarSwitch/Panel.swift", "final class PanelUITests: XCTestCase {}\n")
+        self.write("ChatSwitch/Chat.swift", "final class ChatUITests: XCTestCase {}\n")
+        self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
+        self.assertEqual(ui_shards.find_classes(root, switch=True), ["PanelUITests"])
+        self.assertEqual(ui_shards.find_classes(root, switch=True, folder="ChatSwitch"), ["ChatUITests"])
+
+    def test_check_chat_names_the_chat_job(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ui_shards.check_calendar("", ["ChatUITests"], job="Chat"), 1)
+        self.assertIn("ChatUITests is part of the Chat UI job but ran no test", out.getvalue())
+
+    def test_repository_has_the_chat_classes(self):
+        self.assertIn("ChatPanelUITests", ui_shards.find_classes(switch=True, folder="ChatSwitch"))
+        self.assertNotIn("ChatPanelUITests", ui_shards.find_classes())
+        self.assertNotIn("ChatPanelUITests", ui_shards.find_classes(switch=True))
+
     def test_repository_has_the_calendar_classes(self):
         self.assertIn("CalendarPanelUITests", ui_shards.find_classes(switch=True))
         self.assertNotIn("CalendarPanelUITests", ui_shards.find_classes())
@@ -644,15 +666,24 @@ class RunCIReuseTests(TempFiles):
 
     FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
             ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success"),
-            ("UI tests with Google Calendar on", "success")]
+            ("UI tests with Google Calendar on", "success"), ("UI tests with Google Chat on", "success")]
 
     def test_run_without_the_calendar_job_passed_is_not_reused(self):
         for conclusion in ("failure", "skipped", None):
             with self.subTest(calendar=conclusion):
-                jobs = self.FULL[:-1] + (
+                jobs = self.FULL[:-2] + self.FULL[-1:] + (
                     [("UI tests with Google Calendar on", conclusion)] if conclusion else [])
                 result, dispatched = self.run_ci([self.green(13, "push")], {13: jobs})
                 self.assertTrue(dispatched, "a run without the Calendar UI job passed was reused")
+                self.assertEqual(result.returncode, 2)
+
+    def test_run_without_the_chat_job_passed_is_not_reused(self):
+        for conclusion in ("failure", "skipped", None):
+            with self.subTest(chat=conclusion):
+                jobs = self.FULL[:-1] + (
+                    [("UI tests with Google Chat on", conclusion)] if conclusion else [])
+                result, dispatched = self.run_ci([self.green(14, "push")], {14: jobs})
+                self.assertTrue(dispatched, "a run without the Chat UI job passed was reused")
                 self.assertEqual(result.returncode, 2)
 
     def test_push_run_with_every_shard_passed_is_reused(self):
@@ -710,7 +741,7 @@ class CIWorkflowShapeTests(unittest.TestCase):
         # The UI shards run on every event, skipped only with the unit tests
         # for a docs-only change.
         condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
-        for name in ("test", "ui-test", "ui-test-calendar"):
+        for name in ("test", "ui-test", "ui-test-calendar", "ui-test-chat"):
             with self.subTest(job=name):
                 body = self.job(name)
                 self.assertIn("    needs: changes\n", body)

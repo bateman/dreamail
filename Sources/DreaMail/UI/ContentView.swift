@@ -519,6 +519,12 @@ struct ContentView: View {
             AccountRailTopBand(sidebarVisible: sidebarOnScreen, stripVisible: sidebarStripOnScreen,
                                sidebarCollapsed: sidebarHidden)
         }
+        // The Chat panel (DEC-118 as changed on 3 December 2026): a card
+        // docked like the compose card, left of a floating one; the compose
+        // overlay below draws above it.
+        .overlay(alignment: .bottomTrailing) {
+            if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
+        }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
         // bottom of the reading-pane column (leading inset skips sidebar/list).
@@ -1007,6 +1013,31 @@ struct ContentView: View {
                    value: presentation)
     }
 
+    /// The Chat card, placed by `ChatPanelLayout` beside a compose card
+    /// docked in the same corner (floating or minimized).
+    private var chatPanel: some View {
+        let shell = ChatShell.shared
+        let frame = ChatPanelLayout.frame(host: composeHostFrame.size, fullScreen: shell.fullScreen,
+                                          composeCardWidth: dockedComposeWidth)
+        return ChatPanelView(shell: shell, frame: frame)
+            .padding(.bottom, frame.bottom)
+            .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// The width of a compose card in the bottom-trailing corner, or nil
+    /// (none open, inline, side by side, or full screen).
+    private var dockedComposeWidth: CGFloat? {
+        guard let request = store.composeRequest else { return nil }
+        let minimized = store.composeMinimized
+        let resolved = ComposePlacement.resolvedPresentation(
+            request.presentation, paneHeight: readingPaneFrame.height)
+        guard minimized || (resolved == .floating && !store.composeFullScreen) else { return nil }
+        return ComposePlacement.cardChrome(presentation: .floating, minimized: minimized,
+                                           host: composeHostFrame, pane: readingPaneFrame,
+                                           layoutMode: layoutMode).width
+    }
+
     /// True when expanded inline compose is open for the selected thread —
     /// detail pane reserves bottom safe area so the scroll doesn't hide under it.
     private var reservesInlineComposeSpace: Bool {
@@ -1298,6 +1329,28 @@ private extension ContentView {
             // The Calendar panel's keys: Escape while its popover is up,
             // Return and Space on its selected event (the last click there).
             if store.calendarPanelOwnsKey(event) { return event }
+            // The Chat panel's keys, while the focus is in it: no mail
+            // shortcut fires there; Esc closes it unless typing (DEC-118).
+            if ChatFeatures.isEnabled {
+                let shell = ChatShell.shared
+                let responder = event.window?.firstResponder
+                switch ChatPanelKeys.route(
+                    keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift),
+                    panelShown: shell.panelShown, panelHasFocus: shell.ownsFocus(responder),
+                    editingText: TextFocus.isEditing(responder)) {
+                case .mail: break
+                case .panel: return event
+                case .closePanel:
+                    shell.panelShown = false
+                    return nil
+                case .leaveCompose:
+                    event.window?.makeFirstResponder(nil)
+                    return nil
+                case .newLine:
+                    (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
+                    return nil
+                }
+            }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs
             // before the compose-typing passthrough so it works mid-sentence.
             if event.modifierFlags.intersection([.command, .shift, .option, .control])

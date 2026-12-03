@@ -1,0 +1,479 @@
+import AppKit
+import SwiftUI
+
+// MARK: - Rail button
+
+/// The Chat button in the account rail, directly above the gear (§10.1):
+/// opens and closes the Chat panel, with the unread indicator.
+struct ChatRailButton: View {
+    @Environment(MailStore.self) private var store
+    private var shell: ChatShell { ChatShell.shared }
+
+    var body: some View {
+        let badge = shell.badge(scope: store.activeAccountId)
+        let shown = shell.panelShown
+        Button { shell.toggle() } label: {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 17))
+                .foregroundStyle(AccountRailPalette.glyph)
+                .frame(width: AccountRail.avatarSize, height: AccountRail.avatarSize)
+                .overlay {
+                    if shown {
+                        Circle().strokeBorder(AccountRailPalette.glyph,
+                                              lineWidth: AccountAvatarView.emphasizedRingWidth)
+                    }
+                }
+                .overlay(alignment: .topTrailing) { indicator(badge) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Chat (⌥⌘J)")
+        .accessibilityLabel("Chat")
+        .accessibilityValue(badge.accessibilityValue)
+        .accessibilityAddTraits(shown ? .isSelected : [])
+        .accessibilityIdentifier("accountRail.chat")
+    }
+
+    @ViewBuilder
+    private func indicator(_ badge: ChatBadge) -> some View {
+        let red = Color(red: 0.78, green: 0.13, blue: 0.11)
+        switch badge {
+        case .none:
+            EmptyView()
+        case .dot:
+            Circle().fill(red)
+                .frame(width: 8, height: 8)
+                .overlay(Circle().strokeBorder(AccountRailPalette.background, lineWidth: 1.5))
+                .offset(x: 2, y: -2)
+                .accessibilityIdentifier("accountRail.chat.dot")
+        case .count(let n):
+            Text(DockBadge.avatarLabel(for: n))
+                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4)
+                .frame(minWidth: 15, minHeight: 15)
+                .background(Capsule().fill(red))
+                .overlay(Capsule().strokeBorder(AccountRailPalette.background, lineWidth: 1.5))
+                .fixedSize()
+                .offset(x: 5, y: -5)
+                .accessibilityIdentifier("accountRail.chat.badge")
+        }
+    }
+}
+
+// MARK: - Panel
+
+/// The Chat panel: a card docked like the compose card (owner's change of
+/// 3 December 2026 to DEC-118). The list, then a conversation with a Back
+/// to the list; in full screen, both side by side when they fit.
+struct ChatPanelView: View {
+    @Environment(MailStore.self) private var store
+    let shell: ChatShell
+    let frame: ChatPanelLayout.Frame
+
+    var body: some View {
+        let opened = shell.openedId.flatMap { shell.space($0) }
+        VStack(spacing: 0) {
+            header(opened)
+            Divider()
+            if frame.sideBySide {
+                HStack(spacing: 0) {
+                    ChatListView(shell: shell, scope: store.activeAccountId)
+                        .frame(width: ChatPanelLayout.listWidth)
+                    Divider()
+                    if let opened {
+                        ChatConversationView(shell: shell, space: opened)
+                    } else {
+                        Text("Select a conversation")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            } else if let opened {
+                ChatConversationView(shell: shell, space: opened)
+            } else {
+                ChatListView(shell: shell, scope: store.activeAccountId)
+            }
+        }
+        .frame(width: frame.width, height: frame.height)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .background(ChatPanelFrameReader(shell: shell).accessibilityHidden(true))
+        .clipShape(RoundedRectangle(cornerRadius: PMRadius.lg))
+        .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
+        .environment(\.openURL, OpenURLAction { url in
+            if let target = PlainTextLinks.externalURL(for: url) { NSWorkspace.shared.open(target) }
+            return .handled
+        })
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel")
+    }
+
+    private func header(_ opened: ChatSpaceItem?) -> some View {
+        HStack(spacing: 8) {
+            if opened != nil, !frame.sideBySide {
+                iconButton("chevron.left", help: "Back to conversations", id: "chatPanel.back") {
+                    shell.back()
+                }
+            }
+            Text(opened.map { $0.displayName } ?? "Chat")
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityIdentifier("chatPanel.title")
+            Spacer(minLength: 0)
+            iconButton(shell.fullScreen ? "arrow.down.right.and.arrow.up.left"
+                                        : "arrow.up.left.and.arrow.down.right",
+                       help: shell.fullScreen ? "Exit full screen" : "Full screen",
+                       id: "chatPanel.fullScreen") {
+                shell.fullScreen.toggle()
+            }
+            iconButton("xmark", help: "Close", id: "chatPanel.close") {
+                shell.panelShown = false
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+    }
+
+    private func iconButton(_ symbol: String, help: String, id: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .pmHitTarget()
+        .accessibilityLabel(help)
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// Records the panel card's frame in window coordinates: the key monitor
+/// sends keys to the panel only while the focus is inside it.
+private struct ChatPanelFrameReader: NSViewRepresentable {
+    let shell: ChatShell
+
+    func makeNSView(context: Context) -> FrameView {
+        let view = FrameView()
+        view.shell = shell
+        return view
+    }
+
+    func updateNSView(_ view: FrameView, context: Context) { view.report() }
+
+    static func dismantleNSView(_ view: FrameView, coordinator: ()) {
+        view.shell?.panelWindowFrame = .zero
+    }
+
+    final class FrameView: NSView {
+        weak var shell: ChatShell?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() { super.layout(); report() }
+        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+
+        func report() {
+            shell?.panelWindowFrame = window == nil ? .zero : convert(bounds, to: nil)
+        }
+    }
+}
+
+// MARK: - List
+
+struct ChatListView: View {
+    @Bindable var shell: ChatShell
+    let scope: String?
+    /// The highlighted row: arrows, j and k move it; a click or Return opens.
+    @State private var highlighted: String?
+
+    var body: some View {
+        let spaces = shell.listed(scope: scope)
+        Group {
+            if spaces.isEmpty {
+                Text(emptyText)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("chatPanel.empty")
+            } else {
+                List(selection: $highlighted) {
+                    ForEach(spaces) { space in
+                        ChatRow(space: space).tag(space.id)
+                    }
+                }
+                .listStyle(.plain)
+                .contextMenu(forSelectionType: String.self, menu: { _ in EmptyView() }, primaryAction: { ids in
+                    if let id = ids.first { shell.open(id) }
+                })
+                .onKeyPress(keys: ["j", "k"]) { press in
+                    move(by: press.key == "j" ? 1 : -1, in: spaces)
+                    return .handled
+                }
+                .onChange(of: highlighted) { _, id in
+                    // A click opens, as Gmail; keys only move the highlight.
+                    let type = NSApp.currentEvent?.type
+                    if let id, type == .leftMouseDown || type == .leftMouseUp { shell.open(id) }
+                }
+                .accessibilityIdentifier("chatPanel.list")
+            }
+        }
+        .onAppear { highlighted = shell.openedId }
+    }
+
+    private var emptyText: String {
+        if ChatIntegration.shared.connected.isEmpty {
+            return "Connect Google Chat in Settings → Accounts."
+        }
+        return "No conversations to show yet."
+    }
+
+    private func move(by step: Int, in spaces: [ChatSpaceItem]) {
+        let index = highlighted.flatMap { id in spaces.firstIndex { $0.id == id } }
+        let next = index.map { $0 + step } ?? (step > 0 ? 0 : spaces.count - 1)
+        guard spaces.indices.contains(next) else { return }
+        highlighted = spaces[next].id
+    }
+}
+
+private struct ChatRow: View {
+    let space: ChatSpaceItem
+
+    var body: some View {
+        let never = ChatSpaceOrder.isNeverUsed(space.lastActive)
+        HStack(alignment: .top, spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(ChatText.line(space.displayName))
+                        .fontWeight(space.unread ? .bold : .regular)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !never, let date = space.lastActive {
+                        Text(date, format: date.threadListFormat)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !never, let preview = space.preview {
+                    Text(ChatText.line(preview))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            if space.unread {
+                Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                    .padding(.top, 6)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText(never: never))
+        .accessibilityIdentifier("chatPanel.row.\(space.name)")
+    }
+
+    @ViewBuilder private var avatar: some View {
+        if space.kind == .directMessage {
+            AccountAvatarView(name: ChatText.line(space.displayName), key: space.name,
+                              size: 32, decorative: true)
+        } else {
+            Image(systemName: space.kind == .space ? "number" : "person.2.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Color.secondary.opacity(0.15)))
+        }
+    }
+
+    /// "Ada, direct message, unread, mentioned you, last message 10:42: text".
+    private func accessibilityText(never: Bool) -> String {
+        var parts = [ChatText.line(space.displayName), space.kind.title.lowercased()]
+        if space.unread { parts.append("unread") }
+        if space.mentioned { parts.append("mentioned you") }
+        if !never, let date = space.lastActive, let preview = space.preview {
+            parts.append("last message \(date.formatted(date.threadListFormat)): \(ChatText.line(preview))")
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Conversation
+
+struct ChatConversationView: View {
+    @Bindable var shell: ChatShell
+    let space: ChatSpaceItem
+
+    var body: some View {
+        let messages = shell.messages[space.id] ?? []
+        VStack(spacing: 0) {
+            info
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            ChatMessageRow(message: message,
+                                           showsHeader: Self.startsGroup(messages, at: index))
+                                .id(message.id)
+                        }
+                    }
+                    .padding(12)
+                }
+                .onAppear { scrollToEnd(proxy, messages) }
+                .onChange(of: messages.count) { scrollToEnd(proxy, messages) }
+            }
+            .accessibilityIdentifier("chatPanel.conversation")
+            Divider()
+            ChatComposeBox(shell: shell, space: space)
+        }
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
+        if let last = messages.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+    }
+
+    private var info: some View {
+        HStack(spacing: 6) {
+            Text(space.kind.title)
+            if let count = space.memberCount, space.kind != .directMessage {
+                Text("· \(count) members")
+            }
+            if space.historyOff {
+                Text("· History is off. Messages are deleted after 24 hours")
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if let url = ChatShell.webURL(spaceName: space.name, kind: space.kind) {
+                Link("Open in Google Chat", destination: url)
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    /// One header (name, time) for consecutive messages from one sender
+    /// within 5 minutes (§10.4).
+    static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let previous = messages[index - 1], current = messages[index]
+        return previous.senderName != current.senderName
+            || current.created.timeIntervalSince(previous.created) > 5 * 60
+    }
+}
+
+private struct ChatMessageRow: View {
+    let message: ChatMessageItem
+    let showsHeader: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if showsHeader {
+                HStack(spacing: 6) {
+                    Text(message.isOwn ? "You" : ChatText.line(message.senderName))
+                        .font(.callout.weight(.semibold))
+                    Text(message.created, format: message.created.threadListFormat)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 6)
+            }
+            if let placeholder = message.placeholder {
+                Text(ChatText.line(placeholder))
+                    .italic()
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(ChatMarkup.parse(message.text, syntax: message.syntax).enumerated()),
+                        id: \.offset) { _, block in
+                    blockView(block)
+                }
+            }
+            HStack(spacing: 6) {
+                if message.edited { Text("Edited") }
+                if message.threadReply { Text("Reply in a thread") }
+                switch message.state {
+                case .sent: EmptyView()
+                case .sending: Text("Sending…")
+                case .failed: Text("Not sent").foregroundStyle(.red)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        .opacity(message.state == .sending ? 0.6 : 1)
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: ChatMarkup.Block) -> some View {
+        switch block {
+        case .paragraph(let inlines):
+            Text(ChatMarkup.attributed(inlines))
+        case .bullet(let inlines):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("•")
+                Text(ChatMarkup.attributed(inlines))
+            }
+        case .code(let text):
+            Text(text)
+                .font(.body.monospaced())
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: PMRadius.sm)
+                    .fill(Color.secondary.opacity(0.12)))
+        }
+    }
+}
+
+// MARK: - Compose box
+
+/// Return sends, Shift+Return adds a line (the key monitor inserts it,
+/// `ChatPanelKeys.newLine`). PR 2 sends through the demo's fake transport
+/// only; without it Send is off.
+private struct ChatComposeBox: View {
+    @Bindable var shell: ChatShell
+    let space: ChatSpaceItem
+
+    var body: some View {
+        let text = shell.drafts[space.id] ?? ""
+        let tooLong = text.utf8.count > 32_000
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message \(ChatText.line(space.displayName))", text: Binding(
+                    get: { shell.drafts[space.id] ?? "" },
+                    set: { shell.drafts[space.id] = $0 }), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...6)
+                    .onSubmit { send(disabled: tooLong || empty) }
+                    .accessibilityIdentifier("chatPanel.compose")
+                Button { send(disabled: tooLong || empty) } label: {
+                    Image(systemName: "paperplane.fill")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!shell.canSend || tooLong || empty)
+                .help(shell.canSend ? "Send" : "Sending comes in a later version")
+                .accessibilityLabel("Send")
+                .accessibilityIdentifier("chatPanel.send")
+            }
+            if tooLong {
+                Text("Message too long").font(.caption).foregroundStyle(.red)
+            }
+        }
+        .padding(10)
+    }
+
+    private func send(disabled: Bool) {
+        guard shell.canSend, !disabled else { return }
+        let id = space.id
+        Task { await shell.send(id) }
+    }
+}
