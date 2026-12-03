@@ -441,7 +441,7 @@ Aggiornato il 1° dicembre 2026.
 
 ### Da verificare
 
-- `MoveToInboxUITests.testArchiveThenMoveBackToInboxFromAllMail` (riga 86) instabile su macOS 27: il pulsante Archive della riga compare solo al passaggio del mouse e a volte non viene trovato; fallito sul push di `main` dopo #184 (corsa 46793371967), verde al rilancio. Da correggere la causa (passaggio del mouse non rilevato), non solo rilanciare.
+- `MoveToInboxUITests.testArchiveThenMoveBackToInboxFromAllMail`: corretta la causa in `test/fix-move-to-inbox-flake` (dopo Esc il menu contestuale resta nell'albero di accessibilità con l'identificatore della riga mentre svanisce, e il test passava il mouse sul menu invece che sulla riga). Da verificare: perché macOS 27 nasconde la finestra dell'app subito dopo quel passaggio del mouse (visto nei video delle corse 47097961506 e 46886896191); 30 ripetizioni del test originale non hanno riprodotto l'errore, quindi la correzione va confermata sulle prossime corse complete.
 
 - Possibile blocco dell'app scorrendo la barra laterale (SettingsWindowUITests, densità): 3 run su 400 tra il 26 e il 30/11 mostrano l'app ferma ~7 s e poi chiusa, senza crash report; prove nell'artifact `ui-test-failure-shard-1` della corsa 46504377816. Da indagare (PR #181).
 
@@ -650,3 +650,4 @@ Aggiornato il 1° dicembre 2026.
 | — | `feature/chat-connect` | #195 | Unito (livello standard; sessione Opus; review ponytail e audit di sicurezza): Chat PR 1, dietro `DREAMAIL_CHAT`: collegare un account personale e contare le conversazioni. Permessi `chat.spaces.readonly`, `chat.users.readstate.readonly` e `userinfo.email`; refresh token nel Portachiavi; lo stato di lettura si conta al più per i 200 spazi più recenti. Verifica manuale C-129. |
 | — | `fix/calendar-button-toolbar-size` | #196 | Unito (livello rischio basso; sessione Sonnet): il pulsante del pannello Calendar è un cerchio glass di 36 pt come il toggle della sidebar, con il simbolo a 17 pt. Un test UI ne confronta i frame (±1 pt). |
 | — | `fix/ui-tests-time-of-day` | #197 | Unito: nei test UI il "+" del pannello Calendar crea l'evento alle 9:00. Prima l'evento nasceva all'ora successiva a "adesso", e prima delle 8:00 UTC finiva fuori dalla vista. |
+| — | `test/fix-move-to-inbox-flake` | — | In corso (livello standard; sessione Opus; review ponytail e audit di sicurezza): `MoveToInboxUITests` chiude il menu contestuale e aspetta che lasci l'albero di accessibilità prima di passare il mouse sulla riga, poi ripassa il mouse da fuori (`rehover`). Solo il test cambia, l'app no. Ripetizioni: 60/60 verdi con la correzione; 30/30 verdi anche senza, quindi non discriminanti. |
