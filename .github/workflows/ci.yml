@@ -511,7 +511,7 @@ jobs:
   # A failed, cancelled or timed-out job fails it.
   ci-result:
     name: CI result
-    needs: [workflow-hardening, changes, test, ui-test, ui-test-calendar, ui-test-chat]
+    needs: [workflow-hardening, shared-docs, changes, test, ui-test, ui-test-calendar, ui-test-chat]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

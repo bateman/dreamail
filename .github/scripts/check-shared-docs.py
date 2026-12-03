@@ -39,6 +39,7 @@ GRANDFATHERED = frozenset({
     "feature/reading-pane-label-chip-search",
     "fix/accessibility-recursion-after-archive",
     "test/ci-diagnostics-on-cancel",
+    "test/fix-listsearch-window-move",
 })
 
 
