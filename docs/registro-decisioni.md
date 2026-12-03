@@ -1,6 +1,6 @@
 # Client Gmail per macOS — Registro delle decisioni
 
-Versione: 0.66
+Versione: 0.67
 Ultimo aggiornamento: 3 dicembre 2026
 Stato: documento in evoluzione
 
@@ -578,7 +578,7 @@ Fonte canonica: questo documento unifica piano e risultati essenziali dell'audit
 | 2026-12-02 | **0.62** | Aggiunte DEC-116–DEC-121 (Google Chat: solo account personali, permessi, modalità Chat, polling e cache, notifiche come Gmail, dati fuori da AI e MCP; analisi in `docs/chat-analysis.md`, PR #194). |
 | 2026-12-03 | **0.63** | Registrato in DEC-116 l'esito di C-129 (consenso e conteggi riusciti con un account personale; revoca e nomi dalle iscrizioni ancora da verificare). DEC-118 modificata dal proprietario: pannello Chat come la card della composizione al posto della modalità Chat nelle colonne della posta; Chat a sinistra della composizione, ridotta a barra quando non c'è spazio; tutto schermo su barra laterale, elenco e lettura. DEC-121: Ask AI resta disponibile con il pannello Chat aperto (decisione del proprietario). |
 | 2026-12-03 | **0.65** | Aggiunta DEC-123: "Mark a conversation as read" come Gmail (Immediately, 1 s, 3 s predefinito, Never), applicato anche alla posta nuova nella conversazione aperta solo con l'app attiva; un "Mark as unread" esplicito resta. |
-| 2026-12-03 | **0.66** | Aggiunta DEC-125: messaggi allegati in linea come Gmail, senza i loro fogli di stile; con "VIP senders" le immagini di un messaggio con un messaggio allegato chiedono un clic. |
+| 2026-12-03 | **0.67** | Aggiunta DEC-125: messaggi allegati in linea come Gmail, senza i loro fogli di stile; con "VIP senders" le immagini di un messaggio con un messaggio allegato chiedono un clic. |
 
 ---
 
