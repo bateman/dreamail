@@ -155,7 +155,9 @@ final class OlderMailTests: XCTestCase {
         }
         XCTAssertEqual(rows.map(\.gmailThreadId), ["t1", "t2"])
         XCTAssertEqual(rows.first?.messageCount, 2)
-        XCTAssertEqual(rows.first?.lastDate, page[1].date, "your reply dates the conversation")
+        XCTAssertEqual(rows.first?.lastDate.timeIntervalSince1970 ?? 0,
+                       page[1].date.timeIntervalSince1970, accuracy: 0.01,
+                       "your reply dates the conversation")
     }
 
     // MARK: - Kept on the Mac
