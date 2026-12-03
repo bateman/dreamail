@@ -121,8 +121,9 @@ enum CalendarMessageEvent {
         }
     }
 
-    /// The default start, as the panel's "+" button: the next full hour
-    /// from `now` (Gmail's own default is not documented [A]).
+    /// The default start, here and for the panel's "+" button
+    /// (`createFromButton`): the next full hour from `now` (Gmail's own
+    /// default is not documented [A]).
     static func start(now: Date, calendar: Calendar) -> Date {
         calendar.dateInterval(of: .hour, for: now)?.end ?? now
     }

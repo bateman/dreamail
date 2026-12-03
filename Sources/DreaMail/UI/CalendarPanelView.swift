@@ -79,6 +79,9 @@ struct CalendarPanelView: View {
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
+    /// "Create event" (§11): the request this panel has seen, when, and
+    /// whether it asked for a refresh to find the account's calendars.
+    @State private var messageEvent: (id: UUID, at: Date, refreshed: Bool)?
 
     struct DragState: Equatable {
         let id: String
@@ -147,6 +150,12 @@ struct CalendarPanelView: View {
         var scope: String?
         var accounts: [String]
         var offline: Bool
+    }
+
+    /// "Create event" from a message: tried again after each refresh.
+    private struct MessageEventKey: Hashable {
+        var request: UUID?
+        var revision: Int
     }
 
     private struct PollKey: Hashable {
@@ -242,7 +251,8 @@ struct CalendarPanelView: View {
         }
         .onChange(of: quick == nil) { integration.panelPopoverOpen = opened != nil || quick != nil }
         // "Create event" from a message (§11): the full editor, prefilled.
-        .task(id: integration.panelCreateRequest?.id) { await takeMessageEvent() }
+        .task(id: MessageEventKey(request: integration.panelCreateRequest?.id,
+                                  revision: integration.panelRevision)) { await takeMessageEvent() }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -438,6 +448,9 @@ struct CalendarPanelView: View {
         quick = Editing(draft: draft, original: nil, full: false)
     }
 
+    /// How long a request seen by the panel waits for the calendars.
+    static let takeLimit: TimeInterval = 120
+
     static let noWritableMessage = "None of the calendars here can take new events."
 
     /// The "+" button: the next full hour today, 9:00 on another day.
@@ -449,8 +462,8 @@ struct CalendarPanelView: View {
         let now = UITestCalendarProbe.isOn ? Date.distantPast : Date()
         let start: Date
         if day.contains(now) {
-            let hour = calendar.dateInterval(of: .hour, for: now)?.end ?? now
-            start = min(hour, day.end.addingTimeInterval(-CalendarPanelNewEvent.defaultLength))
+            start = min(CalendarMessageEvent.start(now: now, calendar: calendar),
+                        day.end.addingTimeInterval(-CalendarPanelNewEvent.defaultLength))
         } else {
             start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day.start) ?? day.start
         }
@@ -472,22 +485,45 @@ struct CalendarPanelView: View {
     /// banner says why.
     private func takeMessageEvent() async {
         guard let request = integration.panelCreateRequest else { return }
-        var all = await integration.panelCalendars(accountIds: [request.accountId])
-        // A panel never opened before has no calendars cached yet.
-        if all.isEmpty, !offline {
-            await refresh([request.accountId])
-            all = await integration.panelCalendars(accountIds: [request.accountId])
+        let now = Date()
+        // Its age counts until the panel first sees it (it could not open);
+        // once seen, it waits for a first refresh at most `takeLimit`.
+        if messageEvent?.id != request.id {
+            guard now.timeIntervalSince(request.at) < CalendarMessageEvent.lifetime else {
+                integration.panelCreateRequest = nil
+                return
+            }
+            messageEvent = (request.id, now, false)
         }
+        guard let seen = messageEvent, now.timeIntervalSince(seen.at) < Self.takeLimit else {
+            integration.panelCreateRequest = nil
+            return
+        }
+        guard !offline else {
+            integration.panelCreateRequest = nil
+            writeMessage = CalendarPanelPermissions.offlineNote
+            return
+        }
+        let all = await integration.panelCalendars(accountIds: [request.accountId])
         // Taken once: a newer request, or none, wins.
         guard integration.panelCreateRequest?.id == request.id else { return }
-        integration.panelCreateRequest = nil
-        guard Date().timeIntervalSince(request.at) < CalendarMessageEvent.lifetime else { return }
-        guard !offline else { writeMessage = CalendarPanelPermissions.offlineNote; return }
         let targets = integration.panelWritableCalendars(all).filter { $0.accountId == request.accountId }
         guard let target = targets.first(where: \.isPrimary) ?? targets.first else {
+            // A panel never opened before has no calendars cached yet: kept
+            // until its first refresh ends (`panelRevision` runs this again).
+            // Not in this task: a new revision cancels it, and the refresh.
+            if integration.panelRefreshing.contains(request.accountId) { return }
+            if all.isEmpty, !seen.refreshed {
+                messageEvent?.refreshed = true
+                let accounts = [request.accountId]
+                Task { await refresh(accounts) }
+                return
+            }
+            integration.panelCreateRequest = nil
             writeMessage = Self.noWritableMessage
             return
         }
+        integration.panelCreateRequest = nil
         // UI tests: 9:00 today, as the "+" button (`createFromButton`).
         let today = CalendarDayLayout.day(containing: Date(), calendar: calendar)
         let start = UITestCalendarProbe.isOn
@@ -498,7 +534,7 @@ struct CalendarPanelView: View {
                                        timeZone: calendar.timeZone.identifier)
         draft.title = request.title
         draft.details = request.details
-        draft.guests = request.guests.filter { $0 != target.accountId.lowercased() }
+        draft.guests = request.guests
         selected = nil
         opened = nil
         quick = nil

@@ -920,8 +920,13 @@ verdict (encrypted, decrypted or not) give an empty description and
 the editor's note "The message is encrypted: its text is not copied to
 Google Calendar."; the decrypted text is never read; a signed message
 copies its text. The request lives in memory and is dropped if the
-panel has not taken it within 30 s. A panel never opened before reads
-the account's calendars first. Nothing logs (DEC-113).
+panel has not seen it within 30 s. A panel without the account's
+calendars cached (never opened before) keeps the request until its
+first refresh ends, then opens the editor (2 minutes at most); "no
+writable calendar" is said only once that refresh found none. The
+encrypted rule also takes the structure recorded at sync
+(`Message.isEncrypted`), and the title drops invisible characters too.
+Nothing logs (DEC-113).
 
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the
