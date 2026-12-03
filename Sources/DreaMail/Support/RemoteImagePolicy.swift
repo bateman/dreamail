@@ -101,8 +101,13 @@ enum RemoteImagePolicy: String, CaseIterable, Identifiable {
         messageOptIn: Bool = false,
         threadOptIn: Bool = false
     ) -> Bool {
-        autoLoads(
-            policy: policy,
+        // A VIP vouches for their own mail, not for a third party's message
+        // they attached (a forward as attachment, a PEC original): with one
+        // inside, only an explicit Load images loads.
+        let vipCovers = policy != .vip || !message.hasAttachment
+            || !EmbeddedMessage.isShown(in: message.bodyHTML)
+        return autoLoads(
+            policy: vipCovers ? policy : .ask,
             fromHeader: message.fromHeader,
             messageLabelIds: message.labelIds,
             senderAuthenticated: message.senderAuth,
