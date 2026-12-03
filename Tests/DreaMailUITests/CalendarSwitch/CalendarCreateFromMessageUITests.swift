@@ -54,15 +54,10 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
     private func createEvent(_ app: XCUIApplication) {
         let more = element(app, "messageHeaderMore")
         XCTAssertTrue(more.appears(timeout: 5))
+        XCTAssertTrue(UITestWait.until(5) { more.isHittable }, "More can be clicked")
+        more.click()
         let item = element(app, "messageMenu.createEvent")
-        // After the editor sheet closes, the first click can go to the
-        // window only (CI): the menu is opened again once.
-        for _ in 0..<2 where !item.exists {
-            if app.menus.firstMatch.exists { app.typeKey(.escape, modifierFlags: []) }
-            more.click()
-            _ = item.appears(timeout: 3)
-        }
-        XCTAssertTrue(item.exists, "Create event is in the More menu")
+        XCTAssertTrue(item.appears(timeout: 5), "Create event is in the More menu")
         item.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
         XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 10), "the full editor")
@@ -92,6 +87,12 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
         element(app, "calendarEditorCancel").click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEventEditor").exists })
         XCTAssertEqual(events(app, titled: "Design review Monday").count, 0)
+        // The panel closed again, so the second "Create event" starts from
+        // the layout of the first: with the panel open, CI lost the click on
+        // More (the panel narrows or covers the conversation's trailing
+        // side, where More sits). It also checks that the item reopens it.
+        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "the panel closed")
 
         // Again, now saved: Gmail's guest prompt first.
         createEvent(app)
