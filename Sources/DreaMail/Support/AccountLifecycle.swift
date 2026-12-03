@@ -325,6 +325,7 @@ enum AccountLifecycle {
                     "backfill.starred.\(accountId)",
                     SyncEngine.attachmentRepairDefaultsKey(accountId: accountId),
                     SyncEngine.pgpStructureRepairDefaultsKey(accountId: accountId),
+                    SyncEngine.embeddedMessageRepairDefaultsKey(accountId: accountId),
                     WindowBackfill.listedKey(accountId: accountId),
                     SyncEngine.firstSyncHistoryKey(accountId: accountId),
                     SyncEngine.revivedTrashRepairKey(accountId: accountId),

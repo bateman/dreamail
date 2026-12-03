@@ -3403,6 +3403,8 @@ struct MessageCard: View {
                 // crashed the app. Its own element, as the Chat messages.
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Delivered to \(deliveredAddress.email)")
+                // `.ignore` drops the text view's help with it.
+                .accessibilityHint(deliveredHelp)
                 .accessibilityIdentifier("messageDeliveredTo")
         }
     }

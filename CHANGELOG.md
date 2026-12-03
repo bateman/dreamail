@@ -10,8 +10,8 @@ minor versions may still change behavior.
 - **VoiceOver no longer crashes DreaMail on the "VIA" row.** A message
   that reached you as Bcc, through a list or a forward shows a "VIA" row in
   the reading pane. Reading that row with VoiceOver (or any accessibility
-  tool) could make DreaMail quit. The row now reads "Delivered to …" and its text
-  can still be selected.
+  tool) could make DreaMail quit. VoiceOver now reads the row as
+  "Delivered to …", and its text can still be selected.
 
 - **Settings stays above the mail window.** While DreaMail is active, the
   Settings window stays in front of the mail window even after a click on
