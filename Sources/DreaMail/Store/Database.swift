@@ -3169,6 +3169,13 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v82") { db in
             try CalendarPanelStore.addAnswerColumns(db)
         }
+        // v84: the Google Chat cache (DEC-119): connected accounts, their
+        // spaces, members and newest messages, each cascading from the one
+        // before and the first from `account`. Empty with the Chat switch
+        // off.
+        m.registerMigration("v84") { db in
+            try ChatStore.createTables(db)
+        }
         return m
     }
 }

@@ -16,7 +16,8 @@ enum ChatSpaceKind: Equatable, Sendable {
     }
 }
 
-/// One conversation as the list shows it. Memory only (no storage in PR 2).
+/// One conversation as the list shows it: from `ChatStore` (the demo's
+/// are in memory).
 struct ChatSpaceItem: Identifiable, Equatable, Sendable {
     /// `account|spaces/…`: two accounts can share a space.
     var id: String { accountId + "|" + name }
@@ -53,6 +54,9 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var placeholder: String?
     var threadReply = false
     var state: State = .sent
+    /// From someone else, after the read time: the "Unread" line goes
+    /// above the first one (§10.4).
+    var unread = false
 }
 
 /// List order (§10.3, DEC-118): newest first; never-used spaces (no time,
@@ -197,25 +201,34 @@ enum ChatPanelKeys {
 
 // MARK: - Panel state
 
-/// The Chat panel's state and data (PR 2: demo data only, no network, no
-/// storage). Under `DREAMAIL_DEMO=1` it shows `ChatDemo`'s fictional
-/// conversations and sends through `ChatDemo.transport`, a fake that
-/// echoes; otherwise the list is empty and Send is off until PR 3 and 4.
+/// The Chat panel's state and data. Under `DREAMAIL_DEMO=1` it shows
+/// `ChatDemo`'s fictional conversations, in memory, and sends through
+/// `ChatDemo.transport`, a fake that echoes. Otherwise the conversations
+/// are those of the connected accounts, from `ChatIntegration` (its cache
+/// and polling); Send is off until PR 4.
 @MainActor
 @Observable
 final class ChatShell {
-    static let shared = ChatShell(demo: DemoSeed.isActive)
+    static let shared = ChatShell(demo: DemoSeed.isActive,
+                                  integration: DemoSeed.isActive ? nil : .shared)
 
     var panelShown = false {
-        didSet { if !panelShown { fullScreen = false } }
+        didSet {
+            if !panelShown { fullScreen = false }
+            if panelShown, !oldValue { integration?.pollNow() }
+        }
     }
     var fullScreen = false
     /// The open conversation; nil shows the list.
-    var openedId: String?
+    var openedId: String? {
+        didSet { if openedId == nil { markReadTask?.cancel(); integration?.close() } }
+    }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
-    private(set) var spaces: [ChatSpaceItem]
-    private(set) var messages: [String: [ChatMessageItem]]
+    private var demoSpaces: [ChatSpaceItem]
+    private var demoMessages: [String: [ChatMessageItem]]
+    /// The real conversations; nil in the demo and in tests.
+    let integration: ChatIntegration?
     /// The fake transport in the demo; nil: Send is off.
     let transport: ChatTransport?
     /// The panel card's frame in its window's coordinates, and that window,
@@ -228,18 +241,28 @@ final class ChatShell {
     /// The panel's list has SwiftUI focus (its first responder is not
     /// always a view inside the card).
     @ObservationIgnored var listFocused = false
+    /// How long an opened conversation stays on screen before it is marked
+    /// read (§12): 1 s, Chat's own rule; mail's "Mark a conversation as
+    /// read" setting (DEC-123) is for the reading pane.
+    static let markReadDwell: UInt64 = 1_000_000_000
+    /// The 1 s dwell before an opened conversation is marked read.
+    @ObservationIgnored private var markReadTask: Task<Void, Never>?
 
-    init(demo: Bool, now: Date = Date()) {
+    init(demo: Bool, integration: ChatIntegration? = nil, now: Date = Date()) {
+        self.integration = demo ? nil : integration
         if demo {
-            spaces = ChatDemo.spaces(now: now)
-            messages = ChatDemo.messages(now: now)
+            demoSpaces = ChatDemo.spaces(now: now)
+            demoMessages = ChatDemo.messages(now: now)
             transport = ChatDemo.transport
         } else {
-            spaces = []
-            messages = [:]
+            demoSpaces = []
+            demoMessages = [:]
             transport = nil
         }
     }
+
+    var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
+    var messages: [String: [ChatMessageItem]] { integration?.messages ?? demoMessages }
 
     /// The rail button: with the switch on, in the demo, or with a personal
     /// account (§10.1); never with the switch off.
@@ -265,16 +288,51 @@ final class ChatShell {
 
     func toggle() { panelShown.toggle() }
 
-    /// Opens a conversation. The demo marks it read in memory; real read
-    /// state comes with PR 3.
+    /// Opens a conversation: its messages, read again from Google, and
+    /// after a 1 s dwell with the app frontmost it is marked read (§12).
+    /// The demo marks it read in memory at once.
     func open(_ id: String) {
-        guard let index = spaces.firstIndex(where: { $0.id == id }) else { return }
+        guard let space = self.space(id) else { return }
         openedId = id
-        spaces[index].unread = false
-        spaces[index].mentioned = false
+        guard let integration else {
+            if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
+                demoSpaces[index].unread = false
+                demoSpaces[index].mentioned = false
+            }
+            return
+        }
+        markReadTask?.cancel()
+        markReadTask = Task { [weak self] in
+            await integration.open(space.key)
+            try? await Task.sleep(nanoseconds: Self.markReadDwell)
+            guard let self, !Task.isCancelled, self.openedId == id, self.panelShown,
+                  NSApp?.isActive ?? false else { return }
+            // Only the dwell is cancelled by leaving: a request already sent
+            // runs to its end in a task of its own.
+            Task { await integration.markRead(space.key) }
+        }
+    }
+
+    /// "Mark as read" in the list's menu (Gmail's label).
+    func markRead(_ id: String) {
+        guard let space = self.space(id) else { return }
+        guard let integration else {
+            if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
+                demoSpaces[index].unread = false
+                demoSpaces[index].mentioned = false
+            }
+            return
+        }
+        Task { await integration.markRead(space.key) }
     }
 
     func back() { openedId = nil }
+
+    /// What the polling reads of the panel at each tick.
+    var openSpace: ChatSpaceItem.Key? {
+        guard panelShown, let openedId else { return nil }
+        return space(openedId)?.key
+    }
 
     /// Whether the first responder is inside the panel card: in the card's
     /// window, its whole visible rect within the card. A mail column or the
@@ -317,19 +375,19 @@ final class ChatShell {
         drafts[id] = nil
         let local = ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
                                     created: Date(), text: text, state: .sending)
-        messages[id, default: []].append(local)
+        demoMessages[id, default: []].append(local)
         let result = await Self.post(text: text, space: space.name, messageId: messageId,
                                      transport: transport)
-        guard let index = messages[id]?.firstIndex(where: { $0.id == messageId }) else { return }
+        guard let index = demoMessages[id]?.firstIndex(where: { $0.id == messageId }) else { return }
         if let sent = result {
-            messages[id]?[index].text = sent
-            messages[id]?[index].state = .sent
-            if let at = spaces.firstIndex(where: { $0.id == id }) {
-                spaces[at].lastActive = Date()
-                spaces[at].preview = "You: " + ChatText.line(sent)
+            demoMessages[id]?[index].text = sent
+            demoMessages[id]?[index].state = .sent
+            if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
+                demoSpaces[at].lastActive = Date()
+                demoSpaces[at].preview = "You: " + ChatText.line(sent)
             }
         } else {
-            messages[id]?[index].state = .failed
+            demoMessages[id]?[index].state = .failed
         }
     }
 

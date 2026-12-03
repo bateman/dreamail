@@ -2867,7 +2867,7 @@ struct ComposeRequest: Identifiable {
         // Snapshot then clear so a late completion cannot re-schedule work.
         // Only these tracked tasks are cancelled and awaited — anything
         // untracked can still outlive the pool close.
-        let tasks = [
+        var tasks = [
             contactsRebuildTask,
             threadReloadTask,
             loadMoreTask,
@@ -2883,6 +2883,8 @@ struct ComposeRequest: Identifiable {
             photoLoadTask,
         ].compactMap { $0 } + photoRefreshTasks.values.map(\.task)
             + firstSyncTasks.values.map(\.task)
+        // Chat's polling writes its cache (`ChatSync`).
+        if let chatSync = ChatIntegration.shared.stopSync() { tasks.append(chatSync) }
         photoRefreshTasks = [:]
         firstSyncTasks = [:]
         photoLoadTask = nil

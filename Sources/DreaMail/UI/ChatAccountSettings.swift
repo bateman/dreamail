@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Settings → Accounts, one account: connect or disconnect Google Chat
-/// (PR 1). Once connected, only two numbers are shown: conversations and
-/// unread ones; no name or content. Shown only when
+/// Settings → Accounts, one account: connect or disconnect Google Chat.
+/// Once connected, one line from the cache the polling keeps: "29
+/// conversations, 2 unread"; no name or content. No manual refresh: Chat
+/// is read on its own, as in Gmail. Shown only when
 /// `MailStore.chatUIEnabled`, and only for personal Gmail accounts.
 struct ChatAccountSettings: View {
     @Environment(MailStore.self) private var store
@@ -22,15 +23,9 @@ struct ChatAccountSettings: View {
                     buttons(status)
                 }
                 if status == .connected {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(countsText)
-                            .font(.caption).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settings.chat.counts")
-                        Spacer()
-                        Button("Count Again") { Task { await chat.count(accountId: accountId) } }
-                            .disabled(chat.counts[accountId] == .counting)
-                            .accessibilityIdentifier("settings.chat.count")
-                    }
+                    Text(chat.summary(accountId: accountId) ?? "Reading your conversations…")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.chat.counts")
                 }
             }
             .task(id: accountId) { chat.load(accountId: accountId) }
@@ -40,20 +35,8 @@ struct ChatAccountSettings: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("DreaMail forgets the Chat sign-in for this account. Mail is not affected.")
+                Text("DreaMail forgets the Chat sign-in and the conversations saved on this Mac for this account. Mail is not affected.")
             }
-        }
-    }
-
-    private var countsText: String {
-        switch chat.counts[accountId] {
-        case nil: return "Choose Count Again to count your conversations."
-        case .counting?: return "Counting conversations…"
-        case .failed(let message)?: return message
-        case .counted(let counts)?:
-            let conversations = counts.conversations == 1 ? "1 conversation" : "\(counts.conversations) conversations"
-            guard let unread = counts.unread else { return conversations + " (unread not allowed)" }
-            return "\(conversations), \(unread)\(counts.unreadIsPartial ? "+" : "") unread"
         }
     }
 
@@ -72,6 +55,12 @@ struct ChatAccountSettings: View {
                 .font(.caption)
                 .foregroundStyle(.orange)
                 .help("Google no longer accepts this account's Chat access (revoked or expired). Reconnect to use it again.")
+        case .needsUpgrade:
+            Label("Needs new permissions", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .help("DreaMail now shows your conversations, which needs more permissions than this connection gave. Reconnect to give them.")
         case .unavailable(let reason):
             Label("Not available", systemImage: "exclamationmark.triangle.fill")
                 .labelStyle(.titleAndIcon)
@@ -97,7 +86,7 @@ struct ChatAccountSettings: View {
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
                 .accessibilityIdentifier("settings.chat.disconnect")
-        case .needsConsent:
+        case .needsConsent, .needsUpgrade:
             Button(busy ? "Connecting…" : "Reconnect…") {
                 Task { await store.connectChat(accountId: accountId) }
             }
