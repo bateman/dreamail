@@ -126,6 +126,11 @@ extension ChatIntegration {
             for id in ctx.accountIds where !loaded.contains(id) {
                 load(accountId: id)
                 loaded.insert(id)
+                // No token, but a cache: a disconnect cut short (quit, a
+                // failed write). Nothing may stay (DEC-019).
+                if !connected.contains(id) {
+                    try? await deps.database().write { try ChatStore.forget($0, accountId: id) }
+                }
             }
             if now() >= nextPurge {
                 await purge()

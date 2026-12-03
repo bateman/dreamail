@@ -879,7 +879,8 @@ https://support.google.com/mail/answer/7655718 (section 4).
   this account. To remove its access, open your Google Account's
   third-party access page."
 - **Token use:** the Chat access token goes only to `chat.googleapis.com`,
-  never to Gmail endpoints. `ChatGrant` keeps only scopes with the
+  and once, at consent, to Google's userinfo endpoint for the account
+  check; never to Gmail endpoints. `ChatGrant` keeps only scopes with the
   `…/auth/chat.` prefix, as `CalendarGrant` keeps `calendar` ones. The
   consent request never sets `include_granted_scopes`.
 - **HTTP layer:** `GoogleHTTP.configuration` (ephemeral, no URL cache), so

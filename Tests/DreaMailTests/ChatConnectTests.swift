@@ -636,6 +636,7 @@ final class ChatConnectTests: XCTestCase {
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
         let allowed: Set<String> = ["App/MailStore+ChatAccess.swift", "App/MailStore+Accounts.swift",
                                     "App/MailStore.swift", "Store/Database.swift",
+                                    "Support/AccountLifecycle.swift",
                                     "UI/ChatAccountSettings.swift", "UI/SettingsView.swift",
                                     "UI/ChatPanelView.swift", "UI/AccountRail.swift",
                                     "UI/ContentView.swift", "App/DreaMailApp.swift"]

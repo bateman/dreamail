@@ -328,6 +328,20 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(try h.count("googleChatAccount"), 1, "still connected: it can reconnect")
     }
 
+    /// A build with the switch off can neither purge nor disconnect: at
+    /// launch the whole cache goes. With it on, the rules run.
+    func testLaunchPurgeEmptiesTheCacheWithTheSwitchOff() throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        try h.seedSpace()
+        try h.db.write { try ChatStore.purgeAtLaunch($0, enabled: true, now: Self.clock) }
+        XCTAssertEqual(try h.count("googleChatMessage"), 1)
+        try h.db.write { try ChatStore.purgeAtLaunch($0, enabled: false, now: Self.clock) }
+        for table in ["googleChatAccount", "googleChatSpace", "googleChatMessage"] {
+            XCTAssertEqual(try h.count(table), 0, table)
+        }
+    }
+
     /// DEC-019: removing the account leaves no Chat row.
     func testAccountRemovalLeavesNoChatRow() throws {
         let h = try Harness()
@@ -428,7 +442,8 @@ final class ChatSyncTests: XCTestCase {
         }
     }
 
-    /// Only the Chat folder and the migration name the cache: not the
+    /// Only the Chat folder, the migration and the account purge name the
+    /// cache: not the
     /// search index, Ask AI, MCP, notifications or Spotlight.
     func testOnlyTheChatFolderReadsTheCache() throws {
         let root = ForkIdentityTests.repoRoot
@@ -438,7 +453,8 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertFalse(files.isEmpty)
         for file in files {
             let relative = String(file.path.dropFirst(sources.path.count + 1))
-            guard !relative.hasPrefix("Chat/"), relative != "Store/Database.swift" else { continue }
+            guard !relative.hasPrefix("Chat/"), relative != "Store/Database.swift",
+                  relative != "Support/AccountLifecycle.swift" else { continue }
             let source = try String(contentsOf: file, encoding: .utf8)
             for name in ["googleChat", "ChatStore", "ChatMessageRecord", "ChatSpaceRecord", "ChatMemberRecord"]
             where source.contains(name) {

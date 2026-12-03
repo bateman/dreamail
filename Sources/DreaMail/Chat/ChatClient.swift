@@ -328,7 +328,7 @@ actor ChatClient {
         let page: GChatMessagePage = try await send(
             "GET", "/\(space)/messages",
             query: ["pageSize": String(pageSize), "orderBy": "createTime desc", "showDeleted": "true"])
-        return page.messages ?? []
+        return Array((page.messages ?? []).prefix(pageSize))
     }
 
     /// The first page of a space's members.
@@ -337,7 +337,7 @@ actor ChatClient {
         guard Self.isSpaceName(space) else { throw ChatError.badResponse }
         let page: GChatMembershipPage = try await send(
             "GET", "/\(space)/members", query: ["pageSize": String(Self.memberPage)])
-        return (page.memberships ?? []).compactMap(\.member)
+        return (page.memberships ?? []).prefix(Self.memberPage).compactMap(\.member)
     }
 
     /// Marks the space read up to `time` (RFC 3339). Google moves a time

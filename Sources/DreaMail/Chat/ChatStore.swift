@@ -256,7 +256,11 @@ enum ChatStore {
         }
         let scope = ChatMessageRecord.filter(Column("accountId") == accountId && Column("spaceName") == space)
         _ = try scope.filter(deleted.contains(Column("name"))).deleteAll(db)
-        let covered = messages.count >= pageSize ? kept.map(\.created).min() : nil
+        // A full page covers back to its oldest message, deleted ones
+        // included: older rows may still exist on Google.
+        let covered = messages.count >= pageSize
+            ? messages.compactMap { $0.createTime.flatMap(ChatClient.parseTime) }.min() ?? .distantFuture
+            : nil
         var stale = scope.filter(!kept.map(\.name).contains(Column("name")))
         if let covered { stale = stale.filter(Column("created") >= covered) }
         _ = try stale.deleteAll(db)
@@ -277,7 +281,7 @@ enum ChatStore {
         if !(message.cardsV2 ?? []).isEmpty {
             placeholder = "Message with a card"
         } else if !files.isEmpty {
-            placeholder = "Attachment: " + files.joined(separator: ", ")
+            placeholder = ChatText.line("Attachment: " + files.joined(separator: ", "), limit: 500)
         } else if !(message.attachment ?? []).isEmpty {
             placeholder = "Attachment"
         }
@@ -294,6 +298,17 @@ enum ChatStore {
     }
 
     // MARK: Purges
+
+    /// At launch, whatever the network: the retention rules; with the
+    /// switch off, the whole cache, which nothing could purge or disconnect
+    /// in such a build (DEC-019).
+    static func purgeAtLaunch(_ db: Database, enabled: Bool, now: Date) throws {
+        guard enabled else {
+            try db.execute(sql: "DELETE FROM googleChatAccount")
+            return
+        }
+        try purge(db, now: now)
+    }
 
     /// The retention rules, without the network (§9.3): at launch and on a
     /// timer, whatever the grant or the connection. Messages older than 30
