@@ -218,8 +218,8 @@ jobs:
     # start a second, manual run for the same commit. Skipped like `test`
     # (same condition) when `changes` found a docs-only change; a release and
     # a manual run always build. A skipped shard reports the unexpanded name
-    # `UI smoke tests (${{ matrix.shard }} of ...)`: harmless while the shards
-    # are not required checks; a required check would wait forever on it.
+    # `UI smoke tests (${{ matrix.shard }} of ...)`, and a required check
+    # would wait forever on it: main requires `CI result` (the last job).
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: xcode-27
@@ -231,8 +231,9 @@ jobs:
     # Each shard restores the unit-test job's build cache (read-only, below)
     # and runs about half of the suite's measured time. The limit is
     # headroom for slow runners; a shard regularly over fifteen minutes
-    # wants another shard, not a higher limit.
-    timeout-minutes: 25
+    # wants another shard, not a higher limit. The test step stops at 24,
+    # leaving time to upload the failure diagnostics.
+    timeout-minutes: 30
     # Separate job so a UI hang or desktop hijack cannot hide unit-test results.
     env:
       # The image's default is 27.1; 27.2 is what the owner builds with. The
@@ -289,6 +290,9 @@ jobs:
       # setting would recompile every DreaMail source. It also makes a
       # warning in the UI-test target fail the build.
       - name: Run UI smoke test
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 24
         env:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
@@ -377,6 +381,9 @@ jobs:
         run: bash .github/scripts/install-xcodegen.sh
 
       - name: Run the Calendar UI tests
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 33
         run: |
           set -o pipefail
           make ui-test UI_CALENDAR=1 WARNINGS_AS_ERRORS=1 \
@@ -445,6 +452,9 @@ jobs:
         run: bash .github/scripts/install-xcodegen.sh
 
       - name: Run the Chat UI tests
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 33
         run: |
           set -o pipefail
           make ui-test UI_CHAT=1 WARNINGS_AS_ERRORS=1 \
@@ -493,3 +503,22 @@ jobs:
           path: ${{ runner.temp }}/ui-failure
           retention-days: 7
           if-no-files-found: warn
+
+  # The one check main's ruleset requires, under a name that never changes:
+  # a matrix shard that is skipped reports its unexpanded name, so the
+  # shards themselves cannot be required. It runs whatever happened above
+  # and fails unless every job passed or was skipped (a docs-only change).
+  # A failed, cancelled or timed-out job fails it.
+  ci-result:
+    name: CI result
+    needs: [workflow-hardening, changes, test, ui-test, ui-test-calendar, ui-test-chat]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check that every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

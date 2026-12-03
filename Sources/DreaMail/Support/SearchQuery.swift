@@ -6,6 +6,8 @@ import Foundation
 ///   label:"Deal Flow"  has:attachment  is:unread  is:starred
 ///   after:2026/07/01  before:2026-07-31
 ///   in:trash  in:spam  in:anywhere
+///   in:inbox  is:important  category:updates (as the system label ids
+///   INBOX, IMPORTANT, CATEGORY_UPDATES in `labels`)
 /// Operators are case-insensitive; everything else is full-text search.
 struct SearchQuery: Equatable {
     /// Gmail-style mailbox scope. Default excludes trash + spam (gmail.com).
@@ -80,6 +82,15 @@ struct SearchQuery: Equatable {
                 q.unread = true
             } else if lower == "is:read" {
                 q.unread = false
+            } else if lower == "in:inbox" {
+                q.labels.append("INBOX")
+            } else if lower == "is:important" {
+                q.labels.append("IMPORTANT")
+            } else if lower.hasPrefix("category:"),
+                      let id = LabelChipSearch.categoryNames.first(where: {
+                          $0.value == lower.dropFirst("category:".count)
+                      })?.key {
+                q.labels.append(id)
             } else if lower == "is:starred" {
                 q.starred = true
             } else if lower == "in:trash" {
