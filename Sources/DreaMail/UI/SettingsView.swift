@@ -1266,6 +1266,8 @@ struct AppearanceSettings: View {
     @AppStorage("priorityWindowDays") private var priorityWindowDays = 7
     /// Cap on Priority section size; 0 = no limit. Default 10.
     @AppStorage("priorityMaxCount") private var priorityMaxCount = 10
+    @AppStorage(MarkReadDelay.storageKey) private var markReadDelayRaw =
+        MarkReadDelay.defaultDelay.rawValue
     @AppStorage(ThreadOpenStyle.storageKey) private var threadOpenStyleRaw =
         ThreadOpenStyle.defaultStyle.rawValue
     /// Unset follows `RemoteImagePolicy.defaultPolicy`.
@@ -1329,6 +1331,18 @@ struct AppearanceSettings: View {
                     }
                 } footer: {
                     Text("The reading pane (the default, as in Gmail) shows the conversation beside the message list; a narrow window swaps between the two. Fills the window: click a conversation (or press o or ↩) and it takes over the window; Esc, u or g i (any go-to) returns to the list. The centered card (center peek) floats the conversation over the list; Esc, u or clicking outside it returns to the list.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Picker("Mark a conversation as read", selection: $markReadDelayRaw) {
+                        ForEach(MarkReadDelay.allCases, id: \.rawValue) { delay in
+                            Text(delay.title).tag(delay.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.markReadDelay")
+                } footer: {
+                    Text("As in Gmail: how long a conversation stays in the reading pane before it is marked read, also when new mail arrives in the conversation you are reading. Mail that arrives while DreaMail is in the background stays unread until you come back to it. A conversation that fills the window or opens in a centered card is marked read at once.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
