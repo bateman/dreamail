@@ -1344,7 +1344,8 @@ private extension ContentView {
                     shell.panelShown = false
                     return nil
                 case .leaveCompose:
-                    event.window?.makeFirstResponder(nil)
+                    // Into the card, so the next Esc closes the panel.
+                    event.window?.makeFirstResponder(shell.focusAnchor)
                     return nil
                 case .newLine:
                     (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)

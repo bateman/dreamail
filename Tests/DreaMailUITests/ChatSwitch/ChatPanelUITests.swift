@@ -57,6 +57,15 @@ final class ChatPanelUITests: XCTestCase {
         return !element.exists
     }
 
+    /// Kept in the result bundle even when the test passes: the CI's Chat
+    /// job uploads it, as a preview of each panel state.
+    private func attachScreenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func openPanel(_ app: XCUIApplication) {
         let button = chatButton(app)
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the Chat button is in the rail")
@@ -74,7 +83,8 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertLessThan(gear.frame.minY - chat.frame.maxY, 20, "directly above it")
         XCTAssertEqual(chat.frame.midX, gear.frame.midX, accuracy: 2)
         XCTAssertTrue(element(app, "accountRail.chat.badge").waitForExistence(timeout: 5))
-        XCTAssertEqual(chat.value as? String, "3 unread conversations")
+        // Ada's DM and the mention in Garden club (the demo's one account).
+        XCTAssertEqual(chat.value as? String, "2 unread conversations")
     }
 
     func testPanelOpensAndClosesWithoutMovingTheMailColumns() {
@@ -86,6 +96,7 @@ final class ChatPanelUITests: XCTestCase {
         openPanel(app)
         XCTAssertEqual(dividers(app).map(\.frame), before, "opening the panel moved the mail columns")
         XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        attachScreenshot(app, "chat-panel-list")
         // ⌥⌘J closes and opens it.
         app.typeKey("j", modifierFlags: [.command, .option])
         XCTAssertTrue(waitGone(panel(app)), "⌥⌘J closed the panel")
@@ -122,14 +133,25 @@ final class ChatPanelUITests: XCTestCase {
         let box = element(app, "chatPanel.compose")
         box.click()
         box.typeText("Hello from the demo\r")
-        XCTAssertTrue(app.staticTexts["Hello from the demo"].waitForExistence(timeout: 5),
-                      "the sent message appears")
-        // Esc while typing leaves the box; the panel stays.
+        XCTAssertTrue(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Hello from the demo")).firstMatch
+            .waitForExistence(timeout: 5), "the sent message appears")
+        attachScreenshot(app, "chat-panel-conversation")
+        // Esc while typing leaves the box; the panel stays. A second Esc,
+        // with the focus still in the panel, closes it.
         box.click()
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         XCTAssertTrue(panel(app).exists, "Esc in the compose box did not close the panel")
         element(app, "chatPanel.back").click()
         XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let bo = element(app, "chatPanel.compose")
+        XCTAssertTrue(bo.waitForExistence(timeout: 5))
+        bo.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(panel(app)), "the second Esc closed the panel")
     }
 
     func testFullScreenAndBack() {
@@ -147,6 +169,7 @@ final class ChatPanelUITests: XCTestCase {
         element(app, "chatPanel.row.spaces/demoAda").click()
         XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
         XCTAssertTrue(element(app, "chatPanel.list").exists, "list and conversation side by side")
+        attachScreenshot(app, "chat-panel-full-screen")
         element(app, "chatPanel.fullScreen").click()
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         XCTAssertEqual(panel(app).frame.width, card.width, accuracy: 1, "back to the card")

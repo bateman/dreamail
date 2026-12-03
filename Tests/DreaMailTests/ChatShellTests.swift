@@ -62,16 +62,33 @@ final class ChatShellTests: XCTestCase {
     }
 
     func testAdversarialInputIsBoundedAndLinear() {
-        let deep = String(repeating: "*_~", count: 5_000) + "x" + String(repeating: "~_*", count: 5_000)
-        let runs = String(repeating: "*a ", count: 50_000) + String(repeating: "<", count: 50_000)
-        let start = Date()
-        _ = ChatMarkup.parse(deep)
-        _ = ChatMarkup.parse(runs)
-        _ = ChatMarkup.parse(String(repeating: "[a](", count: 30_000), syntax: .markdown)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "the parser must stay linear")
-        // Nesting stops at maxDepth: the innermost text keeps its delimiters.
-        let nested = inlines("*_~`x`~_*")
-        XCTAssertFalse(nested.isEmpty)
+        // Each input within the 32,000-scalar body bound, so all of it is parsed.
+        let inputs: [(String, ChatMarkup.Syntax)] = [
+            (String(repeating: "*_~", count: 5_000) + "x" + String(repeating: "~_*", count: 5_000), .chat),
+            (String(repeating: "*a ", count: 10_000), .chat),
+            (String(repeating: "<", count: 16_000) + ">", .chat),
+            (String(repeating: "<a", count: 15_000) + ">", .chat),
+            (String(repeating: "[", count: 16_000) + "](x)", .markdown),
+            (String(repeating: "[a](", count: 7_000) + ")", .markdown),
+            (String(repeating: "[a](b ", count: 5_000) + ")", .markdown),
+        ]
+        for (text, syntax) in inputs {
+            XCTAssertLessThanOrEqual(text.unicodeScalars.count, ChatText.messageLimit)
+            let start = Date()
+            _ = ChatMarkup.parse(text, syntax: syntax)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2,
+                              "the parser must stay linear (\(text.prefix(8))…)")
+        }
+    }
+
+    func testNestedStylesStack() {
+        XCTAssertEqual(inlines("*_~`x`~_*"), [.text("x", [.bold, .italic, .strike, .code])])
+    }
+
+    func testLinkSpanIsBounded() {
+        let long = "<https://example.com/" + String(repeating: "a", count: ChatMarkup.maxLinkSpan) + ">"
+        XCTAssertEqual(inlines(long).count, 1)
+        guard case .text? = inlines(long).first else { return XCTFail("an over-long link stays text") }
     }
 
     func testLinkCountIsBounded() {
@@ -98,11 +115,34 @@ final class ChatShellTests: XCTestCase {
     }
 
     func testTextThatLooksLikeAnAddressShowsTheDestination() throws {
-        for text in ["paypal.com", "https://bank.example.com", "www.example.org/login", "a@b.example"] {
+        for text in ["paypal.com", "https://bank.example.com", "www.example.org/login", "a@b.example", ""] {
             let link = try XCTUnwrap(ChatLinkRule.display(url: "https://evil.example.net/", text: text))
             XCTAssertEqual(link.text, "https://evil.example.net/", text)
             XCTAssertNil(link.host, text)
         }
+    }
+
+    func testABareLinkShowsItsParsedDestinationNeverTheRawURL() throws {
+        // The user-info part ("paypal.com@") is never shown.
+        let userinfo = try XCTUnwrap(ChatLinkRule.display(url: "https://paypal.com@evil.example.net/login",
+                                                          text: nil))
+        XCTAssertEqual(userinfo.text, "https://evil.example.net/login")
+        XCTAssertEqual(inlines("<https://paypal.com@evil.example.net/login>"), [.link(userinfo)])
+        // A long user-info part cannot push the host out of a truncated text.
+        let padded = "https://accounts.example.com:" + String(repeating: "A", count: 1_900) + "@evil.example.net/"
+        XCTAssertEqual(ChatLinkRule.display(url: padded, text: "accounts.example.com")?.text,
+                       "https://evil.example.net/")
+        // A look-alike Unicode host is shown in punycode, or is no link at all.
+        if let idn = ChatLinkRule.display(url: "https://p\u{0430}ypal.com/", text: nil) {
+            XCTAssertTrue(idn.text.hasPrefix("https://xn--"), idn.text)
+        }
+        XCTAssertEqual(ChatLinkRule.display(url: "https://example.com:8443/a", text: nil)?.text,
+                       "https://example.com:8443/a")
+    }
+
+    func testMessageTooltipListsTheFullURLs() {
+        let blocks = ChatMarkup.parse("see <https://docs.example.com/r?x=1|report>")
+        XCTAssertEqual(ChatMarkup.linkURLs(blocks), ["https://docs.example.com/r?x=1"])
     }
 
     func testOnlyWebAndMailSchemesAreLinks() {
@@ -129,6 +169,8 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(ChatText.line(dirty), "Adamoc.elpmaxex")
         XCTAssertEqual(ChatText.body("one\r\ntwo\u{200F}"), "one\ntwo")
         XCTAssertEqual(ChatText.line("a\nb\tc"), "a b c")
+        // Characters that can hide or fake a name, on single lines too.
+        XCTAssertEqual(ChatText.line("A\u{2060}d\u{2064}a\u{E0041}\u{3164}\u{115F}"), "Ada")
         // The zero-width joiner stays: emoji sequences need it.
         XCTAssertEqual(ChatText.line("👩\u{200D}💻"), "👩\u{200D}💻")
         XCTAssertEqual(inlines("*bo\u{202E}ld*"), [.text("bold", .bold)])
@@ -190,10 +232,16 @@ final class ChatShellTests: XCTestCase {
                                         space(.space, unread: true), space(.directMessage, unread: false)]),
                        .count(3))
         let shell = ChatShell(demo: true)
-        XCTAssertEqual(shell.badge(scope: ChatDemo.account), .count(2), "Ada's DM and the mention")
-        XCTAssertEqual(shell.badge(scope: nil), .count(3))
+        let both = [ChatDemo.account, ChatDemo.secondAccount]
+        XCTAssertEqual(shell.badge(scope: ChatDemo.account, accounts: both), .count(2),
+                       "Ada's DM and the mention")
+        XCTAssertEqual(shell.badge(scope: nil, accounts: both), .count(3))
+        XCTAssertEqual(shell.badge(scope: nil, accounts: [ChatDemo.account]), .count(2),
+                       "an account the app does not have counts nothing")
+        XCTAssertFalse(shell.listed(scope: nil, accounts: [ChatDemo.account])
+            .contains { $0.accountId == ChatDemo.secondAccount })
         shell.open(ChatDemo.account + "|spaces/demoAda")
-        XCTAssertEqual(shell.badge(scope: ChatDemo.account), .count(1))
+        XCTAssertEqual(shell.badge(scope: ChatDemo.account, accounts: both), .count(1))
     }
 
     func testRailButtonNeedsTheSwitchAndAPersonalAccountOrTheDemo() {
@@ -219,6 +267,12 @@ final class ChatShellTests: XCTestCase {
         for bad in ["spaces/", "spaces/a/../b", "spaces/a@evil.example", "rooms/a", "spaces/a?x=1"] {
             XCTAssertNil(ChatShell.webURL(spaceName: bad, kind: .space), bad)
         }
+    }
+
+    func testSendRefusesAMalformedSpaceName() async {
+        let sent = await ChatShell.post(text: "hi", space: "spaces/a/../../x", messageId: "client-1",
+                                        transport: ChatDemo.transport)
+        XCTAssertNil(sent)
     }
 
     // MARK: - Panel geometry

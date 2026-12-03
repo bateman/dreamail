@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -6,9 +7,10 @@ import SwiftUI
 /// Cleaning for every piece of Chat text shown (`docs/chat-analysis.md`
 /// §11): messages, display names, space names, the list's preview line.
 /// Built on `CalendarInvite`'s rules for invitation text (controls, line
-/// separators, bidi overrides and isolates, invisible characters), plus
-/// the zero-width marks of U+200B–U+200F and the byte-order mark on single
-/// lines too. The zero-width joiner (U+200D)
+/// separators, bidi overrides and isolates), plus, on single lines too, the
+/// characters that can hide or fake text: zero-width marks (U+200B, 200C,
+/// 200E, 200F), word joiner and invisible operators, the byte-order mark,
+/// tag characters and the Hangul fillers. The zero-width joiner (U+200D)
 /// stays: emoji sequences need it, and it cannot reorder or hide text.
 enum ChatText {
     /// Longest message the API accepts is 32,000 bytes; display names are
@@ -18,25 +20,28 @@ enum ChatText {
 
     /// One line (names, the preview line): breaks and tabs become spaces.
     static func line(_ value: String, limit: Int = nameLimit) -> String {
-        CalendarInvite.displaySafe(dropZeroWidth(value), limit: limit)
+        CalendarInvite.displaySafe(dropHidden(value), limit: limit)
     }
 
     /// A message body: line breaks and tabs kept.
     static func body(_ value: String, limit: Int = messageLimit) -> String {
-        CalendarInvite.textSafe(dropZeroWidth(value), limit: limit)
+        CalendarInvite.textSafe(dropHidden(value), limit: limit)
     }
 
-    private static func dropZeroWidth(_ value: String) -> String {
-        guard value.unicodeScalars.contains(where: isZeroWidthMark) else { return value }
+    private static func dropHidden(_ value: String) -> String {
+        guard value.unicodeScalars.contains(where: isHidden) else { return value }
         var out = String.UnicodeScalarView()
-        out.append(contentsOf: value.unicodeScalars.lazy.filter { !isZeroWidthMark($0) })
+        out.append(contentsOf: value.unicodeScalars.lazy.filter { !isHidden($0) })
         return String(out)
     }
 
-    private static func isZeroWidthMark(_ u: Unicode.Scalar) -> Bool {
+    private static func isHidden(_ u: Unicode.Scalar) -> Bool {
         switch u.value {
-        case 0x200B, 0x200C, 0x200E, 0x200F, 0xFEFF: return true
-        default: return false
+        case 0x200B, 0x200C, 0x200E, 0x200F, 0x2060...0x2064, 0xFEFF, 0xE0000...0xE007F,
+             0x115F, 0x1160, 0x3164, 0xFFA0:
+            return true
+        default:
+            return false
         }
     }
 }
@@ -44,10 +49,12 @@ enum ChatText {
 // MARK: - Links
 
 /// How a link in a message is shown (§11, DEC-121): its text followed by
-/// the real host in secondary style, the full URL in the tooltip. The host
-/// comes from the parsed URL, never from the text; a text that itself looks
-/// like an address shows the destination instead, so a link cannot show
-/// one place and open another.
+/// the real host in secondary style, the full URL in the message's tooltip.
+/// The host comes from the parsed URL, never from the text; a link without
+/// text, or whose text itself looks like an address, shows the parsed
+/// destination instead (scheme, ASCII host, path: never the user-info part
+/// and never Unicode look-alikes), so a link cannot show one place and open
+/// another.
 enum ChatLinkRule {
     struct Display: Equatable {
         /// The link's visible text.
@@ -66,21 +73,25 @@ enum ChatLinkRule {
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               ["http", "https", "mailto"].contains(scheme) else { return nil }
-        let destination: String
+        let destination: String, shown: String
         if scheme == "mailto" {
             let address = String(trimmed.dropFirst("mailto:".count))
                 .split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
             guard address.contains("@"), let domain = address.split(separator: "@").last,
                   let ascii = asciiHost(String(domain)) else { return nil }
-            destination = address.split(separator: "@").dropLast().joined(separator: "@") + "@" + ascii
+            let local = address.split(separator: "@").dropLast().joined(separator: "@")
+            destination = ChatText.line(local, limit: 64) + "@" + ascii
+            shown = destination
         } else {
-            guard let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.host,
-                  let ascii = asciiHost(host) else { return nil }
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let host = components.host, let ascii = asciiHost(host) else { return nil }
             destination = ascii
+            let port = components.port.map { ":\($0)" } ?? ""
+            shown = scheme + "://" + ascii + port + ChatText.line(components.path, limit: 200)
         }
         let text = ChatText.line(rawText ?? "")
         if text.isEmpty || looksLikeAddress(text) {
-            return Display(text: ChatText.line(trimmed, limit: 2_000), host: nil, url: url)
+            return Display(text: shown, host: nil, url: url)
         }
         return Display(text: text, host: destination, url: url)
     }
@@ -179,8 +190,10 @@ enum Punycode {
 /// images. Linear in the text: every delimiter's closer is found through a
 /// precomputed "next occurrence" table, an opener without a valid closer
 /// stays literal and is never searched again, and nesting stops at
-/// `maxDepth`. Only the first `maxScanLength` characters are parsed; the
-/// rest stays plain text.
+/// `maxDepth`. A link candidate (`<…>`, `[…](…)`) holds no other opener
+/// of its kind and spans at most `maxLinkSpan` characters, so no character
+/// is examined by two candidates. The input bound is `ChatText.body`'s
+/// (32,000 scalars).
 enum ChatMarkup {
     enum Syntax: Equatable { case chat, markdown }
 
@@ -205,17 +218,14 @@ enum ChatMarkup {
         case code(String)
     }
 
-    static let maxScanLength = PlainTextLinks.maxScanLength
     static let maxLinks = PlainTextLinks.maxLinks
+    static let maxLinkSpan = 2_048
     static let maxDepth = 3
 
     /// `name(userId)` gives a member's display name for `<users/{id}>`.
     static func parse(_ raw: String, syntax: Syntax = .chat,
                       name: @escaping (String) -> String? = { _ in nil }) -> [Block] {
         let cleaned = ChatText.body(raw)
-        let chars = Array(cleaned)
-        let scanned = Array(chars.prefix(maxScanLength))
-        let rest = chars.count > scanned.count ? String(chars[scanned.count...]) : ""
         var parser = Parser(syntax: syntax, name: name)
         var blocks: [Block] = []
         var paragraph: [String] = []
@@ -224,7 +234,7 @@ enum ChatMarkup {
             blocks.append(.paragraph(parser.inlines(Array(paragraph.joined(separator: "\n")))))
             paragraph = []
         }
-        let lines = String(scanned).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = cleaned.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var index = 0
         while index < lines.count {
             let line = lines[index]
@@ -251,7 +261,6 @@ enum ChatMarkup {
             index += 1
         }
         flush()
-        if !rest.isEmpty { blocks.append(.paragraph([.text(rest, [])])) }
         return blocks
     }
 
@@ -285,11 +294,16 @@ enum ChatMarkup {
 
         /// `table[i]`: the first index ≥ startIndex + i where `token` starts.
         private func nextTable(_ text: ArraySlice<Character>, _ token: [Character]) -> [Int] {
+            nextTable(text) { has(token, in: text, at: $0) }
+        }
+
+        /// `table[i]`: the first index ≥ startIndex + i where `matches` holds.
+        private func nextTable(_ text: ArraySlice<Character>, where matches: (Int) -> Bool) -> [Int] {
             let start = text.startIndex, count = text.count
             var table = [Int](repeating: Int.max, count: count + 1)
             var i = count - 1
             while i >= 0 {
-                table[i] = has(token, in: text, at: start + i) ? start + i : table[i + 1]
+                table[i] = matches(start + i) ? start + i : table[i + 1]
                 i -= 1
             }
             return table
@@ -301,8 +315,12 @@ enum ChatMarkup {
             let delims = delimiters.map { (Array($0.0), $0.1) }
             let tables = delims.map { nextTable(text, $0.0) }
             let gt = nextTable(text, [">"])
+            let lt = nextTable(text, ["<"])
+            let openBracket = nextTable(text, ["["])
             let closeBracket = nextTable(text, ["]", "("])
             let closeParen = nextTable(text, [")"])
+            let space = nextTable(text) { text[$0].isWhitespace }
+            let span = ChatMarkup.maxLinkSpan
             var plain = ""
             var i = text.startIndex
             func next(_ table: [Int], from index: Int) -> Int? {
@@ -317,7 +335,8 @@ enum ChatMarkup {
             scan: while i < text.endIndex {
                 let c = text[i]
                 // <url|text>, <url>, <users/id> (Chat syntax).
-                if syntax == .chat, c == "<", let close = next(gt, from: i + 1), close > i + 1 {
+                if syntax == .chat, c == "<", let close = next(gt, from: i + 1), close > i + 1,
+                   close - i <= span, (next(lt, from: i + 1) ?? Int.max) > close {
                     let inner = String(text[(i + 1)..<close])
                     if inner.hasPrefix("users/") {
                         emitPlain()
@@ -338,10 +357,13 @@ enum ChatMarkup {
                 }
                 // [text](url) (Markdown syntax).
                 if syntax == .markdown, c == "[", let mid = next(closeBracket, from: i + 1),
-                   let close = next(closeParen, from: mid + 2) {
+                   mid - i <= span, (next(openBracket, from: i + 1) ?? Int.max) > mid,
+                   let close = next(closeParen, from: mid + 2), close - mid <= span,
+                   (next(openBracket, from: mid + 2) ?? Int.max) > close,
+                   (next(space, from: mid + 2) ?? Int.max) > close {
                     let label = String(text[(i + 1)..<mid])
                     let url = String(text[(mid + 2)..<close])
-                    if links < ChatMarkup.maxLinks, !url.contains(" "),
+                    if links < ChatMarkup.maxLinks,
                        let display = ChatLinkRule.display(url: url, text: label) {
                         emitPlain()
                         links += 1
@@ -411,13 +433,19 @@ enum ChatMarkup {
                 if style.contains(.strike) { piece.strikethroughStyle = .single }
                 out.append(piece)
             case .link(let display):
+                // SwiftUI and AppKit attributes both: the selectable text
+                // view draws the AppKit ones (as `PlainTextLinks`).
                 var piece = AttributedString(display.text)
                 piece.link = display.url
+                piece.foregroundColor = Color(nsColor: .linkColor)
                 piece.underlineStyle = .single
+                piece.appKit.foregroundColor = .linkColor
+                piece.appKit.underlineStyle = .single
                 out.append(piece)
                 if let host = display.host {
                     var suffix = AttributedString(" (\(host))")
                     suffix.foregroundColor = .secondary
+                    suffix.appKit.foregroundColor = .secondaryLabelColor
                     out.append(suffix)
                 }
             case .mention(let name):
@@ -427,6 +455,20 @@ enum ChatMarkup {
             }
         }
         return out
+    }
+
+    /// Every link's full URL, for the message's tooltip (§11).
+    static func linkURLs(_ blocks: [Block]) -> [String] {
+        blocks.flatMap { block -> [String] in
+            switch block {
+            case .code: return []
+            case .paragraph(let inlines), .bullet(let inlines):
+                return inlines.compactMap { inline in
+                    if case .link(let display) = inline { return display.url.absoluteString }
+                    return nil
+                }
+            }
+        }
     }
 
     /// The list's preview line: the text, no formatting, one line.

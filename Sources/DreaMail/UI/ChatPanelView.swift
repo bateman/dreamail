@@ -10,7 +10,7 @@ struct ChatRailButton: View {
     private var shell: ChatShell { ChatShell.shared }
 
     var body: some View {
-        let badge = shell.badge(scope: store.activeAccountId)
+        let badge = shell.badge(scope: store.activeAccountId, accounts: store.accounts.map(\.id))
         let shown = shell.panelShown
         Button { shell.toggle() } label: {
             Image(systemName: "bubble.left.and.bubble.right")
@@ -78,7 +78,7 @@ struct ChatPanelView: View {
             Divider()
             if frame.sideBySide {
                 HStack(spacing: 0) {
-                    ChatListView(shell: shell, scope: store.activeAccountId)
+                    ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
                         .frame(width: ChatPanelLayout.listWidth)
                     Divider()
                     if let opened {
@@ -92,7 +92,7 @@ struct ChatPanelView: View {
             } else if let opened {
                 ChatConversationView(shell: shell, space: opened)
             } else {
-                ChatListView(shell: shell, scope: store.activeAccountId)
+                ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
             }
         }
         .frame(width: frame.width, height: frame.height)
@@ -115,7 +115,7 @@ struct ChatPanelView: View {
                     shell.back()
                 }
             }
-            Text(opened.map { $0.displayName } ?? "Chat")
+            Text(opened.map { ChatText.line($0.displayName) } ?? "Chat")
                 .font(.headline)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -167,6 +167,7 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
 
     static func dismantleNSView(_ view: FrameView, coordinator: ()) {
         view.shell?.panelWindowFrame = .zero
+        view.shell?.panelWindow = nil
     }
 
     final class FrameView: NSView {
@@ -176,8 +177,14 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
         override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
 
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); report() }
+        /// The focus anchor: Esc in the compose box leaves the focus here.
+        override var acceptsFirstResponder: Bool { true }
+
         func report() {
             shell?.panelWindowFrame = window == nil ? .zero : convert(bounds, to: nil)
+            shell?.panelWindow = window
+            if window != nil { shell?.focusAnchor = self }
         }
     }
 }
@@ -187,11 +194,12 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
 struct ChatListView: View {
     @Bindable var shell: ChatShell
     let scope: String?
+    let accounts: [String]
     /// The highlighted row: arrows, j and k move it; a click or Return opens.
     @State private var highlighted: String?
 
     var body: some View {
-        let spaces = shell.listed(scope: scope)
+        let spaces = shell.listed(scope: scope, accounts: accounts)
         Group {
             if spaces.isEmpty {
                 Text(emptyText)
@@ -318,7 +326,7 @@ struct ChatConversationView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            ChatMessageRow(message: message,
+                            ChatPanelMessageRow(message: message,
                                            showsHeader: Self.startsGroup(messages, at: index))
                                 .id(message.id)
                         }
@@ -369,11 +377,13 @@ struct ChatConversationView: View {
     }
 }
 
-private struct ChatMessageRow: View {
+private struct ChatPanelMessageRow: View {
     let message: ChatMessageItem
     let showsHeader: Bool
 
     var body: some View {
+        let blocks = message.placeholder == nil ? ChatMarkup.parse(message.text, syntax: message.syntax) : []
+        let urls = ChatMarkup.linkURLs(blocks)
         VStack(alignment: .leading, spacing: 2) {
             if showsHeader {
                 HStack(spacing: 6) {
@@ -390,8 +400,7 @@ private struct ChatMessageRow: View {
                     .italic()
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(Array(ChatMarkup.parse(message.text, syntax: message.syntax).enumerated()),
-                        id: \.offset) { _, block in
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     blockView(block)
                 }
             }
@@ -408,6 +417,8 @@ private struct ChatMessageRow: View {
             .foregroundStyle(.secondary)
         }
         .opacity(message.state == .sending ? 0.6 : 1)
+        // The full URL of each link (§11): a run of `Text` has no tooltip.
+        .help(urls.joined(separator: "\n"))
         .textSelection(.enabled)
         .accessibilityElement(children: .combine)
     }

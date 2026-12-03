@@ -33,6 +33,7 @@ enum ChatDemo {
             ChatSpaceItem(accountId: account, name: "spaces/demoBot", kind: .directMessage,
                           displayName: "Helper app", lastActive: ago(1),
                           preview: "Helper app: Reminder", unread: true, isBotDm: true),
+            // Listed only when the demo has its second account.
             ChatSpaceItem(accountId: secondAccount, name: "spaces/demoGus", kind: .directMessage,
                           displayName: "Gus Example", lastActive: ago(15),
                           preview: "Gus: Lunch on Friday?", unread: true),

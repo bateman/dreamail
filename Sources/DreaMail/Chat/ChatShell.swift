@@ -203,8 +203,13 @@ final class ChatShell {
     private(set) var messages: [String: [ChatMessageItem]]
     /// The fake transport in the demo; nil: Send is off.
     let transport: ChatTransport?
-    /// The panel card's frame in its window's coordinates, for key routing.
+    /// The panel card's frame in its window's coordinates, and that window,
+    /// for key routing.
     @ObservationIgnored var panelWindowFrame: CGRect = .zero
+    @ObservationIgnored weak var panelWindow: NSWindow?
+    /// A focusable view covering the card: where Esc in the compose box
+    /// leaves the focus, so the next Esc still belongs to the panel.
+    @ObservationIgnored weak var focusAnchor: NSView?
 
     init(demo: Bool, now: Date = Date()) {
         if demo {
@@ -224,13 +229,18 @@ final class ChatShell {
         enabled && (demo || accountIds.contains(where: ChatFeatures.isOffered(accountId:)))
     }
 
-    /// The rail's scope: every account (nil), or one.
-    func listed(scope: String?) -> [ChatSpaceItem] {
-        ChatSpaceOrder.listed(spaces.filter { scope == nil || $0.accountId == scope })
+    /// The rail's scope: every account (nil), or one; only accounts the app
+    /// has (`accounts`).
+    func listed(scope: String?, accounts: [String]) -> [ChatSpaceItem] {
+        ChatSpaceOrder.listed(inScope(scope, accounts))
     }
 
-    func badge(scope: String?) -> ChatBadge {
-        ChatBadge.value(spaces.filter { scope == nil || $0.accountId == scope })
+    func badge(scope: String?, accounts: [String]) -> ChatBadge {
+        ChatBadge.value(inScope(scope, accounts))
+    }
+
+    private func inScope(_ scope: String?, _ accounts: [String]) -> [ChatSpaceItem] {
+        spaces.filter { accounts.contains($0.accountId) && (scope == nil || $0.accountId == scope) }
     }
 
     func space(_ id: String) -> ChatSpaceItem? { spaces.first { $0.id == id } }
@@ -248,12 +258,14 @@ final class ChatShell {
 
     func back() { openedId = nil }
 
-    /// Whether the key window's first responder is inside the panel card.
+    /// Whether the first responder is inside the panel card: in the card's
+    /// window, its whole visible rect within the card. A mail column or the
+    /// compose card never fits in it, even where the card covers part of it.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
         guard panelShown, panelWindowFrame.width > 0, let view = responder as? NSView,
-              view.window != nil else { return false }
+              let window = view.window, window === panelWindow else { return false }
         let rect = view.convert(view.visibleRect, to: nil)
-        return panelWindowFrame.contains(CGPoint(x: rect.midX, y: rect.midY))
+        return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)
     }
 
     var canSend: Bool { transport != nil }
@@ -261,11 +273,17 @@ final class ChatShell {
     /// "Open in Google Chat" (§10.4): built from the space id, never taken
     /// from the server, and only for an id of letters, digits, `_` and `-`.
     nonisolated static func webURL(spaceName: String, kind: ChatSpaceKind) -> URL? {
-        guard spaceName.hasPrefix("spaces/") else { return nil }
+        guard isValidSpaceName(spaceName) else { return nil }
         let id = spaceName.dropFirst("spaces/".count)
-        guard !id.isEmpty, id.unicodeScalars.allSatisfy({ $0.isASCII
-            && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }) else { return nil }
         return URL(string: "https://chat.google.com/\(kind == .directMessage ? "dm" : "room")/\(id)")
+    }
+
+    /// `spaces/` and an id of ASCII letters, digits, `_` and `-`.
+    nonisolated static func isValidSpaceName(_ name: String) -> Bool {
+        guard name.hasPrefix("spaces/") else { return false }
+        let id = name.dropFirst("spaces/".count)
+        return !id.isEmpty && id.unicodeScalars.allSatisfy { $0.isASCII
+            && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
     }
 
     /// Sends the conversation's draft: shown at once as "Sending…", then as
@@ -273,7 +291,7 @@ final class ChatShell {
     func send(_ id: String) async {
         let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let transport, !text.isEmpty, text.utf8.count <= 32_000,
-              let space = space(id) else { return }
+              let space = self.space(id) else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
         let local = ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
@@ -298,6 +316,7 @@ final class ChatShell {
     /// server returns, or nil on any failure.
     nonisolated static func post(text: String, space: String, messageId: String,
                                  transport: ChatTransport) async -> String? {
+        guard isValidSpaceName(space) else { return nil }
         var components = URLComponents(string: ChatClient.base + "/" + space + "/messages")
         components?.queryItems = [URLQueryItem(name: "messageId", value: messageId)]
         guard let url = components?.url,
