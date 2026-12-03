@@ -34,6 +34,20 @@ doubt between two tiers, it uses the stricter one and says which it chose.
 - A Simple change is still checked after the merge: the full CI run on `main`
   must be green, and a red run is fixed at once.
 
+## Process: shared documents through fragments
+
+A pull request never edits `CHANGELOG.md`, `docs/piano-sviluppo.md` or
+`docs/registro-decisioni.md`: each merge would put every other open pull
+request in conflict. It writes its plan row, manual checks (C-nnn),
+changelog entry, decisions (DEC-nnn) and register version row to its own
+file, `docs/pending/<branch with "/" as "-">.md`, in the format of
+`docs/pending/README.md`. CI rejects a direct edit of the shared documents
+and an edit of another branch's fragment. The orchestrator folds the
+fragments in with `make docs-collect` on a `docs/collect-<date>` branch,
+the only one allowed to edit the shared documents; that pull request
+changes only docs, so CI skips the macOS jobs. `make docs-check` validates
+the fragments and the uniqueness of C-ids, DECs and versions.
+
 ## Product default: do as Gmail does
 
 When a request leaves a choice open and an assumption is needed (behaviour,

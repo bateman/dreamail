@@ -32,3 +32,11 @@ token stays in the Keychain; set `DREAMAIL_MCP_TOKEN` or put it in
   suite).
 
 The exported JSONL contains full message bodies; treat it like the mailbox.
+
+## Documentation fragments
+
+- `collect_docs.py` — folds the pending fragments in `docs/pending/` into
+  `CHANGELOG.md`, `docs/piano-sviluppo.md` and `docs/registro-decisioni.md`,
+  then deletes them (`make docs-collect`); `--check` only validates them
+  (`make docs-check`, and CI). Format in `docs/pending/README.md`. Tests:
+  `scripts/tests/test_collect_docs.py`.
