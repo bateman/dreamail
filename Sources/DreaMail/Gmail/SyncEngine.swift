@@ -225,6 +225,21 @@ actor SyncEngine {
             }
         }
 
+        // One-shot: messages with an attached message (a PEC
+        // `postacert.eml`, a forward as attachment) parsed before it was
+        // shown inline and listed as an .eml file are read again.
+        let embeddedKey = Self.embeddedMessageRepairDefaultsKey(accountId: accountId)
+        if !UserDefaults.standard.bool(forKey: embeddedKey) {
+            let report = try await refetchListedLocals(
+                search: "filename:eml", limit: windowLimit, progress: progress,
+                label: "Updated attached messages on",
+                needsRefetch: Self.filterGmailIdsNeedingEmbeddedRepair)
+            try await deriveThreads(for: report.touchedKeys)
+            if report.completedCleanly {
+                UserDefaults.standard.set(true, forKey: embeddedKey)
+            }
+        }
+
         // One-shot (v79): messages synced before PGP/MIME structural parts
         // stopped being attachments are read again, so `signature.asc` and
         // `encrypted.asc` leave the chips, the count and the paperclip.
@@ -1366,6 +1381,51 @@ actor SyncEngine {
         limit: Int,
         progress: (@Sendable (String) -> Void)?
     ) async throws -> AttachmentRepairReport {
+        try await refetchListedLocals(
+            search: "has:attachment", limit: limit, progress: progress,
+            label: "Repaired attachments on",
+            needsRefetch: Self.filterGmailIdsNeedingAttachmentRepair)
+    }
+
+    /// UserDefaults key for the one-shot attached-message repair.
+    static func embeddedMessageRepairDefaultsKey(accountId: String) -> String {
+        "backfill.embeddedMessages.\(accountId)"
+    }
+
+    /// gmailIds from `listed`, first-seen order, stored for `accountId`
+    /// with a body that shows no attached message: parsed before attached
+    /// messages (`message/rfc822`) were shown inline and listed as .eml
+    /// files. Rows read again drop out, so an unfinished pass does not
+    /// download them again.
+    static func filterGmailIdsNeedingEmbeddedRepair(
+        _ db: Database, accountId: String, listed: [String]
+    ) throws -> [String] {
+        var seen = Set<String>()
+        let unique = listed.filter { seen.insert($0).inserted }
+        var needsRepair = Set<String>()
+        for chunk in sqlChunks(unique.map { "\(accountId):\($0)" }) {
+            needsRepair.formUnion(try String.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id FROM message m
+                    LEFT JOIN message_body b ON b.messageId = m.id
+                    WHERE m.id IN (\(placeholders(chunk.count)))
+                      AND (b.bodyHTML IS NULL OR instr(b.bodyHTML, ?) = 0)
+                    """,
+                arguments: StatementArguments(Array(chunk) + [EmbeddedMessage.blockMarker])))
+        }
+        return unique.filter { needsRepair.contains("\(accountId):\($0)") }
+    }
+
+    /// Lists Gmail's `search` in the window (and starred, all time) and reads
+    /// again in full the listed messages `needsRefetch` keeps.
+    private func refetchListedLocals(
+        search: String,
+        limit: Int,
+        progress: (@Sendable (String) -> Void)?,
+        label: String,
+        needsRefetch: @escaping @Sendable (Database, String, [String]) throws -> [String]
+    ) async throws -> AttachmentRepairReport {
         var touchedKeys = Set<String>()
         var writeBuffer: [PendingUpsert] = []
         writeBuffer.reserveCapacity(Self.writeChunkSize)
@@ -1378,11 +1438,11 @@ actor SyncEngine {
         let queries: [String] = {
             var qs: [String] = []
             if let window = windowQuery {
-                qs.append("has:attachment \(window)")
+                qs.append("\(search) \(window)")
             } else {
-                qs.append("has:attachment")
+                qs.append(search)
             }
-            qs.append("has:attachment is:starred")
+            qs.append("\(search) is:starred")
             return qs
         }()
 
@@ -1398,8 +1458,7 @@ actor SyncEngine {
                 let listedIds = (page.messages ?? []).map(\.id)
                 listed += listedIds.count
                 let needRepair = try await db.read { [accountId] db in
-                    try Self.filterGmailIdsNeedingAttachmentRepair(
-                        db, accountId: accountId, listed: listedIds)
+                    try needsRefetch(db, accountId, listedIds)
                 }
                 if !needRepair.isEmpty {
                     let report = try await client.getMessages(
@@ -1419,7 +1478,7 @@ actor SyncEngine {
                         }
                     }
                     repaired += report.messages.count
-                    progress?("Repaired attachments on \(repaired) messages…")
+                    progress?("\(label) \(repaired) messages…")
                 }
                 pageToken = page.nextPageToken
                 if listed >= limit && pageToken != nil {
