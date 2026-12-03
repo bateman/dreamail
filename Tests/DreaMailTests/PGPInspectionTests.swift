@@ -262,7 +262,13 @@ final class PGPInspectionTests: XCTestCase {
             "PGPMessageViews.swift", "PGPKeySettings.swift",
             "ComposeView.swift", "MailStore+Compose.swift",
             "SyncEngine.swift",
+            "EmbeddedMessage.swift",
         ])
+        // Attached messages (.eml download) use `RawMIME` only as a plain
+        // MIME reader: nothing OpenPGP, so nothing to gate.
+        let embedded = try XCTUnwrap(users["EmbeddedMessage.swift"])
+        XCTAssertNil(try NSRegularExpression(pattern: #"\b(?:PGP[A-Z]\w*|OpenPGP\w*|RPGP\w*)\b"#)
+            .firstMatch(in: embedded, range: NSRange(embedded.startIndex..., in: embedded)))
         // Gated where they start: the message card's candidate check and the
         // Settings pane read the switch; the views draw only what
         // `PGPCenter` produced.
