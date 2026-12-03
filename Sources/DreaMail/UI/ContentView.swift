@@ -769,6 +769,9 @@ struct ContentView: View {
         .onChange(of: store.undoAction?.id) {
             guard let undo = store.undoAction else { return }
             postAccessibilityAnnouncement("\(undo.label). Undo is available.")
+            #if DEBUG
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { AXTreeProbe.dump("after undo toast") }
+            #endif
         }
         .onChange(of: store.notice) {
             if let notice = store.notice { postAccessibilityAnnouncement(notice) }
