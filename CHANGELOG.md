@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Create a calendar event from a message (behind the Calendar build
+  switch).** As in Gmail, a message's More menu (⋮) has "Create event"
+  when Google Calendar is connected with write access. It opens the
+  Calendar panel on the full event editor, filled in with the subject
+  (without "Re:" and "Fwd:"), the message's text and its sender, To and
+  Cc recipients as guests (never Bcc, never your own addresses), at the
+  next full hour. Nothing goes to Google until Save. For an encrypted
+  OpenPGP message the description stays empty, so its text never leaves
+  the Mac.
+
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that
   stick (behind the Calendar build switch).** A click on an event now
   selects it; a double click, or Return or Space, opens its details; a

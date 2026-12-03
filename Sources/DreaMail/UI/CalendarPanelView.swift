@@ -91,6 +91,9 @@ struct CalendarPanelView: View {
         /// Nil for a new event.
         var original: CalendarPanelEventRecord?
         var full: Bool
+        /// A line under the description ("Create event" from an encrypted
+        /// message).
+        var notice: String?
     }
 
     struct PendingWrite {
@@ -238,6 +241,8 @@ struct CalendarPanelView: View {
             Self.trace($selectionTrail, "popover \(opened ?? "closed")")
         }
         .onChange(of: quick == nil) { integration.panelPopoverOpen = opened != nil || quick != nil }
+        // "Create event" from a message (§11): the full editor, prefilled.
+        .task(id: integration.panelCreateRequest?.id) { await takeMessageEvent() }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -460,6 +465,49 @@ struct CalendarPanelView: View {
         sheet = Editing(draft: draft, original: nil, full: true)
     }
 
+    /// "Create event" from a message (§11): the full editor on the
+    /// message account's primary calendar (else its first writable one),
+    /// at the next full hour today, prefilled; nothing is saved before
+    /// "Save". Without a writable calendar of that account, or offline, the
+    /// banner says why.
+    private func takeMessageEvent() async {
+        guard let request = integration.panelCreateRequest else { return }
+        var all = await integration.panelCalendars(accountIds: [request.accountId])
+        // A panel never opened before has no calendars cached yet.
+        if all.isEmpty, !offline {
+            await refresh([request.accountId])
+            all = await integration.panelCalendars(accountIds: [request.accountId])
+        }
+        // Taken once: a newer request, or none, wins.
+        guard integration.panelCreateRequest?.id == request.id else { return }
+        integration.panelCreateRequest = nil
+        guard Date().timeIntervalSince(request.at) < CalendarMessageEvent.lifetime else { return }
+        guard !offline else { writeMessage = CalendarPanelPermissions.offlineNote; return }
+        let targets = integration.panelWritableCalendars(all).filter { $0.accountId == request.accountId }
+        guard let target = targets.first(where: \.isPrimary) ?? targets.first else {
+            writeMessage = Self.noWritableMessage
+            return
+        }
+        // UI tests: 9:00 today, as the "+" button (`createFromButton`).
+        let today = CalendarDayLayout.day(containing: Date(), calendar: calendar)
+        let start = UITestCalendarProbe.isOn
+            ? calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today.start) ?? today.start
+            : CalendarMessageEvent.start(now: Date(), calendar: calendar)
+        var draft = CalendarEventDraft(accountId: target.accountId, calendarId: target.calendarId, start: start,
+                                       end: start.addingTimeInterval(CalendarPanelNewEvent.defaultLength),
+                                       timeZone: calendar.timeZone.identifier)
+        draft.title = request.title
+        draft.details = request.details
+        draft.guests = request.guests.filter { $0 != target.accountId.lowercased() }
+        selected = nil
+        opened = nil
+        quick = nil
+        dayStart = calendar.startOfDay(for: start)
+        Self.trace($selectionTrail, "create from message")
+        sheet = Editing(draft: draft, original: nil, full: true,
+                        notice: request.encrypted ? CalendarMessageEvent.encryptedNote : nil)
+    }
+
     private func calendarZone(of record: CalendarPanelEventRecord) -> String? {
         calendars.first { $0.accountId == record.accountId && $0.calendarId == record.calendarId }?.timeZone
     }
@@ -575,7 +623,7 @@ struct CalendarPanelView: View {
         } ?? false
         CalendarEventEditor(
             draft: binding, original: item.original, full: item.full, calendars: choices, palette: palette,
-            permissions: permissions, hasVideo: hasVideo, busy: writing,
+            permissions: permissions, hasVideo: hasVideo, busy: writing, notice: item.notice,
             onSave: {
                 var saved = item
                 saved.draft = binding.wrappedValue

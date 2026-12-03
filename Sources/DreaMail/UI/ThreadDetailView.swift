@@ -2806,6 +2806,12 @@ struct MessageCard: View {
             .help("More")
             .accessibilityLabel("More")
             .accessibilityIdentifier("messageHeaderMore")
+            // "Create event" needs the account's Calendar grant: a local
+            // read, once per account (`loadIfNeeded`).
+            .task(id: message.accountId) {
+                guard CalendarFeatures.isEnabled else { return }
+                await store.calendarPanelIntegration.loadIfNeeded(accountId: message.accountId)
+            }
         }
         .font(.system(size: 13 * fontScale))
         .fixedSize()
@@ -2818,7 +2824,9 @@ struct MessageCard: View {
             fromSelf: store.ownEmailAddresses.contains(email.lowercased()),
             senderBlocked: store.isBlocked(email),
             threadInSpam: threadInSpam,
-            isTrashed: TrashedMessages.isTrashed(message))
+            isTrashed: TrashedMessages.isTrashed(message),
+            canCreateEvent: CalendarFeatures.isEnabled
+                && store.calendarPanelIntegration.canCreateEvent(accountId: message.accountId))
     }
 
     /// Gmail web's per-message menu, in its order and groups
@@ -2881,6 +2889,11 @@ struct MessageCard: View {
                 store.openCompose(.init(replyTo: message, replyAll: true))
             case .forward:
                 store.openCompose(.init(replyTo: message, forward: true))
+            case .createEvent:
+                store.createCalendarEvent(
+                    from: message,
+                    readingEncrypted: pgpReading.map { CalendarMessageEvent.isEncryption($0.indicator.reason) }
+                        ?? false)
             case .filterLikeThis:
                 var draft = GmailFilterDraft()
                 draft.from = MessageActions.filterFromAddress(message.fromHeader)
