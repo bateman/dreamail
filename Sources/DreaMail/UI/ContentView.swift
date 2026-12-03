@@ -2053,6 +2053,13 @@ struct Sidebar: View {
                 store.goTo(new)
                 return
             }
+            // The current folder clicked again: back to the top, as Gmail
+            // (`goTo`). Only a real click: macOS 27 also writes back the
+            // selection the list already has.
+            if new == store.highlightedView {
+                if type == .leftMouseDown || type == .leftMouseUp { store.goTo(new) }
+                return
+            }
             store.selectedView = new
         })
     }
