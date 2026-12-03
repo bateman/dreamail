@@ -8,8 +8,8 @@ import XCTest
 @MainActor
 final class ChatSyncTests: XCTestCase {
     typealias Harness = ChatConnectTests.Harness
-    static let account = ChatConnectTests.account
-    static let clock = ChatConnectTests.clock
+    nonisolated static let account = ChatConnectTests.account
+    nonisolated static let clock = ChatConnectTests.clock
 
     // MARK: - Fake Google
 
@@ -66,12 +66,12 @@ final class ChatSyncTests: XCTestCase {
         }
     }
 
-    static func space(_ id: String, type: String = "SPACE", name: String = "", active: String = "2026-12-01T10:00:00Z",
+    nonisolated static func space(_ id: String, type: String = "SPACE", name: String = "", active: String = "2026-12-01T10:00:00Z",
                       extra: String = "") -> String {
         #"{"name":"spaces/\#(id)","spaceType":"\#(type)","displayName":"\#(name)","lastActiveTime":"\#(active)"\#(extra)}"#
     }
 
-    static func message(_ space: String, _ id: String, from sender: String, at time: String, text: String,
+    nonisolated static func message(_ space: String, _ id: String, from sender: String, at time: String, text: String,
                         extra: String = "") -> String {
         #"{"name":"spaces/\#(space)/messages/\#(id)","sender":{"name":"\#(sender)","type":"HUMAN"},"createTime":"\#(time)","text":"\#(text)"\#(extra)}"#
     }
