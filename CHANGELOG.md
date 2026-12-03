@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Mark as read as in Gmail, also for new mail in the open
+  conversation.** Settings → Appearance → "Mark a conversation as read"
+  offers Gmail's choices: Immediately, After 1 second, After 3 seconds
+  (the default, as in Gmail; it was 1 second) and Never. New mail that
+  arrives in the conversation you are reading is marked read after the
+  same delay, but only while DreaMail is in front; otherwise it stays
+  unread until you come back to it. "Mark as unread" on the open
+  conversation is never undone. A conversation that fills the window or
+  opens in a centered card is marked read at once.
+
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that
   stick (behind the Calendar build switch).** A click on an event now
   selects it; a double click, or Return or Space, opens its details; a

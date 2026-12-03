@@ -179,9 +179,11 @@ struct ThreadDetailView: View {
     @State private var blockTarget: BlockTarget?
     /// Message ids we already tried to backfill List-Unsubscribe for.
     @State private var unsubscribeRefreshAttempted: Set<String> = []
-    /// "Mark as unread" during the read-on-open dwell: the dwell
-    /// must not mark the conversation read again.
-    @State private var markedUnreadSinceOpen = false
+    /// Gmail's reading-pane "Mark a conversation as read" choice.
+    @AppStorage(MarkReadDelay.storageKey) private var markReadDelayRaw =
+        MarkReadDelay.defaultDelay.rawValue
+    /// False while another app (or another window) is in front.
+    @Environment(\.appearsActive) private var appearsActive
 
     /// `.id(thread.id)` remounts this view for every conversation, so `@State`
     /// starts empty and `.task` cannot run until *after* the first body
@@ -430,7 +432,6 @@ struct ThreadDetailView: View {
                 unsubscribeTarget = nil
                 blockTarget = nil
                 unsubscribeRefreshAttempted = []
-                markedUnreadSinceOpen = false
                 // Cancel any in-flight neighbor paints from the previous open.
                 HTMLBodyNeighborPrerender.cancel()
                 // Did `init` already seed from the mirror? When this is 1 the
@@ -465,28 +466,13 @@ struct ThreadDetailView: View {
                         readyInterval.end(extraMeta: "superseded")
                     }
                 }
-                // Dwell before auto mark-read so j/k / scroll-select through the
-                // inbox does not clear every unread badge. Archive (`e`) marks
-                // read immediately in MailStore.archive; `.task(id:)` cancels
-                // this sleep when selection leaves.
-                guard thread.isUnread else { return }
-                do {
-                    try await Task.sleep(nanoseconds: MarkReadOnOpen.dwellNanoseconds)
-                } catch {
-                    return
-                }
-                // Require a live list row — never fall back to the captured
-                // `thread` snapshot. After archive of the last visible row,
-                // selection can still point here while the row is gone; using
-                // the stale model would re-save inInbox=true via setRead.
-                let liveThread = store.threads.first(where: { $0.id == thread.id })
-                guard MarkReadOnOpen.shouldMarkRead(
-                    selectedId: store.selectedThreadId,
-                    threadId: thread.id,
-                    liveIsUnread: liveThread?.isUnread,
-                    userMarkedUnread: markedUnreadSinceOpen),
-                      let liveThread else { return }
-                store.setRead(liveThread, read: true)
+            }
+            // Auto mark-read of the conversation on screen. Keyed on more than
+            // the id: new mail turning the open conversation unread, or the
+            // window coming back to the front, re-arms it. `.task(id:)` cancels the wait when any of it changes or
+            // the conversation leaves.
+            .task(id: markReadArm) {
+                await autoMarkRead(markReadArm)
             }
             // Some thread's message rows changed (sync, draft discard, send…).
             // Refresh in place — a discarded draft's card disappears without
@@ -700,9 +686,44 @@ struct ThreadDetailView: View {
                         Task { await refreshUnsubscribeHeaders(message) }
                     },
                     onMarkUnreadFromHere: {
-                        markedUnreadSinceOpen = true
                         store.markUnreadFromHere(message, shown: messages)
                     })
+    }
+
+    /// The reading pane is the only place the delay applies: a conversation
+    /// that fills the window (full-window style, centered card, a hidden
+    /// pane, a narrow window, split compose) was opened, not previewed.
+    private var markReadArm: MarkReadOnOpen.Arm {
+        MarkReadOnOpen.Arm(
+            threadId: thread.id,
+            isUnread: thread.isUnread,
+            active: appearsActive,
+            delay: MarkReadOnOpen.delay(
+                setting: MarkReadDelay.resolved(storedRaw: markReadDelayRaw),
+                inReadingPane: !focusMode && !compactMode && !splitMode))
+    }
+
+    /// Waits the delay, then marks the conversation read if it is still the
+    /// one on screen, still unread, the window is in front and the user has
+    /// not marked it unread since opening it.
+    private func autoMarkRead(_ arm: MarkReadOnOpen.Arm) async {
+        guard arm.isUnread, arm.active, let delay = arm.delay else { return }
+        if delay > 0 {
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+        }
+        // Require a live list row — never fall back to the captured
+        // `thread` snapshot. After archive of the last visible row,
+        // selection can still point here while the row is gone; using
+        // the stale model would re-save inInbox=true via setRead.
+        let liveThread = store.threads.first(where: { $0.id == arm.threadId })
+        guard MarkReadOnOpen.shouldMarkRead(
+            selectedId: store.selectedThreadId,
+            threadId: arm.threadId,
+            liveIsUnread: liveThread?.isUnread,
+            userMarkedUnread: store.markedUnreadSinceOpen.contains(arm.threadId),
+            appActive: NSApp.isActive),
+              let liveThread else { return }
+        store.setRead(liveThread, read: true)
     }
 
     /// Gmail web's line where the deleted messages of a live conversation
