@@ -117,6 +117,23 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { self.value(toggle) == "off" }, "off again")
     }
 
+    /// The Calendar button is as tall as a toolbar button (the reading-pane
+    /// toggle) and on the same centre line, ±1 pt. The title bar's
+    /// screenshot is kept to compare the symbol size by eye.
+    func testCalendarButtonMatchesToolbarButtonSize() {
+        let app = launch()
+        let calendar = button(app)
+        XCTAssertTrue(calendar.appears(timeout: 10), "the Calendar button")
+        let toolbar = app.buttons.matching(NSPredicate(
+            format: "label == 'Hide Reading Pane' OR label == 'Show Reading Pane'")).firstMatch
+        XCTAssertTrue(toolbar.appears(timeout: 10), "a toolbar button to compare with")
+        let c = calendar.frame, t = toolbar.frame
+        XCTContext.runActivity(named: "Title bar") { _ in attachTitleBar(app, "metrics") }
+        let detail = "calendar \(c), toolbar \(t)"
+        XCTAssertEqual(c.height, t.height, accuracy: 1, "same height (\(detail))")
+        XCTAssertEqual(c.midY, t.midY, accuracy: 1, "same centre line (\(detail))")
+    }
+
     /// The window's top 60 pt, at full width: the sidebar toggle, the reading
     /// pane toggle and the Calendar button side by side, for the owner to
     /// compare in the CI artifacts. Kept always.

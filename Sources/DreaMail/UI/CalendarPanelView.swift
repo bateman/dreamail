@@ -1378,6 +1378,10 @@ struct CalendarPanelButton: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+        // The toolbar's own size: a glass button outside a toolbar is
+        // `.regular` (smaller capsule, smaller symbol); toolbar items are
+        // laid out at `.large`.
+        .controlSize(.large)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
         // XCUITest on macOS does not read `isSelected` from the trait: the
         // value says it too.
