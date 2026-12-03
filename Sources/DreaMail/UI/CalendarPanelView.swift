@@ -1377,7 +1377,7 @@ struct CalendarPanelButton: View {
             shown.toggle()
         } label: {
             Image(systemName: "calendar")
-                .font(.system(size: 16, weight: .regular))
+                .font(.system(size: 17, weight: .regular))
                 .frame(width: 36, height: 36)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .padding(.horizontal, 4)
