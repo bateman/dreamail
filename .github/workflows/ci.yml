@@ -281,14 +281,15 @@ jobs:
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
 
-      # Only on failure, for seven days: the result bundle (logs,
+      # On failure or cancellation (a hung job hits its timeout and is
+      # cancelled), for seven days: the result bundle (logs,
       # screenshots, the hang or crash XCTest saw) and DreaMail's own crash,
       # hang and spin reports. The suite runs the fictional demo inbox only
       # (DREAMAIL_DEMO=1 in every UI test) on a fresh runner with no Google
       # account and no secrets, so neither holds real mail or credentials.
       # Only files named DreaMail* are copied from the report folders.
       - name: Collect DreaMail crash and hang reports
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -303,7 +304,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-shard-${{ matrix.shard }}
@@ -363,7 +364,7 @@ jobs:
       # As in `ui-test`: only on failure, seven days, the fictional demo
       # inbox only, DreaMail* reports only.
       - name: Collect DreaMail crash and hang reports
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -377,7 +378,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-calendar
@@ -443,7 +444,7 @@ jobs:
       # As in `ui-test`: only on failure, seven days, the fictional demo
       # inbox only, DreaMail* reports only.
       - name: Collect DreaMail crash and hang reports
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -457,7 +458,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-chat
