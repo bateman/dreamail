@@ -98,14 +98,17 @@ struct NewMailNotifications {
     /// Silent when: this is the first pass (it becomes the baseline), the
     /// thread is first seen and its mail is backlog (`quietBacklog`), demo
     /// mode, the thread has no inbound message (own sent mail), the inbound
-    /// date did not advance, a blocked sender wrote in the thread, or the
-    /// user's Inbox category hide (`hide`) keeps it out of the Inbox list.
-    /// Silent passes still record what they saw, so unblocking a sender,
-    /// leaving the demo, lifting a hide or starring hidden mail does not
-    /// replay old mail as new.
+    /// date did not advance, a blocked sender wrote in the thread, the
+    /// user's Inbox category hide (`hide`) keeps it out of the Inbox list,
+    /// or the account's "Mail notifications" (`modes`, absent = all) does
+    /// not allow it. Silent passes still record what they saw, so
+    /// unblocking a sender, leaving the demo, lifting a hide, starring
+    /// hidden mail or turning notifications back on does not replay old
+    /// mail as new.
     mutating func fresh(current: [Candidate], now: Date, demoMode: Bool,
                         hide: Set<String> = [],
                         categoryRowsOff: Set<String> = [],
+                        modes: [String: MailNotificationMode] = [:],
                         isBlocked: (String) -> Bool) -> [String] {
         guard isSeeded else {
             seed(current.filter { Self.isEligible($0, now: now) })
@@ -123,6 +126,8 @@ struct NewMailNotifications {
             }
             if demoMode || Self.hasBlockedSender(c, isBlocked: isBlocked)
                 || Self.isHidden(c, hide: hide, categoryRowsOff: categoryRowsOff) { continue }
+            let mode = modes[Self.accountId(ofThread: c.id)] ?? .all
+            guard mode.allows(labelIds: c.labelIds) else { continue }
             ids.append(c.id)
         }
         return ids

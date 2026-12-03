@@ -26,6 +26,7 @@ extension MailStore {
         observeActivityForPolling()
         observeConnectivity()
         armSyncTimer()
+        startChatSync()
     }
 
     /// Reachability edges. Losing the path flips the sync control to
@@ -151,6 +152,8 @@ extension MailStore {
     func stopObservingActivityForPolling() {
         for observer in activityObservers {
             NotificationCenter.default.removeObserver(observer)
+            // Chat's wake observer is on the workspace's center.
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         activityObservers.removeAll()
     }
@@ -334,7 +337,11 @@ extension MailStore {
             await refreshSendIdentitiesIfStale(accountId: accountId)
             reloadAccounts()
             reloadThreads()
-            await settleNewMailBacklog([accountId], alreadyNotified: false)
+            // Mail this pass brought in is announced now. Left to the next
+            // `syncAll`, it stayed silent: that pass finds nothing changed
+            // and stops before notifying.
+            if change != .none { await notifyNewMail() }
+            await settleNewMailBacklog([accountId], alreadyNotified: true)
             await flushEditsQueuedBySync(before: queuedBeforePass)
         } catch {
             batches.close()
@@ -439,6 +446,14 @@ extension MailStore {
         newMailNotifications.seed(current)
     }
 
+    /// Each account's "Mail notifications", from the published accounts,
+    /// which `setMailNotifications` reloads in the same main-actor step as
+    /// its withdraw.
+    private func mailNotificationModes() -> [String: MailNotificationMode] {
+        Dictionary(accounts.map { ($0.id, MailNotificationMode(stored: $0.mailNotifications)) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     private func notifyNewMail() async {
         // `applyBlocklist` runs just before this and moves blocked senders'
         // mail to Spam optimistically; the row write is still queued. Reading
@@ -446,29 +461,54 @@ extension MailStore {
         _ = await threadMutationPersistenceTask?.value
         guard !isShuttingDown else { return }
         let current = await currentUnreadInboxCandidates()
+        let pool = db
         // The blocked check repeats here: a block that lands after the sweep
         // above has no Spam move yet.
         let fresh = newMailNotifications.fresh(
             current: current, now: Date(), demoMode: demoMode,
             hide: inboxBadgeHideCategories,
             categoryRowsOff: categoryRowsOff,
+            modes: mailNotificationModes(),
             isBlocked: { self.isBlocked($0) })
         guard !fresh.isEmpty else { return }
-        let pool = db
         let (newThreads, detailAccounts) = (try? await pool.read { db in
             (try MailThread.filter(fresh.contains(Column("id")))
                 .order(Column("lastDate").desc).fetchAll(db),
              NotificationContent.detailAccounts(db))
         }) ?? ([], [])
+        // The settings again, with no wait before posting: a switch to
+        // "Off", or sender and subject turned off, during the read above has
+        // already withdrawn the account's notifications and reloaded
+        // `accounts`, and nothing may follow it. Only ever narrows: an
+        // account no longer listed posts nothing (DEC-019), and details stay
+        // only where the loaded account still allows them.
+        let modesNow = mailNotificationModes()
+        let detailsNow = detailAccounts.intersection(
+            accounts.filter(\.notificationDetails).map(\.id))
         // Generic text unless the thread's account opted in to sender and
         // subject (F-11).
-        let items = newThreads.map {
+        let items = newThreads.filter {
+            guard let mode = modesNow[$0.accountId] else { return false }
+            return mode.allows(labelIds: $0.labelIds)
+        }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject)
         }
+        let postedAt = Date()
         for request in NotificationContent.newMail(
-            items, detailAccounts: detailAccounts) {
-            Notifier.notify(request)
+            items, detailAccounts: detailsNow) {
+            let named = Set(items.map(\.accountId).filter {
+                NotificationContent.belongs(request.id, toAccount: $0)
+            })
+            Notifier.notify(request) { [weak self] code in
+                Task { @MainActor in
+                    guard let self else { return }
+                    for id in named where self.isKnownAccount(id) {
+                        self.lastMailNotification[id] = MailNotificationPost(
+                            at: postedAt, errorCode: code)
+                    }
+                }
+            }
         }
     }
 
