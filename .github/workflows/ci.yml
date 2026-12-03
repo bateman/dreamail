@@ -260,6 +260,9 @@ jobs:
       # setting would recompile every DreaMail source. It also makes a
       # warning in the UI-test target fail the build.
       - name: Run UI smoke test
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 22
         env:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
@@ -281,15 +284,14 @@ jobs:
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
 
-      # On failure or cancellation (a hung job hits its timeout and is
-      # cancelled), for seven days: the result bundle (logs,
+      # Only on failure, for seven days: the result bundle (logs,
       # screenshots, the hang or crash XCTest saw) and DreaMail's own crash,
       # hang and spin reports. The suite runs the fictional demo inbox only
       # (DREAMAIL_DEMO=1 in every UI test) on a fresh runner with no Google
       # account and no secrets, so neither holds real mail or credentials.
       # Only files named DreaMail* are copied from the report folders.
       - name: Collect DreaMail crash and hang reports
-        if: failure() || cancelled()
+        if: failure()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -304,7 +306,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure() || cancelled()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-shard-${{ matrix.shard }}
@@ -349,6 +351,9 @@ jobs:
         run: bash .github/scripts/install-xcodegen.sh
 
       - name: Run the Calendar UI tests
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 33
         run: |
           set -o pipefail
           make ui-test UI_CALENDAR=1 WARNINGS_AS_ERRORS=1 \
@@ -364,7 +369,7 @@ jobs:
       # As in `ui-test`: only on failure, seven days, the fictional demo
       # inbox only, DreaMail* reports only.
       - name: Collect DreaMail crash and hang reports
-        if: failure() || cancelled()
+        if: failure()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -378,7 +383,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure() || cancelled()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-calendar
@@ -417,6 +422,9 @@ jobs:
         run: bash .github/scripts/install-xcodegen.sh
 
       - name: Run the Chat UI tests
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 33
         run: |
           set -o pipefail
           make ui-test UI_CHAT=1 WARNINGS_AS_ERRORS=1 \
@@ -444,7 +452,7 @@ jobs:
       # As in `ui-test`: only on failure, seven days, the fictional demo
       # inbox only, DreaMail* reports only.
       - name: Collect DreaMail crash and hang reports
-        if: failure() || cancelled()
+        if: failure()
         run: |
           mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
           for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
@@ -458,7 +466,7 @@ jobs:
           echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
 
       - name: Upload the failure diagnostics
-        if: failure() || cancelled()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-test-failure-chat
