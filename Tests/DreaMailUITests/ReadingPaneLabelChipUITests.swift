@@ -87,7 +87,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         remove.click()
         XCTAssertTrue(UITestWait.until { !self.element(app, "labelChip.search.Label_research").exists },
                       "the label's chip is gone")
-        XCTAssertEqual(searchFieldValue(app), "", "the x runs no search")
+        XCTAssertFalse(element(app, "searchAllGmail").exists, "the x runs no search")
         XCTAssertTrue(row(app, "t2").exists, "the conversation stays in the Inbox")
     }
 
@@ -98,7 +98,10 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         XCTAssertTrue(remove.appears(timeout: 10), "the Inbox chip has an x")
         XCTAssertEqual(remove.label, "Remove label Inbox")
         remove.click()
-        XCTAssertTrue(element(app, "undoToast.undo").appears(timeout: 5),
+        // Let the archive's row removal and selection advance settle before
+        // the next accessibility query.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(app.buttons["undoToast.undo"].appears(timeout: 5),
                       "the archive offers Undo, as Gmail's")
         XCTAssertTrue(UITestWait.until { !self.row(app, "t9").exists },
                       "the conversation leaves the Inbox list")

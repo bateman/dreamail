@@ -170,8 +170,8 @@ final class SearchQueryTests: XCTestCase {
     }
 
     func testUnknownInValueStaysText() {
-        let q = SearchQuery.parse("in:inbox hello")
+        let q = SearchQuery.parse("in:nowhere hello")
         XCTAssertEqual(q.location, .standard)
-        XCTAssertEqual(q.text, "in:inbox hello")
+        XCTAssertEqual(q.text, "in:nowhere hello")
     }
 }
