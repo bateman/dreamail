@@ -81,8 +81,10 @@ enum SearchThreadQuery {
             // unknown names fall back to the raw token uppercased, which
             // covers system labels (STARRED, and INBOX / IMPORTANT /
             // CATEGORY_* from `in:inbox`, `is:important`, `category:`).
+            // The system ids those operators put here are taken as they are:
+            // no user label can stand in for them.
             let wanted = LabelChipSearch.token(name)
-            var ids = context.labels
+            var ids = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
                 .filter { LabelChipSearch.token($0.name) == wanted }
                 .map(\.gmailLabelId)
             if ids.isEmpty { ids = [name.uppercased()] }

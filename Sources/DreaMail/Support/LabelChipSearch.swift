@@ -27,6 +27,11 @@ enum LabelChipSearch {
         "CATEGORY_FORUMS": "forums",
     ]
 
+    /// The ids `in:inbox`, `is:important` and `category:` put in
+    /// `SearchQuery.labels`, matched as system labels, never by name.
+    static let systemLabelIds: Set<String> =
+        Set(categoryNames.keys).union(["INBOX", "IMPORTANT"])
+
     /// The query for the chip of `labelId`, shown as `name`.
     static func query(labelId: String, name: String) -> String {
         switch labelId {

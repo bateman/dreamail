@@ -369,6 +369,9 @@ final class SearchThreadQueryTests: XCTestCase {
             XCTAssertEqual(try ids(db, "is:important"), ["a:important"])
             XCTAssertEqual(try ids(db, "category:updates"), ["a:updates"])
             XCTAssertEqual(try ids(db, "category:forums"), ["a:forums"])
+            // A user label spelled like a system id does not take its place.
+            let shadow = SearchThreadQuery.Context(labels: [label("Important", "Label_5")])
+            XCTAssertEqual(try ids(db, "is:important", shadow), ["a:important"])
         }
     }
 

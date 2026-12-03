@@ -1606,7 +1606,15 @@ struct ThreadDetailView: View {
                                        store.searchFromLabelChip(
                                            LabelChipSearch.query(labelId: chip.id, name: chip.name))
                                    },
-                                   remove: { store.toggleLabel(thread, labelId: chip.id) })
+                                   remove: {
+                                       // The Inbox x is Gmail's archive (undo, mark read,
+                                       // selection advance); the others remove the label.
+                                       if chip.id == "INBOX" {
+                                           store.archive(thread)
+                                       } else {
+                                           store.toggleLabel(thread, labelId: chip.id)
+                                       }
+                                   })
                 }
                 Button {
                     store.openLabelPicker()
@@ -1628,9 +1636,9 @@ struct ThreadDetailView: View {
     /// removable in place. User labels carry their display colors.
     private var categoryChipItems: [(id: String, name: String, colors: LabelColors?)] {
         var items: [(id: String, name: String, colors: LabelColors?)] = []
-        // Gmail lists Inbox first among the labels; its x archives (the
-        // same toggle as the others, so the chip follows `labels`).
-        if thread.labels.contains("INBOX") { items.append(("INBOX", "Inbox", nil)) }
+        // Gmail lists Inbox first among the labels; its x archives. The
+        // flag, not `labels`: archive and its undo set only the flag.
+        if thread.inInbox { items.append(("INBOX", "Inbox", nil)) }
         for label in thread.labels {
             if label == "IMPORTANT" {
                 items.append((label, "Important", nil))

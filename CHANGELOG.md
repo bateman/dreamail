@@ -13,7 +13,7 @@ minor versions may still change behavior.
   label "Projects/Alpha Beta"; Inbox searches `in:inbox`, Important
   `is:important`, a category `category:updates`), or click the x, which
   darkens on its own under the pointer, to remove the label. The Inbox
-  chip is now shown too; its x archives. Keyboard and VoiceOver reach the
+  chip is now shown too; its x archives, with Undo, as `e` does. Keyboard and VoiceOver reach the
   two parts separately. Search also understands `in:inbox`,
   `is:important` and `category:` typed by hand.
 
