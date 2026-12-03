@@ -1364,7 +1364,7 @@ struct CalendarPanelButton: View {
 
     var body: some View {
         // The look of the sidebar and reading-pane toolbar buttons on
-        // macOS 27: an icon in a glass capsule, at the control's own size
+        // macOS 27: an icon in a glass circle, at the control's own size
         // and symbol weight, with the system's hover and pressed states. Like
         // those two, it keeps its colour while the panel is open (the "on"
         // state is for accessibility only). A toolbar item would
@@ -1377,10 +1377,10 @@ struct CalendarPanelButton: View {
                 .labelStyle(.iconOnly)
         }
         .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        // The toolbar's own size: a glass button outside a toolbar is
-        // `.regular` (smaller capsule, smaller symbol); toolbar items are
-        // laid out at `.large`.
+        .buttonBorderShape(.circle)
+        // The sidebar toggle's look: a glass circle, as wide as it is tall.
+        // A glass button outside a toolbar is `.regular` (smaller, smaller
+        // symbol); toolbar items are laid out at `.large`.
         .controlSize(.large)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
         // XCUITest on macOS does not read `isSelected` from the trait: the

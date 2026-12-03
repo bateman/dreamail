@@ -117,21 +117,22 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { self.value(toggle) == "off" }, "off again")
     }
 
-    /// The Calendar button is as tall as a toolbar button (the reading-pane
-    /// toggle) and on the same centre line, ±1 pt. The title bar's
-    /// screenshot is kept to compare the symbol size by eye.
-    func testCalendarButtonMatchesToolbarButtonSize() {
+    /// The Calendar button is the same glass circle as the sidebar toggle:
+    /// same width, height and centre line, ±1 pt. The title bar's screenshot
+    /// is kept to compare the symbol size by eye.
+    func testCalendarButtonMatchesSidebarButtonSize() {
         let app = launch()
         let calendar = button(app)
         XCTAssertTrue(calendar.appears(timeout: 10), "the Calendar button")
-        let toolbar = app.buttons.matching(NSPredicate(
-            format: "label == 'Hide Reading Pane' OR label == 'Show Reading Pane'")).firstMatch
-        XCTAssertTrue(toolbar.appears(timeout: 10), "a toolbar button to compare with")
-        let c = calendar.frame, t = toolbar.frame
+        let sidebar = app.buttons.matching(NSPredicate(
+            format: "(label == 'Show Sidebar' OR label == 'Hide Sidebar') AND isHittable == true")).firstMatch
+        XCTAssertTrue(sidebar.appears(timeout: 10), "the sidebar toggle to compare with")
+        let c = calendar.frame, s = sidebar.frame
         XCTContext.runActivity(named: "Title bar") { _ in attachTitleBar(app, "metrics") }
-        let detail = "calendar \(c), toolbar \(t)"
-        XCTAssertEqual(c.height, t.height, accuracy: 1, "same height (\(detail))")
-        XCTAssertEqual(c.midY, t.midY, accuracy: 1, "same centre line (\(detail))")
+        let detail = "calendar \(c), sidebar \(s)"
+        XCTAssertEqual(c.width, s.width, accuracy: 1, "same width (\(detail))")
+        XCTAssertEqual(c.height, s.height, accuracy: 1, "same height (\(detail))")
+        XCTAssertEqual(c.midY, s.midY, accuracy: 1, "same centre line (\(detail))")
     }
 
     /// The window's top 60 pt, at full width: the sidebar toggle, the reading
