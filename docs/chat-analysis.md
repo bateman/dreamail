@@ -435,7 +435,7 @@ Tables, all cascading from `account`, deleted by `ChatStore.forget`:
 Contents and retention are in 9.3. One migration in PR 3, with the next
 free number.
 
-**As built in PR 3 (migration v83):** the tables are `googleChatAccount`
+**As built in PR 3 (migration v84):** the tables are `googleChatAccount`
 (the grant's row: the user's own `users/{id}`, last poll, when the grant
 was lost), `googleChatSpace`, `googleChatMember` and `googleChatMessage`.
 `chatMessage` and `chatConversation` were already Ask AI's tables. Each
