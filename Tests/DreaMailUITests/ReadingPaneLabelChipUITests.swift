@@ -88,7 +88,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until { !self.element(app, "labelChip.search.Label_research").exists },
                       "the label's chip is gone")
         XCTAssertFalse(element(app, "searchAllGmail").exists, "the x runs no search")
-        XCTAssertTrue(row(app, "t2").exists, "the conversation stays in the Inbox")
+        XCTAssertTrue(row(app, "t2").appears(timeout: 5), "the conversation stays in the Inbox")
     }
 
     func testInboxXArchivesWithUndo() {
@@ -97,6 +97,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         let remove = element(app, "labelChip.remove.INBOX")
         XCTAssertTrue(remove.appears(timeout: 10), "the Inbox chip has an x")
         XCTAssertEqual(remove.label, "Remove label Inbox")
+        print("LabelChip Inbox x frame \(remove.frame), search \(element(app, "labelChip.search.INBOX").frame)")
         remove.click()
         // Let the archive's row removal and selection advance settle before
         // the next accessibility query.
@@ -105,5 +106,16 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
                       "the archive offers Undo, as Gmail's")
         XCTAssertTrue(UITestWait.until { !self.row(app, "t9").exists },
                       "the conversation leaves the Inbox list")
+    }
+
+    // TEMPORARY probe (to be removed): does archiving the open conversation
+    // with `e` crash the same way as the Inbox chip's x?
+    func testProbeKeyboardArchiveOfOpenConversation() {
+        let app = launch()
+        open(app, "t9")
+        XCTAssertTrue(element(app, "labelChip.search.INBOX").appears(timeout: 10))
+        app.typeKey("e", modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertTrue(app.buttons["undoToast.undo"].appears(timeout: 5), "e offers Undo")
     }
 }
