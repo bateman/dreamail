@@ -493,7 +493,7 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(h.chat.status(for: Self.account), .connected)
         XCTAssertEqual(h.chat.summary(accountId: Self.account), "1 conversation, 1 unread")
         XCTAssertEqual(h.steps.savedFor, [Self.account])
-        let row = try h.db.read { try ChatStore.account($0, accountId: Self.account) }
+        let row = try await h.db.read { try ChatStore.account($0, accountId: Self.account) }
         XCTAssertEqual(row?.userName, "users/123")
         XCTAssertNotNil(row?.polledAt)
     }
@@ -535,7 +535,7 @@ final class ChatConnectTests: XCTestCase {
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .needsConsent)
         XCTAssertEqual(try h.count("googleChatSpace"), 1)
-        let row = try h.db.read { try ChatStore.account($0, accountId: Self.account) }
+        let row = try await h.db.read { try ChatStore.account($0, accountId: Self.account) }
         XCTAssertEqual(row?.lostAt, h.chat.now())
     }
 

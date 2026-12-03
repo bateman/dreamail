@@ -181,7 +181,7 @@ final class ChatSyncTests: XCTestCase {
             #"{"name":"spaces/A/messages/2","createTime":"2026-12-01T10:00:00Z","deletionMetadata":{"deletionType":"CREATOR"}}"#,
         ]]
         await h.chat.refresh(accountId: Self.account)
-        let names = try h.db.read { try String.fetchAll($0, sql: "SELECT name FROM googleChatMessage ORDER BY name") }
+        let names = try await h.db.read { try String.fetchAll($0, sql: "SELECT name FROM googleChatMessage ORDER BY name") }
         XCTAssertEqual(names, ["spaces/A/messages/3"])
         h.chat.openKey = (Self.account, "spaces/A")
         await h.chat.reload()
@@ -201,7 +201,7 @@ final class ChatSyncTests: XCTestCase {
         let read = h.net.requests.last { $0.url!.path == "/v1/spaces/A/messages" }
         XCTAssertEqual(read.flatMap { ChatStubTransport.query($0, "pageSize") }, "200")
         XCTAssertEqual(h.chat.messages[Self.account + "|spaces/A"]?.map(\.text), ["a"])
-        let row = try h.db.read { try ChatSpaceRecord.fetchOne($0, key: ["accountId": Self.account, "name": "spaces/A"]) }
+        let row = try await h.db.read { try ChatSpaceRecord.fetchOne($0, key: ["accountId": Self.account, "name": "spaces/A"]) }
         XCTAssertNotNil(row?.reconciledAt)
     }
 
@@ -422,7 +422,7 @@ final class ChatSyncTests: XCTestCase {
         let h = try harness(fake)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(try h.count("googleChatMessage"), 1)
-        try h.db.read { db in
+        try await h.db.read { db in
             let tables = try String.fetchAll(db, sql: """
                 SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'googleChat%'
                   AND name NOT LIKE 'sqlite_%'
