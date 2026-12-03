@@ -210,6 +210,9 @@ final class ChatShell {
     /// A focusable view covering the card: where Esc in the compose box
     /// leaves the focus, so the next Esc still belongs to the panel.
     @ObservationIgnored weak var focusAnchor: NSView?
+    /// The panel's list has SwiftUI focus (its first responder is not
+    /// always a view inside the card).
+    @ObservationIgnored var listFocused = false
 
     init(demo: Bool, now: Date = Date()) {
         if demo {
@@ -262,7 +265,9 @@ final class ChatShell {
     /// window, its whole visible rect within the card. A mail column or the
     /// compose card never fits in it, even where the card covers part of it.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
-        guard panelShown, panelWindowFrame.width > 0, let view = responder as? NSView,
+        guard panelShown else { return false }
+        if listFocused, (responder as? NSView)?.window ?? panelWindow === panelWindow { return true }
+        guard panelWindowFrame.width > 0, let view = responder as? NSView,
               let window = view.window, window === panelWindow else { return false }
         let rect = view.convert(view.visibleRect, to: nil)
         return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)

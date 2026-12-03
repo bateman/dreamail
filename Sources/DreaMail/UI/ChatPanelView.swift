@@ -197,6 +197,7 @@ struct ChatListView: View {
     let accounts: [String]
     /// The highlighted row: arrows, j and k move it; a click or Return opens.
     @State private var highlighted: String?
+    @FocusState private var focused: Bool
 
     var body: some View {
         let spaces = shell.listed(scope: scope, accounts: accounts)
@@ -227,10 +228,13 @@ struct ChatListView: View {
                     let type = NSApp.currentEvent?.type
                     if let id, type == .leftMouseDown || type == .leftMouseUp { shell.open(id) }
                 }
+                .focused($focused)
+                .onChange(of: focused) { _, now in shell.listFocused = now }
                 .accessibilityIdentifier("chatPanel.list")
             }
         }
         .onAppear { highlighted = shell.openedId }
+        .onDisappear { shell.listFocused = false }
     }
 
     private var emptyText: String {

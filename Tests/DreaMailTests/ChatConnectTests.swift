@@ -598,19 +598,23 @@ final class ChatConnectTests: XCTestCase {
     }
 
     /// DEC-121: Chat code logs nothing, and only Settings, the account
-    /// removal and its own folder refer to it (not AI, MCP or search).
+    /// removal, the panel's own views and hooks (rail, menu, window) and its
+    /// own folder refer to it (not AI, MCP or search).
     func testChatCodeLogsNothingAndStaysOutOfAIMCPAndSearch() throws {
         let sources = ForkIdentityTests.repoRoot.appendingPathComponent("Sources/DreaMail")
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
         let allowed: Set<String> = ["App/MailStore+ChatAccess.swift", "App/MailStore+Accounts.swift",
-                                    "UI/ChatAccountSettings.swift", "UI/SettingsView.swift"]
+                                    "UI/ChatAccountSettings.swift", "UI/SettingsView.swift",
+                                    "UI/ChatPanelView.swift", "UI/AccountRail.swift",
+                                    "UI/ContentView.swift", "App/DreaMailApp.swift"]
         let names = ["ChatIntegration", "ChatClient", "ChatAuthorization", "ChatTokenSource",
                      "ChatTransport", "ChatFeatures", "chat.googleapis.com"]
         for url in files {
             let rel = String(url.path.dropFirst(sources.path.count + 1))
             let text = try String(contentsOf: url, encoding: .utf8)
-            if rel.hasPrefix("Chat/") || rel == "UI/ChatAccountSettings.swift" || rel == "App/MailStore+ChatAccess.swift" {
+            if rel.hasPrefix("Chat/") || rel == "UI/ChatAccountSettings.swift" || rel == "UI/ChatPanelView.swift"
+                || rel == "App/MailStore+ChatAccess.swift" {
                 for forbidden in ["NSLog", "os_log", "Logger(", "print(", "DiagnosticLog", "PerfMetrics", "debugPrint"] {
                     XCTAssertFalse(text.contains(forbidden), "\(forbidden) in \(rel)")
                 }

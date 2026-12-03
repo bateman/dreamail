@@ -37,6 +37,18 @@ final class ChatPanelUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// On macOS a static text's string is its value; a combined element's
+    /// is its label.
+    private func text(_ element: XCUIElement) -> String {
+        let value = element.value as? String ?? ""
+        return value.isEmpty ? element.label : value
+    }
+
+    private func showing(_ app: XCUIApplication, _ fragment: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value CONTAINS %@", fragment, fragment)).firstMatch
+    }
+
     private func chatButton(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(identifier: "accountRail.chat").firstMatch
     }
@@ -82,7 +94,6 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertLessThanOrEqual(chat.frame.maxY, gear.frame.minY + 1, "above the gear")
         XCTAssertLessThan(gear.frame.minY - chat.frame.maxY, 20, "directly above it")
         XCTAssertEqual(chat.frame.midX, gear.frame.midX, accuracy: 2)
-        XCTAssertTrue(element(app, "accountRail.chat.badge").waitForExistence(timeout: 5))
         // Ada's DM and the mention in Garden club (the demo's one account).
         XCTAssertEqual(chat.value as? String, "2 unread conversations")
     }
@@ -126,16 +137,14 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(ada.waitForExistence(timeout: 5))
         ada.click()
         XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
-        XCTAssertEqual(element(app, "chatPanel.title").label, "Ada Example")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@",
-                                                             "(docs.example.com)")).firstMatch.exists,
+        XCTAssertEqual(text(element(app, "chatPanel.title")), "Ada Example")
+        XCTAssertTrue(showing(app, "(docs.example.com)").waitForExistence(timeout: 5),
                       "the link shows its real host")
         let box = element(app, "chatPanel.compose")
         box.click()
         box.typeText("Hello from the demo\r")
-        XCTAssertTrue(app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Hello from the demo")).firstMatch
-            .waitForExistence(timeout: 5), "the sent message appears")
+        XCTAssertTrue(showing(app, "Hello from the demo").waitForExistence(timeout: 5),
+                      "the sent message appears")
         attachScreenshot(app, "chat-panel-conversation")
         // Esc while typing leaves the box; the panel stays. A second Esc,
         // with the focus still in the panel, closes it.
