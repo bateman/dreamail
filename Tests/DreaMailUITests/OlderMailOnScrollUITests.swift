@@ -66,48 +66,52 @@ final class OlderMailOnScrollUITests: XCTestCase {
     }
 
     /// As Gmail web: a click on the current folder brings the list back to
-    /// its first row; the older pages stay loaded.
+    /// its first row; the older pages stay loaded. Read from the list's
+    /// vertical scroll bar (0 at the top): a few queries, where checking
+    /// rows one by one is slow with 150 of them.
     func testClickOnCurrentFolderScrollsBackToTheTop() {
         let app = launch()
-        let rows = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'"))
-        XCTAssertTrue(rows.firstMatch.appears(timeout: 10))
-        let window = app.windows.firstMatch.frame
-        // On screen: inside the window (a scrolled-out row keeps an
-        // accessibility element, framed outside the visible list).
-        func onScreen(_ e: XCUIElement) -> Bool {
-            e.exists && !e.frame.isEmpty && window.contains(e.frame)
+        let window = app.windows.firstMatch
+        let anyRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
+        XCTAssertTrue(anyRow.appears(timeout: 10))
+        let rowFrame = anyRow.frame
+        // Scroll over the list, at a fixed point: rows leave the screen.
+        let listPoint = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: rowFrame.midX - window.frame.minX,
+                                 dy: rowFrame.midY - window.frame.minY + 40))
+        XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
+                      "the older pages did not load")
+        // The thread list's bar: vertical, right of the rows' middle.
+        func listBar() -> XCUIElement? {
+            window.scrollBars.allElementsBoundByIndex
+                .filter { $0.frame.height > $0.frame.width && $0.frame.minX > rowFrame.midX }
+                .max { $0.frame.height < $1.frame.height }
         }
-        guard let top = rows.allElementsBoundByIndex.filter(onScreen)
-            .min(by: { $0.frame.minY < $1.frame.minY }) else { return XCTFail("no row on screen") }
-        let first = app.descendants(matching: .any).matching(identifier: top.identifier).firstMatch
-        // Scroll over the list at the first row's place: the row itself
-        // leaves the screen.
-        let win = app.windows.firstMatch
-        let listPoint = win.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: top.frame.midX - window.minX,
-                                 dy: top.frame.midY - window.minY + 40))
-        // The demo pages load without scrolling (the rows exist off screen),
-        // so scroll until the last older row is really in view.
-        let last = row(app, "older\(OlderMailPage.size * 2 - 1)")
-        XCTAssertTrue(UITestWait.until(90) {
-            if onScreen(last) { return true }
-            listPoint.scroll(byDeltaX: 0, deltaY: -2_000)
-            return onScreen(last)
-        }, "the last older row never came into view")
-        XCTAssertFalse(onScreen(first), "the first row is still on screen after scrolling to the end")
+        func position() -> Double? {
+            guard let bar = listBar() else { return nil }
+            if let n = bar.value as? NSNumber { return n.doubleValue }
+            return (bar.value as? String).flatMap(Double.init)
+        }
+        XCTAssertTrue(UITestWait.until(60) {
+            if let p = position(), p > 0.95 { return true }
+            listPoint.scroll(byDeltaX: 0, deltaY: -5_000)
+            return (position() ?? 0) > 0.95
+        }, "the list did not reach its end; bar \(String(describing: position())), "
+            + "bars \(window.scrollBars.allElementsBoundByIndex.map(\.frame))")
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
         guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
-        if !UITestWait.until(10, { onScreen(first) }) {
+        if !UITestWait.until(10, { (position() ?? 1) < 0.01 }) {
             // Tells a lost click from a lost scroll: `g i` takes the same path.
             app.typeKey("g", modifierFlags: [])
             app.typeKey("i", modifierFlags: [])
-            let keys = UITestWait.until(10) { onScreen(first) }
-            XCTFail("the first row is not visible after a click on the current folder; "
-                    + "after g i: \(keys ? "visible" : "not visible either")")
+            let keys = UITestWait.until(10) { (position() ?? 1) < 0.01 }
+            XCTFail("the list is not back at the top after a click on the current folder "
+                    + "(bar \(String(describing: position()))); after g i: \(keys ? "at the top" : "not either")")
         }
-        XCTAssertTrue(scroll(app, until: last), "the loaded older pages are gone after going back to the top")
+        XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
+                      "the loaded older pages are gone after going back to the top")
     }
 }
 
