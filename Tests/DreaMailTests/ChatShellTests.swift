@@ -1,0 +1,382 @@
+import XCTest
+
+/// Google Chat, PR 2 (`docs/chat-analysis.md` §21): markup parser, link
+/// rule, text cleaning, key routing with the Chat panel, list order, badge,
+/// panel geometry, and Send through the demo's fake transport. No network.
+@MainActor
+final class ChatShellTests: XCTestCase {
+
+    // MARK: - Markup parser
+
+    private func inlines(_ text: String, _ syntax: ChatMarkup.Syntax = .chat) -> [ChatMarkup.Inline] {
+        guard case .paragraph(let inlines)? = ChatMarkup.parse(text, syntax: syntax).first else {
+            XCTFail("no paragraph for \(text)")
+            return []
+        }
+        return inlines
+    }
+
+    func testChatSyntaxStyles() {
+        XCTAssertEqual(inlines("a *bold* b"), [.text("a ", []), .text("bold", .bold), .text(" b", [])])
+        XCTAssertEqual(inlines("_it_"), [.text("it", .italic)])
+        XCTAssertEqual(inlines("~gone~"), [.text("gone", .strike)])
+        XCTAssertEqual(inlines("`*x*`"), [.text("*x*", .code)], "code is literal inside")
+        XCTAssertEqual(inlines("*_both_*"), [.text("both", [.bold, .italic])])
+    }
+
+    func testUnmatchedOrSpacedDelimitersStayLiteral() {
+        XCTAssertEqual(inlines("2 * 3 = 6"), [.text("2 * 3 = 6", [])])
+        XCTAssertEqual(inlines("*open"), [.text("*open", [])])
+        XCTAssertEqual(inlines("a * not bold *x"), [.text("a * not bold *x", [])])
+    }
+
+    func testMarkdownSyntax() {
+        XCTAssertEqual(inlines("**b** *i* ~~s~~", .markdown),
+                       [.text("b", .bold), .text(" ", []), .text("i", .italic), .text(" ", []),
+                        .text("s", .strike)])
+        guard case .link(let link)? = inlines("[report](https://docs.example.com/r)", .markdown).first else {
+            return XCTFail("no link")
+        }
+        XCTAssertEqual(link.text, "report")
+        XCTAssertEqual(link.host, "docs.example.com")
+    }
+
+    func testBlocks() {
+        let blocks = ChatMarkup.parse("intro\n* one\n- two\n```\nlet x = 1\n```\nend")
+        XCTAssertEqual(blocks, [
+            .paragraph([.text("intro", [])]),
+            .bullet([.text("one", [])]),
+            .bullet([.text("two", [])]),
+            .code("let x = 1"),
+            .paragraph([.text("end", [])]),
+        ])
+        XCTAssertEqual(ChatMarkup.parse("```inline```"), [.code("inline")])
+        XCTAssertEqual(ChatMarkup.parse("```\nnever closed"),
+                       [.paragraph([.text("```\nnever closed", [])])])
+    }
+
+    func testMentionNeverShowsTheRawId() {
+        XCTAssertEqual(inlines("hi <users/123>"), [.text("hi ", []), .mention("@someone")])
+        let named = ChatMarkup.parse("<users/123>", name: { $0 == "123" ? "Ada" : nil })
+        XCTAssertEqual(named, [.paragraph([.mention("@Ada")])])
+    }
+
+    func testAdversarialInputIsBoundedAndLinear() {
+        // Each input within the 32,000-scalar body bound, so all of it is parsed.
+        let inputs: [(String, ChatMarkup.Syntax)] = [
+            (String(repeating: "*_~", count: 5_000) + "x" + String(repeating: "~_*", count: 5_000), .chat),
+            (String(repeating: "*a ", count: 10_000), .chat),
+            (String(repeating: "<", count: 16_000) + ">", .chat),
+            (String(repeating: "<a", count: 15_000) + ">", .chat),
+            (String(repeating: "[", count: 16_000) + "](x)", .markdown),
+            (String(repeating: "[a](", count: 7_000) + ")", .markdown),
+            (String(repeating: "[a](b ", count: 5_000) + ")", .markdown),
+        ]
+        for (text, syntax) in inputs {
+            XCTAssertLessThanOrEqual(text.unicodeScalars.count, ChatText.messageLimit)
+            let start = Date()
+            _ = ChatMarkup.parse(text, syntax: syntax)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 2,
+                              "the parser must stay linear (\(text.prefix(8))…)")
+        }
+    }
+
+    func testNestedStylesStack() {
+        XCTAssertEqual(inlines("*_~`x`~_*"), [.text("x", [.bold, .italic, .strike, .code])])
+    }
+
+    func testLinkSpanIsBounded() {
+        let long = "<https://example.com/" + String(repeating: "a", count: ChatMarkup.maxLinkSpan) + ">"
+        XCTAssertEqual(inlines(long).count, 1)
+        guard case .text? = inlines(long).first else { return XCTFail("an over-long link stays text") }
+    }
+
+    func testLinkCountIsBounded() {
+        let text = String(repeating: "<https://a.example.com|a> ", count: ChatMarkup.maxLinks + 5)
+        let links = inlines(text).filter { if case .link = $0 { return true } else { return false } }
+        XCTAssertEqual(links.count, ChatMarkup.maxLinks)
+    }
+
+    // MARK: - Link rule
+
+    func testLinkShowsTextAndRealHost() throws {
+        let link = try XCTUnwrap(ChatLinkRule.display(url: "https://docs.example.com/report", text: "report"))
+        XCTAssertEqual(link.text, "report")
+        XCTAssertEqual(link.host, "docs.example.com")
+        XCTAssertEqual(link.url.absoluteString, "https://docs.example.com/report")
+        // In a message: "<url|text>" becomes the same link.
+        XCTAssertEqual(inlines("<https://docs.example.com/report|report>"), [.link(link)])
+    }
+
+    func testHostComesFromTheURLWithoutUserinfo() throws {
+        let link = try XCTUnwrap(ChatLinkRule.display(url: "https://a.example.com@b.example.com/x",
+                                                      text: "click"))
+        XCTAssertEqual(link.host, "b.example.com")
+    }
+
+    func testTextThatLooksLikeAnAddressShowsTheDestination() throws {
+        for text in ["paypal.com", "https://bank.example.com", "www.example.org/login", "a@b.example", ""] {
+            let link = try XCTUnwrap(ChatLinkRule.display(url: "https://evil.example.net/", text: text))
+            XCTAssertEqual(link.text, "https://evil.example.net/", text)
+            XCTAssertNil(link.host, text)
+        }
+    }
+
+    func testABareLinkShowsItsParsedDestinationNeverTheRawURL() throws {
+        // The user-info part ("paypal.com@") is never shown.
+        let userinfo = try XCTUnwrap(ChatLinkRule.display(url: "https://paypal.com@evil.example.net/login",
+                                                          text: nil))
+        XCTAssertEqual(userinfo.text, "https://evil.example.net/login")
+        XCTAssertEqual(inlines("<https://paypal.com@evil.example.net/login>"), [.link(userinfo)])
+        // A long user-info part cannot push the host out of a truncated text.
+        let padded = "https://accounts.example.com:" + String(repeating: "A", count: 1_900) + "@evil.example.net/"
+        XCTAssertEqual(ChatLinkRule.display(url: padded, text: "accounts.example.com")?.text,
+                       "https://evil.example.net/")
+        // A look-alike Unicode host is shown in punycode, or is no link at all.
+        if let idn = ChatLinkRule.display(url: "https://p\u{0430}ypal.com/", text: nil) {
+            XCTAssertTrue(idn.text.hasPrefix("https://xn--"), idn.text)
+        }
+        XCTAssertEqual(ChatLinkRule.display(url: "https://example.com:8443/a", text: nil)?.text,
+                       "https://example.com:8443/a")
+    }
+
+    func testMessageTooltipListsTheFullURLs() {
+        let blocks = ChatMarkup.parse("see <https://docs.example.com/r?x=1|report>")
+        XCTAssertEqual(ChatMarkup.linkURLs(blocks), ["https://docs.example.com/r?x=1"])
+    }
+
+    func testOnlyWebAndMailSchemesAreLinks() {
+        for url in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "ftp://example.com",
+                    "https:///nohost"] {
+            XCTAssertNil(ChatLinkRule.display(url: url, text: "x"), url)
+        }
+        XCTAssertEqual(inlines("<javascript:alert(1)|x>"), [.text("<javascript:alert(1)|x>", [])])
+        XCTAssertNotNil(ChatLinkRule.display(url: "mailto:ada@example.com", text: "Ada"))
+    }
+
+    func testIDNHostsShowInPunycode() throws {
+        XCTAssertEqual(Punycode.encode("bücher"), "bcher-kva")
+        XCTAssertEqual(ChatLinkRule.asciiHost("bücher.example"), "xn--bcher-kva.example")
+        // Cyrillic "а" in a look-alike of example.com.
+        let host = try XCTUnwrap(ChatLinkRule.asciiHost("ex\u{0430}mple.com"))
+        XCTAssertTrue(host.hasPrefix("xn--"), host)
+    }
+
+    // MARK: - Text cleaning
+
+    func testBidiAndInvisibleCharactersAreStripped() {
+        let dirty = "Ada\u{202E}moc.elpmaxe\u{202C}\u{200B}\u{200E}\u{2066}x\u{2069}\u{061C}\u{FEFF}\u{0007}"
+        XCTAssertEqual(ChatText.line(dirty), "Adamoc.elpmaxex")
+        XCTAssertEqual(ChatText.body("one\r\ntwo\u{200F}"), "one\ntwo")
+        XCTAssertEqual(ChatText.line("a\nb\tc"), "a b c")
+        // Characters that can hide or fake a name, on single lines too.
+        XCTAssertEqual(ChatText.line("A\u{2060}d\u{2064}a\u{E0041}\u{3164}\u{115F}"), "Ada")
+        // The zero-width joiner stays: emoji sequences need it.
+        XCTAssertEqual(ChatText.line("👩\u{200D}💻"), "👩\u{200D}💻")
+        XCTAssertEqual(inlines("*bo\u{202E}ld*"), [.text("bold", .bold)])
+    }
+
+    // MARK: - Keys
+
+    func testKeysGoToMailUnlessTheFocusIsInThePanel() {
+        for code: UInt16 in [14, 38, 40, 36, 53, 125] {   // e, j, k, Return, Esc, ↓
+            XCTAssertEqual(ChatPanelKeys.route(keyCode: code, shift: false, panelShown: false,
+                                               panelHasFocus: false, editingText: false), .mail)
+            XCTAssertEqual(ChatPanelKeys.route(keyCode: code, shift: false, panelShown: true,
+                                               panelHasFocus: false, editingText: false), .mail)
+        }
+    }
+
+    func testNoMailShortcutFiresInThePanel() {
+        // e (archive), # (delete), r (reply), j, k, Return: the panel's.
+        for code: UInt16 in [14, 20, 15, 38, 40, 36] {
+            XCTAssertEqual(ChatPanelKeys.route(keyCode: code, shift: false, panelShown: true,
+                                               panelHasFocus: true, editingText: false), .panel)
+        }
+    }
+
+    func testEscapeAndReturnInThePanel() {
+        XCTAssertEqual(ChatPanelKeys.route(keyCode: 53, shift: false, panelShown: true,
+                                           panelHasFocus: true, editingText: false), .closePanel)
+        XCTAssertEqual(ChatPanelKeys.route(keyCode: 53, shift: false, panelShown: true,
+                                           panelHasFocus: true, editingText: true), .leaveCompose)
+        XCTAssertEqual(ChatPanelKeys.route(keyCode: 36, shift: true, panelShown: true,
+                                           panelHasFocus: true, editingText: true), .newLine)
+        XCTAssertEqual(ChatPanelKeys.route(keyCode: 36, shift: false, panelShown: true,
+                                           panelHasFocus: true, editingText: true), .panel)
+    }
+
+    // MARK: - List, badge, rail
+
+    func testListOrderLeavesOutAppDMsAndPutsNeverUsedLast() {
+        let listed = ChatSpaceOrder.listed(ChatDemo.spaces(now: Date()).filter {
+            $0.accountId == ChatDemo.account
+        })
+        XCTAssertFalse(listed.contains { $0.isBotDm })
+        XCTAssertEqual(listed.map(\.name), ["spaces/demoAda", "spaces/demoGarden", "spaces/demoBo",
+                                            "spaces/demoTrip", "spaces/demoBooks", "spaces/demoFay"])
+    }
+
+    func testBadge() {
+        func space(_ kind: ChatSpaceKind, unread: Bool, mentioned: Bool = false,
+                   bot: Bool = false) -> ChatSpaceItem {
+            ChatSpaceItem(accountId: "a", name: "spaces/\(UUID().uuidString)", kind: kind,
+                          displayName: "x", lastActive: Date(), unread: unread,
+                          mentioned: mentioned, isBotDm: bot)
+        }
+        XCTAssertEqual(ChatBadge.value([]), .none)
+        XCTAssertEqual(ChatBadge.value([space(.space, unread: true)]), .dot)
+        XCTAssertEqual(ChatBadge.value([space(.directMessage, unread: true, bot: true)]), .none)
+        XCTAssertEqual(ChatBadge.value([space(.directMessage, unread: true), space(.groupChat, unread: true),
+                                        space(.space, unread: true, mentioned: true),
+                                        space(.space, unread: true), space(.directMessage, unread: false)]),
+                       .count(3))
+        let shell = ChatShell(demo: true)
+        let both = [ChatDemo.account, ChatDemo.secondAccount]
+        XCTAssertEqual(shell.badge(scope: ChatDemo.account, accounts: both), .count(2),
+                       "Ada's DM and the mention")
+        XCTAssertEqual(shell.badge(scope: nil, accounts: both), .count(3))
+        XCTAssertEqual(shell.badge(scope: nil, accounts: [ChatDemo.account]), .count(2),
+                       "an account the app does not have counts nothing")
+        XCTAssertFalse(shell.listed(scope: nil, accounts: [ChatDemo.account])
+            .contains { $0.accountId == ChatDemo.secondAccount })
+        shell.open(ChatDemo.account + "|spaces/demoAda")
+        XCTAssertEqual(shell.badge(scope: ChatDemo.account, accounts: both), .count(1))
+    }
+
+    func testRailButtonNeedsTheSwitchAndAPersonalAccountOrTheDemo() {
+        XCTAssertFalse(ChatShell.railShown(enabled: false, demo: true, accountIds: ["a@gmail.com"]))
+        XCTAssertFalse(ChatShell.railShown(enabled: true, demo: false, accountIds: ["a@example.com"]))
+        XCTAssertTrue(ChatShell.railShown(enabled: true, demo: false, accountIds: ["a@example.com", "b@gmail.com"]))
+        XCTAssertTrue(ChatShell.railShown(enabled: true, demo: true, accountIds: []))
+    }
+
+    func testDemoUsesExampleDomainsOnly() {
+        for space in ChatDemo.spaces(now: Date()) {
+            XCTAssertTrue(space.accountId.hasSuffix("@example.com"), space.accountId)
+        }
+        XCTAssertNil(ChatShell(demo: false).transport, "no transport outside the demo in PR 2")
+        XCTAssertTrue(ChatShell(demo: false).spaces.isEmpty)
+    }
+
+    func testOpenInGoogleChatURLIsBuiltFromTheId() {
+        XCTAssertEqual(ChatShell.webURL(spaceName: "spaces/AAAA_b-1", kind: .space)?.absoluteString,
+                       "https://chat.google.com/room/AAAA_b-1")
+        XCTAssertEqual(ChatShell.webURL(spaceName: "spaces/AB", kind: .directMessage)?.absoluteString,
+                       "https://chat.google.com/dm/AB")
+        for bad in ["spaces/", "spaces/a/../b", "spaces/a@evil.example", "rooms/a", "spaces/a?x=1"] {
+            XCTAssertNil(ChatShell.webURL(spaceName: bad, kind: .space), bad)
+        }
+    }
+
+    func testSendRefusesAMalformedSpaceName() async {
+        let sent = await ChatShell.post(text: "hi", space: "spaces/a/../../x", messageId: "client-1",
+                                        transport: ChatDemo.transport)
+        XCTAssertNil(sent)
+    }
+
+    // MARK: - Panel geometry
+
+    func testCardSitsLeftOfTheComposeCardOrCollapsesToItsBar() {
+        let pad = ComposePlacement.floatingTrailingPadding
+        let alone = ChatPanelLayout.frame(host: CGSize(width: 1200, height: 800), fullScreen: false,
+                                          composeSpan: nil)
+        XCTAssertEqual(alone.width, ChatPanelLayout.cardWidth)
+        XCTAssertEqual(alone.trailing, pad)
+        XCTAssertEqual(alone.height, ComposePlacement.preferredFloatingCardHeight)
+        XCTAssertFalse(alone.collapsed)
+        // The compose card takes the rightmost place; Chat slides left of it.
+        let beside = ChatPanelLayout.frame(host: CGSize(width: 1200, height: 800), fullScreen: false,
+                                           composeSpan: pad + 620)
+        XCTAssertEqual(beside.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertFalse(beside.collapsed)
+        // No room: only the title bar, still left of the compose card, never over it.
+        let narrow = ChatPanelLayout.frame(host: CGSize(width: 900, height: 800), fullScreen: false,
+                                           composeSpan: pad + 620)
+        XCTAssertTrue(narrow.collapsed)
+        XCTAssertEqual(narrow.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertEqual(narrow.width, ChatPanelLayout.barWidth)
+        XCTAssertEqual(narrow.height, ChatPanelLayout.barHeight)
+        XCTAssertLessThanOrEqual(narrow.trailing + narrow.width + pad, 900)
+        // With the compose card minimized (the bar's click), the card fits again.
+        let reopened = ChatPanelLayout.frame(host: CGSize(width: 900, height: 800), fullScreen: false,
+                                             composeSpan: pad + ComposePlacement.preferredMinimizedWidth)
+        XCTAssertFalse(reopened.collapsed)
+        XCTAssertEqual(reopened.width, ChatPanelLayout.cardWidth)
+    }
+
+    func testFullScreenFillsTheHostAndShowsTwoColumnsWhenTheyFit() {
+        let wide = ChatPanelLayout.frame(host: CGSize(width: 1000, height: 700), fullScreen: true,
+                                         composeSpan: nil)
+        XCTAssertEqual(wide.width, 1000 - ComposePlacement.floatingTrailingPadding * 2)
+        XCTAssertEqual(wide.height, ComposePlacement.fullScreenCardHeight(hostHeight: 700))
+        XCTAssertTrue(wide.sideBySide)
+        let narrow = ChatPanelLayout.frame(host: CGSize(width: 700, height: 700), fullScreen: true,
+                                           composeSpan: nil)
+        XCTAssertFalse(narrow.sideBySide)
+    }
+
+    func testFullScreenStaysLeftOfAComposeCard() {
+        let pad = ComposePlacement.floatingTrailingPadding
+        let full = ChatPanelLayout.frame(host: CGSize(width: 1400, height: 700), fullScreen: true,
+                                         composeSpan: pad + 620)
+        XCTAssertEqual(full.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertEqual(full.trailing + full.width + pad, 1400, "fills the rest, never under compose")
+    }
+
+    func testTheBarNeverVanishes() {
+        // 400 − (316 + 12) − 16 = 56 pt of room: the bar keeps its minimum.
+        let tiny = ChatPanelLayout.frame(host: CGSize(width: 400, height: 700), fullScreen: false,
+                                         composeSpan: 316)
+        XCTAssertTrue(tiny.collapsed)
+        XCTAssertEqual(tiny.width, ChatPanelLayout.barMinWidth)
+    }
+
+    func testHostsAreBoundedBeforePunycode() {
+        XCTAssertNil(ChatLinkRule.asciiHost(String(repeating: "é", count: 64) + ".example"))
+        XCTAssertNil(ChatLinkRule.asciiHost("paypal%2Ecom"))
+        XCTAssertNil(ChatLinkRule.asciiHost("a/b.example"))
+        XCTAssertEqual(ChatLinkRule.asciiHost("Docs.Example.com"), "docs.example.com")
+    }
+
+    func testClosingLeavesFullScreen() {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        shell.fullScreen = true
+        shell.toggle()
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertFalse(shell.fullScreen)
+    }
+
+    // MARK: - Send (fake transport only)
+
+    func testSendGoesThroughTheFakeTransport() async {
+        let shell = ChatShell(demo: true)
+        let id = ChatDemo.account + "|spaces/demoBo"
+        let before = shell.messages[id]?.count ?? 0
+        shell.drafts[id] = "  Hello *there*  "
+        await shell.send(id)
+        let last = shell.messages[id]?.last
+        XCTAssertEqual(shell.messages[id]?.count, before + 1)
+        XCTAssertEqual(last?.text, "Hello *there*")
+        XCTAssertEqual(last?.state, .sent)
+        XCTAssertTrue(last?.id.hasPrefix("client-") ?? false)
+        XCTAssertNil(shell.drafts[id], "the box empties")
+    }
+
+    func testFakeTransportRefusesAnythingButCreate() async {
+        var request = URLRequest(url: URL(string: ChatClient.base + "/spaces")!)
+        request.httpMethod = "GET"
+        do {
+            _ = try await ChatDemo.transport.data(request)
+            XCTFail("the fake answered a request that is not a send")
+        } catch {}
+    }
+
+    func testSendDoesNothingWithoutATransport() async {
+        let shell = ChatShell(demo: false)
+        shell.drafts["x"] = "hi"
+        await shell.send("x")
+        XCTAssertTrue(shell.messages.isEmpty)
+    }
+}

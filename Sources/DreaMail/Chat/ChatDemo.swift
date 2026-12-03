@@ -1,0 +1,103 @@
+import Foundation
+
+/// Fictional conversations for the demo inbox and the UI tests
+/// (`DREAMAIL_DEMO=1`, `docs/chat-analysis.md` §17). Only `example.com`
+/// people. Never the network: `transport` answers in memory.
+enum ChatDemo {
+    static let account = DemoSeed.account
+    static let secondAccount = DemoSeed.secondAccount
+
+    static func spaces(now: Date) -> [ChatSpaceItem] {
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        return [
+            ChatSpaceItem(accountId: account, name: "spaces/demoAda", kind: .directMessage,
+                          displayName: "Ada Example", lastActive: ago(5),
+                          preview: "Ada: Here is the report draft", unread: true),
+            ChatSpaceItem(accountId: account, name: "spaces/demoBo", kind: .directMessage,
+                          displayName: "Bo Example", lastActive: ago(90),
+                          preview: "You: See you tomorrow", historyOff: true),
+            ChatSpaceItem(accountId: account, name: "spaces/demoTrip", kind: .groupChat,
+                          displayName: "Ada, Bo, Cy", lastActive: ago(240),
+                          preview: "Cy: Tickets are booked", memberCount: 3),
+            ChatSpaceItem(accountId: account, name: "spaces/demoGarden", kind: .space,
+                          displayName: "Garden club", lastActive: ago(30),
+                          preview: "Dee: @You can you bring the seeds?", unread: true,
+                          mentioned: true, memberCount: 12),
+            ChatSpaceItem(accountId: account, name: "spaces/demoBooks", kind: .space,
+                          displayName: "Book circle", lastActive: ago(60 * 26),
+                          preview: "Eli: Next title in the thread", unread: true, memberCount: 8),
+            // Never used (epoch): at the bottom, without time or preview.
+            ChatSpaceItem(accountId: account, name: "spaces/demoFay", kind: .directMessage,
+                          displayName: "Fay Example", lastActive: Date(timeIntervalSince1970: 0)),
+            // A DM with a Chat app: never listed.
+            ChatSpaceItem(accountId: account, name: "spaces/demoBot", kind: .directMessage,
+                          displayName: "Helper app", lastActive: ago(1),
+                          preview: "Helper app: Reminder", unread: true, isBotDm: true),
+            // Listed only when the demo has its second account.
+            ChatSpaceItem(accountId: secondAccount, name: "spaces/demoGus", kind: .directMessage,
+                          displayName: "Gus Example", lastActive: ago(15),
+                          preview: "Gus: Lunch on Friday?", unread: true),
+        ]
+    }
+
+    static func messages(now: Date) -> [String: [ChatMessageItem]] {
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func key(_ name: String, _ acct: String = account) -> String { acct + "|" + name }
+        return [
+            key("spaces/demoAda"): [
+                ChatMessageItem(id: "a1", senderName: "You", isOwn: true, created: ago(20),
+                                text: "Could you send the *report* when it is ready?"),
+                ChatMessageItem(id: "a2", senderName: "Ada", isOwn: false, created: ago(6),
+                                text: "Here is the report draft: <https://docs.example.com/report|report>"),
+                ChatMessageItem(id: "a3", senderName: "Ada", isOwn: false, created: ago(5),
+                                text: "", placeholder: "Attachment: report.pdf"),
+                ChatMessageItem(id: "a4", senderName: "Ada", isOwn: false, created: ago(5),
+                                text: "Changes:\n* _new_ chart\n- ~old~ table removed\n```\ntotal = 42\n```",
+                                edited: true),
+            ],
+            key("spaces/demoBo"): [
+                ChatMessageItem(id: "b1", senderName: "Bo", isOwn: false, created: ago(95),
+                                text: "Meeting at `10:00`?"),
+                ChatMessageItem(id: "b2", senderName: "You", isOwn: true, created: ago(90),
+                                text: "See you tomorrow"),
+            ],
+            key("spaces/demoTrip"): [
+                ChatMessageItem(id: "t1", senderName: "Ada", isOwn: false, created: ago(250),
+                                text: "Who books the train?"),
+                ChatMessageItem(id: "t2", senderName: "Cy", isOwn: false, created: ago(240),
+                                text: "Tickets are booked, details on https://travel.example.com"),
+            ],
+            key("spaces/demoGarden"): [
+                ChatMessageItem(id: "g1", senderName: "Dee", isOwn: false, created: ago(40),
+                                text: "", placeholder: "Message with a card"),
+                ChatMessageItem(id: "g2", senderName: "Dee", isOwn: false, created: ago(30),
+                                text: "@You can you bring the seeds?"),
+            ],
+            key("spaces/demoBooks"): [
+                ChatMessageItem(id: "k1", senderName: "Eli", isOwn: false, created: ago(60 * 27),
+                                text: "Vote for the **next title**", syntax: .markdown),
+                ChatMessageItem(id: "k2", senderName: "Eli", isOwn: false, created: ago(60 * 26),
+                                text: "Next title in the thread", threadReply: true),
+            ],
+            key("spaces/demoGus", secondAccount): [
+                ChatMessageItem(id: "u1", senderName: "Gus", isOwn: false, created: ago(15),
+                                text: "Lunch on Friday?"),
+            ],
+        ]
+    }
+
+    /// The fake `spaces.messages.create`: echoes the text back, as Google
+    /// returns the created message. Refuses anything else.
+    static let transport = ChatTransport { request in
+        guard request.httpMethod == "POST", let url = request.url,
+              url.host == "chat.googleapis.com", url.path.hasSuffix("/messages"),
+              let body = request.httpBody,
+              let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let text = json["text"] as? String else {
+            throw ChatError.badResponse
+        }
+        let reply = try JSONSerialization.data(withJSONObject: ["text": text])
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        return (reply, response)
+    }
+}

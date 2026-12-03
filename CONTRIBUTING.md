@@ -83,7 +83,9 @@ Two behaviours of macOS 27 (Xcode 27.2) the suite allows for:
   `DREAMAIL_UI_TEST_KEEP_DEFAULTS=1` on that launch.
 
 The Calendar side panel's UI job (*UI tests with Google Calendar on*,
-`make ui-test UI_CALENDAR=1`) runs on the same image, on every event.
+`make ui-test UI_CALENDAR=1`) runs on the same image, on every event. So
+does the Google Chat panel's (*UI tests with Google Chat on*,
+`make ui-test UI_CHAT=1`, classes in `Tests/DreaMailUITests/ChatSwitch/`).
 
 ## Code layout
 
