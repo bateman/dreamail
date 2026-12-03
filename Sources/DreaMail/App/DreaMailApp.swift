@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var store: MailStore?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
+    /// The notification delegate goes in before launch finishes, as the
+    /// framework asks: without it, new mail posted while DreaMail is
+    /// frontmost never appears (DEC-122).
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Notifier.installPresenter()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Apply a forced Light/Dark theme before the first window draws so a
         // non-system choice doesn't flash the system appearance at launch.
