@@ -90,7 +90,7 @@ final class MoveToInboxUITests: XCTestCase {
         XCTContext.runActivity(named: "Archive from the Inbox") { _ in
             let inboxRow = row(app)
             XCTAssertTrue(inboxRow.appears(timeout: 10), "demo inbox should load")
-            inboxRow.hover()
+            rehover(inboxRow)
             XCTAssertFalse(button(inboxRow, "moveToInbox").exists,
                            "an Inbox conversation offers Archive, not Move to Inbox")
             let archive = button(inboxRow, "archive")
