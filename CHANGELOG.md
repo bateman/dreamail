@@ -7,6 +7,17 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Label chips in the conversation header work as in Gmail.** Each chip
+  has two parts: click the name to search for every conversation with
+  that label (the search field shows `label:projects-alpha-beta` for a
+  label "Projects/Alpha Beta"; Inbox searches `in:inbox`, Important
+  `is:important`, a category `category:updates`), or click the x, which
+  darkens on its own under the pointer, to remove the label (with Undo,
+  as Gmail). The Inbox
+  chip is now shown too; its x archives, with Undo, as `e` does. Keyboard and VoiceOver reach the
+  two parts separately. Search also understands `in:inbox`,
+  `is:important` and `category:` typed by hand.
+
 - **Settings stays above the mail window.** While DreaMail is active, the
   Settings window stays in front of the mail window even after a click on
   the mail, which stays usable. Switching to another app sends Settings
