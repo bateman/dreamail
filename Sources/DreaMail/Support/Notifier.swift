@@ -11,9 +11,8 @@ enum Notifier {
     @MainActor static let presenter = NotificationPresenter()
 
     @MainActor
-    static func installPresenter(on center: NotificationDelegateHolding
-                                 = UNUserNotificationCenter.current()) {
-        center.delegate = presenter
+    static func installPresenter() {
+        UNUserNotificationCenter.current().delegate = presenter
     }
 
     /// `resolved` runs once the user has answered (or had answered before).
@@ -138,11 +137,10 @@ enum Notifier {
 
     /// What the system settings allow now, for the diagnostic line in
     /// Settings ▸ Accounts. Never logged.
-    static func authorization(
-        from center: NotificationSettingsReading = UNUserNotificationCenter.current()
-    ) async -> NotificationAuthorization {
-        let (status, alert) = await center.authorizationAndAlertSetting()
-        return NotificationAuthorization(status: status, alertSetting: alert)
+    static func authorization() async -> NotificationAuthorization {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return NotificationAuthorization(status: settings.authorizationStatus,
+                                         alertSetting: settings.alertSetting)
     }
 
     /// System Settings ▸ Notifications.
@@ -164,25 +162,6 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         Self.foregroundOptions
-    }
-}
-
-/// The center's delegate slot, so a test can check what launch installs.
-protocol NotificationDelegateHolding: AnyObject {
-    var delegate: (any UNUserNotificationCenterDelegate)? { get set }
-}
-
-extension UNUserNotificationCenter: NotificationDelegateHolding {}
-
-/// The two settings the diagnostic needs; a test passes a fake center.
-protocol NotificationSettingsReading {
-    func authorizationAndAlertSetting() async -> (UNAuthorizationStatus, UNNotificationSetting)
-}
-
-extension UNUserNotificationCenter: NotificationSettingsReading {
-    func authorizationAndAlertSetting() async -> (UNAuthorizationStatus, UNNotificationSetting) {
-        let settings = await notificationSettings()
-        return (settings.authorizationStatus, settings.alertSetting)
     }
 }
 

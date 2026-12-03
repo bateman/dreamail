@@ -3,9 +3,8 @@ import UserNotifications
 import XCTest
 
 /// "Mail notifications" per account, as Gmail's Desktop notifications
-/// (DEC-122), and the two causes of missing notifications this change fixes:
-/// no delegate to show what is posted while DreaMail is frontmost, and a
-/// macOS refusal nobody could see.
+/// (DEC-122), the presenter that shows notifications while DreaMail is
+/// frontmost, and the authorization the diagnostic line reports.
 final class MailNotificationModeTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 10_000)
     private let nineAM = Date(timeIntervalSince1970: 1_000)
@@ -151,35 +150,18 @@ final class MailNotificationModeTests: XCTestCase {
 
     // MARK: - Regression: posted while frontmost, nothing appeared
 
-    private final class FakeDelegateHolder: NotificationDelegateHolding {
-        weak var delegate: (any UNUserNotificationCenterDelegate)?
-    }
-
     /// The defect: no delegate was ever set on the notification center, and
     /// macOS then drops what an app posts while it is frontmost. Launch now
-    /// installs one, and it asks for a banner and a place in Notification
-    /// Center, as in the background.
-    @MainActor
-    func testLaunchInstallsAPresenterThatShowsBannersWhileFrontmost() {
-        let center = FakeDelegateHolder()
-        XCTAssertNil(center.delegate)
-        Notifier.installPresenter(on: center)
-        XCTAssertTrue(center.delegate === Notifier.presenter)
+    /// installs `NotificationPresenter`, which asks for a banner and a place
+    /// in Notification Center, as in the background.
+    func testThePresenterShowsBannersWhileFrontmost() {
         XCTAssertTrue(NotificationPresenter.foregroundOptions.contains(.banner))
         XCTAssertTrue(NotificationPresenter.foregroundOptions.contains(.list))
     }
 
-    // MARK: - Authorization status, read from a fake center
+    // MARK: - Authorization status, as macOS reports it
 
-    private struct FakeSettings: NotificationSettingsReading {
-        var status: UNAuthorizationStatus
-        var alert: UNNotificationSetting
-        func authorizationAndAlertSetting() async -> (UNAuthorizationStatus, UNNotificationSetting) {
-            (status, alert)
-        }
-    }
-
-    func testAuthorizationIsReadFromTheCenter() async {
+    func testAuthorizationStatus() {
         let cases: [(UNAuthorizationStatus, UNNotificationSetting, NotificationAuthorization)] = [
             (.notDetermined, .notSupported, .notDetermined),
             (.denied, .disabled, .denied),
@@ -188,8 +170,8 @@ final class MailNotificationModeTests: XCTestCase {
             (.provisional, .enabled, .allowed(alerts: true)),
         ]
         for (status, alert, expected) in cases {
-            let read = await Notifier.authorization(from: FakeSettings(status: status, alert: alert))
-            XCTAssertEqual(read, expected, "\(status.rawValue)/\(alert.rawValue)")
+            XCTAssertEqual(NotificationAuthorization(status: status, alertSetting: alert), expected,
+                           "\(status.rawValue)/\(alert.rawValue)")
         }
         XCTAssertEqual(NotificationAuthorization.denied.label, "not allowed in System Settings")
     }

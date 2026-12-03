@@ -337,7 +337,7 @@ extension MailStore {
             // Mail this pass brought in is announced now. Left to the next
             // `syncAll`, it stayed silent: that pass finds nothing changed
             // and stops before notifying.
-            await notifyNewMail()
+            if change != .none { await notifyNewMail() }
             await settleNewMailBacklog([accountId], alreadyNotified: true)
             await flushEditsQueuedBySync(before: queuedBeforePass)
         } catch {
@@ -473,21 +473,27 @@ extension MailStore {
                 .order(Column("lastDate").desc).fetchAll(db),
              NotificationContent.detailAccounts(db))
         }) ?? ([], [])
-        // The modes again, with no wait before posting: a switch to "Off"
-        // during the read above has already withdrawn the account's
-        // notifications and reloaded `accounts`, and nothing may follow it.
+        // The settings again, with no wait before posting: a switch to
+        // "Off", or sender and subject turned off, during the read above has
+        // already withdrawn the account's notifications and reloaded
+        // `accounts`, and nothing may follow it. Only ever narrows: an
+        // account no longer listed posts nothing (DEC-019), and details stay
+        // only where the loaded account still allows them.
         let modesNow = mailNotificationModes()
+        let detailsNow = detailAccounts.intersection(
+            accounts.filter(\.notificationDetails).map(\.id))
         // Generic text unless the thread's account opted in to sender and
         // subject (F-11).
         let items = newThreads.filter {
-            (modesNow[$0.accountId] ?? .all).allows(labelIds: $0.labelIds)
+            guard let mode = modesNow[$0.accountId] else { return false }
+            return mode.allows(labelIds: $0.labelIds)
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject)
         }
         let postedAt = Date()
         for request in NotificationContent.newMail(
-            items, detailAccounts: detailAccounts) {
+            items, detailAccounts: detailsNow) {
             let named = Set(items.map(\.accountId).filter {
                 NotificationContent.belongs(request.id, toAccount: $0)
             })
