@@ -99,8 +99,14 @@ final class OlderMailOnScrollUITests: XCTestCase {
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
         guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
-        XCTAssertTrue(UITestWait.until(10) { onScreen(first) },
-                      "the first row is not visible after a click on the current folder")
+        if !UITestWait.until(10, { onScreen(first) }) {
+            // Tells a lost click from a lost scroll: `g i` takes the same path.
+            app.typeKey("g", modifierFlags: [])
+            app.typeKey("i", modifierFlags: [])
+            let keys = UITestWait.until(10) { onScreen(first) }
+            XCTFail("the first row is not visible after a click on the current folder; "
+                    + "after g i: \(keys ? "visible" : "not visible either")")
+        }
         XCTAssertTrue(scroll(app, until: last), "the loaded older pages are gone after going back to the top")
     }
 }
