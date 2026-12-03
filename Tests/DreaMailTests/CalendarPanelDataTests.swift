@@ -138,7 +138,7 @@ final class CalendarPanelDataTests: XCTestCase {
         let account = self.account
         try q.write { db in
             try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
-                        senderName: "").insert(db)
+                        senderName: "").insertIntoEarlierSchema(db)
             XCTAssertFalse(try db.tableExists("calendarPanelEvent"))
         }
         try AppDatabase.migrator.migrate(q)

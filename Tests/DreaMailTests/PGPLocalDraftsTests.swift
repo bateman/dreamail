@@ -342,7 +342,7 @@ final class PGPLocalDraftsTests: XCTestCase {
         try AppDatabase.migrator.migrate(q, upTo: "v74")
         try q.write { db in
             try Account(id: self.account, displayName: "Alice", historyId: nil, lastSyncAt: nil,
-                        senderName: "").insert(db)
+                        senderName: "").insertIntoEarlierSchema(db)
             XCTAssertFalse(try db.tableExists("encryptedDraft"))
             try self.scheduled(raw: self.encryptedRaw).insert(db)
             try self.scheduled(raw: nil).insert(db)
