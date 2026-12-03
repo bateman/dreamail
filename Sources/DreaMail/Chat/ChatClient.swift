@@ -176,8 +176,7 @@ actor ChatTokenSource {
 
 // MARK: - Wire models (subset of Chat API v1)
 
-/// One space, with only the fields asked for (`ChatClient.spaceFields`):
-/// no names and no content.
+/// One space, with only the fields asked for (`ChatClient.spaceFields`).
 struct GChatSpace: Decodable, Equatable, Sendable {
     /// `spaces/{space}`.
     let name: String
@@ -187,6 +186,15 @@ struct GChatSpace: Decodable, Equatable, Sendable {
     let singleUserBotDm: Bool?
     /// RFC 3339; the Unix epoch for a DM without messages.
     let lastActiveTime: String?
+    /// Empty for DMs, often for group chats: their members name them.
+    var displayName: String? = nil
+    /// "HISTORY_OFF": messages are kept for 24 hours.
+    var spaceHistoryState: String? = nil
+    var membershipCount: Count? = nil
+
+    struct Count: Decodable, Equatable, Sendable {
+        let joinedDirectHumanUserCount: Int?
+    }
 }
 
 struct GChatSpacePage: Decodable, Sendable {
@@ -199,46 +207,57 @@ struct GChatSpaceReadState: Decodable, Sendable {
     let lastReadTime: String?
 }
 
-// MARK: - Counts
+/// A person or an app, as a message or a membership names them.
+struct GChatUser: Decodable, Equatable, Sendable {
+    /// `users/{id}`.
+    let name: String?
+    /// Often empty with user authentication (§5.2).
+    let displayName: String?
+    /// "HUMAN" | "BOT".
+    let type: String?
+}
 
-/// What Settings shows once connected: counts only, nothing stored.
-struct ChatCounts: Equatable, Sendable {
-    var conversations: Int
-    /// Nil without a read-state scope.
-    var unread: Int?
-    /// Only the most recent spaces were read (`ChatClient.maxReadStates`):
-    /// `unread` is a lower bound, shown as "M+".
-    var unreadIsPartial = false
+struct GChatMembership: Decodable, Sendable {
+    let member: GChatUser?
+}
 
-    /// Spaces that will be listed (not DMs with apps).
-    static func listed(_ spaces: [GChatSpace]) -> [GChatSpace] {
-        spaces.filter { $0.singleUserBotDm != true }
+struct GChatMembershipPage: Decodable, Sendable {
+    let memberships: [GChatMembership]?
+}
+
+/// One message: what the conversation shows, nothing else is stored
+/// (§9.3).
+struct GChatMessage: Decodable, Sendable {
+    /// `spaces/{space}/messages/{message}`.
+    let name: String
+    let sender: GChatUser?
+    let createTime: String?
+    let lastUpdateTime: String?
+    let text: String?
+    let threadReply: Bool?
+    let annotations: [Annotation]?
+    let attachment: [Attachment]?
+    let cardsV2: [Card]?
+    /// Present when the message was deleted (`showDeleted`).
+    let deletionMetadata: Deletion?
+
+    struct Annotation: Decodable, Sendable {
+        let type: String?
+        let userMention: Mention?
     }
-
-    /// Spaces whose read state is worth asking for: with any activity and
-    /// a name that is safe in a path.
-    /// Most recent first.
-    static func active(_ spaces: [GChatSpace]) -> [GChatSpace] {
-        listed(spaces)
-            .compactMap { space -> (GChatSpace, Date)? in
-                guard ChatClient.isSpaceName(space.name),
-                      let time = space.lastActiveTime.flatMap(ChatClient.parseTime),
-                      time.timeIntervalSince1970 > 0 else { return nil }
-                return (space, time)
-            }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
+    struct Mention: Decodable, Sendable {
+        let user: GChatUser?
     }
-
-    /// A space is unread when it was active after the user last read it
-    /// (or was never read). Own messages count too: PR 1 reads no message,
-    /// so this is an upper bound (§12 refines it).
-    static func isUnread(lastActive: String?, lastRead: String?) -> Bool {
-        guard let active = lastActive.flatMap(ChatClient.parseTime),
-              active.timeIntervalSince1970 > 0 else { return false }
-        guard let read = lastRead.flatMap(ChatClient.parseTime) else { return true }
-        return active > read
+    struct Attachment: Decodable, Sendable {
+        let contentName: String?
     }
+    /// Only its presence is used.
+    struct Card: Decodable, Sendable {}
+    struct Deletion: Decodable, Sendable {}
+}
+
+struct GChatMessagePage: Decodable, Sendable {
+    let messages: [GChatMessage]?
 }
 
 // MARK: - Client
@@ -251,13 +270,18 @@ actor ChatClient {
     static let pageSize = 1000
     /// A pathological server cannot keep a listing paging forever.
     static let maxPages = 50
-    /// Read-state requests in flight at once (§12).
-    static let maxReadStateInFlight = 4
-    /// Read states asked for in one count: the most recent spaces only, so
-    /// a count stays far below the project's 3,000 a minute (§5.4).
+    /// Read states asked for in one poll: the most recent spaces only, so
+    /// a first poll stays far below the project's 3,000 a minute (§5.4).
     static let maxReadStates = 200
-    /// Only what the counts need: no display names.
-    static let spaceFields = "spaces(name,spaceType,singleUserBotDm,lastActiveTime),nextPageToken"
+    /// The newest messages a poll reads again (§9.3), and the whole cached
+    /// window a conversation's opening and the daily reconciliation read.
+    static let pollWindow = 50
+    static let cacheWindow = 200
+    /// One page of members: enough to name a DM or a group chat.
+    static let memberPage = 100
+    /// Only what the list shows and the cache keeps (§9.3).
+    static let spaceFields = "spaces(name,spaceType,singleUserBotDm,lastActiveTime,displayName,"
+        + "spaceHistoryState,membershipCount),nextPageToken"
 
     private let grant: ChatGrant
     private let transport: ChatTransport
@@ -269,7 +293,8 @@ actor ChatClient {
         self.transport = transport
     }
 
-    /// Every space the user is a member of, following `nextPageToken`.
+    /// Every space the user is a member of, following `nextPageToken`. A
+    /// listing cut by an error throws: nothing is taken as gone (§9.3).
     func spaces() async throws -> [GChatSpace] {
         guard grant.canListSpaces else { throw ChatError.notGranted }
         var all: [GChatSpace] = []
@@ -277,7 +302,7 @@ actor ChatClient {
         for _ in 0..<Self.maxPages {
             var query = ["pageSize": String(Self.pageSize), "fields": Self.spaceFields]
             query["pageToken"] = pageToken
-            let page: GChatSpacePage = try await get("/spaces", query: query)
+            let page: GChatSpacePage = try await send("GET", "/spaces", query: query)
             all += page.spaces ?? []
             guard let next = page.nextPageToken, !next.isEmpty else { return all }
             pageToken = next
@@ -289,48 +314,54 @@ actor ChatClient {
     func readState(space: String) async throws -> String? {
         guard grant.canReadReadState else { throw ChatError.notGranted }
         guard Self.isSpaceName(space) else { throw ChatError.badResponse }
-        let state: GChatSpaceReadState = try await get("/users/me/\(space)/spaceReadState",
-                                                       query: ["fields": "lastReadTime"])
+        let state: GChatSpaceReadState = try await send("GET", "/users/me/\(space)/spaceReadState",
+                                                        query: ["fields": "lastReadTime"])
         return state.lastReadTime
     }
 
-    /// Lists the spaces and, when the grant allows it, reads each active
-    /// space's read state, a few at a time. A space gone meanwhile (404)
-    /// is not unread; any other failure fails the count.
-    /// `isCurrent` is asked before each read-state request: once it says
-    /// no (the account was disconnected or removed), nothing more is sent.
-    func counts(isCurrent: @escaping @Sendable () async -> Bool = { true }) async throws -> ChatCounts {
-        let spaces = try await spaces()
-        let listed = ChatCounts.listed(spaces)
-        guard grant.canReadReadState else { return ChatCounts(conversations: listed.count, unread: nil) }
-        let recent = ChatCounts.active(spaces)
-        let active = Array(recent.prefix(Self.maxReadStates))
-        var unread = 0
-        try await withThrowingTaskGroup(of: Bool.self) { group in
-            for (index, space) in active.enumerated() {
-                if index >= Self.maxReadStateInFlight, try await group.next() == true { unread += 1 }
-                guard await isCurrent() else { throw CancellationError() }
-                group.addTask {
-                    do {
-                        let read = try await self.readState(space: space.name)
-                        return ChatCounts.isUnread(lastActive: space.lastActiveTime, lastRead: read)
-                    } catch ChatError.http(404, _) {
-                        return false
-                    }
-                }
-            }
-            for try await isUnread in group where isUnread { unread += 1 }
-        }
-        return ChatCounts(conversations: listed.count, unread: unread,
-                          unreadIsPartial: recent.count > active.count)
+    /// The newest `pageSize` messages of a space, newest first, deleted
+    /// ones included (they carry `deletionMetadata` and no text), so the
+    /// cache drops what was deleted on Google.
+    func messages(space: String, pageSize: Int) async throws -> [GChatMessage] {
+        guard grant.canReadMessages else { throw ChatError.notGranted }
+        guard Self.isSpaceName(space) else { throw ChatError.badResponse }
+        let page: GChatMessagePage = try await send(
+            "GET", "/\(space)/messages",
+            query: ["pageSize": String(pageSize), "orderBy": "createTime desc", "showDeleted": "true"])
+        return page.messages ?? []
+    }
+
+    /// The first page of a space's members.
+    func members(space: String) async throws -> [GChatUser] {
+        guard grant.canReadMembers else { throw ChatError.notGranted }
+        guard Self.isSpaceName(space) else { throw ChatError.badResponse }
+        let page: GChatMembershipPage = try await send(
+            "GET", "/\(space)/members", query: ["pageSize": String(Self.memberPage)])
+        return (page.memberships ?? []).compactMap(\.member)
+    }
+
+    /// Marks the space read up to `time` (RFC 3339). Google moves a time
+    /// past the newest message back to it (§5.1).
+    func markRead(space: String, at time: String) async throws {
+        guard grant.canMarkRead else { throw ChatError.notGranted }
+        guard Self.isSpaceName(space) else { throw ChatError.badResponse }
+        let body = try JSONSerialization.data(withJSONObject: ["lastReadTime": time])
+        let _: GChatSpaceReadState = try await send("PATCH", "/users/me/\(space)/spaceReadState",
+                                                    query: ["updateMask": "lastReadTime"], body: body)
     }
 
     // MARK: Requests
 
-    private func get<T: Decodable>(_ path: String, query: [String: String]) async throws -> T {
+    private func send<T: Decodable>(_ method: String, _ path: String, query: [String: String],
+                                    body: Data? = nil) async throws -> T {
         var refreshedAfter401 = false
         while true {
             var request = URLRequest(url: try Self.url(path: path, query: query))
+            request.httpMethod = method
+            if let body {
+                request.httpBody = body
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
             request.setValue("Bearer \(try await tokens.token())", forHTTPHeaderField: "Authorization")
             let (data, response) = try await transport.data(request)
             let http = response as? HTTPURLResponse
@@ -376,6 +407,16 @@ actor ChatClient {
         }
         guard let url = comps.url else { throw ChatError.badResponse }
         return url
+    }
+
+    /// RFC 3339 in UTC with milliseconds, as `lastReadTime` is sent. The
+    /// milliseconds are rounded, not cut: a stored time read back as
+    /// x.12299999 s must stay x.123.
+    static func formatTime(_ date: Date) -> String {
+        let ms = Int64((date.timeIntervalSince1970 * 1000).rounded())
+        let seconds = ms >= 0 ? ms / 1000 : (ms - 999) / 1000
+        let whole = wholeFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+        return String(whole.dropLast()) + String(format: ".%03dZ", Int(ms - seconds * 1000))
     }
 
     /// RFC 3339 as the Chat API writes it, with up to nanoseconds: the

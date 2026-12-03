@@ -1,12 +1,17 @@
-import XCTest
+import GRDB
 import Security
+import XCTest
 
-/// Google Chat, PR 1 (`docs/chat-analysis.md` §21): the build switch, the
-/// separate per-account consent, the client's spaces and read state, and
-/// the counts Settings shows. A fake transport stands in for Google; no
-/// network, browser or Keychain.
+/// Google Chat, PR 1 and 3 (`docs/chat-analysis.md` §21): the build switch,
+/// the separate per-account consent, the client, and the integration's
+/// connect, poll and disconnect. A fake transport stands in for Google and
+/// an in-memory database for the cache; no network, browser or Keychain.
+/// The cache and polling rules are in `ChatSyncTests`.
 final class ChatConnectTests: XCTestCase {
     static let account = "ada@gmail.com"
+    /// 1 December 2026, 12:00 UTC: the harness's clock, so purges by age
+    /// do not depend on the day the tests run.
+    static let clock = Date(timeIntervalSince1970: 1_796_126_400)
     static let connectScopes = ChatScope.connect.joined(separator: " ")
 
     // MARK: - Switch
@@ -65,11 +70,11 @@ final class ChatConnectTests: XCTestCase {
         let tokens = ChatTokenSource(accountId: Self.account, enabled: false,
                                      readRefreshToken: keychain.reader,
                                      refresh: { _ in XCTFail("no refresh"); return Self.tokenResponse() })
-        let client = ChatClient(grant: ChatGrant(grantedScopeField: Self.connectScopes), tokens: tokens,
-                                transport: .gated(enabled: false, net.transport))
+        let client = ChatClient(grant: ChatGrant(grantedScopeField: ChatScope.read.joined(separator: " ")),
+                                tokens: tokens, transport: .gated(enabled: false, net.transport))
         await assertError(.switchedOff) { _ = try await client.spaces() }
         await assertError(.switchedOff) { _ = try await client.readState(space: "spaces/AAA") }
-        await assertError(.switchedOff) { _ = try await client.counts() }
+        await assertError(.switchedOff) { _ = try await client.messages(space: "spaces/AAA", pageSize: 50) }
         await assertError(.switchedOff) { _ = try await tokens.currentGrant() }
         XCTAssertEqual(net.requests.count, 0)
         XCTAssertEqual(keychain.reads, [])
@@ -84,11 +89,12 @@ final class ChatConnectTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchedOffIntegrationDoesNothing() async {
-        let h = Harness(enabled: false)
+    func testSwitchedOffIntegrationDoesNothing() async throws {
+        let h = try Harness(enabled: false)
         XCTAssertEqual(h.chat.status(for: Self.account), .off)
         h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
+        await h.chat.refresh(accountId: Self.account)
+        await h.chat.reload()
         do {
             try await h.chat.connect(accountId: Self.account)
             XCTFail("expected a refusal")
@@ -123,12 +129,12 @@ final class ChatConnectTests: XCTestCase {
     }
 
     @MainActor
-    func testNonGmailAccountIsNotOfferedAndNothingIsRead() async {
-        let h = Harness()
+    func testNonGmailAccountIsNotOfferedAndNothingIsRead() async throws {
+        let h = try Harness()
         let work = "ada@example.com"
         XCTAssertEqual(h.chat.status(for: work), .notOffered)
         h.chat.load(accountId: work)
-        await h.chat.count(accountId: work)
+        await h.chat.refresh(accountId: work)
         do {
             try await h.chat.connect(accountId: work)
             XCTFail("expected a refusal")
@@ -142,17 +148,41 @@ final class ChatConnectTests: XCTestCase {
 
     // MARK: - Consent and grant
 
-    func testConsentAsksForTheConnectScopesAndIdentityOnly() async throws {
+    /// PR 3 asks for the read scopes only (DEC-117 without
+    /// `chat.messages.create`, which comes with sending): never
+    /// `chat.messages`, which also edits and deletes.
+    func testConsentAsksForTheReadScopesAndIdentityOnly() async throws {
         let steps = ChatStubSteps()
-        let grant = try await ChatAuthorization.request(accountId: Self.account, enabled: true, steps: steps.steps)
+        let connection = try await ChatAuthorization.request(accountId: Self.account, enabled: true,
+                                                             steps: steps.steps)
         XCTAssertEqual(steps.askedScopes, [
             "https://www.googleapis.com/auth/chat.spaces.readonly",
-            "https://www.googleapis.com/auth/chat.users.readstate.readonly",
+            "https://www.googleapis.com/auth/chat.messages.readonly",
+            "https://www.googleapis.com/auth/chat.memberships.readonly",
+            "https://www.googleapis.com/auth/chat.users.readstate",
             "https://www.googleapis.com/auth/userinfo.email",
         ])
         XCTAssertEqual(steps.calls, ["authorize:\(Self.account)", "userinfo", "save:\(Self.account)"])
-        XCTAssertTrue(grant.canListSpaces)
-        XCTAssertTrue(grant.canReadReadState)
+        let grant = connection.grant
+        XCTAssertTrue(grant.canListSpaces && grant.canReadMessages && grant.canReadMembers)
+        XCTAssertTrue(grant.canReadReadState && grant.canMarkRead)
+        XCTAssertEqual(connection.userName, "users/123")
+    }
+
+    func testOnlyADigitIdBecomesAChatUserName() {
+        XCTAssertEqual(ChatSignedInUser(email: "a@gmail.com", id: "123").chatUserName, "users/123")
+        for bad in [nil, "", "12a", "../1", "١٢٣", String(repeating: "1", count: 65)] as [String?] {
+            XCTAssertNil(ChatSignedInUser(email: "a@gmail.com", id: bad).chatUserName, String(describing: bad))
+        }
+    }
+
+    /// An account connected with PR 1's consent can list but not read:
+    /// it must connect again (§6.2, incremental consent is not available).
+    func testPR1GrantCannotReadMessages() {
+        let old = ChatGrant(grantedScopeField: ChatScope.connect.joined(separator: " "))
+        XCTAssertTrue(old.canListSpaces)
+        XCTAssertFalse(old.canReadMessages)
+        XCTAssertFalse(old.canMarkRead)
     }
 
     func testGrantKeepsOnlyChatScopes() {
@@ -174,12 +204,24 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(steps.savedFor, [])
     }
 
-    func testPartialGrantWithoutReadStateIsKept() async throws {
+    func testPartialGrantWithoutMessagesIsRefusedAndNotSaved() async {
         let steps = ChatStubSteps()
-        steps.grantedScopes = ChatScope.spacesReadOnly
-        let grant = try await ChatAuthorization.request(accountId: Self.account, enabled: true, steps: steps.steps)
+        steps.grantedScopes = ChatScope.connect.joined(separator: " ")
+        await assertError(.notGranted) {
+            _ = try await ChatAuthorization.request(accountId: Self.account, enabled: true, steps: steps.steps)
+        }
+        XCTAssertEqual(steps.savedFor, [])
+    }
+
+    func testPartialGrantWithoutReadStateOrMembersIsKept() async throws {
+        let steps = ChatStubSteps()
+        steps.grantedScopes = ChatScope.spacesReadOnly + " " + ChatScope.messagesReadOnly
+        let grant = try await ChatAuthorization.request(accountId: Self.account, enabled: true,
+                                                        steps: steps.steps).grant
         XCTAssertTrue(grant.canListSpaces)
         XCTAssertFalse(grant.canReadReadState)
+        XCTAssertFalse(grant.canReadMembers)
+        XCTAssertFalse(grant.canMarkRead)
         XCTAssertEqual(steps.savedFor, [Self.account])
     }
 
@@ -204,12 +246,13 @@ final class ChatConnectTests: XCTestCase {
             HTTPURLResponse(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!,
                             statusCode: status, httpVersion: nil, headerFields: nil)!
         }
-        XCTAssertEqual(try ChatAuthorization.email(fromUserInfo: Data(#"{"email":"ada@gmail.com"}"#.utf8),
-                                                   response: response(200)), "ada@gmail.com")
-        XCTAssertThrowsError(try ChatAuthorization.email(fromUserInfo: Data("{}".utf8), response: response(200))) {
+        XCTAssertEqual(try ChatAuthorization.user(fromUserInfo: Data(#"{"email":"ada@gmail.com","id":"42"}"#.utf8),
+                                                  response: response(200)),
+                       ChatSignedInUser(email: "ada@gmail.com", id: "42"))
+        XCTAssertThrowsError(try ChatAuthorization.user(fromUserInfo: Data("{}".utf8), response: response(200))) {
             XCTAssertEqual($0 as? ChatError, .badResponse)
         }
-        XCTAssertThrowsError(try ChatAuthorization.email(fromUserInfo: Data(), response: response(401))) {
+        XCTAssertThrowsError(try ChatAuthorization.user(fromUserInfo: Data(), response: response(401))) {
             XCTAssertEqual($0 as? ChatError, .notGranted)
         }
     }
@@ -245,12 +288,11 @@ final class ChatConnectTests: XCTestCase {
 
     // MARK: - Client
 
-    func testSpacesFollowsNextPageTokenAndAsksForNoNames() async throws {
+    func testSpacesFollowsNextPageTokenAndAsksOnlyForTheListedFields() async throws {
         let net = ChatStubTransport()
         net.respond = { request, index in
             XCTAssertEqual(request.url?.path, "/v1/spaces")
             XCTAssertEqual(ChatStubTransport.query(request, "fields"), ChatClient.spaceFields)
-            XCTAssertFalse(ChatClient.spaceFields.contains("displayName"))
             XCTAssertEqual(ChatStubTransport.query(request, "pageSize"), "1000")
             if index == 0 {
                 XCTAssertNil(ChatStubTransport.query(request, "pageToken"))
@@ -284,7 +326,50 @@ final class ChatConnectTests: XCTestCase {
         await assertError(.notGranted) { _ = try await noReadState.readState(space: "spaces/A") }
         let noSpaces = client(net, grant: ChatScope.readStateReadOnly)
         await assertError(.notGranted) { _ = try await noSpaces.spaces() }
+        // PR 1's grant: no messages, members or marking read.
+        let old = client(net)
+        await assertError(.notGranted) { _ = try await old.messages(space: "spaces/A", pageSize: 50) }
+        await assertError(.notGranted) { _ = try await old.members(space: "spaces/A") }
+        await assertError(.notGranted) { _ = try await old.markRead(space: "spaces/A", at: "2026-12-01T10:00:00Z") }
         XCTAssertEqual(net.requests.count, 0)
+    }
+
+    func testMessagesMembersAndMarkReadRequests() async throws {
+        let net = ChatStubTransport()
+        net.respond = { request, _ in
+            switch request.url!.path {
+            case "/v1/spaces/AB/messages": return (200, #"{"messages":[{"name":"spaces/AB/messages/m1"}]}"#, [:])
+            case "/v1/spaces/AB/members":
+                return (200, #"{"memberships":[{"member":{"name":"users/2","displayName":"Ada","type":"HUMAN"}}]}"#, [:])
+            default: return (200, #"{"lastReadTime":"2026-12-01T10:00:00Z"}"#, [:])
+            }
+        }
+        let full = client(net, grant: ChatScope.read.joined(separator: " "))
+        let messages = try await full.messages(space: "spaces/AB", pageSize: 200)
+        XCTAssertEqual(messages.map(\.name), ["spaces/AB/messages/m1"])
+        let list = try XCTUnwrap(net.requests.last)
+        XCTAssertEqual(list.httpMethod, "GET")
+        XCTAssertEqual(ChatStubTransport.query(list, "pageSize"), "200")
+        XCTAssertEqual(ChatStubTransport.query(list, "orderBy"), "createTime desc")
+        XCTAssertEqual(ChatStubTransport.query(list, "showDeleted"), "true")
+
+        let members = try await full.members(space: "spaces/AB")
+        XCTAssertEqual(members, [GChatUser(name: "users/2", displayName: "Ada", type: "HUMAN")])
+
+        try await full.markRead(space: "spaces/AB", at: "2026-12-01T10:00:00.001Z")
+        let mark = try XCTUnwrap(net.requests.last)
+        XCTAssertEqual(mark.httpMethod, "PATCH")
+        XCTAssertEqual(mark.url?.path, "/v1/users/me/spaces/AB/spaceReadState")
+        XCTAssertEqual(ChatStubTransport.query(mark, "updateMask"), "lastReadTime")
+        let body = try XCTUnwrap(mark.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        XCTAssertEqual(body, ["lastReadTime": "2026-12-01T10:00:00.001Z"])
+
+        for bad in ["spaces/a/b", "users/me", "spaces/"] {
+            await assertError(.badResponse) { _ = try await full.messages(space: bad, pageSize: 50) }
+            await assertError(.badResponse) { _ = try await full.members(space: bad) }
+            await assertError(.badResponse) { try await full.markRead(space: bad, at: "x") }
+        }
+        XCTAssertEqual(net.requests.count, 3)
     }
 
     func test401RefreshesOnceThenMeansNotGranted() async {
@@ -342,21 +427,7 @@ final class ChatConnectTests: XCTestCase {
         await assertError(.http(403, reason: "PERMISSION_DENIED")) { _ = try await self.client(net).spaces() }
     }
 
-    // MARK: - Counts
-
-    func testUnreadRule() {
-        XCTAssertTrue(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:01Z", lastRead: "2026-12-01T10:00:00Z"))
-        XCTAssertFalse(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:00Z", lastRead: "2026-12-01T10:00:00Z"))
-        XCTAssertFalse(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:00Z", lastRead: "2026-12-01T11:00:00Z"))
-        XCTAssertTrue(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:00Z", lastRead: nil))
-        XCTAssertFalse(ChatCounts.isUnread(lastActive: "1970-01-01T00:00:00Z", lastRead: nil), "never used")
-        XCTAssertFalse(ChatCounts.isUnread(lastActive: nil, lastRead: nil))
-        XCTAssertTrue(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:00.000200001Z",
-                                          lastRead: "2026-12-01T10:00:00.000100Z") == false,
-                      "below a millisecond is the same time")
-        XCTAssertTrue(ChatCounts.isUnread(lastActive: "2026-12-01T10:00:00.002Z",
-                                          lastRead: "2026-12-01T10:00:00.001999999Z"))
-    }
+    // MARK: - Times
 
     func testParseTime() {
         XCTAssertEqual(ChatClient.parseTime("1970-01-01T00:00:00Z")?.timeIntervalSince1970, 0)
@@ -366,100 +437,16 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertNil(ChatClient.parseTime("yesterday"))
     }
 
-    func testCountsSkipAppDMsAndReadOnlyActiveSpaces() async throws {
-        let net = ChatStubTransport()
-        net.respond = { request, _ in
-            if request.url!.path == "/v1/spaces" {
-                return (200, """
-                    {"spaces":[
-                      {"name":"spaces/DM1","spaceType":"DIRECT_MESSAGE","lastActiveTime":"2026-12-01T10:00:00Z"},
-                      {"name":"spaces/DM2","spaceType":"DIRECT_MESSAGE","lastActiveTime":"1970-01-01T00:00:00Z"},
-                      {"name":"spaces/BOT","spaceType":"DIRECT_MESSAGE","singleUserBotDm":true,"lastActiveTime":"2026-12-01T10:00:00Z"},
-                      {"name":"spaces/S1","spaceType":"SPACE","lastActiveTime":"2026-12-01T10:00:00Z"},
-                      {"name":"spaces/G1","spaceType":"GROUP_CHAT","lastActiveTime":"2026-12-01T10:00:00Z"},
-                      {"name":"spaces/GONE","spaceType":"SPACE","lastActiveTime":"2026-12-01T10:00:00Z"}
-                    ]}
-                    """, [:])
-            }
-            switch request.url!.path {
-            case "/v1/users/me/spaces/DM1/spaceReadState": return (200, #"{"lastReadTime":"2026-12-01T09:00:00Z"}"#, [:])
-            case "/v1/users/me/spaces/S1/spaceReadState": return (200, #"{"lastReadTime":"2026-12-01T11:00:00Z"}"#, [:])
-            case "/v1/users/me/spaces/G1/spaceReadState": return (200, "{}", [:])
-            default: return (404, #"{"error":{"status":"NOT_FOUND"}}"#, [:])
-            }
-        }
-        let counts = try await client(net).counts()
-        XCTAssertEqual(counts, ChatCounts(conversations: 5, unread: 2))
-        let asked = Set(net.requests.map { $0.url!.path })
-        XCTAssertFalse(asked.contains("/v1/users/me/spaces/BOT/spaceReadState"))
-        XCTAssertFalse(asked.contains("/v1/users/me/spaces/DM2/spaceReadState"))
-        XCTAssertEqual(net.requests.count, 5)
-    }
-
-    func testCountsWithoutReadStateScopeCountOnlyConversations() async throws {
-        let net = ChatStubTransport()
-        net.respond = { _, _ in
-            (200, #"{"spaces":[{"name":"spaces/A","lastActiveTime":"2026-12-01T10:00:00Z"}]}"#, [:])
-        }
-        let counts = try await client(net, grant: ChatScope.spacesReadOnly).counts()
-        XCTAssertEqual(counts, ChatCounts(conversations: 1, unread: nil))
-        XCTAssertEqual(net.requests.count, 1)
-    }
-
-    /// The stub waits without blocking a thread, so the bound in `counts`
-    /// is what keeps the peak at 4, not the size of the thread pool.
-    func testReadStateRequestsAreBounded() async throws {
-        let spaces = (0..<20).map { #"{"name":"spaces/S\#($0)","lastActiveTime":"2026-12-01T10:00:00Z"}"# }
-        let gate = InFlight()
-        let transport = ChatTransport { request in
-            var body = "{}"
-            if request.url!.path == "/v1/spaces" {
-                body = #"{"spaces":[\#(spaces.joined(separator: ","))]}"#
-            } else {
-                gate.enter()
-                try await Task.sleep(nanoseconds: 10_000_000)
-                gate.leave()
-            }
-            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200,
-                                                     httpVersion: nil, headerFields: nil)!)
-        }
-        let tokens = ChatTokenSource(accountId: Self.account, enabled: true,
-                                     readRefreshToken: ChatStubKeychain().reader,
-                                     refresh: { _ in Self.tokenResponse() })
-        let client = ChatClient(grant: ChatGrant(grantedScopeField: Self.connectScopes), tokens: tokens,
-                                transport: transport)
-        let counts = try await client.counts()
-        XCTAssertEqual(counts, ChatCounts(conversations: 20, unread: 20))
-        XCTAssertEqual(gate.peak, ChatClient.maxReadStateInFlight)
-    }
-
-    func testCountsReadOnlyTheMostRecentSpaces() async throws {
-        let net = ChatStubTransport()
-        // 250 active spaces; S0 is the oldest, S249 the newest.
-        let spaces = (0..<250).map { i in
-            #"{"name":"spaces/S\#(i)","lastActiveTime":"\#(String(format: "2026-11-%02dT%02d:%02d:00Z", 1 + i / 24, i % 24, 0))"}"#
-        }
-        net.respond = { request, _ in
-            request.url!.path == "/v1/spaces"
-                ? (200, #"{"spaces":[\#(spaces.joined(separator: ","))]}"#, [:])
-                : (200, "{}", [:])
-        }
-        let counts = try await client(net).counts()
-        XCTAssertEqual(counts, ChatCounts(conversations: 250, unread: 200, unreadIsPartial: true))
-        let asked = Set(net.requests.map(\.url!.path))
-        XCTAssertEqual(net.requests.count, 1 + ChatClient.maxReadStates)
-        XCTAssertTrue(asked.contains("/v1/users/me/spaces/S249/spaceReadState"))
-        XCTAssertFalse(asked.contains("/v1/users/me/spaces/S0/spaceReadState"))
-    }
-
     // MARK: - Integration
 
-    /// Disconnect or removal during a count: no more read-state requests,
-    /// nothing written back, the account stays forgotten.
+    /// Disconnect or removal during a poll: no more requests, nothing
+    /// written back, the account stays forgotten.
     @MainActor
-    func testForgetDuringACountStopsItsRequests() async {
-        let h = Harness()
-        let spaces = (0..<20).map { #"{"name":"spaces/S\#($0)","lastActiveTime":"2026-12-01T10:00:00Z"}"# }
+    func testForgetDuringAPollStopsItsRequestsAndWritesNothing() async throws {
+        let h = try Harness()
+        let spaces = (0..<20).map {
+            #"{"name":"spaces/S\#($0)","spaceType":"SPACE","lastActiveTime":"2026-12-01T10:00:00Z"}"#
+        }
         h.net.respond = { request, _ in
             request.url!.path == "/v1/spaces"
                 ? (200, #"{"spaces":[\#(spaces.joined(separator: ","))]}"#, [:])
@@ -468,55 +455,66 @@ final class ChatConnectTests: XCTestCase {
         h.net.onRequest = { [h] request in
             if request.url!.path.hasSuffix("/spaceReadState") { await h.chat.forget(accountId: Self.account) }
         }
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
-        XCTAssertLessThanOrEqual(h.net.requests.count, 1 + ChatClient.maxReadStateInFlight)
+        try h.connectedAccount()
+        await h.chat.refresh(accountId: Self.account)
+        XCTAssertEqual(h.net.requests.count, 2, "the listing and one read state")
         XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
-        XCTAssertNil(h.chat.counts[Self.account])
+        XCTAssertEqual(try h.count("googleChatAccount"), 0)
+        XCTAssertEqual(try h.count("googleChatSpace"), 0)
+        XCTAssertTrue(h.chat.spaces.isEmpty)
     }
 
     @MainActor
-    func testRetryAfterIsCapped() async {
+    func testRetryAfterIsCapped() async throws {
         let clock = Date(timeIntervalSince1970: 1_000_000)
-        let h = Harness(now: { clock })
+        let h = try Harness(now: { clock })
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "100000"]) }
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatIntegration.maxPause))
+        try h.connectedAccount()
+        await h.chat.refresh(accountId: Self.account)
+        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatPolling.maxRetryAfter))
     }
 
     @MainActor
-    func testConnectCountsAndShowsOnlyNumbers() async throws {
-        let h = Harness()
+    func testConnectPollsAndShowsTheSummary() async throws {
+        let h = try Harness()
         h.net.respond = { request, _ in
-            request.url!.path == "/v1/spaces"
-                ? (200, #"{"spaces":[{"name":"spaces/A","lastActiveTime":"2026-12-01T10:00:00Z"}]}"#, [:])
-                : (200, "{}", [:])
+            switch request.url!.path {
+            case "/v1/spaces":
+                return (200, #"{"spaces":[{"name":"spaces/A","spaceType":"SPACE","displayName":"Garden","lastActiveTime":"2026-12-01T10:00:00Z"}]}"#, [:])
+            case "/v1/spaces/A/messages":
+                return (200, #"{"messages":[{"name":"spaces/A/messages/1","sender":{"name":"users/2"},"createTime":"2026-12-01T10:00:00Z","text":"hello"}]}"#, [:])
+            default:
+                return (200, "{}", [:])
+            }
         }
         XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
         let done = try await h.chat.connect(accountId: Self.account)
         XCTAssertTrue(done)
         XCTAssertEqual(h.chat.status(for: Self.account), .connected)
-        XCTAssertEqual(h.chat.counts[Self.account], .counted(ChatCounts(conversations: 1, unread: 1)))
+        XCTAssertEqual(h.chat.summary(accountId: Self.account), "1 conversation, 1 unread")
         XCTAssertEqual(h.steps.savedFor, [Self.account])
+        let row = try h.db.read { try ChatStore.account($0, accountId: Self.account) }
+        XCTAssertEqual(row?.userName, "users/123")
+        XCTAssertNotNil(row?.polledAt)
     }
 
     /// DEC-019: an account removed while its consent is open in the browser
-    /// keeps no Chat token and is not counted.
+    /// keeps no Chat token and is not read.
     @MainActor
     func testAccountRemovedDuringConsentKeepsNoToken() async throws {
-        let h = Harness()
+        let h = try Harness()
         h.steps.onAuthorize = { [h] in await h.chat.forget(accountId: Self.account) }
         let done = try await h.chat.connect(accountId: Self.account)
         XCTAssertFalse(done)
         XCTAssertEqual(h.deleted.accounts, [Self.account], "the token just saved is deleted")
         XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
         XCTAssertEqual(h.net.requests.count, 0)
+        XCTAssertEqual(try h.count("googleChatAccount"), 0)
     }
 
     @MainActor
-    func testLoadReadsTheKeychainItem() {
-        let h = Harness()
+    func testLoadReadsTheKeychainItem() throws {
+        let h = try Harness()
         h.keychain.value = .notFound
         h.chat.load(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
@@ -526,58 +524,90 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(h.keychain.reads, ["chatRefreshToken.ada@gmail.com", "chatRefreshToken.ada@gmail.com"])
     }
 
+    /// Revoked or expired (7-day Testing): reconnect; the cache stays,
+    /// read-only, and its 7 days start (DEC-119).
     @MainActor
-    func testRefusedGrantNeedsConsent() async {
-        let h = Harness()
+    func testRefusedGrantNeedsConsentAndKeepsTheCache() async throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        try h.seedSpace()
         h.refreshError = OAuthError.invalidGrant
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .needsConsent)
-        XCTAssertNil(h.chat.counts[Self.account])
+        XCTAssertEqual(try h.count("googleChatSpace"), 1)
+        let row = try h.db.read { try ChatStore.account($0, accountId: Self.account) }
+        XCTAssertEqual(row?.lostAt, h.chat.now())
     }
 
+    /// Connected with PR 1's consent (or before the cache existed): the
+    /// account asks for a new consent and nothing is read.
     @MainActor
-    func test403MarksTheAccountUnavailableWithoutRetry() async {
-        let h = Harness()
+    func testPR1ConnectionNeedsUpgrade() async throws {
+        let h = try Harness()
+        h.grantedScope = ChatScope.connect.joined(separator: " ")
+        try h.connectedAccount()
+        await h.chat.refresh(accountId: Self.account)
+        XCTAssertEqual(h.chat.status(for: Self.account), .needsUpgrade)
+        XCTAssertEqual(h.net.requests.count, 0)
+
+        let noRow = try Harness()
+        noRow.chat.load(accountId: Self.account)
+        await noRow.chat.refresh(accountId: Self.account)
+        XCTAssertEqual(noRow.chat.status(for: Self.account), .needsUpgrade, "a token from before the cache")
+        XCTAssertEqual(noRow.net.requests.count, 0)
+    }
+
+    /// Google refused the account or the app: the cache goes at once and
+    /// nothing is retried (DEC-119).
+    @MainActor
+    func test403MarksTheAccountUnavailableWipesTheCacheAndStops() async throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        try h.seedSpace()
         h.net.respond = { _, _ in (403, #"{"error":{"status":"PERMISSION_DENIED"}}"#, [:]) }
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .unavailable("PERMISSION_DENIED"))
-        await h.chat.count(accountId: Self.account)
+        XCTAssertEqual(try h.count("googleChatSpace"), 0)
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "no retry after Google refused the account")
     }
 
     @MainActor
-    func test429PausesTheAccount() async {
+    func test429PausesTheAccount() async throws {
         var clock = Date(timeIntervalSince1970: 1_000_000)
-        let h = Harness(now: { clock })
+        let h = try Harness(now: { clock })
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
+        try h.connectedAccount()
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(30))
-        guard case .failed? = h.chat.counts[Self.account] else { return XCTFail("\(String(describing: h.chat.counts))") }
-        await h.chat.count(accountId: Self.account)
+        XCTAssertEqual(h.chat.failures[Self.account], ChatIntegration.busyMessage)
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "paused")
         clock = clock.addingTimeInterval(31)
-        await h.chat.count(accountId: Self.account)
+        await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 2)
     }
 
     @MainActor
-    func testDisconnectDeletesTheTokenAndForgets() async throws {
-        let h = Harness()
-        h.chat.load(accountId: Self.account)
-        await h.chat.count(accountId: Self.account)
+    func testDisconnectDeletesTheTokenTheCacheAndForgets() async throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        try h.seedSpace()
+        await h.chat.reload()
+        XCTAssertEqual(h.chat.spaces.count, 1)
         try await h.chat.disconnect(accountId: Self.account)
         XCTAssertEqual(h.deleted.accounts, [Self.account])
         h.keychain.value = .notFound
         XCTAssertEqual(h.chat.status(for: Self.account), .notConnected)
-        XCTAssertNil(h.chat.counts[Self.account])
+        XCTAssertTrue(h.chat.spaces.isEmpty)
+        for table in ["googleChatAccount", "googleChatSpace", "googleChatMember", "googleChatMessage"] {
+            XCTAssertEqual(try h.count(table), 0, table)
+        }
     }
 
     @MainActor
-    func testDisconnectFailsWhenTheKeychainDoes() async {
-        let h = Harness()
+    func testDisconnectFailsWhenTheKeychainDoes() async throws {
+        let h = try Harness()
         h.deleted.status = errSecInteractionNotAllowed
         h.chat.load(accountId: Self.account)
         do {
@@ -605,11 +635,13 @@ final class ChatConnectTests: XCTestCase {
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
         let allowed: Set<String> = ["App/MailStore+ChatAccess.swift", "App/MailStore+Accounts.swift",
+                                    "App/MailStore.swift", "Store/Database.swift",
                                     "UI/ChatAccountSettings.swift", "UI/SettingsView.swift",
                                     "UI/ChatPanelView.swift", "UI/AccountRail.swift",
                                     "UI/ContentView.swift", "App/DreaMailApp.swift"]
         let names = ["ChatIntegration", "ChatClient", "ChatAuthorization", "ChatTokenSource",
-                     "ChatTransport", "ChatFeatures", "chat.googleapis.com"]
+                     "ChatTransport", "ChatFeatures", "chat.googleapis.com", "ChatStore", "googleChat",
+                     "ChatMessageRecord", "ChatSpaceRecord"]
         for url in files {
             let rel = String(url.path.dropFirst(sources.path.count + 1))
             let text = try String(contentsOf: url, encoding: .utf8)
@@ -628,7 +660,7 @@ final class ChatConnectTests: XCTestCase {
 
     // MARK: - Helpers
 
-    static func tokenResponse(scope: String? = ChatScope.connect.joined(separator: " ")) -> TokenResponse {
+    static func tokenResponse(scope: String? = ChatScope.read.joined(separator: " ")) -> TokenResponse {
         TokenResponse(access_token: "access-not-real", expires_in: 3600, refresh_token: nil, scope: scope)
     }
 
@@ -649,27 +681,64 @@ final class ChatConnectTests: XCTestCase {
         }
     }
 
+    /// The integration over a fake transport, Keychain and sign-in, and an
+    /// in-memory database with the schema and `account`'s row.
     @MainActor
     final class Harness {
         let net = ChatStubTransport()
         let keychain = ChatStubKeychain()
         let steps = ChatStubSteps()
         let deleted = DeletedChatTokens()
+        let db: DatabaseQueue
         nonisolated(unsafe) var refreshError: Error?
+        /// What each token refresh says the grant is.
+        nonisolated(unsafe) var grantedScope = ChatScope.read.joined(separator: " ")
         var chat: ChatIntegration!
 
-        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { Date() }) {
+        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock }) throws {
+            let queue = try DatabaseQueue()
+            try AppDatabase.migrator.migrate(queue)
+            try queue.write { db in
+                try Account(id: ChatConnectTests.account, displayName: "Ada", historyId: nil, lastSyncAt: nil,
+                            senderName: "Ada").insert(db)
+            }
+            db = queue
             let deps = ChatIntegration.Dependencies(
                 enabled: enabled,
+                database: { queue },
                 steps: steps.steps,
                 transport: .gated(enabled: enabled, net.transport),
                 readRefreshToken: keychain.reader,
                 refresh: { [unowned self] _ in
                     if let error = self.refreshError { throw error }
-                    return ChatConnectTests.tokenResponse()
+                    return ChatConnectTests.tokenResponse(scope: self.grantedScope)
                 },
                 deleteRefreshToken: { [deleted] in deleted.add($0) })
             chat = ChatIntegration(dependencies: deps, now: now)
+        }
+
+        /// Connected as after a PR 3 consent: the cache's row and the token.
+        func connectedAccount(userName: String? = "users/1") throws {
+            try db.write { try ChatStore.connect($0, accountId: ChatConnectTests.account, userName: userName) }
+            chat.load(accountId: ChatConnectTests.account)
+        }
+
+        /// One cached space with one message.
+        func seedSpace() throws {
+            try db.write { db in
+                try ChatStore.saveSpaces(db, accountId: ChatConnectTests.account, spaces: [
+                    GChatSpace(name: "spaces/OLD", spaceType: "SPACE", singleUserBotDm: nil,
+                               lastActiveTime: "2026-12-01T09:00:00Z", displayName: "Old"),
+                ])
+                try ChatMessageRecord(accountId: ChatConnectTests.account, spaceName: "spaces/OLD",
+                                      name: "spaces/OLD/messages/1", senderName: "users/2",
+                                      senderDisplayName: "Bo", created: ChatConnectTests.clock, updated: nil, text: "cached",
+                                      placeholder: nil, threadReply: false, mentionsMe: false).insert(db)
+            }
+        }
+
+        func count(_ table: String) throws -> Int {
+            try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM \(table)") ?? -1 }
         }
     }
 }
@@ -750,7 +819,7 @@ final class ChatStubSteps: @unchecked Sendable {
     private let lock = NSLock()
     private var log: [String] = []
     var email = ChatConnectTests.account
-    var grantedScopes: String? = ChatScope.connect.joined(separator: " ") + " " + ChatScope.identity
+    var grantedScopes: String? = ChatScope.read.joined(separator: " ") + " " + ChatScope.identity
     /// Runs while the browser consent is "open".
     var onAuthorize: (@Sendable () async -> Void)?
     private(set) var askedScopes: [String] = []
@@ -776,9 +845,9 @@ final class ChatStubSteps: @unchecked Sendable {
                 return .init(refreshToken: "refresh-not-real", accessToken: "access-not-real",
                              grantedScopes: grantedScopes)
             },
-            signedInEmail: { [self] _ in
+            signedInUser: { [self] _ in
                 note("userinfo")
-                return email
+                return ChatSignedInUser(email: email, id: "123")
             },
             saveRefreshToken: { [self] _, account in
                 note("save:\(account)", saved: account)
@@ -806,19 +875,4 @@ private final class Counter: @unchecked Sendable {
     private var count = 0
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
     func bump() { lock.lock(); count += 1; lock.unlock() }
-}
-
-/// Measures how many stub requests run at once.
-private final class InFlight: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current = 0
-    private(set) var peak = 0
-    func enter() {
-        lock.lock(); defer { lock.unlock() }
-        current += 1
-        peak = max(peak, current)
-    }
-    func leave() {
-        lock.lock(); current -= 1; lock.unlock()
-    }
 }
