@@ -76,10 +76,16 @@ enum SearchThreadQuery {
         }
         for name in parsed.labels {
             // A label name resolves to Gmail label ids (it can exist on
-            // several accounts); unknown names fall back to the raw
-            // token uppercased, which covers system labels (STARRED…).
-            var ids = context.labels
-                .filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            // several accounts), compared in Gmail's search spelling so
+            // `label:projects-alpha-beta` finds "Projects/Alpha Beta";
+            // unknown names fall back to the raw token uppercased, which
+            // covers system labels (STARRED, and INBOX / IMPORTANT /
+            // CATEGORY_* from `in:inbox`, `is:important`, `category:`).
+            // The system ids those operators put here are taken as they are:
+            // no user label can stand in for them.
+            let wanted = LabelChipSearch.token(name)
+            var ids = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
+                .filter { LabelChipSearch.token($0.name) == wanted }
                 .map(\.gmailLabelId)
             if ids.isEmpty { ids = [name.uppercased()] }
             q = filter(q, matchingLabelIds: ids, starKeepIds: context.starKeepIds)

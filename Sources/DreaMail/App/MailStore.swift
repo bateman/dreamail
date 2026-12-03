@@ -256,6 +256,15 @@ final class MailStore {
         reloadThreads()
     }
 
+    /// A label chip's name in the reading pane was clicked: like Gmail
+    /// web, leave the conversation for the search results (`query` from
+    /// `LabelChipSearch`), with the query in the search field.
+    func searchFromLabelChip(_ query: String) {
+        threadFocusMode = false
+        clearSelection()
+        commitSearch(query)
+    }
+
     /// Drop an active search and return to the plain view (Esc, or the ✕ on
     /// the results banner).
     func clearSearch() {
@@ -5401,8 +5410,21 @@ struct ComposeRequest: Identifiable {
             }
             return decrypted.attachments
         }
+        var rows = attachments(for: message.id)
+        // An attached message (a PEC `postacert.eml`) is listed with its own
+        // files: the forward takes the .eml only, which holds them. Which
+        // rows are inside it comes from Gmail's tree, read again here.
+        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
+            let g = try await client(for: message.accountId)
+                .getMessage(id: message.gmailId, format: "full")
+            let accountId = message.accountId
+            // The whole body is parsed again: off the main actor.
+            rows = await Task.detached(priority: .userInitiated) {
+                MessageParser.forwardAttachments(g, accountId: accountId)
+            }.value
+        }
         var out: [MIMEBuilder.Attachment] = []
-        for att in attachments(for: message.id) {
+        for att in rows {
             let data = try await downloadAttachment(att, message: message)
             out.append(.init(filename: MessageParser.safeFilename(att.filename),
                              mimeType: att.mimeType, data: data))
@@ -5594,6 +5616,17 @@ struct ComposeRequest: Identifiable {
             if let data = try await extractInlineCalendarData(message: message) {
                 return data
             }
+            throw CocoaError(.fileNoSuchFile)
+        }
+        // An attached message (`postacert.eml`) Gmail gave no attachment id:
+        // cut out of the raw message.
+        if let path = EmbeddedMessage.path(fromAttachmentId: attachment.gmailAttachmentId) {
+            let raw = try await client(for: message.accountId).getRawMessage(id: message.gmailId)
+            // Up to ~47 MB parsed: off the main actor.
+            let part = await Task.detached(priority: .userInitiated) {
+                EmbeddedMessage.rawPart(in: raw, path: path)
+            }.value
+            if let part { return part }
             throw CocoaError(.fileNoSuchFile)
         }
         return try await client(for: message.accountId)
