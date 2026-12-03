@@ -1608,11 +1608,13 @@ struct ThreadDetailView: View {
                                    },
                                    remove: {
                                        // The Inbox x is Gmail's archive (undo, mark read,
-                                       // selection advance); the others remove the label.
+                                       // selection advance); the others remove the label,
+                                       // with Undo.
                                        if chip.id == "INBOX" {
                                            store.archive(thread)
                                        } else {
-                                           store.toggleLabel(thread, labelId: chip.id)
+                                           store.removeLabelFromChip(thread, labelId: chip.id,
+                                                                     name: chip.name)
                                        }
                                    })
                 }

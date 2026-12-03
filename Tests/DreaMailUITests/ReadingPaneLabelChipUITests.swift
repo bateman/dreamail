@@ -88,10 +88,17 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until { !self.element(app, "labelChip.search.Label_research").exists },
                       "the label's chip is gone")
         XCTAssertFalse(element(app, "searchAllGmail").exists, "the x runs no search")
+        let undo = element(app, "undoToast.undo")
+        XCTAssertTrue(undo.appears(timeout: 5), "the removal offers Undo, as Gmail's")
+        XCTAssertTrue(app.staticTexts["Conversation removed from \"Research\""].exists,
+                      "the toast names the label")
         // At the CI window width the open conversation covers the list: its
         // Inbox chip shows it stays open and in the Inbox.
         XCTAssertTrue(element(app, "labelChip.search.INBOX").exists,
                       "the conversation stays open, in the Inbox")
+        undo.click()
+        XCTAssertTrue(element(app, "labelChip.search.Label_research").appears(timeout: 5),
+                      "Undo puts the label back")
     }
 
     func testInboxXArchivesWithUndo() {

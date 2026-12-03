@@ -184,6 +184,25 @@ extension MailStore {
         }
     }
 
+    /// The x of a label chip in the reading pane: removes `labelId` from the
+    /// conversation and offers Undo, as Gmail web ("Conversation removed
+    /// from "Name"" · Undo). The Inbox chip archives instead (`archive`).
+    func removeLabelFromChip(_ thread: MailThread, labelId: String, name: String) {
+        guard !refusesPartlyTrashed([thread]), thread.labels.contains(labelId) else { return }
+        let focus = selectedThreadId
+        let acted = mutateThread(thread, remote: .modify(remove: [labelId])) {
+            $0.applyLabelMutation(remove: [labelId])
+        }
+        offerUndo("Conversation removed from \"\(name)\"") { [weak self] in
+            guard let self else { return }
+            self.pinReadStateKeep([thread.id])
+            self.mutateThread(acted, remote: .modify(add: [labelId])) {
+                $0.applyLabelMutation(add: [labelId])
+            }
+            self.restoreSelectionFocus(focus)
+        }
+    }
+
     /// The conversation the picker acts on and lists labels for: the first
     /// target still in the list (move mode, or label mode opened from a
     /// row's menu), else the focused row.
