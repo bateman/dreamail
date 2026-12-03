@@ -11,8 +11,11 @@ final class OlderMailOnScrollUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchEnvironment["DREAMAIL_DEMO_OLDER"] = "1"
+        // The reading pane hidden: the window keeps the full sidebar.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-readingPaneHidden", "YES",
                                 "-groupBy", "date"]
         app.terminate()
         app.launch()
@@ -70,16 +73,18 @@ final class OlderMailOnScrollUITests: XCTestCase {
             .filter { !$0.frame.isEmpty }
             .min { $0.frame.minY < $1.frame.minY }?.identifier ?? ""
         let first = app.descendants(matching: .any).matching(identifier: firstId).firstMatch
-        XCTAssertTrue(scroll(app, until: row(app, "older0")))
+        // The demo Inbox fits the window, so the first older page loads at
+        // once; the end of the second page is below the fold.
+        XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")))
         XCTAssertTrue(UITestWait.until(10) { !first.exists || !first.isHittable },
                       "the first row is still on screen after scrolling to the end")
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
-        XCTAssertTrue(inbox.appears(timeout: 5))
+        guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
         XCTAssertTrue(UITestWait.until(10) { first.exists && first.isHittable },
                       "the first row is not visible after a click on the current folder")
-        XCTAssertTrue(scroll(app, until: row(app, "older0")),
-                      "the loaded older page is gone after going back to the top")
+        XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
+                      "the loaded older pages are gone after going back to the top")
     }
 }
 
