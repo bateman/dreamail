@@ -87,6 +87,8 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: 800, height: 520)
+        // Above the mail windows while DreaMail is active (DEC-122).
+        .background(SettingsWindowKeeper())
         // The system builds "<app name> Settings"; the window is just "Settings".
         .navigationTitle("Settings")
         .onAppear {
@@ -439,7 +441,9 @@ struct AccountsSettings: View {
                             }
                         }
                         SyncWindowPicker(accountId: account.id)
+                        mailNotificationsPicker(account)
                         notificationToggle(account)
+                        MailNotificationStatusRow(accountId: account.id)
                         categoryRowsToggle(account)
                         LabeledContent("Gmail filters") {
                             Button("Show Filters…") {
@@ -513,6 +517,21 @@ struct AccountsSettings: View {
                 .accessibilityIdentifier("settings.account.categoryRows.\(account.id)")
                 .accessibilityLabel("Show Promotions and Social for \(account.id)")
             Text("Off: this account has no Promotions and Social views. Its mail stays in the Inbox, All Mail and search.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Gmail's Desktop notifications, per account (DEC-122).
+    private func mailNotificationsPicker(_ account: Account) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Picker("Mail notifications", selection: Binding(
+                get: { MailNotificationMode(stored: account.mailNotifications) },
+                set: { store.setMailNotifications(account.id, $0) })) {
+                ForEach(MailNotificationMode.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityIdentifier("settings.account.mailNotifications.\(account.id)")
+            .accessibilityLabel("Mail notifications for \(account.id)")
+            Text("New mail in the Inbox, or only mail Gmail marks important. Off: no notifications for this account's mail, and those already in Notification Center are removed; unread counts and the Dock badge stay.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
