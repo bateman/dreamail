@@ -2928,7 +2928,7 @@ struct MessageCard: View {
             case .createEvent:
                 store.createCalendarEvent(
                     from: message,
-                    readingEncrypted: pgpReading.map { CalendarMessageEvent.isEncryption($0.indicator.reason) }
+                    readingEncrypted: pgpReading.map { $0.indicator.reason.isEncryption }
                         ?? false)
             case .filterLikeThis:
                 var draft = GmailFilterDraft()

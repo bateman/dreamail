@@ -13,7 +13,7 @@ import Foundation
 //   invitation's (`CalendarInvite.textSafe`: control, bidi and invisible
 //   characters removed, length capped); the create escapes it for HTML
 //   (`CalendarEventBody.description`), as `CalendarInvitePlan.importBody`.
-// - An encrypted (OpenPGP) message gives no description: decrypted text
+// - An encrypted (PGP) message gives no description: decrypted text
 //   never leaves the Mac (DEC-101's spirit), and the stored text of such a
 //   message is armor or nothing.
 // - Nothing logs (DEC-113).
@@ -42,7 +42,7 @@ enum CalendarMessageEvent {
     static let lifetime: TimeInterval = 30
 
     /// The prefill for `message`. `ownAddresses` are the user's (accounts
-    /// and send-as aliases, any case); `readingEncrypted` is the OpenPGP
+    /// and send-as aliases, any case); `readingEncrypted` is the PGP
     /// check's verdict when the message was checked, or the MIME structure
     /// recorded at sync (`Message.isEncrypted`).
     static func request(subject: String, bodyText: String, from: String, to: String, cc: String,
@@ -98,27 +98,15 @@ enum CalendarMessageEvent {
         return out
     }
 
-    /// Encrypted, for this rule: an armored OpenPGP message in the stored
+    /// Encrypted, for this rule: an armored PGP message in the stored
     /// text (inline, whole or in part), a PGP/MIME message whose stored
     /// text is empty (its encrypted entity is not text), or
-    /// `readingEncrypted` (the OpenPGP check's verdict, or the structure
+    /// `readingEncrypted` (the PGP check's verdict, or the structure
     /// recorded at sync). A signed message is not encrypted: its text goes.
     static func isEncrypted(bodyText: String, pgpMIME: Bool, readingEncrypted: Bool) -> Bool {
         readingEncrypted
             || bodyText.contains("-----BEGIN PGP MESSAGE-----")
             || pgpMIME && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// The OpenPGP check found encryption (decrypted or not).
-    static func isEncryption(_ reason: PGPIndicator.Reason) -> Bool {
-        switch reason {
-        case .encrypted, .encryptedAndSigned, .partlyEncrypted, .decryptionUnavailable,
-             .passphraseRequired, .decryptionFailed, .notIntegrityProtected:
-            return true
-        case .none, .signed, .partlySigned, .signerIsNotSender, .unknownKey, .badSignature,
-             .keyNotValid, .unsupported, .notChecked:
-            return false
-        }
     }
 
     /// The default start, here and for the panel's "+" button

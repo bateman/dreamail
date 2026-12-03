@@ -125,13 +125,13 @@ final class CalendarMessageEventTests: XCTestCase {
     }
 
     func testTheOpenPGPVerdictsThatCountAsEncrypted() {
-        XCTAssertTrue(CalendarMessageEvent.isEncryption(.encrypted))
-        XCTAssertTrue(CalendarMessageEvent.isEncryption(.encryptedAndSigned(address: "ann@example.com")))
-        XCTAssertTrue(CalendarMessageEvent.isEncryption(.partlyEncrypted))
-        XCTAssertTrue(CalendarMessageEvent.isEncryption(.passphraseRequired))
-        XCTAssertTrue(CalendarMessageEvent.isEncryption(.decryptionFailed))
-        XCTAssertFalse(CalendarMessageEvent.isEncryption(.signed(address: "ann@example.com")))
-        XCTAssertFalse(CalendarMessageEvent.isEncryption(.none))
+        XCTAssertTrue(PGPIndicator.Reason.encrypted.isEncryption)
+        XCTAssertTrue(PGPIndicator.Reason.encryptedAndSigned(address: "ann@example.com").isEncryption)
+        XCTAssertTrue(PGPIndicator.Reason.partlyEncrypted.isEncryption)
+        XCTAssertTrue(PGPIndicator.Reason.passphraseRequired.isEncryption)
+        XCTAssertTrue(PGPIndicator.Reason.decryptionFailed.isEncryption)
+        XCTAssertFalse(PGPIndicator.Reason.signed(address: "ann@example.com").isEncryption)
+        XCTAssertFalse(PGPIndicator.Reason.none.isEncryption)
     }
 
     // MARK: Default time
