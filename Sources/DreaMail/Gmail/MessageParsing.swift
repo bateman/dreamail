@@ -67,16 +67,17 @@ enum MessageParser {
         // (`signature.asc`, `encrypted.asc`) are not attachments.
         let outline = (pgp ? g.payload : nil).map { MIMEOutline(gmail: $0) }
         let structural = outline.map { PGPStructure.structuralPaths(in: $0, enabled: pgp) } ?? []
+        var embedded: [EmbeddedMessage] = []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
                      attachments: &attachments, inlineBlobs: &inlineBlobs,
-                     path: [], skipping: structural)
+                     path: [], skipping: structural, embedded: &embedded)
+        (text, html) = EmbeddedMessage.joined(text: text, html: html, embedded: embedded)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             // Persisted with the body: a smaller budget than on screen.
             bodyHTML = CIDImageInliner.rewrite(bodyHTML, parts: inlineBlobs,
                                                maxOutputBytes: CIDImageInliner.maxPersistedBodyBytes)
             html = bodyHTML
         }
-        if text.isEmpty, let html { text = Self.stripHTML(html) }
 
         let millis = Double(g.internalDate ?? "0") ?? 0
         let labels = g.labelIds ?? []
@@ -208,9 +209,34 @@ enum MessageParser {
                                      text: inout String, html: inout String?,
                                      attachments: inout [AttachmentRow],
                                      inlineBlobs: inout [String: (mimeType: String, data: Data)],
-                                     path: [Int] = [], skipping: Set<[Int]> = []) {
+                                     path: [Int] = [], skipping: Set<[Int]> = [],
+                                     embedded: inout [EmbeddedMessage], depth: Int = 0) {
         guard let part, !skipping.contains(path) else { return }
         let mime = part.mimeType ?? "application/octet-stream"
+        if mime.lowercased() == "message/rfc822" {
+            // An attached message (a PEC `postacert.eml`, a forward as
+            // attachment): never part of this message's own text/HTML or
+            // attachment walk. Listed as an .eml file, and shown inline
+            // after the body as Gmail does. Gmail's tree has the inner
+            // message's root as the only child, its headers being the inner
+            // message's own (From, To, Subject...).
+            attachments.append(EmbeddedMessage.attachmentRow(
+                part, messageId: messageId, path: path))
+            guard depth < EmbeddedMessage.maxDepth, let root = part.parts?.first else { return }
+            var innerText = ""
+            var innerHTML: String?
+            var nested: [EmbeddedMessage] = []
+            // Its files are listed with the outer message's, as Gmail does;
+            // its `cid:` images share the outer inline-image map.
+            collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
+                         attachments: &attachments, inlineBlobs: &inlineBlobs,
+                         path: path + [0], skipping: skipping,
+                         embedded: &nested, depth: depth + 1)
+            let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
+            embedded.append(EmbeddedMessage(headers: root.headers ?? [],
+                                            text: body.text, html: body.html))
+            return
+        }
         let isImage = mime.lowercased().hasPrefix("image/")
         let contentIdRaw = partHeader(part, "Content-ID")
         let contentId = contentIdRaw.map { CIDImageInliner.normalize($0) }
@@ -307,7 +333,8 @@ enum MessageParser {
         for (index, child) in (part.parts ?? []).enumerated() {
             collectParts(child, messageId: messageId, text: &text, html: &html,
                          attachments: &attachments, inlineBlobs: &inlineBlobs,
-                         path: path + [index], skipping: skipping)
+                         path: path + [index], skipping: skipping,
+                         embedded: &embedded, depth: depth)
         }
     }
 

@@ -5578,6 +5578,13 @@ struct ComposeRequest: Identifiable {
             }
             throw CocoaError(.fileNoSuchFile)
         }
+        // An attached message (`postacert.eml`) Gmail gave no attachment id:
+        // cut out of the raw message.
+        if let path = EmbeddedMessage.path(fromAttachmentId: attachment.gmailAttachmentId) {
+            let raw = try await client(for: message.accountId).getRawMessage(id: message.gmailId)
+            if let data = EmbeddedMessage.rawPart(in: raw, path: path) { return data }
+            throw CocoaError(.fileNoSuchFile)
+        }
         return try await client(for: message.accountId)
             .getAttachment(messageId: message.gmailId,
                            attachmentId: attachment.gmailAttachmentId)
