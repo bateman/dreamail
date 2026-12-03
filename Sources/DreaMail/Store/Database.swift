@@ -58,10 +58,10 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     var allFromEmails: String = ""
     /// Newest *inbound* message date (excludes pure outbound: SENT-without-INBOX,
     /// DRAFT, From=mailbox without INBOX). Nil when the thread has only own
-    /// outbound. Inbox-style lists order by `COALESCE(lastInboundDate, lastDate)`
-    /// so your reply doesn't jump a conversation to the top; Sent/Drafts/search
-    /// and the row timestamp keep using `lastDate` (newest any message).
-    /// "Remind if no reply" cancels only when this advances past `reminderSetAt`.
+    /// outbound. Not a list sort key: every list sorts, sections and pages on
+    /// `lastDate`, the date the row shows (DEC-122, as Gmail). Used by
+    /// "remind if no reply" (cancels only when this advances past
+    /// `reminderSetAt`), snooze wake and new-mail notifications.
     var lastInboundDate: Date? = nil
     /// When the user muted the conversation on this Mac (v77), nil when not
     /// muted. Local only: the Gmail API has no usable mute (`MutedThreads`).
@@ -72,9 +72,6 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     var isEncrypted: Bool = false
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
-
-    /// Sort key for inbox-style lists (inbox / promotions / social / per-account inbox).
-    var inboxSortDate: Date { lastInboundDate ?? lastDate }
 
     /// User-label Gmail ids (`Label_*`) from the space-separated `labelIds`.
     var userLabelIds: [String] {
@@ -3168,6 +3165,32 @@ final class AppDatabase: @unchecked Sendable {
         // (the panel's RSVP). The cached events are read again.
         m.registerMigration("v82") { db in
             try CalendarPanelStore.addAnswerColumns(db)
+        }
+        // v83: the inbox-style lists sort on `lastDate`, the date the row
+        // shows, as every other list (DEC-122). The v42 indexes ended in
+        // `COALESCE(lastInboundDate, lastDate)`; the same four now end in the
+        // new key, so a page still walks an index (ThreadListIndexTests).
+        m.registerMigration("v83") { db in
+            for name in ["thread_inbox_sort", "thread_account_inbox_sort",
+                         "thread_promotions_sort", "thread_social_sort"] {
+                try db.execute(sql: "DROP INDEX IF EXISTS \(name)")
+            }
+            try db.execute(sql: """
+                CREATE INDEX thread_inbox_sort
+                ON thread(inInbox, inTrash, lastDate DESC, id DESC)
+                """)
+            try db.execute(sql: """
+                CREATE INDEX thread_account_inbox_sort
+                ON thread(accountId, inInbox, inTrash, lastDate DESC, id DESC)
+                """)
+            try db.execute(sql: """
+                CREATE INDEX thread_promotions_sort
+                ON thread(inPromotions, inInbox, inTrash, inSpam, lastDate DESC, id DESC)
+                """)
+            try db.execute(sql: """
+                CREATE INDEX thread_social_sort
+                ON thread(inSocial, inInbox, inTrash, inSpam, lastDate DESC, id DESC)
+                """)
         }
         return m
     }

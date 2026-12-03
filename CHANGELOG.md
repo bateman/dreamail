@@ -7,6 +7,19 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Older mail loads as you scroll, as Gmail.** At the end of the Inbox, a
+  label, Sent, All Mail and the other Gmail-backed lists, the next page of
+  older conversations (about 50) comes from Gmail, past the sync window,
+  and is kept on this Mac like other cached mail until the window changes,
+  the account is removed or the mail is deleted on Gmail. The footer reads
+  "Loading older messages…", nothing once Gmail has no more, and
+  "Offline" without a network (no retry until a sync succeeds).
+
+- **Lists sort on the date they show, as Gmail.** Every list orders,
+  groups and pages on the conversation's latest message, the date on the
+  row. Your own reply now moves a conversation up in the Inbox, and a row
+  dated 10 Sep no longer sits among the 9 Sep ones.
+
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that
   stick (behind the Calendar build switch).** A click on an event now
   selects it; a double click, or Return or Space, opens its details; a

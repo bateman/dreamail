@@ -2,10 +2,10 @@ import XCTest
 import GRDB
 
 /// The inbox-style lists (Inbox, Promotions, Social, per-account inbox) sort
-/// by `COALESCE(lastInboundDate, lastDate) DESC, id DESC`. Migration v42 adds
-/// expression indexes that end in that exact key so SQLite can walk rows in
-/// order and stop after one page, instead of sorting every match in a temp
-/// B-tree first.
+/// by `lastDate DESC, id DESC`, as every list (DEC-122). Migration v83 keeps
+/// indexes that end in that exact key so SQLite can walk rows in order and
+/// stop after one page, instead of sorting every match in a temp B-tree
+/// first.
 ///
 /// SQLite only uses an expression index when the query's expression matches
 /// the index's, and only uses the index for ORDER BY when every column ahead
@@ -43,7 +43,7 @@ final class ThreadListIndexTests: XCTestCase {
     }
 
     private func page(_ q: QueryInterfaceRequest<MailThread>) -> QueryInterfaceRequest<MailThread> {
-        q.order(sql: ThreadListQuery.orderSQL(inboundSort: true))
+        q.order(sql: ThreadListQuery.orderSQL)
             .limit(ThreadListPaging.probeLimit())
     }
 
@@ -77,7 +77,7 @@ final class ThreadListIndexTests: XCTestCase {
     func testInboxLoadOlderWalksSortIndex() throws {
         try makeDB().read { db in
             let q = withPromoSocialHidden(ThreadListQuery.inbox())
-                .filter(sql: ThreadListPaging.olderThanSQL(inboundSort: true),
+                .filter(sql: ThreadListPaging.olderThanSQL,
                         arguments: [Date(), Date(), "a:x"])
             let p = try plan(db, page(q))
             assertIndexedOrder(p, index: "_sort")

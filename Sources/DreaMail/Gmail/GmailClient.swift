@@ -13,6 +13,18 @@ struct GMessageList: Decodable {
     let nextPageToken: String?
 }
 
+struct GThreadList: Decodable {
+    struct Ref: Decodable { let id: String }
+    let threads: [Ref]?
+    let nextPageToken: String?
+}
+
+/// `threads.get`: the conversation's messages, oldest first.
+struct GThread: Decodable, Sendable {
+    let id: String
+    let messages: [GMessage]?
+}
+
 struct GMessage: Decodable, Sendable {
     struct Header: Decodable, Sendable { let name: String; let value: String }
     struct Body: Decodable, Sendable { let data: String?; let attachmentId: String?; let size: Int? }
@@ -659,6 +671,21 @@ actor GmailClient {
         return q
     }
 
+    /// `threads.list` for the on-demand older pages (DEC-122). Same query
+    /// items as `messages.list`; spam and trash are never asked for.
+    func listThreads(query: String?, labelIds: [String], pageToken: String?,
+                     maxResults: Int) async throws -> GThreadList {
+        let q = Self.listMessagesQuery(
+            query: query, labelIds: labelIds, pageToken: pageToken,
+            maxResults: maxResults, includeSpamTrash: false)
+        return try await request("GET", "/threads", query: q)
+    }
+
+    /// One whole conversation, bodies included (`format=full`).
+    func getThread(id: String) async throws -> GThread {
+        try await request("GET", "/threads/\(Self.pathSegment(id))", query: ["format": "full"])
+    }
+
     func getMessage(id: String, format: String = "full") async throws -> GMessage {
         let data = try await requestData("GET", "/messages/\(id)", query: ["format": format])
         return try await Self.decodeMessageOffActor(data)
@@ -721,7 +748,7 @@ actor GmailClient {
         if path == "/labels" && method == "POST" { return 5 }
         if path.hasPrefix("/labels/") && (method == "PATCH" || method == "DELETE") { return 5 }
         if path.hasPrefix("/settings/filters") && method != "GET" { return 5 }
-        if path == "/messages" { return 5 }
+        if path == "/messages" || path == "/threads" { return 5 }
         if path == "/messages/send" { return 100 }
         if path == "/messages/batchModify" { return 50 }
         if path.contains("/attachments/") { return 20 }

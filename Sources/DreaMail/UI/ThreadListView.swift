@@ -111,6 +111,13 @@ struct ThreadListView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+        } else if store.isLoadingMore {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Loading older messages…")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
         } else {
             let title = emptyViewTitle
             ContentUnavailableView(
@@ -337,14 +344,9 @@ struct ThreadListView: View {
     }
 
     private func groupedByDate(_ threads: [MailThread]) -> [(String, [MailThread])] {
-        // Bucket by the same activity date the list is ordered on. Inbox-style
-        // views use lastInboundDate so replying does not re-hoist a thread
-        // into the "Today" section (SQL inbound sort alone only orders
-        // *within* buckets).
-        let inbound = MailStore.usesInboundSort(for: store.selectedView)
-        return ThreadDateSections.group(threads) {
-            ThreadListPaging.activityDate(of: $0, inboundSort: inbound)
-        }
+        // Bucket by the date the list is ordered on and the row shows
+        // (`lastDate`): as Gmail, your own reply bumps the conversation.
+        ThreadDateSections.group(threads) { $0.lastDate }
     }
 
     private func partition(_ threads: [MailThread], _ yes: String, _ no: String,
@@ -882,7 +884,18 @@ private struct ThreadListSections: View, Equatable {
                 .padding(.top, Self.sectionGap * fontScale - Self.systemHeaderTopInset)
             }
         }
-        if store.hasMoreThreads || store.isLoadingMore {
+        if store.olderMailOffline {
+            // DEC-122: no network for older mail. No automatic retry; the
+            // footer comes back once a sync succeeds.
+            Section {
+                Text("Offline")
+                    .font(.system(size: 12 * fontScale))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("threadListOlderFooter.offline")
+            }
+        } else if store.hasMoreThreads || store.isLoadingMore {
             Section {
                 Button {
                     store.loadMoreThreads()
@@ -891,7 +904,7 @@ private struct ThreadListSections: View, Equatable {
                         Spacer()
                         if store.isLoadingMore {
                             ProgressView().controlSize(.small)
-                            Text("Loading older…")
+                            Text("Loading older messages…")
                                 .font(.system(size: 12 * fontScale))
                                 .foregroundStyle(.secondary)
                         } else {
@@ -905,7 +918,9 @@ private struct ThreadListSections: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isLoadingMore)
-                // Near-end auto-load so deep scroll feels continuous.
+                .accessibilityIdentifier("threadListOlderFooter")
+                // Near-end auto-load so deep scroll feels continuous: the
+                // cache first, then Gmail (DEC-122).
                 .onAppear { store.loadMoreThreads() }
             }
         }

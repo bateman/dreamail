@@ -153,6 +153,6 @@ final class TrashUndoRoundTripTests: XCTestCase {
         XCTAssertTrue(ThreadListOptimistic.shouldReinsertAbsent(
             threadAccountId: account, activeAccountId: nil, committedSearchActive: false))
         XCTAssertEqual(ThreadListOptimistic.plan(leavesCurrentList: false).effect, .updateInPlace)
-        XCTAssertEqual(ThreadListOptimistic.insertionIndex(for: restored, in: list, inboundSort: true), 1)
+        XCTAssertEqual(ThreadListOptimistic.insertionIndex(for: restored, in: list), 1)
     }
 }

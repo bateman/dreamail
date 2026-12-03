@@ -445,7 +445,10 @@ final class MailStore {
     /// monitor reports none. Cleared by the next request that succeeds. Drives
     /// the "Offline" sync control and routes edits/drafts/sends into the
     /// offline queues instead of the error banner.
-    var isOffline = false
+    var isOffline = false {
+        // Back online: the older-mail footer may try Gmail again, once.
+        didSet { if !isOffline, olderMail.phase == .offline { olderMail.phase = .idle } }
+    }
     /// Drafts saved while offline (the Outbox). Uploaded on reconnect.
     var localDrafts: [LocalDraft] = []
     /// Drafts of encrypted messages, on this Mac only (DEC-097): shown in
@@ -3313,7 +3316,6 @@ struct ComposeRequest: Identifiable {
                 // Non-search: keep the filtered request so Priority candidates
                 // can re-use the same base+chips+account scope after the page fetch.
                 var listRequest: QueryInterfaceRequest<MailThread>?
-                var inboundSort = false
                 let result: [MailThread] = try PerfMetrics.measure(
                     .reloadList, meta: "\(reloadKind) limit=\(windowLimit)"
                 ) {
@@ -3338,10 +3340,8 @@ struct ComposeRequest: Identifiable {
                         if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
                         q = CategoryRows.restrict(q, view: view, activeAccount: activeAccount,
                                                   off: categoryOff)
-                        let inbound = MailStore.usesInboundSort(for: view)
-                        inboundSort = inbound
                         listRequest = q
-                        return try q.order(sql: ThreadListQuery.orderSQL(inboundSort: inbound))
+                        return try q.order(sql: ThreadListQuery.orderSQL)
                             .limit(fetchLimit).fetchAll(db)
                     }
                 }
@@ -3349,8 +3349,7 @@ struct ComposeRequest: Identifiable {
                 // Paging cursor from the unmerged page only — Priority merge
                 // can append older starred candidates that must not advance
                 // the Load-older watermark.
-                let nextCursor = ThreadListPaging.nextCursor(
-                    after: page, inboundSort: inboundSort)
+                let nextCursor = ThreadListPaging.nextCursor(after: page)
                 // Inbox Priority: merge deterministic candidates so stars outside
                 // the page window still pin. hasMore stays on the original probe.
                 var listPage = page
@@ -3362,11 +3361,10 @@ struct ComposeRequest: Identifiable {
                        hiddenCategories: priorityHiddenCategories,
                        categoryRowsOff: categoryOff,
                        newerThan: PrioritySplit.cutoff(days: priorityWindowDays),
-                       maxCount: priorityMaxCount,
-                       inboundSort: inboundSort) {
+                       maxCount: priorityMaxCount) {
                     let candidates = try candReq.fetchAll(db)
                     listPage = PriorityCandidates.merge(
-                        page: page, candidates: candidates, inboundSort: inboundSort)
+                        page: page, candidates: candidates)
                 }
                 var projected = Set<String>()
                 if search.isEmpty ? view == .trash
@@ -3510,9 +3508,15 @@ struct ComposeRequest: Identifiable {
         threadContentToken &+= 1
     }
 
-    /// Whether the current list window may have older rows past the loaded depth.
-    var hasMoreThreads: Bool { listCursor != nil }
-    var isLoadingMore: Bool { loadMoreTask != nil }
+    /// Whether the current list window may have older rows past the loaded
+    /// depth: in the cache, or on Gmail (DEC-122).
+    var hasMoreThreads: Bool { listCursor != nil || canLoadOlderFromGmail }
+    var isLoadingMore: Bool { loadMoreTask != nil || olderMail.phase == .loading }
+    /// The last try for older mail on Gmail had no network.
+    var olderMailOffline: Bool { listCursor == nil && olderMail.phase == .offline }
+    /// Older mail on Gmail for the current list (DEC-122).
+    private(set) var olderMail = OlderMail.Paging()
+    private var olderMailTask: Task<Void, Never>?
     /// Cursor after the last loaded thread (for `loadMoreThreads`).
     private var listCursor: ThreadListCursor?
     private var loadMoreTask: Task<Void, Never>?
@@ -3528,6 +3532,9 @@ struct ComposeRequest: Identifiable {
         loadMoreTask?.cancel()
         loadMoreTask = nil
         loadMoreToken = UUID()
+        olderMailTask?.cancel()
+        olderMailTask = nil
+        olderMail = OlderMail.Paging()
     }
 
     /// Append the next page of threads older than the current window.
@@ -3535,7 +3542,11 @@ struct ComposeRequest: Identifiable {
     func loadMoreThreads() {
         guard !isShuttingDown else { return }
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
-        guard search.isEmpty, let cursor = listCursor, loadMoreTask == nil else { return }
+        guard search.isEmpty, loadMoreTask == nil else { return }
+        guard let cursor = listCursor else {
+            loadOlderFromGmail()
+            return
+        }
         let generation = threadReloadGeneration
         let token = UUID()
         loadMoreToken = token
@@ -3570,10 +3581,9 @@ struct ComposeRequest: Identifiable {
                     if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
                     q = CategoryRows.restrict(q, view: view, activeAccount: activeAccount,
                                               off: categoryOff)
-                    let inbound = MailStore.usesInboundSort(for: view)
-                    q = q.filter(sql: ThreadListPaging.olderThanSQL(inboundSort: inbound),
+                    q = q.filter(sql: ThreadListPaging.olderThanSQL,
                                  arguments: [cursor.sortDate, cursor.sortDate, cursor.id])
-                    let rows = try q.order(sql: ThreadListQuery.orderSQL(inboundSort: inbound))
+                    let rows = try q.order(sql: ThreadListQuery.orderSQL)
                         .limit(ThreadListPaging.probeLimit()).fetchAll(db)
                     return ThreadListPaging.splitPage(rows)
                 }
@@ -3583,6 +3593,7 @@ struct ComposeRequest: Identifiable {
                 await MainActor.run {
                     guard let self, generation == self.threadReloadGeneration else { return }
                     self.listCursor = nil
+                    self.loadOlderFromGmail()
                 }
                 return
             }
@@ -3620,19 +3631,122 @@ struct ComposeRequest: Identifiable {
                 // Cursor from this fetched page only — not self.threads, which
                 // may still hold older Priority-merged candidates past the
                 // true page bottom.
-                let inbound = MailStore.usesInboundSort(for: self.selectedView)
-                self.listCursor = split.hasMore ? ThreadListPaging.nextCursor(
-                    after: page, inboundSort: inbound) : nil
+                self.listCursor = split.hasMore
+                    ? ThreadListPaging.nextCursor(after: page) : nil
+                // The cache is used up at the list's end: Gmail next.
+                if !split.hasMore { self.loadOlderFromGmail() }
             }
         }
     }
 
-    /// Inbox-style views sort by last *inbound* so own replies don't reshuffle.
-    nonisolated static func usesInboundSort(for view: MailboxView) -> Bool {
-        switch view {
-        case .inbox, .promotions, .social, .account: return true
-        default: return false
+    // MARK: - Older mail from Gmail (DEC-122)
+
+    /// The list has shown every cached row and Gmail may have older ones.
+    private var canLoadOlderFromGmail: Bool {
+        committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
+            && olderMail.phase != .exhausted
+            && olderMailSpec != nil
+    }
+
+    /// The current view's Gmail listing. Demo mode has one only with
+    /// `DREAMAIL_DEMO_OLDER=1` (UI tests), served from fictional pages.
+    private var olderMailSpec: OlderMail.Spec? {
+        if demoMode, !DemoSeed.servesOlderPages { return nil }
+        return OlderMail.spec(for: selectedView)
+    }
+
+    /// Fetches the next page of older conversations from Gmail for every
+    /// account in the list's scope, stores them, and reloads the list as
+    /// each chunk lands. One fetch at a time. Offline stops until a sync
+    /// succeeds (no retry loop). A page with nothing to download (all
+    /// cached) moves on to the next, up to `OlderMail.maxSkippedPages`.
+    private func loadOlderFromGmail() {
+        guard !isShuttingDown, olderMailTask == nil, olderMail.phase == .idle,
+              committedSearch.trimmingCharacters(in: .whitespaces).isEmpty,
+              let spec = olderMailSpec, storageState.allowsWrites else { return }
+        let targets = OlderMail.targets(
+            spec: spec, activeAccount: activeAccountId, accounts: accounts.map(\.id),
+            exhausted: olderMail.exhausted,
+            windowDays: { SyncEngine.syncWindowDays(for: $0) })
+        guard !targets.isEmpty else {
+            olderMail.phase = .exhausted
+            return
         }
+        if !olderMail.started {
+            olderMail.started = true
+            olderMail.before = threads.last?.lastDate
+        }
+        olderMail.phase = .loading
+        let oldestShown = olderMail.before
+        let pagingId = olderMail.id
+        let pool = db
+        olderMailTask = Task { [weak self] in
+            guard let self else { return }
+            var failure: Error?
+            let onChunk: @Sendable (Set<String>) -> Void = { keys in
+                Task { @MainActor [weak self] in self?.showOlderChunk(keys, pagingId: pagingId) }
+            }
+            accountLoop: for account in targets {
+                let query = OlderMail.query(spec, before: OlderMail.bound(
+                    oldestShown: oldestShown,
+                    windowDays: SyncEngine.syncWindowDays(for: account), now: Date()))
+                if self.demoMode, account != DemoSeed.account {
+                    // Only the demo account has fictional older pages.
+                    self.olderMail.record(account: account, nextPageToken: nil)
+                    continue
+                }
+                var token = self.olderMail.tokens[account]
+                var skipped = 0
+                let engine: SyncEngine? = self.demoMode
+                    ? nil : (self.engines[account] ?? SyncEngine(accountId: account))
+                if let engine { self.engines[account] = engine }
+                while true {
+                    guard !Task.isCancelled else { return }
+                    let page: SyncEngine.OlderPage
+                    do {
+                        if let engine {
+                            page = try await engine.fetchOlderPage(
+                                query: query, labelIds: spec.labelIds, pageToken: token,
+                                onChunk: onChunk)
+                        } else {
+                            page = try await DemoSeed.olderPage(
+                                pool, pageToken: token, onChunk: onChunk)
+                        }
+                    } catch {
+                        if let engine {
+                            self.applyThreadContentChange(await engine.drainContentChange())
+                        }
+                        guard !Task.isCancelled else { return }
+                        failure = error
+                        break accountLoop
+                    }
+                    if let engine {
+                        self.applyThreadContentChange(await engine.drainContentChange())
+                    }
+                    guard !Task.isCancelled else { return }
+                    token = page.nextPageToken
+                    self.olderMail.record(account: account, nextPageToken: token)
+                    skipped += page.storedThreads == 0 ? 1 : 0
+                    if page.storedThreads > 0 || token == nil
+                        || skipped >= OlderMail.maxSkippedPages { break }
+                }
+            }
+            self.olderMailTask = nil
+            let allDone = targets.allSatisfy { self.olderMail.exhausted.contains($0) }
+            let phase = OlderMail.phase(after: failure, allDone: allDone)
+            if phase == .offline { self.isOffline = true }
+            if let failure, phase != .offline { self.lastError = failure.localizedDescription }
+            self.olderMail.phase = phase
+            self.reloadThreads()
+        }
+    }
+
+    /// A chunk of older conversations was stored: widen the list window by
+    /// as many rows and reload, so they appear below the ones shown.
+    private func showOlderChunk(_ keys: Set<String>, pagingId: UUID) {
+        guard !isShuttingDown, olderMail.id == pagingId else { return }
+        listWindowLimit = max(listWindowLimit, threads.count) + keys.count
+        reloadThreads()
     }
 
     // MARK: - Server-side search

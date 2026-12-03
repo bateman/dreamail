@@ -34,6 +34,15 @@ enum WindowBackfill {
         storedWindow != days || listedWindow != days
     }
 
+    /// Whether a pass removes local mail outside the window: only when the
+    /// user changed the window (`storedWindow` is the one last pruned to),
+    /// and never for "Everything" (0). Mail loaded while scrolling (DEC-122)
+    /// lies outside the window on purpose: no routine pass removes it, a
+    /// window change does.
+    static func prunesLocalMail(storedWindow: Int, days: Int) -> Bool {
+        storedWindow != days && days != 0
+    }
+
     /// Progress of one capped `messages.list` loop.
     struct ListingCap {
         let limit: Int

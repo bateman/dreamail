@@ -306,15 +306,11 @@ enum ThreadListOptimistic {
         return (.updateInPlace, .none)
     }
 
-    /// Insertion position matching `ORDER BY sortDate DESC, id DESC`.
+    /// Insertion position matching `ORDER BY lastDate DESC, id DESC`.
     /// Used when Undo restores a row that was optimistically removed.
-    static func insertionIndex(for thread: MailThread, in rows: [MailThread],
-                               inboundSort: Bool) -> Int {
-        let key = ThreadListPaging.activityDate(of: thread, inboundSort: inboundSort)
-        return rows.firstIndex { existing in
-            let existingKey = ThreadListPaging.activityDate(
-                of: existing, inboundSort: inboundSort)
-            if existingKey != key { return existingKey < key }
+    static func insertionIndex(for thread: MailThread, in rows: [MailThread]) -> Int {
+        rows.firstIndex { existing in
+            if existing.lastDate != thread.lastDate { return existing.lastDate < thread.lastDate }
             return existing.id < thread.id
         } ?? rows.endIndex
     }

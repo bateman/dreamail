@@ -35,8 +35,7 @@ enum PriorityCandidates {
         hiddenCategories: Set<String> = [],
         categoryRowsOff: Set<String> = [],
         newerThan: Date? = nil,
-        maxCount: Int = 0,
-        inboundSort: Bool = true
+        maxCount: Int = 0
     ) -> QueryInterfaceRequest<MailThread>? {
         var q: QueryInterfaceRequest<MailThread>
         switch mode {
@@ -51,8 +50,7 @@ enum PriorityCandidates {
         if let newerThan {
             q = q.filter(Column("lastDate") >= newerThan)
         }
-        let key = ThreadListPaging.sortDateSQL(inboundSort: inboundSort)
-        return q.order(sql: "\(key) DESC, id DESC")
+        return q.order(sql: ThreadListQuery.orderSQL)
             .limit(fetchLimit(maxCount: maxCount))
     }
 
@@ -91,20 +89,14 @@ enum PriorityCandidates {
     /// Merge using list sort: activity date DESC, then id DESC.
     static func merge(
         page: [MailThread],
-        candidates: [MailThread],
-        inboundSort: Bool = true
+        candidates: [MailThread]
     ) -> [MailThread] {
-        merge(page: page, candidates: candidates) { a, b in
-            isInListOrder(a, b, inboundSort: inboundSort)
-        }
+        merge(page: page, candidates: candidates, areInListOrder: isInListOrder)
     }
 
-    /// True when `a` should appear before `b` under date DESC, id DESC.
-    static func isInListOrder(_ a: MailThread, _ b: MailThread,
-                              inboundSort: Bool = true) -> Bool {
-        let da = ThreadListPaging.activityDate(of: a, inboundSort: inboundSort)
-        let db = ThreadListPaging.activityDate(of: b, inboundSort: inboundSort)
-        if da != db { return da > db }
+    /// True when `a` should appear before `b` under lastDate DESC, id DESC.
+    static func isInListOrder(_ a: MailThread, _ b: MailThread) -> Bool {
+        if a.lastDate != b.lastDate { return a.lastDate > b.lastDate }
         return a.id > b.id
     }
 
