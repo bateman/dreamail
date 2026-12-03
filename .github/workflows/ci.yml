@@ -189,8 +189,8 @@ jobs:
     # start a second, manual run for the same commit. Skipped like `test`
     # (same condition) when `changes` found a docs-only change; a release and
     # a manual run always build. A skipped shard reports the unexpanded name
-    # `UI smoke tests (${{ matrix.shard }} of ...)`: harmless while the shards
-    # are not required checks; a required check would wait forever on it.
+    # `UI smoke tests (${{ matrix.shard }} of ...)`, and a required check
+    # would wait forever on it: main requires `CI result` (the last job).
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: xcode-27
@@ -474,3 +474,22 @@ jobs:
           path: ${{ runner.temp }}/ui-failure
           retention-days: 7
           if-no-files-found: warn
+
+  # The one check main's ruleset requires, under a name that never changes:
+  # a matrix shard that is skipped reports its unexpanded name, so the
+  # shards themselves cannot be required. It runs whatever happened above
+  # and fails unless every job passed or was skipped (a docs-only change).
+  # A failed, cancelled or timed-out job fails it.
+  ci-result:
+    name: CI result
+    needs: [workflow-hardening, changes, test, ui-test, ui-test-calendar, ui-test-chat]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check that every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null
