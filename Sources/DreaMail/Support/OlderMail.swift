@@ -19,6 +19,21 @@ enum OlderMail {
     /// shows each chunk as it lands instead of waiting for the whole page.
     static let chunkSize = 10
 
+    /// The first chunk is small, so the first rows show in seconds.
+    static let firstChunkSize = 3
+
+    /// Chunk boundaries for `count` conversations.
+    static func chunks(_ count: Int) -> [Range<Int>] {
+        var out: [Range<Int>] = []
+        var start = 0
+        while start < count {
+            let size = out.isEmpty ? firstChunkSize : chunkSize
+            out.append(start..<min(start + size, count))
+            start += size
+        }
+        return out
+    }
+
     /// What Gmail is asked for one view. `accountId` nil: every account.
     struct Spec: Equatable, Sendable {
         var query: String?
@@ -97,6 +112,16 @@ enum OlderMail {
                         exhausted: Set<String>, windowDays: (String) -> Int) -> [String] {
         let scope = spec.accountId.map { [$0] } ?? activeAccount.map { [$0] } ?? accounts
         return scope.filter { !exhausted.contains($0) && windowDays($0) > 0 }
+    }
+
+    /// The account to page next in a list of several: the one whose oldest
+    /// row shown is newest (an account with no row shown first). Its end is
+    /// the list's end, so a page of another account never lands above rows
+    /// already scrolled past.
+    static func nextAccount(_ candidates: [String], oldestShown: [String: Date]) -> String? {
+        candidates.max { a, b in
+            (oldestShown[a] ?? .distantFuture) < (oldestShown[b] ?? .distantFuture)
+        }
     }
 
     /// Footer state of one list.

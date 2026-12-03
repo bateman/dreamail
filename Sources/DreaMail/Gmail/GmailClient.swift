@@ -682,8 +682,13 @@ actor GmailClient {
     }
 
     /// One whole conversation, bodies included (`format=full`).
+    /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
     func getThread(id: String) async throws -> GThread {
-        try await request("GET", "/threads/\(Self.pathSegment(id))", query: ["format": "full"])
+        let data = try await requestData(
+            "GET", "/threads/\(Self.pathSegment(id))", query: ["format": "full"])
+        return try await Task.detached(priority: .userInitiated) {
+            try JSONDecoder().decode(GThread.self, from: data)
+        }.value
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {

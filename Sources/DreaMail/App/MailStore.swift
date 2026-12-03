@@ -1871,6 +1871,9 @@ struct ComposeRequest: Identifiable {
             sidebarSelections.remember(selectedView, for: activeAccountId,
                                        threadId: selectedThreadId)
         }
+        // Another scope is another list, even with the same view: its own
+        // depth and its own older-mail paging (DEC-122).
+        if id != activeAccountId { resetListWindow() }
         activeAccountId = id
         let restored = keepView
             ? selectedView : sidebarSelections.view(for: id, resolve: resolveSidebarView)
@@ -2895,6 +2898,7 @@ struct ComposeRequest: Identifiable {
             dueSweepTask,
             accountSignInTask,
             serverSearchTask,
+            olderMailTask,
             classificationTask,
             photoLoadTask,
         ].compactMap { $0 } + photoRefreshTasks.values.map(\.task)
@@ -3662,10 +3666,24 @@ struct ComposeRequest: Identifiable {
     // MARK: - Older mail from Gmail (DEC-122)
 
     /// The list has shown every cached row and Gmail may have older ones.
+    /// Not under filter chips: the Gmail page is the view's, not the
+    /// filtered list's, so most of it would be stored and never shown.
     private var canLoadOlderFromGmail: Bool {
         committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
             && olderMail.phase != .exhausted
+            && chips == FilterChips.initial(for: selectedView)
+            && storageState.allowsWrites
             && olderMailSpec != nil
+    }
+
+    /// Stops an older-mail download and forgets the list's paging; returns
+    /// the task so a caller about to delete rows can await it.
+    func stopOlderMailFetch() -> Task<Void, Never>? {
+        let task = olderMailTask
+        task?.cancel()
+        olderMailTask = nil
+        olderMail = OlderMail.Paging()
+        return task
     }
 
     /// The current view's Gmail listing. Demo mode has one only with
@@ -3682,12 +3700,17 @@ struct ComposeRequest: Identifiable {
     /// cached) moves on to the next, up to `OlderMail.maxSkippedPages`.
     private func loadOlderFromGmail() {
         guard !isShuttingDown, olderMailTask == nil, olderMail.phase == .idle,
-              committedSearch.trimmingCharacters(in: .whitespaces).isEmpty,
-              let spec = olderMailSpec, storageState.allowsWrites else { return }
-        let targets = OlderMail.targets(
+              canLoadOlderFromGmail, let spec = olderMailSpec else { return }
+        let candidates = OlderMail.targets(
             spec: spec, activeAccount: activeAccountId, accounts: accounts.map(\.id),
             exhausted: olderMail.exhausted,
             windowDays: { SyncEngine.syncWindowDays(for: $0) })
+        // One account per scroll: the one whose oldest row shown is newest
+        // is the list's true end, so pages of the accounts stay in step.
+        let oldestShown = Dictionary(threads.map { ($0.accountId, $0.lastDate) },
+                                     uniquingKeysWith: { min($0, $1) })
+        let targets = OlderMail.nextAccount(candidates, oldestShown: oldestShown)
+            .map { [$0] } ?? []
         guard !targets.isEmpty else {
             olderMail.phase = .exhausted
             return
@@ -3697,7 +3720,7 @@ struct ComposeRequest: Identifiable {
             olderMail.before = threads.last?.lastDate
         }
         olderMail.phase = .loading
-        let oldestShown = olderMail.before
+        let pagingBefore = olderMail.before
         let pagingId = olderMail.id
         let pool = db
         let onChunk: @Sendable (Set<String>) -> Void = { [weak self] keys in
@@ -3708,7 +3731,7 @@ struct ComposeRequest: Identifiable {
             var failure: Error?
             accountLoop: for account in targets {
                 let query = OlderMail.query(spec, before: OlderMail.bound(
-                    oldestShown: oldestShown,
+                    oldestShown: pagingBefore,
                     windowDays: SyncEngine.syncWindowDays(for: account), now: Date()))
                 if self.demoMode, account != DemoSeed.account {
                     // Only the demo account has fictional older pages.
@@ -3752,7 +3775,7 @@ struct ComposeRequest: Identifiable {
                 }
             }
             self.olderMailTask = nil
-            let allDone = targets.allSatisfy { self.olderMail.exhausted.contains($0) }
+            let allDone = candidates.allSatisfy { self.olderMail.exhausted.contains($0) }
             let phase = OlderMail.phase(after: failure, allDone: allDone)
             if phase == .offline { self.isOffline = true }
             if let failure, phase != .offline { self.lastError = failure.localizedDescription }

@@ -1171,8 +1171,8 @@ actor SyncEngine {
         }
         let toFetch = OlderMail.threadsToFetch(listed: listed, cached: cached)
         var stored = 0
-        for start in stride(from: 0, to: toFetch.count, by: OlderMail.chunkSize) {
-            let ids = Array(toFetch[start..<min(start + OlderMail.chunkSize, toFetch.count)])
+        for range in OlderMail.chunks(toFetch.count) {
+            let ids = Array(toFetch[range])
             // One chunk at once; the client's quota pacing spaces the calls.
             let gmail = client
             let results = await withTaskGroup(of: Result<GThread, Error>.self) { group in

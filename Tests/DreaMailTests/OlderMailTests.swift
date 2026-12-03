@@ -87,6 +87,25 @@ final class OlderMailTests: XCTestCase {
             ["d@example.com"])
     }
 
+    /// Unified inbox: the account whose oldest row is newest pages next, so
+    /// no page lands above rows already scrolled past.
+    func testNextAccountIsTheOneEndingTheList() {
+        let now = Date()
+        let shown = ["a@example.com": now.addingTimeInterval(-120 * 86_400),
+                     "b@example.com": now.addingTimeInterval(-400 * 86_400)]
+        XCTAssertEqual(OlderMail.nextAccount(["a@example.com", "b@example.com"], oldestShown: shown),
+                       "a@example.com")
+        XCTAssertEqual(OlderMail.nextAccount(["b@example.com", "c@example.com"], oldestShown: shown),
+                       "c@example.com", "an account with nothing shown comes first")
+        XCTAssertNil(OlderMail.nextAccount([], oldestShown: shown))
+    }
+
+    func testFirstChunkIsSmallThenTens() {
+        XCTAssertEqual(OlderMail.chunks(25), [0..<3, 3..<13, 13..<23, 23..<25])
+        XCTAssertEqual(OlderMail.chunks(2), [0..<2])
+        XCTAssertEqual(OlderMail.chunks(0), [])
+    }
+
     func testPagingRecordsTokensUntilGmailHasNoMore() {
         var paging = OlderMail.Paging()
         paging.record(account: account, nextPageToken: "p2")

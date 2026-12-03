@@ -125,6 +125,9 @@ struct ThreadListView: View {
                 systemImage: title.1,
                 description: Text(title.2)
             )
+            // Nothing cached here (a label whose mail is all older than the
+            // window): ask Gmail, as at the end of a list (DEC-122).
+            .onAppear { if store.hasMoreThreads { store.loadMoreThreads() } }
         }
     }
 
