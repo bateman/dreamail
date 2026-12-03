@@ -671,7 +671,7 @@ actor GmailClient {
         return q
     }
 
-    /// `threads.list` for the on-demand older pages (DEC-122). Same query
+    /// `threads.list` for the on-demand older pages (DEC-124). Same query
     /// items as `messages.list`; spam and trash are never asked for.
     func listThreads(query: String?, labelIds: [String], pageToken: String?,
                      maxResults: Int) async throws -> GThreadList {

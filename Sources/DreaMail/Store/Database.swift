@@ -59,7 +59,7 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// Newest *inbound* message date (excludes pure outbound: SENT-without-INBOX,
     /// DRAFT, From=mailbox without INBOX). Nil when the thread has only own
     /// outbound. Not a list sort key: every list sorts, sections and pages on
-    /// `lastDate`, the date the row shows (DEC-122, as Gmail). Used by
+    /// `lastDate`, the date the row shows (DEC-124, as Gmail). Used by
     /// "remind if no reply" (cancels only when this advances past
     /// `reminderSetAt`), snooze wake and new-mail notifications.
     var lastInboundDate: Date? = nil
@@ -3166,11 +3166,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v82") { db in
             try CalendarPanelStore.addAnswerColumns(db)
         }
-        // v83: the inbox-style lists sort on `lastDate`, the date the row
-        // shows, as every other list (DEC-122). The v42 indexes ended in
+        // v86: the inbox-style lists sort on `lastDate`, the date the row
+        // shows, as every other list (DEC-124). The v42 indexes ended in
         // `COALESCE(lastInboundDate, lastDate)`; the same four now end in the
         // new key, so a page still walks an index (ThreadListIndexTests).
-        m.registerMigration("v83") { db in
+        m.registerMigration("v86") { db in
             for name in ["thread_inbox_sort", "thread_account_inbox_sort",
                          "thread_promotions_sort", "thread_social_sort"] {
                 try db.execute(sql: "DROP INDEX IF EXISTS \(name)")

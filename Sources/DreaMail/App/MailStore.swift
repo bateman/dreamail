@@ -1872,7 +1872,7 @@ struct ComposeRequest: Identifiable {
                                        threadId: selectedThreadId)
         }
         // Another scope is another list, even with the same view: its own
-        // depth and its own older-mail paging (DEC-122).
+        // depth and its own older-mail paging (DEC-124).
         if id != activeAccountId { resetListWindow() }
         activeAccountId = id
         let restored = keepView
@@ -3533,12 +3533,12 @@ struct ComposeRequest: Identifiable {
     }
 
     /// Whether the current list window may have older rows past the loaded
-    /// depth: in the cache, or on Gmail (DEC-122).
+    /// depth: in the cache, or on Gmail (DEC-124).
     var hasMoreThreads: Bool { listCursor != nil || canLoadOlderFromGmail }
     var isLoadingMore: Bool { loadMoreTask != nil || olderMail.phase == .loading }
     /// The last try for older mail on Gmail had no network.
     var olderMailOffline: Bool { listCursor == nil && olderMail.phase == .offline }
-    /// Older mail on Gmail for the current list (DEC-122).
+    /// Older mail on Gmail for the current list (DEC-124).
     private(set) var olderMail = OlderMail.Paging()
     private var olderMailTask: Task<Void, Never>?
     /// Cursor after the last loaded thread (for `loadMoreThreads`).
@@ -3663,7 +3663,7 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    // MARK: - Older mail from Gmail (DEC-122)
+    // MARK: - Older mail from Gmail (DEC-124)
 
     /// The list has shown every cached row and Gmail may have older ones.
     /// Not under filter chips: the Gmail page is the view's, not the

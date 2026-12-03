@@ -126,7 +126,7 @@ struct ThreadListView: View {
                 description: Text(title.2)
             )
             // Nothing cached here (a label whose mail is all older than the
-            // window): ask Gmail, as at the end of a list (DEC-122).
+            // window): ask Gmail, as at the end of a list (DEC-124).
             .onAppear { if store.hasMoreThreads { store.loadMoreThreads() } }
         }
     }
@@ -893,7 +893,7 @@ private struct ThreadListSections: View, Equatable {
             }
         }
         if store.olderMailOffline {
-            // DEC-122: no network for older mail. No automatic retry; the
+            // DEC-124: no network for older mail. No automatic retry; the
             // footer comes back once a sync succeeds.
             Section {
                 Text("Offline")
@@ -928,7 +928,7 @@ private struct ThreadListSections: View, Equatable {
                 .disabled(store.isLoadingMore)
                 .accessibilityIdentifier("threadListOlderFooter")
                 // Near-end auto-load so deep scroll feels continuous: the
-                // cache first, then Gmail (DEC-122).
+                // cache first, then Gmail (DEC-124).
                 .onAppear { store.loadMoreThreads() }
             }
         }

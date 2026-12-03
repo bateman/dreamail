@@ -1,6 +1,6 @@
 import XCTest
 
-/// DEC-122: scrolling to the end of the Inbox loads older conversations from
+/// DEC-124: scrolling to the end of the Inbox loads older conversations from
 /// Gmail, past the sync window. The demo serves two fictional older pages
 /// (`DREAMAIL_DEMO_OLDER=1`, `DemoSeed.olderPage`), dated 120 days ago and
 /// older; no network.

@@ -524,7 +524,7 @@ final class ThreadDerivationTests: XCTestCase {
 
     // MARK: - lastDate (the list's one date) vs lastInboundDate
 
-    /// DEC-122, as Gmail: your reply is the conversation's date, so it bumps
+    /// DEC-124, as Gmail: your reply is the conversation's date, so it bumps
     /// the thread in the Inbox. `lastInboundDate` stays on their mail for
     /// "remind if no reply" and snooze wake only.
     func testOwnSentReplyBumpsLastDateAndHoldsInbound() throws {

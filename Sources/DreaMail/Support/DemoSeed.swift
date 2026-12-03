@@ -59,7 +59,7 @@ enum DemoSeed {
     }
     static let vipSenders: Set<String> = ["dana@brightloop.io", "priya@example.edu"]
 
-    // MARK: - Older pages (DEC-122)
+    // MARK: - Older pages (DEC-124)
 
     /// UI tests only (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_OLDER=1`): the
     /// demo inbox has older conversations "on Gmail", past the window, served

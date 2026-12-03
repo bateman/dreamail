@@ -1138,7 +1138,7 @@ actor SyncEngine {
             threadIds: batch.matchedThreadIds)
     }
 
-    /// One page of older conversations from Gmail (DEC-122).
+    /// One page of older conversations from Gmail (DEC-124).
     struct OlderPage: Sendable {
         /// Gmail's token for the next page; nil when Gmail has no more.
         var nextPageToken: String?

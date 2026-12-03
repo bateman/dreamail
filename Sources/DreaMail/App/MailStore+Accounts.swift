@@ -160,7 +160,7 @@ extension MailStore {
         // awaited below with the engine's pass.
         let firstSync = firstSyncTasks.removeValue(forKey: id)?.task
         firstSync?.cancel()
-        // An older-mail page (DEC-122) runs outside the pass: stopped too.
+        // An older-mail page (DEC-124) runs outside the pass: stopped too.
         let olderMailFetch = stopOlderMailFetch()
         // Taken now: the snooze release runs after the purge, with the
         // sign-in still in the Keychain until `removeOutsideDatabase`.

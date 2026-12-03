@@ -46,7 +46,7 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertNil(ThreadListPaging.nextCursor(after: []))
     }
 
-    /// DEC-122: the sort, the cursor and the row's date are one column.
+    /// DEC-124: the sort, the cursor and the row's date are one column.
     func testSortCursorAndDisplayUseTheSameDate() {
         XCTAssertEqual(ThreadListPaging.sortDateSQL, "lastDate")
         XCTAssertEqual(ThreadListQuery.orderSQL, "lastDate DESC, id DESC")
@@ -55,7 +55,7 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertFalse(ThreadListPaging.olderThanSQL.contains("lastInboundDate"))
     }
 
-    /// Headline contract (DEC-122, as Gmail): after you reply, the
+    /// Headline contract (DEC-124, as Gmail): after you reply, the
     /// conversation moves to the date of your reply. The section it sits in,
     /// its place in the list and the date on the row all follow `lastDate`.
     func testOwnReplyBumpsThreadIntoTodayAndSortsByShownDate() throws {

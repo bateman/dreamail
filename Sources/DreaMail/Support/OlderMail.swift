@@ -1,6 +1,6 @@
 import Foundation
 
-/// Older mail loaded from Gmail while scrolling (DEC-122).
+/// Older mail loaded from Gmail while scrolling (DEC-124).
 ///
 /// The sync window (`SyncEngine.syncWindowDays`) is what is downloaded in
 /// advance. When a server-backed list reaches its last cached row, the next

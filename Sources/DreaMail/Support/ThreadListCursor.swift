@@ -3,7 +3,7 @@ import Foundation
 /// Cursor for thread-list pages ordered by `lastDate DESC, id DESC`.
 /// `sortDate` is the thread's `lastDate`: the date the row shows, the date
 /// the list sorts on and the date this cursor pages on are one and the same
-/// (DEC-122, as Gmail: your own reply bumps the conversation).
+/// (DEC-124, as Gmail: your own reply bumps the conversation).
 struct ThreadListCursor: Equatable, Hashable {
     var sortDate: Date
     var id: String

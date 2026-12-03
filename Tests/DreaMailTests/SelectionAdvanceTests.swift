@@ -353,7 +353,7 @@ final class SelectionAdvanceTests: XCTestCase {
             1)
     }
 
-    /// DEC-122: Undo puts a row back by the date it shows, in every view.
+    /// DEC-124: Undo puts a row back by the date it shows, in every view.
     func testUndoInsertionUsesShownDateEvenWithOlderInbound() {
         let now = Date()
         let newest = fixtureThread(

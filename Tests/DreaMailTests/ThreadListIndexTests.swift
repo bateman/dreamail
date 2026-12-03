@@ -2,7 +2,7 @@ import XCTest
 import GRDB
 
 /// The inbox-style lists (Inbox, Promotions, Social, per-account inbox) sort
-/// by `lastDate DESC, id DESC`, as every list (DEC-122). Migration v83 keeps
+/// by `lastDate DESC, id DESC`, as every list (DEC-124). Migration v86 keeps
 /// indexes that end in that exact key so SQLite can walk rows in order and
 /// stop after one page, instead of sorting every match in a temp B-tree
 /// first.

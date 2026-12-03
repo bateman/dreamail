@@ -1,7 +1,7 @@
 import XCTest
 import GRDB
 
-/// DEC-122: older mail loaded from Gmail while scrolling, kept on the Mac.
+/// DEC-124: older mail loaded from Gmail while scrolling, kept on the Mac.
 /// The paging rules are pure; storage runs on a migrated in-memory database;
 /// the Gmail calls run over a stub transport.
 final class OlderMailTests: XCTestCase {
