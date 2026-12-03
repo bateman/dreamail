@@ -199,6 +199,40 @@ final class EmbeddedMessageTests: XCTestCase {
         XCTAssertFalse(meta.contains("https:"), "remote images stay blocked")
     }
 
+    /// A third party's style sheet would apply to the whole document (the
+    /// envelope and the header block included): it is dropped, and the
+    /// block contains what its inline styles draw.
+    func testAttachedMessageStyleSheetsAreDropped() {
+        let e = EmbeddedMessage(headers: [], text: "", html: """
+            <html><head><style>.dreamail-embedded-headers{display:none}</style>\
+            <link rel="stylesheet" href="https://example.net/a.css"></head>\
+            <body><p style="color:red">hi</p><STYLE>body{display:none}</style >\
+            <style>p{}
+            """)
+        XCTAssertFalse(e.html.lowercased().contains("<style"))
+        XCTAssertFalse(e.html.lowercased().contains("<link"))
+        XCTAssertFalse(e.html.contains("display:none"))
+        XCTAssertTrue(e.html.contains("<p style=\"color:red\">hi</p>"))
+        XCTAssertTrue(e.htmlBlock.contains("contain:paint"))
+    }
+
+    /// A VIP vouches for their own mail, not for the third-party message
+    /// they attached: its images need a click.
+    func testVIPDoesNotAutoLoadAnAttachedMessage() throws {
+        var (m, _) = MessageParser.parse(try pecMessage(), accountId: "a", pgp: true)
+        m.senderAuth = true
+        let vips: Set<String> = ["posta-certificata@pec.example"]
+        XCTAssertFalse(RemoteImagePolicy.autoLoads(
+            message: m, threadInSpam: false, policy: .vip, vipEmails: vips))
+        XCTAssertTrue(RemoteImagePolicy.autoLoads(
+            message: m, threadInSpam: false, policy: .vip, vipEmails: vips, messageOptIn: true))
+        XCTAssertTrue(RemoteImagePolicy.autoLoads(
+            message: m, threadInSpam: false, policy: .always, vipEmails: []))
+        m.bodyHTML = Self.envelopeHTML
+        XCTAssertTrue(RemoteImagePolicy.autoLoads(
+            message: m, threadInSpam: false, policy: .vip, vipEmails: vips))
+    }
+
     func testDepthLimitStopsInlineButKeepsTheFile() throws {
         var inner = part("text/plain", headers: [("Subject", "deepest")], data: "deepest body")
         for level in 0..<(EmbeddedMessage.maxDepth + 2) {

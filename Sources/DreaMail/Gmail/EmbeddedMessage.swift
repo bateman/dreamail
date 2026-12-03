@@ -35,11 +35,37 @@ struct EmbeddedMessage {
     init(headers: [GMessage.Header], text: String, html: String?) {
         self.headers = headers
         self.text = text
-        self.html = html ?? Self.plainTextHTML(text)
+        self.html = html.map(Self.withoutStyleSheets) ?? Self.plainTextHTML(text)
     }
 
     func header(_ name: String) -> String {
         headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
+    }
+
+    /// Class of the block an attached message is shown in.
+    static let blockClass = "dreamail-embedded-message"
+
+    /// The body shows an attached message. A sender can fake the marker,
+    /// which only makes their own message stricter (`RemoteImagePolicy`).
+    static func isShown(in html: String?) -> Bool {
+        html?.contains("class=\"\(blockClass)\"") ?? false
+    }
+
+    /// The attached message's markup without style sheets: `<style>` (and
+    /// `<link>`) apply to the whole document, so a third party's message
+    /// could hide or restyle the text around it, the PEC envelope or the
+    /// header block above it included. Its inline `style` attributes stay,
+    /// boxed in by `contain:paint` on the block. Gmail scopes those sheets
+    /// instead (DEC-125).
+    static func withoutStyleSheets(_ html: String) -> String {
+        var s = html.replacingOccurrences(
+            of: #"<style\b[^>]*>[\s\S]*?</style\s*>"#, with: "",
+            options: [.regularExpression, .caseInsensitive])
+        // An unclosed `<style>` would read the rest of the document as CSS.
+        s = s.replacingOccurrences(
+            of: #"</?(style|link)\b[^>]*>"#, with: "",
+            options: [.regularExpression, .caseInsensitive])
+        return s
     }
 
     /// The shown header lines that have a value, as (label, value).
@@ -56,8 +82,8 @@ struct EmbeddedMessage {
         let lines = headerLines.map { label, value in
             "<b>\(label):</b> \(ComposeLinks.escapeText(value))"
         }.joined(separator: "<br>")
-        return "<div class=\"dreamail-embedded-message\" style=\"margin-top:16px;"
-            + "padding-top:8px;border-top:1px solid #dadce0\">"
+        return "<div class=\"\(Self.blockClass)\" style=\"margin-top:16px;"
+            + "padding-top:8px;border-top:1px solid #dadce0;contain:paint\">"
             + "<div class=\"dreamail-embedded-headers\" style=\"color:#5f6368;"
             + "font-size:0.9em;margin-bottom:12px\">\(lines)</div>"
             + "<div class=\"dreamail-embedded-body\">\(html)</div></div>"
