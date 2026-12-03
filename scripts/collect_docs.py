@@ -98,6 +98,8 @@ def write(path: Path, text: str) -> None:
 
 def fragment_paths(root: Path) -> List[Path]:
     folder = root / PENDING
+    if folder.is_symlink():
+        raise CollectError(f"{PENDING}: a symbolic link; it must be a folder of the repository")
     if not folder.is_dir():
         return []
     return sorted(p for p in folder.iterdir() if p.name != "README.md")
@@ -105,8 +107,9 @@ def fragment_paths(root: Path) -> List[Path]:
 
 def parse_fragment(path: Path, root: Path) -> Tuple[Fragment, List[str]]:
     fragment, errors = Fragment(path), []
-    where = f"{PENDING}/{path.name}"
-    if not path.is_file() or not FRAGMENT_NAME.match(path.name):
+    # A file name must not start a workflow command line of its own in CI.
+    where = f"{PENDING}/" + "".join(c if c.isprintable() else "?" for c in path.name)
+    if path.is_symlink() or not path.is_file() or not FRAGMENT_NAME.match(path.name):
         return fragment, [f"{where}: a fragment is a file named <branch-with-dashes>.md"]
     current = None
     for number, line in enumerate(read(path).split("\n"), start=1):
@@ -247,8 +250,8 @@ def load(root: Path) -> List[Fragment]:
         fragments.append(fragment)
         errors += problems
     for doc in SHARED:
-        if not (root / doc).is_file():
-            errors.append(f"{doc}: missing")
+        if (root / doc).is_symlink() or not (root / doc).is_file():
+            errors.append(f"{doc}: missing, or not a regular file")
     if not errors:
         errors += duplicate_errors(fragments, root)
     if errors:

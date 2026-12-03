@@ -247,6 +247,26 @@ class CollectDocsTests(unittest.TestCase):
         self.put("docs/pending/Bad Name.md", SMALL)
         self.assert_refused("a fragment is a file named")
 
+    def test_symbolic_links_are_refused(self):
+        outside = self.root / "outside.md"
+        outside.write_text(SMALL)
+        link = self.root / "docs/pending/fix-link.md"
+        link.symlink_to(outside)
+        self.assert_refused("docs/pending/fix-link.md: a fragment is a file named")
+        link.unlink()
+        self.put("docs/pending/fix-small.md", SMALL)
+        changelog = self.root / "CHANGELOG.md"
+        outside.write_text(CHANGELOG)
+        changelog.unlink()
+        changelog.symlink_to(outside)
+        self.assert_refused("CHANGELOG.md: missing, or not a regular file")
+
+    def test_control_characters_in_a_name_are_not_echoed(self):
+        self.put("docs/pending/x\n::warning::y.md", SMALL)
+        status, _, err = self.run_main("--check")
+        self.assertEqual(status, 1)
+        self.assertNotIn("\n::warning", err)
+
     def test_missing_anchor_is_refused(self):
         self.put("CHANGELOG.md", CHANGELOG.replace("## [Unreleased]", "## Unreleased"))
         self.put("docs/pending/fix-small.md", SMALL)
