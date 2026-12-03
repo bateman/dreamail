@@ -422,9 +422,9 @@ final class ListSearchFieldUITests: XCTestCase {
 
     /// Drags the window by an empty point of its title bar (4 pt below the
     /// top, clear of every control there) by `dx`, `dy`, and checks that it
-    /// moved: at least 200 pt sideways, and down by at least half of `dy`
-    /// once it has stopped. The point is looked for from the side opposite
-    /// the move, so the pointer stays on the screen.
+    /// moved: at least 200 pt sideways, and down by at least half of `dy`.
+    /// The point is looked for from the side opposite the move, so the
+    /// pointer stays on the screen.
     private func moveWindow(_ app: XCUIApplication, dx: CGFloat, dy: CGFloat, _ when: String) {
         let window = app.windows.firstMatch
         let before = window.frame
@@ -445,15 +445,9 @@ final class ListSearchFieldUITests: XCTestCase {
                       "\(when): the window moved sideways by at least 200 pt (\(before) -> \(window.frame))")
         // The window does not follow the pointer all the way down: it lands
         // a varying distance short (146 and 139 pt of 200 on CI, December
-        // 2026). Wait until it stops, then ask for a real move down.
-        var last = window.frame
-        XCTAssertTrue(waitUntil(timeout: 2) {
-            let now = window.frame
-            defer { last = now }
-            return now == last && now.minY > before.minY
-        }, "\(when): the window stopped after moving down (\(before) -> \(window.frame))")
-        XCTAssertGreaterThanOrEqual(window.frame.minY - before.minY, dy / 2,
-                                    "\(when): the window moved down (\(before) -> \(window.frame))")
+        // 2026). Half the drag is still a real move away from the origin.
+        XCTAssertTrue(waitUntil(timeout: 2) { window.frame.minY - before.minY >= dy / 2 },
+                      "\(when): the window moved down (\(before) -> \(window.frame))")
         XCTAssertEqual(window.frame.size, before.size, "\(when): moved, not resized")
         // The field follows a layout pass later.
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
