@@ -83,12 +83,13 @@ final class CalendarPanelDataUITests: XCTestCase {
         open(app)
         let review = events(app, titled: "Design review").firstMatch
         XCTAssertTrue(review.appears(timeout: 10))
-        // The calendars load one by one. Until the team calendar is in,
-        // Design review is drawn full width; Team sync and Lunch & learn
-        // then take two of three columns, and a click at the old centre
-        // lands on Team sync (CI, December 2026). Click once all are in.
-        XCTAssertTrue(waitFor(app, "Team sync", count: 1), "the team calendar loaded")
-        XCTAssertTrue(waitFor(app, "Lunch & learn", count: 1), "the team calendar loaded")
+        // The accounts load one by one. Without the team calendar Design
+        // review is drawn full width; Team sync and Lunch & learn then take
+        // two of three columns, and a click at the old centre lands on Team
+        // sync (CI, December 2026). Zoe's room ("Busy") is written last, and
+        // her copy of the team calendar comes before it: click after both.
+        XCTAssertTrue(waitFor(app, "Busy", count: 1), "the last account loaded")
+        XCTAssertTrue(waitFor(app, "Team sync", count: 1), "the team calendar is shown")
         XCTAssertTrue(review.label.contains("not answered"), "the answer is in the label: \(review.label)")
         review.doubleClick()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5))
