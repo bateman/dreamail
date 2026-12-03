@@ -77,12 +77,21 @@ enum MarkReadOnOpen {
         return selectedId == threadId && liveIsUnread
     }
 
-    /// What re-arms the timer: another conversation, the unread state
-    /// flipping (new mail arriving in the open conversation), the window
-    /// becoming active again, or a new setting.
+    /// Whether the conversation's unread state is one this open should
+    /// clear: the open itself (nothing settled yet), or new mail since the
+    /// conversation was last read here. A conversation turned unread on
+    /// another device (or by a filter) without new mail is left alone.
+    static func isNewUnread(messageCount: Int, settledCount: Int?) -> Bool {
+        settledCount.map { messageCount > $0 } ?? true
+    }
+
+    /// What re-arms the timer: another conversation, new mail in the open
+    /// one, the window coming back to the front, or a new setting. Not the
+    /// unread flag alone: that also flips when another device marks the
+    /// conversation unread.
     struct Arm: Equatable {
         let threadId: String
-        let isUnread: Bool
+        let messageCount: Int
         let active: Bool
         let delay: UInt64?
     }

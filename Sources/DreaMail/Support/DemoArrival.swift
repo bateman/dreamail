@@ -18,6 +18,7 @@ enum DemoArrival {
     /// The demo thread id to deliver into, or nil when the hook is off.
     static func threadId(environment: [String: String]) -> String? {
         guard environment["DREAMAIL_UI_TEST"] == "1",
+              UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
               let suffix = environment["DREAMAIL_DEMO_ARRIVAL"], !suffix.isEmpty
         else { return nil }
         return "\(DemoSeed.account):\(suffix)"

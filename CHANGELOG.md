@@ -14,7 +14,7 @@ minor versions may still change behavior.
   arrives in the conversation you are reading is marked read after the
   same delay, but only while DreaMail is in front; otherwise it stays
   unread until you come back to it. "Mark as unread" on the open
-  conversation is never undone. A conversation that fills the window or
+  conversation is never undone, in DreaMail or on another device. A conversation that fills the window or
   opens in a centered card is marked read at once.
 
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that

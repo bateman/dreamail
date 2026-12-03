@@ -142,6 +142,7 @@ final class MailStore {
             let old = listFocus.id
             listFocus.id = newValue
             guard old != newValue else { return }
+            markedUnreadSinceOpen = []
             // pendingSelectionIntent is set by setSelectionFocus before this
             // write; List/direct paths default to .click via consumeSelectionIntent
             // parity (drop is correct for click).
@@ -157,8 +158,9 @@ final class MailStore {
     /// intentionally lag list focus while keyboard browsing coalesces repeats.
     private(set) var openedThreadId: String?
     /// Conversations the user marked unread (or marked a message of unread)
-    /// since the open one was opened: auto mark-read must not undo that
-    /// (`MarkReadOnOpen`). Emptied when another conversation opens.
+    /// since the selection last changed: auto mark-read must not undo that
+    /// (`MarkReadOnOpen`). Emptied on a new selection or when the
+    /// conversation closes.
     @ObservationIgnored var markedUnreadSinceOpen: Set<String> = []
     @ObservationIgnored private var demoArrivalScheduled = false
     private var pendingSelectionIntent: ThreadSelectionIntent?
@@ -5028,7 +5030,10 @@ struct ComposeRequest: Identifiable {
         guard openedThreadId != id else { return }
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
             openedThreadId = id
-            markedUnreadSinceOpen = []
+            // Leaving the conversation; a new selection clears it too (in
+            // `selectedThreadId`), not a lagging open, which would drop a
+            // "Mark as unread" made on the selection before it opened.
+            if id == nil { markedUnreadSinceOpen = [] }
             noteCachedImagesShown(threadId: id)
             scheduleNeighborPrefetch(openedId: id)
         }
@@ -5046,7 +5051,7 @@ struct ComposeRequest: Identifiable {
         let pool = db
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: DemoArrival.delayAfterOpen)
-            guard let self, !self.isShuttingDown,
+            guard let self, !self.isShuttingDown, self.demoMode,
                   (try? DemoArrival.deliver(pool, threadId: openedId)) == true else { return }
             self.applyThreadContentChange(.threads([openedId]))
             self.reloadThreads()
