@@ -497,8 +497,8 @@ extension MailStore {
             let named = Set(items.map(\.accountId).filter {
                 NotificationContent.belongs(request.id, toAccount: $0)
             })
-            Notifier.notify(request) { code in
-                Task { @MainActor [weak self] in
+            Notifier.notify(request) { [weak self] code in
+                Task { @MainActor in
                     guard let self else { return }
                     for id in named where self.isKnownAccount(id) {
                         self.lastMailNotification[id] = MailNotificationPost(
