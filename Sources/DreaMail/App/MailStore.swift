@@ -302,7 +302,10 @@ final class MailStore {
             // or `g` to it), as Gmail web: back to the top of the list and
             // a light refresh, the list re-read and new mail checked. Older
             // pages already loaded stay; nothing is downloaded for them.
+            // Once now and once more when the re-read list lands: the list
+            // swap can move the scroll position again.
             listScrollToTopToken &+= 1
+            scrollToTopAfterReload = true
             reloadThreads()
             refreshFromReselect()
         }
@@ -310,6 +313,8 @@ final class MailStore {
 
     /// Bumped to bring the thread list back to its first row.
     private(set) var listScrollToTopToken = 0
+    /// A click on the current folder waits for its reload to land.
+    @ObservationIgnored private var scrollToTopAfterReload = false
     @ObservationIgnored private var reselectRefreshTask: Task<Void, Never>?
 
     /// The history catch-up the poll runs, at most one at a time: a double
@@ -3490,6 +3495,10 @@ struct ComposeRequest: Identifiable {
                 if payload.counts != self.unreadCounts { self.unreadCounts = payload.counts }
                 self.applyDockBadgeRecount(payload.badge, ticket: badgeTicket)
                 self.applyAccountUnreadRecount(payload.accountUnread, epoch: accountUnreadEpoch)
+                if self.scrollToTopAfterReload {
+                    self.scrollToTopAfterReload = false
+                    self.listScrollToTopToken &+= 1
+                }
                 return true
             }
             // One-shot, and a pool read of its own — kept outside the
@@ -3551,6 +3560,7 @@ struct ComposeRequest: Identifiable {
 
     /// Call when the list identity changes (view, search, chips base).
     private func resetListWindow() {
+        scrollToTopAfterReload = false
         listWindowLimit = ThreadListPaging.pageSize
         listCursor = nil
         loadMoreTask?.cancel()

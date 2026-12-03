@@ -56,7 +56,9 @@ final class OlderMailOnScrollUITests: XCTestCase {
             .matching(identifier: "threadListOlderFooter").firstMatch
         XCTAssertTrue(UITestWait.until(10) { !footer.exists },
                       "the footer stays after Gmail has nothing older")
-        // Each conversation once.
+        // Each conversation once. The last reload can move the list: bring
+        // the last row back first.
+        XCTAssertTrue(scroll(app, until: row(app, last)))
         let rows = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:\(last)").allElementsBoundByIndex
         let outer = rows.filter { r in !rows.contains { $0.frame != r.frame && $0.frame.contains(r.frame) } }
@@ -99,7 +101,7 @@ final class OlderMailOnScrollUITests: XCTestCase {
         inbox.click()
         XCTAssertTrue(UITestWait.until(10) { onScreen(first) },
                       "the first row is not visible after a click on the current folder")
-        XCTAssertTrue(last.exists, "the loaded older pages are gone after going back to the top")
+        XCTAssertTrue(scroll(app, until: last), "the loaded older pages are gone after going back to the top")
     }
 }
 
