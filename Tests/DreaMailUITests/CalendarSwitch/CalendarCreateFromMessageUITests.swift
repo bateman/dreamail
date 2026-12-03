@@ -6,7 +6,7 @@ import XCTest
 /// `DREAMAIL_CALENDAR=YES`: CI's Calendar UI job only.
 ///
 /// Demo t1 ("Re: Design review Monday", from Dana to the user): the More
-/// menu offers "Create event"; it opens the panel (closed first) on the
+/// menu offers "Create event"; it opens the panel (closed, its cache empty) on the
 /// full editor, prefilled with the subject without "Re:", the message's
 /// text and Dana as the one guest. Cancel writes nothing; Save asks Gmail's
 /// guest prompt, then the event is on the panel's day.
@@ -54,9 +54,15 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
     private func createEvent(_ app: XCUIApplication) {
         let more = element(app, "messageHeaderMore")
         XCTAssertTrue(more.appears(timeout: 5))
-        more.click()
         let item = element(app, "messageMenu.createEvent")
-        XCTAssertTrue(item.appears(timeout: 5), "Create event is in the More menu")
+        // After the editor sheet closes, the first click can go to the
+        // window only (CI): the menu is opened again once.
+        for _ in 0..<2 where !item.exists {
+            if app.menus.firstMatch.exists { app.typeKey(.escape, modifierFlags: []) }
+            more.click()
+            _ = item.appears(timeout: 3)
+        }
+        XCTAssertTrue(item.exists, "Create event is in the More menu")
         item.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
         XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 10), "the full editor")
@@ -65,11 +71,12 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
     func testCreateEventFromAMessage() {
         let app = launch()
         // Never set `calendarPanelShown` by argument: it would override what
-        // "Create event" writes. Closed here, so the item has to open it.
-        if element(app, "calendarPanel").appears(timeout: 2) {
-            app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
-            XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists })
-        }
+        // "Create event" writes. A UI-test launch clears it
+        // (`UITestLaunchDefaults`): the panel is closed and has never been
+        // opened in this run, so the demo's calendar cache is empty and the
+        // first "Create event" waits for the panel's first refresh (the
+        // cold path of `takeMessageEvent`).
+        XCTAssertFalse(element(app, "calendarPanel").exists, "closed at launch")
         openMessage(app)
         createEvent(app)
 

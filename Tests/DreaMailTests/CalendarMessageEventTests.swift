@@ -98,11 +98,9 @@ final class CalendarMessageEventTests: XCTestCase {
                                             requestId: "r")
         XCTAssertEqual(sent["description"] as? String, "AB &lt;b&gt;bold&lt;/b&gt; &amp; x\nnext",
                        "escaped for HTML, as importBody")
-        let long = request(message(body: String(repeating: "y", count: 20_000))).details
-        XCTAssertLessThanOrEqual(long.count, CalendarEventBody.maxDescription)
-        XCTAssertNil(CalendarEventBody.problem(draft(from: request(message(body: String(repeating: "y",
-                                                                                         count: 20_000)))),
-                     "a capped description can be saved")
+        let longRequest = request(message(body: String(repeating: "y", count: 20_000)))
+        XCTAssertLessThanOrEqual(longRequest.details.count, CalendarEventBody.maxDescription)
+        XCTAssertNil(CalendarEventBody.problem(draft(from: longRequest)), "a capped description can be saved")
     }
 
     // MARK: Encrypted messages
