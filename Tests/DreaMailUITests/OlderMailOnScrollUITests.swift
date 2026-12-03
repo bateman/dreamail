@@ -58,6 +58,29 @@ final class OlderMailOnScrollUITests: XCTestCase {
         let outer = rows.filter { r in !rows.contains { $0.frame != r.frame && $0.frame.contains(r.frame) } }
         XCTAssertEqual(Set(outer.map { "\($0.frame)" }).count, 1)
     }
+
+    /// As Gmail web: a click on the current folder brings the list back to
+    /// its first row; the older pages stay loaded.
+    func testClickOnCurrentFolderScrollsBackToTheTop() {
+        let app = launch()
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'"))
+        XCTAssertTrue(rows.firstMatch.appears(timeout: 10))
+        let firstId = rows.allElementsBoundByIndex
+            .filter { !$0.frame.isEmpty }
+            .min { $0.frame.minY < $1.frame.minY }?.identifier ?? ""
+        let first = app.descendants(matching: .any).matching(identifier: firstId).firstMatch
+        XCTAssertTrue(scroll(app, until: row(app, "older0")))
+        XCTAssertTrue(UITestWait.until(10) { !first.exists || !first.isHittable },
+                      "the first row is still on screen after scrolling to the end")
+        let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
+        XCTAssertTrue(inbox.appears(timeout: 5))
+        inbox.click()
+        XCTAssertTrue(UITestWait.until(10) { first.exists && first.isHittable },
+                      "the first row is not visible after a click on the current folder")
+        XCTAssertTrue(scroll(app, until: row(app, "older0")),
+                      "the loaded older page is gone after going back to the top")
+    }
 }
 
 /// `OlderMail.pageSize`, which the UI test target does not compile.

@@ -297,8 +297,28 @@ final class MailStore {
         }
         if plan.changeView {
             selectedView = view
-        } else if plan.reloadImmediately {
+        } else {
+            // The current folder again (a click on its sidebar row or icon,
+            // or `g` to it), as Gmail web: back to the top of the list and
+            // a light refresh, the list re-read and new mail checked. Older
+            // pages already loaded stay; nothing is downloaded for them.
+            listScrollToTopToken &+= 1
             reloadThreads()
+            refreshFromReselect()
+        }
+    }
+
+    /// Bumped to bring the thread list back to its first row.
+    private(set) var listScrollToTopToken = 0
+    @ObservationIgnored private var reselectRefreshTask: Task<Void, Never>?
+
+    /// The history catch-up the poll runs, at most one at a time: a double
+    /// click asks once.
+    private func refreshFromReselect() {
+        guard !demoMode, reselectRefreshTask == nil else { return }
+        reselectRefreshTask = Task { [weak self] in
+            await self?.syncAll(interactive: false)
+            self?.reselectRefreshTask = nil
         }
     }
     /// Recent search queries, newest first, shown under the search field while
@@ -3680,12 +3700,12 @@ struct ComposeRequest: Identifiable {
         let oldestShown = olderMail.before
         let pagingId = olderMail.id
         let pool = db
+        let onChunk: @Sendable (Set<String>) -> Void = { [weak self] keys in
+            Task { @MainActor [weak self] in self?.showOlderChunk(keys, pagingId: pagingId) }
+        }
         olderMailTask = Task { [weak self] in
             guard let self else { return }
             var failure: Error?
-            let onChunk: @Sendable (Set<String>) -> Void = { keys in
-                Task { @MainActor [weak self] in self?.showOlderChunk(keys, pagingId: pagingId) }
-            }
             accountLoop: for account in targets {
                 let query = OlderMail.query(spec, before: OlderMail.bound(
                     oldestShown: oldestShown,

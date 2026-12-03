@@ -13,7 +13,9 @@ minor versions may still change behavior.
   and is kept on this Mac like other cached mail until the window changes,
   the account is removed or the mail is deleted on Gmail. The footer reads
   "Loading older messages…", nothing once Gmail has no more, and
-  "Offline" without a network (no retry until a sync succeeds).
+  "Offline" without a network (no retry until a sync succeeds). A click
+  on the current folder in the sidebar brings the list back to the top and
+  checks for new mail, as Gmail.
 
 - **Lists sort on the date they show, as Gmail.** Every list orders,
   groups and pages on the conversation's latest message, the date on the

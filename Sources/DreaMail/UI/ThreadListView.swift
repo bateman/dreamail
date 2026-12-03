@@ -460,6 +460,11 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A click on the current folder: back to the first row, as Gmail.
+            .onChange(of: store.listScrollToTopToken) {
+                guard let first = flatDisplayOrder.first else { return }
+                DispatchQueue.main.async { proxy.scrollTo(first, anchor: .top) }
+            }
             // A thread restored after an account switch: bring its row into view.
             .onChange(of: store.scrollToThreadId) {
                 guard let id = store.scrollToThreadId else { return }

@@ -1158,7 +1158,8 @@ actor SyncEngine {
     func fetchOlderPage(query: String?, labelIds: [String], pageToken: String?,
                         onChunk: (@Sendable (Set<String>) -> Void)? = nil) async throws
         -> OlderPage {
-        guard syncWindowDays != Self.windowNothing else {
+        let window = syncWindowDays
+        guard window != Self.windowNothing else {
             return OlderPage(nextPageToken: nil, storedThreads: 0)
         }
         let list = try await client.listThreads(
@@ -1201,6 +1202,12 @@ actor SyncEngine {
                 let parsed = await MessageParser.parseConcurrently(
                     Array(messages[range]), accountId: accountId)
                 items += parsed.map { PendingUpsert(message: $0.0, attachments: $0.1) }
+            }
+            // The window changed while this page downloaded (to "Nothing",
+            // or narrower): its prune may already have run, so nothing more
+            // of this page is stored and the list stops asking.
+            guard syncWindowDays == window else {
+                return OlderPage(nextPageToken: nil, storedThreads: stored)
             }
             var keys = Set<String>()
             try await flushUpserts(&items, into: &keys, derivingThreads: true)
