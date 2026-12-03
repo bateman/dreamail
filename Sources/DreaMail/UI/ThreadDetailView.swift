@@ -3397,7 +3397,13 @@ struct MessageCard: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(deliveredHelp)
+                // A label set straight on a selectable Text (an AppKit text
+                // view) recursed in SwiftUI's accessibility until the stack
+                // overflowed: VoiceOver or a UI test reading this row
+                // crashed the app. Its own element, as the Chat messages.
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Delivered to \(deliveredAddress.email)")
+                .accessibilityIdentifier("messageDeliveredTo")
         }
     }
 
