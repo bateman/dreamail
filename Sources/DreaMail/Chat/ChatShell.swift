@@ -241,6 +241,10 @@ final class ChatShell {
     /// The panel's list has SwiftUI focus (its first responder is not
     /// always a view inside the card).
     @ObservationIgnored var listFocused = false
+    /// How long an opened conversation stays on screen before it is marked
+    /// read (§12): 1 s, Chat's own rule; mail's "Mark a conversation as
+    /// read" setting (DEC-123) is for the reading pane.
+    static let markReadDwell: UInt64 = 1_000_000_000
     /// The 1 s dwell before an opened conversation is marked read.
     @ObservationIgnored private var markReadTask: Task<Void, Never>?
 
@@ -285,8 +289,8 @@ final class ChatShell {
     func toggle() { panelShown.toggle() }
 
     /// Opens a conversation: its messages, read again from Google, and
-    /// after a 1 s dwell with the app frontmost it is marked read (§12,
-    /// `MarkReadOnOpen`). The demo marks it read in memory at once.
+    /// after a 1 s dwell with the app frontmost it is marked read (§12).
+    /// The demo marks it read in memory at once.
     func open(_ id: String) {
         guard let space = self.space(id) else { return }
         openedId = id
@@ -300,7 +304,7 @@ final class ChatShell {
         markReadTask?.cancel()
         markReadTask = Task { [weak self] in
             await integration.open(space.key)
-            try? await Task.sleep(nanoseconds: MarkReadOnOpen.dwellNanoseconds)
+            try? await Task.sleep(nanoseconds: Self.markReadDwell)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelShown,
                   NSApp?.isActive ?? false else { return }
             // Only the dwell is cancelled by leaving: a request already sent
