@@ -560,9 +560,10 @@ Per account with Chat connected:
     gear.
   - Tooltip "Chat (⌥⌘J)", accessibility label "Chat", identifier
     `accountRail.chat`.
-  - Its "on" state while Chat is shown: accessibility value and selected
-    trait, plus the rail's selection ring [A: to match the account avatars'
-    style].
+  - Its "on" state while Chat is shown: the selected accessibility trait
+    only. No ring: the ring belongs to the account avatars; the button is a
+    plain glyph with the gear's style, weight, colour and hover (owner's
+    decision of 3 December 2026).
 - **Badge:** as Gmail [A: Gmail's exact drawing]. For the accounts the
   rail shows (all accounts with Chat connected, or the selected one):
   - a number: unread DMs and group chats, plus spaces with an unread
@@ -613,10 +614,8 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
 - **Close:** the header's ×, the rail button, ⌥⌘J, or Esc with the focus
   in the panel when not typing (in the compose box Esc only leaves the
   box).
-- **Calendar** stays available; it shows no Chat data. **Ask AI:**
-  DEC-121 makes it unavailable "in Chat mode", which no longer exists; PR 2
-  leaves it as it is beside the panel (it reads mail only, never Chat
-  data). Open point for the owner.
+- **Calendar and Ask AI** stay available beside the panel; neither reads
+  or shows Chat data (owner's decision of 3 December 2026, DEC-121).
 - **Unified view** ("All accounts" in the rail): the lists of all
   accounts with Chat connected, merged by `lastActiveTime`. A single
   account shows only its own. [PR 2: the account colour mark on unified
@@ -1062,9 +1061,9 @@ Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
 8. **Avatars:** initials only in v1 (recommended), or Google profile photos
    from Google's image hosts, downscaled into the encrypted DB as
    `AccountPhoto`. Part of DEC-118.
-9. **Privacy:** Chat data never in AI, Ask AI, MCP, mail search, logs;
-   Ask AI unavailable in Chat mode. DEC-121, the Chat twin of
-   DEC-113.
+9. **Privacy:** Chat data never in AI, Ask AI, MCP, mail search, logs.
+   DEC-121, the Chat twin of DEC-113. Ask AI stays available with the
+   Chat panel open (owner's decision of 3 December 2026).
 10. **Links in messages:** text plus visible host, full URL in the tooltip
     (recommended), or the bare URL as in plain-text mail. Part of DEC-121.
 11. **PR order:** section 21, connect-and-count first.
@@ -1156,7 +1155,7 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
     for a DM and a mention and a dot for other space activity;
   - background delay within about 4 minutes.
 - **C-136** Privacy and VoiceOver:
-  - Ask AI unavailable in Chat mode;
+  - Ask AI, open beside the Chat panel, never answers from chat text;
   - MCP tools and mail search find no chat text;
   - `diagnostics.log` after a session holds no names, ids or text;
   - VoiceOver reads rows, unread and mention state, messages, the compose

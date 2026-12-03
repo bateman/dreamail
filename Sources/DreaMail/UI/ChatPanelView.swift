@@ -4,7 +4,9 @@ import SwiftUI
 // MARK: - Rail button
 
 /// The Chat button in the account rail, directly above the gear (§10.1):
-/// opens and closes the Chat panel, with the unread indicator.
+/// opens and closes the Chat panel, with the unread indicator. A plain
+/// glyph drawn as the gear is (owner's decision of 3 December 2026): the
+/// ring belongs to the account avatars only.
 struct ChatRailButton: View {
     @Environment(MailStore.self) private var store
     private var shell: ChatShell { ChatShell.shared }
@@ -14,15 +16,9 @@ struct ChatRailButton: View {
         let shown = shell.panelShown
         Button { shell.toggle() } label: {
             Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 17))
+                .font(.system(size: 18))
                 .foregroundStyle(AccountRailPalette.glyph)
                 .frame(width: AccountRail.avatarSize, height: AccountRail.avatarSize)
-                .overlay {
-                    if shown {
-                        Circle().strokeBorder(AccountRailPalette.glyph,
-                                              lineWidth: AccountAvatarView.emphasizedRingWidth)
-                    }
-                }
                 .overlay(alignment: .topTrailing) { indicator(badge) }
                 .contentShape(Rectangle())
         }
