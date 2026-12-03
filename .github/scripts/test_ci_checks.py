@@ -221,8 +221,9 @@ class CheckWorkflowsTests(TempFiles):
         # that name, wait for every other job of ci.yml, run even when one
         # of them failed or was skipped, and accept only success or skipped.
         text = (REPO / ".github" / "workflows" / "ci.yml").read_text().split("\njobs:\n", 1)[1]
+        # A header may carry a comment: `  lint: # note` is still a job.
         jobs = {m["id"]: m["body"] for m in re.finditer(
-            r"^  (?P<id>[A-Za-z0-9_-]+):\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)", text, re.M)}
+            r"^  (?P<id>[A-Za-z0-9_-]+):(?:[ \t]+#.*)?\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)", text, re.M)}
         body = jobs.pop("ci-result")
         self.assertIn("    name: CI result\n", body)
         self.assertIn("    if: ${{ always() }}\n", body)
