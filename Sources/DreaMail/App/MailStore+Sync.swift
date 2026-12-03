@@ -26,6 +26,7 @@ extension MailStore {
         observeActivityForPolling()
         observeConnectivity()
         armSyncTimer()
+        startChatSync()
     }
 
     /// Reachability edges. Losing the path flips the sync control to
@@ -151,6 +152,8 @@ extension MailStore {
     func stopObservingActivityForPolling() {
         for observer in activityObservers {
             NotificationCenter.default.removeObserver(observer)
+            // Chat's wake observer is on the workspace's center.
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         activityObservers.removeAll()
     }
