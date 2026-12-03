@@ -168,6 +168,55 @@ final class EmbeddedMessageTests: XCTestCase {
         XCTAssertEqual(atts.first { $0.filename == "postacert.eml" }?.gmailAttachmentId, "att-eml")
     }
 
+    // MARK: - Forward: each file once
+
+    /// The bug: the listed files (what a forward used to take) hold
+    /// preventivo.pdf and the nested Preventivo.eml twice, once on their
+    /// own and once inside postacert.eml. With or without Gmail attachment
+    /// ids on the attached messages.
+    func testListedFilesRepeatTheAttachedMessageFiles() throws {
+        for id in [nil, "att-eml"] {
+            let (_, listed) = MessageParser.parse(
+                try pecMessage(postacertAttachmentId: id), accountId: "a", pgp: true)
+            let names = listed.map(\.filename)
+            XCTAssertTrue(names.contains("postacert.eml"))
+            XCTAssertTrue(names.contains("preventivo.pdf"), "inside postacert.eml as well")
+            XCTAssertTrue(names.contains("Preventivo.eml"), "inside postacert.eml as well")
+        }
+    }
+
+    func testForwardTakesEachFileOnce() throws {
+        for id in [nil, "att-eml"] {
+            let forward = MessageParser.forwardAttachments(
+                try pecMessage(postacertAttachmentId: id), accountId: "a", pgp: true)
+            XCTAssertEqual(forward.map(\.filename),
+                           ["daticert.xml", "postacert.eml", "smime.p7s"])
+            XCTAssertEqual(forward[1].gmailAttachmentId, id ?? "embedded:0.2")
+        }
+        // The .eml a forward carries holds the inner files itself.
+        let eml = try XCTUnwrap(EmbeddedMessage.rawPart(in: Data(Self.pecRaw.utf8), path: [0, 2]))
+        XCTAssertTrue(String(decoding: eml, as: UTF8.self).contains("preventivo.pdf"))
+    }
+
+    /// A message without attached messages forwards all its files once, the
+    /// same rows it lists.
+    func testPlainMessageForwardsItsListedFilesOnce() throws {
+        let json: [String: Any] = [
+            "id": "m1", "threadId": "t1", "internalDate": "0",
+            "payload": part("multipart/mixed", parts: [
+                part("text/plain", data: "Ciao"),
+                part("application/pdf", filename: "a.pdf", attachmentId: "att-a", size: 10),
+                part("image/png", filename: "b.png", attachmentId: "att-b", size: 20),
+            ]),
+        ]
+        let g = try JSONDecoder().decode(
+            GMessage.self, from: JSONSerialization.data(withJSONObject: json))
+        let (_, listed) = MessageParser.parse(g, accountId: "a", pgp: true)
+        let forward = MessageParser.forwardAttachments(g, accountId: "a", pgp: true)
+        XCTAssertEqual(listed.map(\.filename), ["a.pdf", "b.png"])
+        XCTAssertEqual(forward.map(\.gmailAttachmentId), listed.map(\.gmailAttachmentId))
+    }
+
     func testSMIMEWrapperIsNotOpenPGP() throws {
         let (m, atts) = MessageParser.parse(try pecMessage(), accountId: "a", pgp: true)
         XCTAssertEqual(m.isPGPMIME, false)

@@ -5385,8 +5385,17 @@ struct ComposeRequest: Identifiable {
             }
             return decrypted.attachments
         }
+        var rows = attachments(for: message.id)
+        // An attached message (a PEC `postacert.eml`) is listed with its own
+        // files: the forward takes the .eml only, which holds them. Which
+        // rows are inside it comes from Gmail's tree, read again here.
+        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
+            let g = try await client(for: message.accountId)
+                .getMessage(id: message.gmailId, format: "full")
+            rows = MessageParser.forwardAttachments(g, accountId: message.accountId)
+        }
         var out: [MIMEBuilder.Attachment] = []
-        for att in attachments(for: message.id) {
+        for att in rows {
             let data = try await downloadAttachment(att, message: message)
             out.append(.init(filename: MessageParser.safeFilename(att.filename),
                              mimeType: att.mimeType, data: data))

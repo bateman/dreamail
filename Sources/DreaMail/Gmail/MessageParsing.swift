@@ -46,8 +46,11 @@ enum MessageParser {
     }
 
     /// `pgp` is the build's OpenPGP switch: with it off nothing is looked at.
+    /// `listsAttachedMessageFiles` false leaves out the files inside an
+    /// attached message (`forwardAttachments`).
     static func parse(_ g: GMessage, accountId: String,
-                      pgp: Bool = PGPFeatures.isEnabled) -> (Message, [AttachmentRow]) {
+                      pgp: Bool = PGPFeatures.isEnabled,
+                      listsAttachedMessageFiles: Bool = true) -> (Message, [AttachmentRow]) {
         func header(_ name: String) -> String {
             g.payload?.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
         }
@@ -70,7 +73,8 @@ enum MessageParser {
         var embedded: [EmbeddedMessage] = []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
                      attachments: &attachments, inlineBlobs: &inlineBlobs,
-                     path: [], skipping: structural, embedded: &embedded)
+                     path: [], skipping: structural, embedded: &embedded,
+                     listsAttachedMessageFiles: listsAttachedMessageFiles)
         (text, html) = EmbeddedMessage.joined(text: text, html: html, embedded: embedded)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             // Persisted with the body: a smaller budget than on screen.
@@ -202,6 +206,14 @@ enum MessageParser {
         part.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
     }
 
+    /// The files a forward of this message carries: each exactly once, as
+    /// Gmail does. An attached message (`postacert.eml`) goes as its .eml,
+    /// which already holds its own files, so they are not added again.
+    static func forwardAttachments(_ g: GMessage, accountId: String,
+                                   pgp: Bool = PGPFeatures.isEnabled) -> [AttachmentRow] {
+        parse(g, accountId: accountId, pgp: pgp, listsAttachedMessageFiles: false).1
+    }
+
     /// `path` is the part's place in the tree (child indexes, as in
     /// `MIMEOutline`); a part in `skipping` and everything under it is
     /// neither text nor attachment.
@@ -210,7 +222,8 @@ enum MessageParser {
                                      attachments: inout [AttachmentRow],
                                      inlineBlobs: inout [String: (mimeType: String, data: Data)],
                                      path: [Int] = [], skipping: Set<[Int]> = [],
-                                     embedded: inout [EmbeddedMessage], depth: Int = 0) {
+                                     embedded: inout [EmbeddedMessage], depth: Int = 0,
+                                     listsAttachedMessageFiles: Bool = true) {
         guard let part, !skipping.contains(path) else { return }
         let mime = part.mimeType ?? "application/octet-stream"
         if mime.lowercased() == "message/rfc822" {
@@ -226,12 +239,16 @@ enum MessageParser {
             var innerText = ""
             var innerHTML: String?
             var nested: [EmbeddedMessage] = []
-            // Its files are listed with the outer message's, as Gmail does;
-            // its `cid:` images share the outer inline-image map.
+            var innerFiles: [AttachmentRow] = []
+            // Its `cid:` images share the outer inline-image map.
             collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
-                         attachments: &attachments, inlineBlobs: &inlineBlobs,
+                         attachments: &innerFiles, inlineBlobs: &inlineBlobs,
                          path: path + [0], skipping: skipping,
-                         embedded: &nested, depth: depth + 1)
+                         embedded: &nested, depth: depth + 1,
+                         listsAttachedMessageFiles: listsAttachedMessageFiles)
+            // Its files are listed with the outer message's, as Gmail does;
+            // a forward leaves them out: they are inside the .eml already.
+            if listsAttachedMessageFiles { attachments += innerFiles }
             let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
             embedded.append(EmbeddedMessage(headers: root.headers ?? [],
                                             text: body.text, html: body.html))
@@ -334,7 +351,8 @@ enum MessageParser {
             collectParts(child, messageId: messageId, text: &text, html: &html,
                          attachments: &attachments, inlineBlobs: &inlineBlobs,
                          path: path + [index], skipping: skipping,
-                         embedded: &embedded, depth: depth)
+                         embedded: &embedded, depth: depth,
+                         listsAttachedMessageFiles: listsAttachedMessageFiles)
         }
     }
 
