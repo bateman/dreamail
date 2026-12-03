@@ -18,6 +18,8 @@ final class MessageHeaderActionsUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
                                 "-threadOpenStyle", "readingPane",
+                                // The star step waits past this delay.
+                                "-markReadDelay", "oneSecond",
                                 "-fontScale", "1.0"]
         app.terminate()
         app.launch()
@@ -233,7 +235,7 @@ final class MessageHeaderActionsUITests: XCTestCase {
         open(app, "t2")
         let rows = settled("messageRowFrame", in: app) { $0.count == 4 }
         guard rows.count == 4 else { return }
-        // Past the 1 s read-on-open dwell: t2 is read before the star.
+        // Past the 1 s mark-read delay (launch argument): t2 is read before the star.
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         let pane = readingPane(app)
         if pane.exists { pane.scroll(byDeltaX: 0, deltaY: 2000) }
