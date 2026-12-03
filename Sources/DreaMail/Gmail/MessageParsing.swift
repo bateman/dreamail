@@ -46,8 +46,11 @@ enum MessageParser {
     }
 
     /// `pgp` is the build's OpenPGP switch: with it off nothing is looked at.
+    /// `listsAttachedMessageFiles` false leaves out the files inside an
+    /// attached message (`forwardAttachments`).
     static func parse(_ g: GMessage, accountId: String,
-                      pgp: Bool = PGPFeatures.isEnabled) -> (Message, [AttachmentRow]) {
+                      pgp: Bool = PGPFeatures.isEnabled,
+                      listsAttachedMessageFiles: Bool = true) -> (Message, [AttachmentRow]) {
         func header(_ name: String) -> String {
             g.payload?.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value ?? ""
         }
@@ -67,16 +70,18 @@ enum MessageParser {
         // (`signature.asc`, `encrypted.asc`) are not attachments.
         let outline = (pgp ? g.payload : nil).map { MIMEOutline(gmail: $0) }
         let structural = outline.map { PGPStructure.structuralPaths(in: $0, enabled: pgp) } ?? []
+        var embedded: [EmbeddedMessage] = []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
                      attachments: &attachments, inlineBlobs: &inlineBlobs,
-                     path: [], skipping: structural)
+                     path: [], skipping: structural, embedded: &embedded,
+                     listsAttachedMessageFiles: listsAttachedMessageFiles)
+        (text, html) = EmbeddedMessage.joined(text: text, html: html, embedded: embedded)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             // Persisted with the body: a smaller budget than on screen.
             bodyHTML = CIDImageInliner.rewrite(bodyHTML, parts: inlineBlobs,
                                                maxOutputBytes: CIDImageInliner.maxPersistedBodyBytes)
             html = bodyHTML
         }
-        if text.isEmpty, let html { text = Self.stripHTML(html) }
 
         let millis = Double(g.internalDate ?? "0") ?? 0
         let labels = g.labelIds ?? []
@@ -201,6 +206,14 @@ enum MessageParser {
         part.headers?.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
     }
 
+    /// The files a forward of this message carries: each exactly once, as
+    /// Gmail does. An attached message (`postacert.eml`) goes as its .eml,
+    /// which already holds its own files, so they are not added again.
+    static func forwardAttachments(_ g: GMessage, accountId: String,
+                                   pgp: Bool = PGPFeatures.isEnabled) -> [AttachmentRow] {
+        parse(g, accountId: accountId, pgp: pgp, listsAttachedMessageFiles: false).1
+    }
+
     /// `path` is the part's place in the tree (child indexes, as in
     /// `MIMEOutline`); a part in `skipping` and everything under it is
     /// neither text nor attachment.
@@ -208,9 +221,38 @@ enum MessageParser {
                                      text: inout String, html: inout String?,
                                      attachments: inout [AttachmentRow],
                                      inlineBlobs: inout [String: (mimeType: String, data: Data)],
-                                     path: [Int] = [], skipping: Set<[Int]> = []) {
+                                     path: [Int] = [], skipping: Set<[Int]> = [],
+                                     embedded: inout [EmbeddedMessage], depth: Int = 0,
+                                     listsAttachedMessageFiles: Bool = true) {
         guard let part, !skipping.contains(path) else { return }
         let mime = part.mimeType ?? "application/octet-stream"
+        if mime.lowercased() == "message/rfc822" {
+            // An attached message (a PEC `postacert.eml`, a forward as
+            // attachment): never part of this message's own text/HTML or
+            // attachment walk. Listed as an .eml file, and shown inline
+            // after the body as Gmail does. Gmail's tree has the inner
+            // message's root as the only child, its headers being the inner
+            // message's own (From, To, Subject...).
+            attachments.append(EmbeddedMessage.attachmentRow(
+                part, messageId: messageId, path: path))
+            guard depth < EmbeddedMessage.maxDepth, let root = part.parts?.first else { return }
+            var innerText = ""
+            var innerHTML: String?
+            var nested: [EmbeddedMessage] = []
+            var innerFiles: [AttachmentRow] = []
+            // Its `cid:` images share the outer inline-image map.
+            collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
+                         attachments: &innerFiles, inlineBlobs: &inlineBlobs,
+                         path: path + [0], skipping: skipping,
+                         embedded: &nested, depth: depth + 1)
+            // Its files are listed with the outer message's, as Gmail does;
+            // a forward leaves them out: they are inside the .eml already.
+            if listsAttachedMessageFiles { attachments += innerFiles }
+            let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
+            embedded.append(EmbeddedMessage(headers: root.headers ?? [],
+                                            text: body.text, html: body.html))
+            return
+        }
         let isImage = mime.lowercased().hasPrefix("image/")
         let contentIdRaw = partHeader(part, "Content-ID")
         let contentId = contentIdRaw.map { CIDImageInliner.normalize($0) }
@@ -307,7 +349,9 @@ enum MessageParser {
         for (index, child) in (part.parts ?? []).enumerated() {
             collectParts(child, messageId: messageId, text: &text, html: &html,
                          attachments: &attachments, inlineBlobs: &inlineBlobs,
-                         path: path + [index], skipping: skipping)
+                         path: path + [index], skipping: skipping,
+                         embedded: &embedded, depth: depth,
+                         listsAttachedMessageFiles: listsAttachedMessageFiles)
         }
     }
 
@@ -1140,6 +1184,12 @@ enum QuotedReply {
         // CRLF is a single Swift Character; Character-based line scans never
         // see "\n" inside it. Normalize before any line walk or String.Index cut.
         let body = normalizeNewlines(body)
+        // Attached messages are shown in full, as Gmail does: only the
+        // message's own text above them can be a quoted trail.
+        if let attached = body.range(of: EmbeddedMessage.textSeparator) {
+            guard let own = splitText(String(body[..<attached.lowerBound])) else { return nil }
+            return (own.head + body[attached.lowerBound...], own.tail)
+        }
         var cut: String.Index?
 
         let ns = body as NSString
@@ -1321,12 +1371,15 @@ enum QuotedReply {
     ///
     /// Returns nil when no marker exists or the body is quote-only; collapsing
     /// in the latter case would blank the message.
+    /// Attached messages after the body are kept whole, as Gmail shows
+    /// them: only the message's own HTML above them is looked at.
     static func authoredHTMLHead(_ html: String, scanCharacterLimit: Int? = nil) -> String? {
-        guard let head = rawHTMLHead(html, scanCharacterLimit: scanCharacterLimit) else {
+        let (own, attached) = EmbeddedMessage.splitOuter(html)
+        guard let head = rawHTMLHead(own, scanCharacterLimit: scanCharacterLimit) else {
             return nil
         }
         guard !MessageParser.stripHTML(head).isEmpty else { return nil }
-        return head
+        return head + attached
     }
 
     /// True when an HTML body carries a collapsible quoted trail and has
