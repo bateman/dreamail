@@ -437,7 +437,11 @@ struct CalendarPanelView: View {
 
     /// The "+" button: the next full hour today, 9:00 on another day.
     private func createFromButton() {
-        let now = Date()
+        // UI tests open every day at 8:00, as another day (`scroll`): a
+        // new event at the next full hour from the real clock was off the
+        // top of the view before 8:00 (UTC on CI) and its double click
+        // landed on nothing. As on another day, it goes to 9:00.
+        let now = UITestCalendarProbe.isOn ? Date.distantPast : Date()
         let start: Date
         if day.contains(now) {
             let hour = calendar.dateInterval(of: .hour, for: now)?.end ?? now
