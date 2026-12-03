@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Label chips in the conversation header work as in Gmail.** Each chip
+  has two parts: click the name to search for every conversation with
+  that label (the search field shows `label:projects-alpha-beta` for a
+  label "Projects/Alpha Beta"; Inbox searches `in:inbox`, Important
+  `is:important`, a category `category:updates`), or click the x, which
+  darkens on its own under the pointer, to remove the label. The Inbox
+  chip is now shown too; its x archives. Keyboard and VoiceOver reach the
+  two parts separately. Search also understands `in:inbox`,
+  `is:important` and `category:` typed by hand.
+
 - **Mark as read as in Gmail, also for new mail in the open
   conversation.** Settings → Appearance → "Mark a conversation as read"
   offers Gmail's choices: Immediately, After 1 second, After 3 seconds

@@ -29,6 +29,15 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertTrue(q.isFilterOnly)
     }
 
+    func testSystemLabelOperators() {
+        let q = SearchQuery.parse("in:inbox IS:IMPORTANT category:Updates category:primary")
+        XCTAssertEqual(q.labels, ["INBOX", "IMPORTANT", "CATEGORY_UPDATES", "CATEGORY_PERSONAL"])
+        XCTAssertEqual(q.location, .standard)
+        XCTAssertTrue(q.isFilterOnly)
+        // An unknown category stays free text.
+        XCTAssertEqual(SearchQuery.parse("category:nosuch").text, "category:nosuch")
+    }
+
     func testHasAttachment() {
         let q = SearchQuery.parse("has:attachment tax")
         XCTAssertTrue(q.hasAttachment)

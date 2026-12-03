@@ -1589,23 +1589,24 @@ struct ThreadDetailView: View {
                 }
                 if thread.isMuted {
                     // Gmail shows "Muted" among the labels; its x unmutes.
-                    // The mute is on this Mac only (`MutedThreads`).
-                    plainChip("Muted", remove: chipRemoveButton(help: "Unmute") {
+                    // The mute is on this Mac only (`MutedThreads`), so the
+                    // name searches nothing (no local `is:muted`).
+                    SplitLabelChip(name: "Muted", colors: nil, fontSize: 11.5 * fontScale,
+                                   removeHelp: "Unmute", search: nil) {
                         store.toggleMuteTargets(thread)
-                    })
+                    }
                     .help("Muted on this Mac: new replies skip the Inbox")
                 }
+                // Gmail web: the name searches for the label, the x removes it.
                 ForEach(categoryChipItems, id: \.id) { chip in
-                    if let colors = chip.colors {
-                        // User label: solid pill in its Gmail color, the
-                        // remove button in the pill's own text color.
-                        LabelPill(name: chip.name, colors: colors,
-                                  fontSize: 11.5 * fontScale) {
-                            removeChipButton(chip.id, name: chip.name)
-                        }
-                    } else {
-                        plainChip(chip.name, remove: removeChipButton(chip.id, name: chip.name))
-                    }
+                    SplitLabelChip(name: chip.name, colors: chip.colors,
+                                   fontSize: 11.5 * fontScale,
+                                   removeHelp: "Remove \(chip.name)", identifier: chip.id,
+                                   search: {
+                                       store.searchFromLabelChip(
+                                           LabelChipSearch.query(labelId: chip.id, name: chip.name))
+                                   },
+                                   remove: { store.toggleLabel(thread, labelId: chip.id) })
                 }
                 Button {
                     store.openLabelPicker()
@@ -1622,45 +1623,14 @@ struct ThreadDetailView: View {
         }
     }
 
-    private func removeChipButton(_ labelId: String, name: String) -> some View {
-        chipRemoveButton(help: "Remove \(name)") {
-            store.toggleLabel(thread, labelId: labelId)
-        }
-    }
-
-    private func chipRemoveButton(help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 8, weight: .bold))
-                .pmHitTarget(extra: 8)
-        }
-        .buttonStyle(PressScaleButtonStyle())
-        .help(help)
-    }
-
-    /// A chip without a label color (Gmail's own categories, Muted): same
-    /// geometry as the label chips beside it.
-    private func plainChip(_ name: String, remove: some View) -> some View {
-        let chipMetrics = LabelChipMetrics(fontSize: 11.5 * fontScale)
-        return HStack(spacing: 4) {
-            Text(name)
-                .font(.system(size: 11.5 * fontScale, weight: .medium))
-            remove
-                .foregroundStyle(.secondary)
-        }
-        .foregroundStyle(Color.secondary)
-        .padding(.horizontal, chipMetrics.horizontalPadding)
-        .frame(minHeight: chipMetrics.height)
-        .background(Color.secondary.opacity(0.1),
-                    in: RoundedRectangle(cornerRadius: chipMetrics.cornerRadius,
-                                         style: .continuous))
-    }
-
     /// Everything categorizing this thread: Gmail's own
-    /// classification (Important, Updates, …) plus the user's labels, all
+    /// classification (Inbox, Important, Updates, …) plus the user's labels, all
     /// removable in place. User labels carry their display colors.
     private var categoryChipItems: [(id: String, name: String, colors: LabelColors?)] {
         var items: [(id: String, name: String, colors: LabelColors?)] = []
+        // Gmail lists Inbox first among the labels; its x archives (the
+        // same toggle as the others, so the chip follows `labels`).
+        if thread.labels.contains("INBOX") { items.append(("INBOX", "Inbox", nil)) }
         for label in thread.labels {
             if label == "IMPORTANT" {
                 items.append((label, "Important", nil))

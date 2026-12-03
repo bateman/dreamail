@@ -256,6 +256,15 @@ final class MailStore {
         reloadThreads()
     }
 
+    /// A label chip's name in the reading pane was clicked: like Gmail
+    /// web, leave the conversation for the search results (`query` from
+    /// `LabelChipSearch`), with the query in the search field.
+    func searchFromLabelChip(_ query: String) {
+        threadFocusMode = false
+        clearSelection()
+        commitSearch(query)
+    }
+
     /// Drop an active search and return to the plain view (Esc, or the ✕ on
     /// the results banner).
     func clearSearch() {
