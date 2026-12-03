@@ -1013,29 +1013,34 @@ struct ContentView: View {
                    value: presentation)
     }
 
-    /// The Chat card, placed by `ChatPanelLayout` beside a compose card
-    /// docked in the same corner (floating or minimized).
+    /// The Chat card, placed by `ChatPanelLayout` left of the compose card.
+    /// Its collapsed bar opens it again by minimizing the compose card.
     private var chatPanel: some View {
         let shell = ChatShell.shared
         let frame = ChatPanelLayout.frame(host: composeHostFrame.size, fullScreen: shell.fullScreen,
-                                          composeCardWidth: dockedComposeWidth)
-        return ChatPanelView(shell: shell, frame: frame)
+                                          composeSpan: composeSpan)
+        return ChatPanelView(shell: shell, frame: frame, onExpand: {
+            guard store.composeRequest != nil, !store.composeFinishing else { return }
+            store.composeFullScreen = false
+            store.composeMode = .minimized
+        })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
             .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    /// The width of a compose card in the bottom-trailing corner, or nil
-    /// (none open, inline, side by side, or full screen).
-    private var dockedComposeWidth: CGFloat? {
+    /// How far the open compose card reaches from the host's trailing edge
+    /// (its gutter plus its width, as `composeChrome` places it), or nil.
+    private var composeSpan: CGFloat? {
         guard let request = store.composeRequest else { return nil }
         let minimized = store.composeMinimized
         let resolved = ComposePlacement.resolvedPresentation(
             request.presentation, paneHeight: readingPaneFrame.height)
-        guard minimized || (resolved == .floating && !store.composeFullScreen) else { return nil }
-        return ComposePlacement.cardChrome(presentation: .floating, minimized: minimized,
-                                           host: composeHostFrame, pane: readingPaneFrame,
-                                           layoutMode: layoutMode).width
+        let fullScreen = store.composeFullScreen && !minimized && resolved == .floating
+        let chrome = ComposePlacement.cardChrome(
+            presentation: minimized || fullScreen ? .floating : resolved, minimized: minimized,
+            host: composeHostFrame, pane: readingPaneFrame, layoutMode: layoutMode)
+        return chrome.trailingPadding + chrome.width
     }
 
     /// True when expanded inline compose is open for the selected thread —

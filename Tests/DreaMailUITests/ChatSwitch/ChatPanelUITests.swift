@@ -191,6 +191,35 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
     }
 
+    /// With a compose card open the Chat panel sits left of it; in a narrow
+    /// window it is only its title bar, and a click on the bar opens it
+    /// again (the compose card minimizes), with its conversation kept.
+    func testChatSitsLeftOfComposeAndCollapsesWhenNarrow() {
+        let app = launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(element(app, "composeButton").waitForExistence(timeout: 10))
+        // Narrow the window so the two cards cannot both fit.
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        edge.drag(to: edge.withOffset(CGVector(dx: -400, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
+        element(app, "composeButton").click()
+        let composeEdge = element(app, "compose.fullScreen")
+        XCTAssertTrue(composeEdge.waitForExistence(timeout: 5), "the compose card opened")
+        let bar = element(app, "chatPanel.bar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "in a narrow window Chat is only its bar")
+        XCTAssertFalse(panel(app).exists)
+        XCTAssertLessThanOrEqual(bar.frame.maxX, composeEdge.frame.minX, "Chat sits left of compose")
+        attachScreenshot(app, "chat-panel-collapsed-beside-compose")
+        bar.click()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "a click on the bar opens Chat again")
+        XCTAssertEqual(text(element(app, "chatPanel.title")), "Ada Example", "the conversation stayed open")
+        XCTAssertFalse(composeEdge.exists, "the compose card minimized to make room")
+    }
+
     /// The divider rules (C-100) hold with the panel open: each divider
     /// still moves only its neighbours.
     func testDividersStillMoveWithThePanelOpen() {

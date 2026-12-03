@@ -70,10 +70,52 @@ struct ChatPanelView: View {
     @Environment(MailStore.self) private var store
     let shell: ChatShell
     let frame: ChatPanelLayout.Frame
+    /// The collapsed bar's click: makes room, then the card shows again.
+    let onExpand: () -> Void
 
     var body: some View {
+        if frame.collapsed { collapsedBar } else { card }
+    }
+
+    /// The title bar alone, as the minimized compose strip: "Chat" and the
+    /// unread badge. The panel's state (open conversation, draft) stays.
+    private var collapsedBar: some View {
+        let badge = shell.badge(scope: store.activeAccountId, accounts: store.accounts.map(\.id))
+        return Button(action: onExpand) {
+            HStack(spacing: 8) {
+                Text("Chat").font(.headline)
+                if case .count(let n) = badge {
+                    Text(DockBadge.avatarLabel(for: n))
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .frame(minHeight: 16)
+                        .background(Capsule().fill(Color(red: 0.78, green: 0.13, blue: 0.11)))
+                } else if badge == .dot {
+                    Circle().fill(Color(red: 0.78, green: 0.13, blue: 0.11)).frame(width: 8, height: 8)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: PMRadius.md))
+        .pmCardElevation(cornerRadius: PMRadius.md, intense: true)
+        .help("Open Chat")
+        .accessibilityLabel("Chat")
+        .accessibilityValue(badge.accessibilityValue)
+        .accessibilityHint("Opens the Chat panel")
+        .accessibilityIdentifier("chatPanel.bar")
+    }
+
+    private var card: some View {
         let opened = shell.openedId.flatMap { shell.space($0) }
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             header(opened)
             Divider()
             if frame.sideBySide {

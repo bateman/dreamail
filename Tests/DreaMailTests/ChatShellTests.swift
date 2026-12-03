@@ -277,28 +277,42 @@ final class ChatShellTests: XCTestCase {
 
     // MARK: - Panel geometry
 
-    func testCardSitsLeftOfAComposeCardWhenBothFit() {
+    func testCardSitsLeftOfTheComposeCardOrCollapsesToItsBar() {
+        let pad = ComposePlacement.floatingTrailingPadding
         let alone = ChatPanelLayout.frame(host: CGSize(width: 1200, height: 800), fullScreen: false,
-                                          composeCardWidth: nil)
+                                          composeSpan: nil)
         XCTAssertEqual(alone.width, ChatPanelLayout.cardWidth)
-        XCTAssertEqual(alone.trailing, ComposePlacement.floatingTrailingPadding)
+        XCTAssertEqual(alone.trailing, pad)
         XCTAssertEqual(alone.height, ComposePlacement.preferredFloatingCardHeight)
+        XCTAssertFalse(alone.collapsed)
+        // The compose card takes the rightmost place; Chat slides left of it.
         let beside = ChatPanelLayout.frame(host: CGSize(width: 1200, height: 800), fullScreen: false,
-                                           composeCardWidth: 620)
-        XCTAssertEqual(beside.trailing, ComposePlacement.floatingTrailingPadding + 620 + ChatPanelLayout.gap)
+                                           composeSpan: pad + 620)
+        XCTAssertEqual(beside.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertFalse(beside.collapsed)
+        // No room: only the title bar, still left of the compose card, never over it.
         let narrow = ChatPanelLayout.frame(host: CGSize(width: 900, height: 800), fullScreen: false,
-                                           composeCardWidth: 620)
-        XCTAssertEqual(narrow.trailing, ComposePlacement.floatingTrailingPadding, "keeps the corner")
+                                           composeSpan: pad + 620)
+        XCTAssertTrue(narrow.collapsed)
+        XCTAssertEqual(narrow.trailing, pad + 620 + ChatPanelLayout.gap)
+        XCTAssertEqual(narrow.width, ChatPanelLayout.barWidth)
+        XCTAssertEqual(narrow.height, ChatPanelLayout.barHeight)
+        XCTAssertLessThanOrEqual(narrow.trailing + narrow.width + pad, 900)
+        // With the compose card minimized (the bar's click), the card fits again.
+        let reopened = ChatPanelLayout.frame(host: CGSize(width: 900, height: 800), fullScreen: false,
+                                             composeSpan: pad + ComposePlacement.preferredMinimizedWidth)
+        XCTAssertFalse(reopened.collapsed)
+        XCTAssertEqual(reopened.width, ChatPanelLayout.cardWidth)
     }
 
     func testFullScreenFillsTheHostAndShowsTwoColumnsWhenTheyFit() {
         let wide = ChatPanelLayout.frame(host: CGSize(width: 1000, height: 700), fullScreen: true,
-                                         composeCardWidth: 620)
+                                         composeSpan: 636)
         XCTAssertEqual(wide.width, 1000 - ComposePlacement.floatingTrailingPadding * 2)
         XCTAssertEqual(wide.height, ComposePlacement.fullScreenCardHeight(hostHeight: 700))
         XCTAssertTrue(wide.sideBySide)
         let narrow = ChatPanelLayout.frame(host: CGSize(width: 700, height: 700), fullScreen: true,
-                                           composeCardWidth: nil)
+                                           composeSpan: nil)
         XCTAssertFalse(narrow.sideBySide)
     }
 

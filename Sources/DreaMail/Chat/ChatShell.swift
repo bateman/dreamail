@@ -98,21 +98,26 @@ enum ChatBadge: Equatable {
 
 // MARK: - Panel geometry
 
-/// Where the Chat panel sits (owner's change of 3 December 2026 to
-/// DEC-118): a card docked at the window's bottom-trailing corner, like
+/// Where the Chat panel sits (owner's decision of 3 December 2026, DEC-118,
+/// "as Gmail"): a card docked at the window's bottom-trailing corner, like
 /// the compose card (DEC-105), never a replacement of the mail columns.
-/// With a floating or minimized compose card open, the Chat card sits to
-/// its left, Gmail's order for chat windows beside a new message; where
-/// both cannot fit, the Chat card keeps the corner and the compose card,
-/// drawn above it, overlaps it. Full screen fills the host as the
-/// compose card's Full screen does, list and conversation side by side
-/// when both fit.
+/// Cards line up along the bottom from the right: the compose card takes
+/// the rightmost place and the Chat card sits to its left. Where the Chat
+/// card does not fit there, it shrinks to its title bar ("Chat" and the
+/// unread badge); a click on the bar opens it again (the compose card is
+/// minimized to make room). They never overlap, and nothing is lost: the
+/// open conversation and the text being written stay. Full screen covers
+/// the sidebar, the list and the reading pane (the rail stays), list and
+/// conversation side by side when both fit.
 enum ChatPanelLayout {
     static let cardWidth: CGFloat = 360
     /// Between the Chat card and a compose card beside it.
     static let gap: CGFloat = 12
     static let listWidth: CGFloat = 320
     static let conversationMinWidth: CGFloat = 420
+    /// The title bar alone (collapsed), as the minimized compose strip.
+    static let barWidth: CGFloat = 220
+    static let barHeight: CGFloat = 40
 
     struct Frame: Equatable {
         var width: CGFloat
@@ -122,11 +127,14 @@ enum ChatPanelLayout {
         var bottom: CGFloat
         /// Full screen only: list and conversation in two columns.
         var sideBySide: Bool
+        /// Only the title bar: no room beside the compose card.
+        var collapsed = false
     }
 
-    /// `composeCardWidth`: the floating or minimized compose card's width,
-    /// nil when none is docked in the corner.
-    static func frame(host: CGSize, fullScreen: Bool, composeCardWidth: CGFloat?) -> Frame {
+    /// `composeSpan`: how far the compose card reaches from the host's
+    /// trailing edge (its trailing gutter plus its width), nil when no
+    /// compose card is open.
+    static func frame(host: CGSize, fullScreen: Bool, composeSpan: CGFloat?) -> Frame {
         let pad = ComposePlacement.floatingTrailingPadding
         let bottom = ComposePlacement.floatingBottomPadding
         if fullScreen {
@@ -137,15 +145,19 @@ enum ChatPanelLayout {
                          sideBySide: width >= listWidth + conversationMinWidth)
         }
         let measured = host.width > 1
-        let width = measured ? max(0, min(cardWidth, host.width - pad * 2)) : cardWidth
-        var trailing = pad
-        if let compose = composeCardWidth, compose > 0 {
-            let beside = pad + compose + gap
-            if !measured || beside + width + pad <= host.width { trailing = beside }
+        let height = ComposePlacement.effectiveFloatingCardHeight(hostHeight: host.height)
+        guard let span = composeSpan, span > 0 else {
+            let width = measured ? max(0, min(cardWidth, host.width - pad * 2)) : cardWidth
+            return Frame(width: width, height: height, trailing: pad, bottom: bottom, sideBySide: false)
         }
-        return Frame(width: width,
-                     height: ComposePlacement.effectiveFloatingCardHeight(hostHeight: host.height),
-                     trailing: trailing, bottom: bottom, sideBySide: false)
+        let trailing = span + gap
+        let room = measured ? host.width - trailing - pad : .greatestFiniteMagnitude
+        if room >= cardWidth {
+            return Frame(width: cardWidth, height: height, trailing: trailing, bottom: bottom,
+                         sideBySide: false)
+        }
+        return Frame(width: max(0, min(barWidth, room)), height: barHeight, trailing: trailing,
+                     bottom: bottom, sideBySide: false, collapsed: true)
     }
 }
 

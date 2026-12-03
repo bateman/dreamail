@@ -596,15 +596,20 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
   Gmail's Chat sections (Home, Direct messages, Spaces, Mentions, Starred)
   are deferred (section 19): v1 has one list.
 - **Full screen:** the header's Full screen button (the compose card's
-  symbol) widens the panel to the whole mail area, list and conversation
-  side by side when both fit (320 pt + 420 pt); the same button returns to
-  the card. Closing the panel leaves full screen.
-- **Beside compose (choice recorded on 3 December 2026):** DreaMail has
-  one compose card. With it floating or minimized in the corner, the Chat
-  card sits to its **left**, 12 pt apart, so the message being written
-  keeps its usual place; when both do not fit, the Chat card keeps the
-  corner and the compose card, drawn above it, overlaps it. Inline, side
-  by side and full-screen compose do not move the Chat card.
+  symbol) widens the panel over the sidebar, the list and the reading pane
+  (the account rail stays), list and conversation side by side when both
+  fit (320 pt + 420 pt); the same button returns to the card. Closing the
+  panel leaves full screen.
+- **Beside compose (owner's decision of 3 December 2026, "as Gmail"):**
+  the cards line up along the bottom from the right. The compose card
+  takes the rightmost place and the Chat card slides to its left, 12 pt
+  apart, whatever the compose card's form (floating, minimized, full
+  screen, inline, side by side: its width and gutter as `ComposePlacement`
+  draws it). Where the Chat card does not fit there, it shrinks to its
+  title bar, "Chat" and the unread badge; a click on the bar opens it
+  again, minimizing the compose card to make room. The two never overlap,
+  and nothing is lost: the open conversation and the text being written
+  stay.
 - **Close:** the header's ×, the rail button, ⌥⌘J, or Esc with the focus
   in the panel when not typing (in the compose box Esc only leaves the
   box).
