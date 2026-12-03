@@ -118,6 +118,7 @@ extension MailStore {
         let ids = MessageActions.unreadFromHereIds(in: shown, from: message.id)
         guard !ids.isEmpty else { return }
         pinReadStateKeep([message.threadId])
+        markedUnreadSinceOpen.insert(message.threadId)
         runMessageAction(message) { state in
             self.editMessageLabels([(row: state.row, ids: ids)], add: ["UNREAD"], remove: [],
                                    foldThreadFlags: true)
