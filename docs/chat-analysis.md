@@ -435,6 +435,14 @@ Tables, all cascading from `account`, deleted by `ChatStore.forget`:
 Contents and retention are in 9.3. One migration in PR 3, with the next
 free number.
 
+**As built in PR 3 (migration v84):** the tables are `googleChatAccount`
+(the grant's row: the user's own `users/{id}`, last poll, when the grant
+was lost), `googleChatSpace`, `googleChatMember` and `googleChatMessage`.
+`chatMessage` and `chatConversation` were already Ask AI's tables. Each
+cascades from the one before it, the first from `account`, so a
+disconnect deletes one row and removing the account deletes the rest.
+The granted scopes are not stored: each token refresh names them.
+
 ### 8.4 Sync
 
 `ChatSync` holds the polling of section 9. Every network result is
@@ -871,7 +879,8 @@ https://support.google.com/mail/answer/7655718 (section 4).
   this account. To remove its access, open your Google Account's
   third-party access page."
 - **Token use:** the Chat access token goes only to `chat.googleapis.com`,
-  never to Gmail endpoints. `ChatGrant` keeps only scopes with the
+  and once, at consent, to Google's userinfo endpoint for the account
+  check; never to Gmail endpoints. `ChatGrant` keeps only scopes with the
   `…/auth/chat.` prefix, as `CalendarGrant` keeps `calendar` ones. The
   consent request never sets `include_granted_scopes`.
 - **HTTP layer:** `GoogleHTTP.configuration` (ephemeral, no URL cache), so
@@ -1076,7 +1085,7 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CHAT`.
 |---|---|---|---|---|---|
 | 1 | `feature/chat-connect` | `ChatFeatures`, `ChatAuthorization` and `ChatGrant`, Keychain token, Settings → Accounts "Connect Google Chat" / "Disconnect"; `ChatClient.spaces` and `readState`; after connecting, Settings shows "N conversations, M unread" (counts only, nothing stored, nothing shown of content). Enough for C-129 | Standard (auth, network) | S | Fake transport: grant parsing, partial grants, 401/403/429, switch off refuses everything, account-mismatch refused, not offered on non-`gmail.com` accounts |
 | 2 | `feature/chat-shell` | Rail button and badge (from demo), Chat panel docked like the compose card (owner's change of 3 December 2026), list and conversation views, compose box (Send wired to the fake only), markup renderer and link rule, demo data, CI UI job with `DREAMAIL_CHAT=YES`. No real network, no storage | Standard (CI change) | M | UI: button above the gear, panel opens and closes without moving the mail columns, full screen and back, dividers with the panel open; unit: markup parser, link rule, bidi stripping, key routing with the panel |
-| 3 | `feature/chat-readonly` | Cache migration, `ChatSync` polling and backoff, generation checks, read state, unread dots and badge, mark read on open, Mark as read, offline and staleness, purge rules, no-logging and no-AI/MCP tests | Standard (network, storage, deletion) | L | Fake transport: merges, a failed page of `spaces.list` deletes nothing, 200/30-day caps, `HISTORY_OFF`, deletes, disconnect and account removal purge, unread rules, cadence |
+| 3 | `feature/chat-readonly` | Cache migration, `ChatSync` polling and backoff, generation checks, read state, unread dots and badge, mark read on open, Mark as read, offline and staleness, purge rules, no-logging and no-AI/MCP tests. Consent with the read scopes only (`chat.spaces.readonly`, `chat.messages.readonly`, `chat.memberships.readonly`, `chat.users.readstate`); an account connected with PR 1's scopes asks to reconnect. Settings' "Count Again" goes (owner's request): the line "N conversations, M unread" follows the polling | Standard (network, storage, deletion) | L | Fake transport: merges, a failed page of `spaces.list` deletes nothing, 200/30-day caps, `HISTORY_OFF`, deletes, disconnect and account removal purge, unread rules, cadence |
 | 4 | `feature/chat-send` | `messages.create` with `client-` id and `requestId`, sending/failed states, retry, length limit, read state after send | Standard (network, writes) | S | Request bodies, idempotent retry, 400/429/5xx, offline disabled, no send without the scope |
 | 5 | `feature/chat-notifications` | "Allow chat notifications" per account (on by default), chat through the mail notification path and its generic rule, indicator only when off, background cadence, withdrawal on read/switch off/disconnect/removal | Standard (notifications, privacy) | S | Text per "Show sender and subject" setting, nothing posted when off, identifiers hashed, withdrawal |
 | 6 | `feature/chat-accessibility` | VoiceOver labels and announcements, Shift+↑/↓, ⌘S, final keyboard pass | Low risk | S | UI tests by identifier and label |
