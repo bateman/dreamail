@@ -373,7 +373,7 @@ final class PGPReplyForwardTests: XCTestCase {
         let database = try DatabaseQueue()
         try AppDatabase.migrator.migrate(database, upTo: "v75")
         try await database.write { db in
-            try Account(id: "a@x.com", displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            try Account(id: "a@x.com", displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             try db.execute(sql: """
                 INSERT INTO encryptedDraft (accountId, fromEmail, toHeader, ccHeader, bccHeader, subject, body,
                     replyToMessageId, forward, forwardAll, attachmentsJSON, signatureStyle, signed, createdAt, updatedAt)

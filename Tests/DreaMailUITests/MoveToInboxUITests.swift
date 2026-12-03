@@ -60,6 +60,17 @@ final class MoveToInboxUITests: XCTestCase {
         return byId.appears(timeout: 2) ? byId : row.menuItems[title]
     }
 
+    /// Closes the row's context menu with Escape and waits until the menu
+    /// has left the accessibility tree. The menu carries the row's
+    /// identifier and stays in the tree while it fades out, so until then
+    /// `row(_:)` can match the menu, not the row: a hover then lands on
+    /// the closing menu instead of the row, and its actions never show.
+    private func closeMenu(_ app: XCUIApplication, _ id: String = "t3") {
+        app.typeKey(.escape, modifierFlags: [])
+        let menu = app.menus.matching(identifier: "threadRow.you@example.com:\(id)").firstMatch
+        XCTAssertTrue(waitForDisappearance(menu), "Escape closes the row's menu")
+    }
+
     private func goTo(_ app: XCUIApplication, _ key: String) {
         app.typeKey("g", modifierFlags: [])
         app.typeKey(key, modifierFlags: [])
@@ -74,12 +85,12 @@ final class MoveToInboxUITests: XCTestCase {
             XCTAssertTrue(menuItem(app, inboxRow, "archive", "Archive").appears(timeout: 5))
             XCTAssertFalse(app.menuItems.matching(identifier: "rowMenu.moveToInbox").firstMatch.exists)
             XCTAssertFalse(inboxRow.menuItems["Move to inbox"].exists)
-            app.typeKey(.escape, modifierFlags: [])
+            closeMenu(app)
         }
         XCTContext.runActivity(named: "Archive from the Inbox") { _ in
             let inboxRow = row(app)
             XCTAssertTrue(inboxRow.appears(timeout: 10), "demo inbox should load")
-            inboxRow.hover()
+            rehover(inboxRow)
             XCTAssertFalse(button(inboxRow, "moveToInbox").exists,
                            "an Inbox conversation offers Archive, not Move to Inbox")
             let archive = button(inboxRow, "archive")
@@ -114,7 +125,7 @@ final class MoveToInboxUITests: XCTestCase {
             }
             XCTAssertEqual(ys, ys.sorted(), "Gmail's order, top to bottom")
             XCTAssertFalse(app.menuItems.matching(identifier: "rowMenu.archive").firstMatch.exists)
-            app.typeKey(.escape, modifierFlags: [])
+            closeMenu(app)
             rehover(allMailRow)
             let move = button(allMailRow, "moveToInbox")
             XCTAssertTrue(move.appears(timeout: 5),

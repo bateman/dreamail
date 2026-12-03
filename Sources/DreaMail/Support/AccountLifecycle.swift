@@ -115,6 +115,8 @@ enum AccountLifecycle {
         try CalendarRSVPStore.forget(db, account: id)
         // Calendar grant and chosen calendars: same.
         try CalendarStore.forget(db, accountId: id)
+        // Google Chat's cache (spaces, members, messages): same.
+        try ChatStore.forget(db, accountId: id)
         // Signatures and their defaults: same.
         try SignatureStore.forget(db, accountId: id)
         // OpenPGP identities, certificates and secret-key flags: same. The
@@ -286,6 +288,7 @@ enum AccountLifecycle {
         try RemoteImageCache.purgeOrphans(db)
         try CalendarRSVPStore.purgeOrphans(db)
         try CalendarStore.purgeOrphans(db)
+        try ChatStore.purgeAtLaunch(db, enabled: ChatFeatures.isEnabled, now: Date())
         try PGPKeyTable.purgeOrphans(db)
         try PGPIdentityTable.purgeOrphans(db)
         try db.execute(sql: """

@@ -712,7 +712,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         let account = self.account
         try q.write { db in
             try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
-                        senderName: "").insert(db)
+                        senderName: "").insertIntoEarlierSchema(db)
             try CalendarStore.saveGrant(db, accountId: account, scopes: CalendarScope.events, at: Date())
             try db.execute(sql: """
                 INSERT INTO calendarPanelCalendar (accountId, calendarId, name, colorHex, refreshedAt)

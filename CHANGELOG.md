@@ -17,6 +17,24 @@ minor versions may still change behavior.
   OpenPGP message the description stays empty, so its text never leaves
   the Mac.
 
+- **Settings stays above the mail window.** While DreaMail is active, the
+  Settings window stays in front of the mail window even after a click on
+  the mail, which stays usable. Switching to another app sends Settings
+  behind with the rest of DreaMail.
+
+- **New mail notifies again, and each account chooses which mail does, as
+  Gmail.** Notifications now appear also while DreaMail is the frontmost
+  app: before, macOS dropped every notification posted then. Mail that a
+  sync of a single account brings in (after sending, for example) now
+  notifies at once instead of staying silent. Settings ▸ Accounts has
+  "Mail notifications" for each account: "All new mail" (the default),
+  "Important mail only" (Gmail's Important label) or "Off", which also
+  removes the account's new-mail notifications already in Notification
+  Center.
+  Unread counts and the Dock badge do not change. A line under it shows
+  whether macOS allows DreaMail's notifications and when the account's
+  last mail notification was posted, never what it said.
+
 - **Mark as read as in Gmail, also for new mail in the open
   conversation.** Settings → Appearance → "Mark a conversation as read"
   offers Gmail's choices: Immediately, After 1 second, After 3 seconds
