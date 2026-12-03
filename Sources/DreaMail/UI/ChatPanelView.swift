@@ -466,7 +466,24 @@ private struct ChatPanelMessageRow: View {
         // The full URL of each link (§11): a run of `Text` has no tooltip.
         .help(urls.joined(separator: "\n"))
         .textSelection(.enabled)
-        .accessibilityElement(children: .combine)
+        // One element per message, read as "Ada, 10:42: text" (§16).
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText(blocks))
+        .accessibilityIdentifier("chatPanel.message.\(message.id)")
+    }
+
+    private func accessibilityText(_ blocks: [ChatMarkup.Block]) -> String {
+        let sender = message.isOwn ? "You" : ChatText.line(message.senderName)
+        let body = message.placeholder.map { ChatText.line($0) } ?? ChatMarkup.plain(blocks)
+        var parts = ["\(sender), \(message.created.formatted(message.created.threadListFormat)): \(body)"]
+        if message.edited { parts.append("Edited") }
+        if message.threadReply { parts.append("Reply in a thread") }
+        switch message.state {
+        case .sent: break
+        case .sending: parts.append("Sending")
+        case .failed: parts.append("Not sent")
+        }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder

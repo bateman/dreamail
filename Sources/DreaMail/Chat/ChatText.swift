@@ -476,7 +476,8 @@ enum ChatMarkup {
         }
     }
 
-    /// The list's preview line: the text, no formatting, one line.
+    /// The text without formatting, links with their host: the preview line
+    /// and VoiceOver's reading of a message.
     static func plain(_ blocks: [Block]) -> String {
         blocks.map { block -> String in
             switch block {
@@ -485,7 +486,7 @@ enum ChatMarkup {
                 return inlines.map { inline -> String in
                     switch inline {
                     case .text(let text, _): return text
-                    case .link(let d): return d.text
+                    case .link(let d): return d.host.map { "\(d.text) (\($0))" } ?? d.text
                     case .mention(let name): return name
                     }
                 }.joined()

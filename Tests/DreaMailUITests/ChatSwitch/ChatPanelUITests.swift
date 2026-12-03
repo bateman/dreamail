@@ -44,9 +44,10 @@ final class ChatPanelUITests: XCTestCase {
         return value.isEmpty ? element.label : value
     }
 
+    /// A message of the open conversation whose reading contains `fragment`.
     private func showing(_ app: XCUIApplication, _ fragment: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(
-            format: "label CONTAINS %@ OR value CONTAINS %@", fragment, fragment)).firstMatch
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "chatPanel.message.", fragment)).firstMatch
     }
 
     private func chatButton(_ app: XCUIApplication) -> XCUIElement {
