@@ -4,6 +4,18 @@ import UserNotifications
 
 /// Native notifications for new mail and due reminders, plus the dock badge.
 enum Notifier {
+    /// The notification center's delegate. Without one, macOS drops every
+    /// notification the app posts while it is frontmost: nothing reaches the
+    /// screen or Notification Center, so mail that arrived while DreaMail
+    /// was in use was never announced. Set at launch, before any post.
+    @MainActor static let presenter = NotificationPresenter()
+
+    @MainActor
+    static func installPresenter(on center: NotificationDelegateHolding
+                                 = UNUserNotificationCenter.current()) {
+        center.delegate = presenter
+    }
+
     /// `resolved` runs once the user has answered (or had answered before).
     static func requestPermission(resolved: @escaping @Sendable () -> Void = {}) {
         UNUserNotificationCenter.current().requestAuthorization(
@@ -13,12 +25,16 @@ enum Notifier {
 
     /// Posts what `NotificationContent` decided; callers never build the
     /// text themselves, so the privacy default cannot be bypassed.
-    static func notify(_ request: NotificationContent.Request) {
+    /// `done` gets the system's error code, nil when it took the request.
+    static func notify(_ request: NotificationContent.Request,
+                       done: (@Sendable (Int?) -> Void)? = nil) {
         let content = UNMutableNotificationContent()
         content.title = request.title
         content.body = request.body
         let request = UNNotificationRequest(identifier: request.id, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        UNUserNotificationCenter.current().add(request) { error in
+            done?((error as NSError?)?.code)
+        }
     }
 
     /// Withdraws the delivered and pending notifications of a removed
@@ -117,11 +133,82 @@ enum Notifier {
         }
     }
 
+    /// What the system settings allow now, for the diagnostic line in
+    /// Settings ▸ Accounts. Never logged.
+    static func authorization(
+        from center: NotificationSettingsReading = UNUserNotificationCenter.current()
+    ) async -> NotificationAuthorization {
+        let (status, alert) = await center.authorizationAndAlertSetting()
+        return NotificationAuthorization(status: status, alertSetting: alert)
+    }
+
     /// System Settings ▸ Notifications.
     static func openNotificationSettings() {
         guard let url = URL(string:
             "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
         else { return }
         NSWorkspace.shared.open(url)
+    }
+}
+
+/// Shows a notification posted while DreaMail is frontmost as a banner and
+/// in Notification Center, as when it is in the background (DEC-122): the
+/// user's System Settings still decide what appears. A click opens the app,
+/// the system's default.
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
+    static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        Self.foregroundOptions
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {}
+}
+
+/// The center's delegate slot, so a test can check what launch installs.
+protocol NotificationDelegateHolding: AnyObject {
+    var delegate: (any UNUserNotificationCenterDelegate)? { get set }
+}
+
+extension UNUserNotificationCenter: NotificationDelegateHolding {}
+
+/// The two settings the diagnostic needs; a test passes a fake center.
+protocol NotificationSettingsReading {
+    func authorizationAndAlertSetting() async -> (UNAuthorizationStatus, UNNotificationSetting)
+}
+
+extension UNUserNotificationCenter: NotificationSettingsReading {
+    func authorizationAndAlertSetting() async -> (UNAuthorizationStatus, UNNotificationSetting) {
+        let settings = await notificationSettings()
+        return (settings.authorizationStatus, settings.alertSetting)
+    }
+}
+
+/// macOS's answer for DreaMail's notifications, as Settings shows it.
+enum NotificationAuthorization: Equatable {
+    case notDetermined, denied
+    /// Allowed; `alerts` false when banners and alerts are off in System
+    /// Settings, so nothing appears on the desktop.
+    case allowed(alerts: Bool)
+
+    init(status: UNAuthorizationStatus, alertSetting: UNNotificationSetting) {
+        switch status {
+        case .notDetermined: self = .notDetermined
+        case .denied: self = .denied
+        default: self = .allowed(alerts: alertSetting == .enabled)
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .notDetermined: "not requested yet"
+        case .denied: "not allowed in System Settings"
+        case .allowed(alerts: true): "allowed"
+        case .allowed(alerts: false): "allowed, but alerts are off in System Settings"
+        }
     }
 }

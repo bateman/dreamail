@@ -334,7 +334,11 @@ extension MailStore {
             await refreshSendIdentitiesIfStale(accountId: accountId)
             reloadAccounts()
             reloadThreads()
-            await settleNewMailBacklog([accountId], alreadyNotified: false)
+            // Mail this pass brought in is announced now. Left to the next
+            // `syncAll`, it stayed silent: that pass finds nothing changed
+            // and stops before notifying.
+            await notifyNewMail()
+            await settleNewMailBacklog([accountId], alreadyNotified: true)
             await flushEditsQueuedBySync(before: queuedBeforePass)
         } catch {
             batches.close()
@@ -446,15 +450,17 @@ extension MailStore {
         _ = await threadMutationPersistenceTask?.value
         guard !isShuttingDown else { return }
         let current = await currentUnreadInboxCandidates()
+        let pool = db
+        let modes = (try? await pool.read { MailNotificationMode.modes($0) }) ?? [:]
         // The blocked check repeats here: a block that lands after the sweep
         // above has no Spam move yet.
         let fresh = newMailNotifications.fresh(
             current: current, now: Date(), demoMode: demoMode,
             hide: inboxBadgeHideCategories,
             categoryRowsOff: categoryRowsOff,
+            modes: modes,
             isBlocked: { self.isBlocked($0) })
         guard !fresh.isEmpty else { return }
-        let pool = db
         let (newThreads, detailAccounts) = (try? await pool.read { db in
             (try MailThread.filter(fresh.contains(Column("id")))
                 .order(Column("lastDate").desc).fetchAll(db),
@@ -466,9 +472,20 @@ extension MailStore {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject)
         }
+        let postedAt = Date()
         for request in NotificationContent.newMail(
             items, detailAccounts: detailAccounts) {
-            Notifier.notify(request)
+            let accounts = Set(items.map(\.accountId).filter {
+                NotificationContent.belongs(request.id, toAccount: $0)
+            })
+            Notifier.notify(request) { code in
+                Task { @MainActor [weak self] in
+                    for id in accounts {
+                        self?.lastMailNotification[id] = MailNotificationPost(
+                            at: postedAt, errorCode: code)
+                    }
+                }
+            }
         }
     }
 

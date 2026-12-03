@@ -1401,6 +1401,17 @@ final class MailStore {
         reloadAccounts()
     }
 
+    /// "Mail notifications" of an account (`MailNotificationMode`). "Off"
+    /// also removes its notifications already in Notification Center.
+    func setMailNotifications(_ id: String, _ mode: MailNotificationMode) {
+        try? db.write { db in
+            try MailNotificationMode.set(db, accountId: id, mode: mode) {
+                Notifier.removeNotifications(forAccount: $0)
+            }
+        }
+        reloadAccounts()
+    }
+
     /// `NotificationContent.detailAccounts`, read now, off main.
     func notificationDetailAccounts() async -> Set<String> {
         let pool = db
@@ -2001,6 +2012,10 @@ struct ComposeRequest: Identifiable {
     /// what is there rather than announcing all of it.
     @ObservationIgnored
     var newMailNotifications = NewMailNotifications()
+    /// The last new-mail notification posted for each account in this
+    /// session, for the diagnostic line in Settings ▸ Accounts: a time and
+    /// the system's error code, never what it said; not stored.
+    var lastMailNotification: [String: MailNotificationPost] = [:]
     /// Serial tail for optimistic thread writes. UI updates happen first; the
     /// tail preserves mutation order and is awaited before database shutdown.
     @ObservationIgnored

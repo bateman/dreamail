@@ -7,6 +7,18 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **New mail notifies again, and each account chooses which mail does, as
+  Gmail.** Notifications now appear also while DreaMail is the frontmost
+  app: before, macOS dropped every notification posted then. Mail that a
+  sync of a single account brings in (after sending, for example) now
+  notifies at once instead of staying silent. Settings ▸ Accounts has
+  "Mail notifications" for each account: "All new mail" (the default),
+  "Important mail only" (Gmail's Important label) or "Off", which also
+  removes the account's notifications already in Notification Center.
+  Unread counts and the Dock badge do not change. A line under it shows
+  whether macOS allows DreaMail's notifications and when the account's
+  last mail notification was posted, never what it said.
+
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that
   stick (behind the Calendar build switch).** A click on an event now
   selects it; a double click, or Return or Space, opens its details; a
