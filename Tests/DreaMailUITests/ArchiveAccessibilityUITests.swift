@@ -41,13 +41,17 @@ final class ArchiveAccessibilityUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until { shown() == "Dinner Saturday?" },
                       "the archive opens the next conversation, t10 (\(shown()))")
 
-        // A role query and a query on every label: both read the VIA row.
+        // A role query, then the VIA row: its label, and a query on every label.
         XCTAssertTrue(app.buttons["undoToast.undo"].appears(timeout: 5),
                       "the archive offers Undo")
-        let delivered = app.descendants(matching: .any)
+        // The row's own label, read directly: the call that recursed.
+        let row = app.descendants(matching: .any)
+            .matching(identifier: "messageDeliveredTo").firstMatch
+        XCTAssertTrue(row.appears(timeout: 5), "t10 shows the VIA row")
+        XCTAssertTrue(row.label.hasPrefix("Delivered to "), "the row reads its address (\(row.label))")
+        let byLabel = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label BEGINSWITH 'Delivered to '")).firstMatch
-        XCTAssertTrue(delivered.appears(timeout: 5), "t10 shows the VIA row")
-        XCTAssertEqual(delivered.identifier, "messageDeliveredTo")
+        XCTAssertEqual(byLabel.identifier, "messageDeliveredTo")
         XCTAssertEqual(app.state, .runningForeground, "the app survives the queries")
     }
 }
