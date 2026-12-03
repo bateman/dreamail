@@ -461,14 +461,20 @@ extension MailStore {
             modes: modes,
             isBlocked: { self.isBlocked($0) })
         guard !fresh.isEmpty else { return }
-        let (newThreads, detailAccounts) = (try? await pool.read { db in
+        // The modes again, in the read that posts: a switch to "Off" made
+        // meanwhile has already withdrawn the account's notifications, and
+        // nothing may be posted after it.
+        let (newThreads, detailAccounts, modesNow) = (try? await pool.read { db in
             (try MailThread.filter(fresh.contains(Column("id")))
                 .order(Column("lastDate").desc).fetchAll(db),
-             NotificationContent.detailAccounts(db))
-        }) ?? ([], [])
+             NotificationContent.detailAccounts(db),
+             MailNotificationMode.modes(db))
+        }) ?? ([], [], [:])
         // Generic text unless the thread's account opted in to sender and
         // subject (F-11).
-        let items = newThreads.map {
+        let items = newThreads.filter {
+            (modesNow[$0.accountId] ?? .all).allows(labelIds: $0.labelIds)
+        }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject)
         }
@@ -480,8 +486,9 @@ extension MailStore {
             })
             Notifier.notify(request) { code in
                 Task { @MainActor [weak self] in
-                    for id in accounts {
-                        self?.lastMailNotification[id] = MailNotificationPost(
+                    guard let self else { return }
+                    for id in accounts where self.isKnownAccount(id) {
+                        self.lastMailNotification[id] = MailNotificationPost(
                             at: postedAt, errorCode: code)
                     }
                 }
