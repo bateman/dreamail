@@ -233,7 +233,7 @@ actor SyncEngine {
             let report = try await refetchListedLocals(
                 search: "filename:eml", limit: windowLimit, progress: progress,
                 label: "Updated attached messages on",
-                needsRefetch: Self.filterStoredGmailIds)
+                needsRefetch: Self.filterGmailIdsNeedingEmbeddedRepair)
             try await deriveThreads(for: report.touchedKeys)
             if report.completedCleanly {
                 UserDefaults.standard.set(true, forKey: embeddedKey)
@@ -1392,15 +1392,29 @@ actor SyncEngine {
         "backfill.embeddedMessages.\(accountId)"
     }
 
-    /// gmailIds from `listed` already stored for `accountId`, first-seen
-    /// order: parsed before attached messages (`message/rfc822`) were shown
-    /// inline and listed as .eml files, so they are read again.
-    static func filterStoredGmailIds(_ db: Database, accountId: String,
-                                     listed: [String]) throws -> [String] {
+    /// gmailIds from `listed`, first-seen order, stored for `accountId`
+    /// with a body that shows no attached message: parsed before attached
+    /// messages (`message/rfc822`) were shown inline and listed as .eml
+    /// files. Rows read again drop out, so an unfinished pass does not
+    /// download them again.
+    static func filterGmailIdsNeedingEmbeddedRepair(
+        _ db: Database, accountId: String, listed: [String]
+    ) throws -> [String] {
         var seen = Set<String>()
         let unique = listed.filter { seen.insert($0).inserted }
-        let stored = try existingMessageIds(db, localIds: unique.map { "\(accountId):\($0)" })
-        return unique.filter { stored.contains("\(accountId):\($0)") }
+        var needsRepair = Set<String>()
+        for chunk in sqlChunks(unique.map { "\(accountId):\($0)" }) {
+            needsRepair.formUnion(try String.fetchAll(
+                db,
+                sql: """
+                    SELECT m.id FROM message m
+                    LEFT JOIN message_body b ON b.messageId = m.id
+                    WHERE m.id IN (\(placeholders(chunk.count)))
+                      AND (b.bodyHTML IS NULL OR instr(b.bodyHTML, ?) = 0)
+                    """,
+                arguments: StatementArguments(Array(chunk) + [EmbeddedMessage.blockMarker])))
+        }
+        return unique.filter { needsRepair.contains("\(accountId):\($0)") }
     }
 
     /// Lists Gmail's `search` in the window (and starred, all time) and reads

@@ -1167,6 +1167,12 @@ enum QuotedReply {
         // CRLF is a single Swift Character; Character-based line scans never
         // see "\n" inside it. Normalize before any line walk or String.Index cut.
         let body = normalizeNewlines(body)
+        // Attached messages are shown in full, as Gmail does: only the
+        // message's own text above them can be a quoted trail.
+        if let attached = body.range(of: EmbeddedMessage.textSeparator) {
+            guard let own = splitText(String(body[..<attached.lowerBound])) else { return nil }
+            return (own.head + body[attached.lowerBound...], own.tail)
+        }
         var cut: String.Index?
 
         let ns = body as NSString
@@ -1348,12 +1354,15 @@ enum QuotedReply {
     ///
     /// Returns nil when no marker exists or the body is quote-only; collapsing
     /// in the latter case would blank the message.
+    /// Attached messages after the body are kept whole, as Gmail shows
+    /// them: only the message's own HTML above them is looked at.
     static func authoredHTMLHead(_ html: String, scanCharacterLimit: Int? = nil) -> String? {
-        guard let head = rawHTMLHead(html, scanCharacterLimit: scanCharacterLimit) else {
+        let (own, attached) = EmbeddedMessage.splitOuter(html)
+        guard let head = rawHTMLHead(own, scanCharacterLimit: scanCharacterLimit) else {
             return nil
         }
         guard !MessageParser.stripHTML(head).isEmpty else { return nil }
-        return head
+        return head + attached
     }
 
     /// True when an HTML body carries a collapsible quoted trail and has

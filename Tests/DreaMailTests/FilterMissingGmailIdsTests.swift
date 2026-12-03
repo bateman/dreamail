@@ -31,15 +31,22 @@ final class FilterMissingGmailIdsTests: XCTestCase {
         }
     }
 
-    /// The attached-message repair reads again only what is stored, once each.
-    func testStoredFilterKeepsOnlyStoredInListedOrder() throws {
+    /// The attached-message repair reads again only what is stored without
+    /// an attached message shown, once each.
+    func testEmbeddedRepairKeepsStoredRowsNotYetShowingAttachedMessages() throws {
         let q = try migrate()
-        try seed(q, gmailIds: ["cached1", "cached2"])
-        let stored = try q.read {
-            try SyncEngine.filterStoredGmailIds(
-                $0, accountId: account, listed: ["new1", "cached2", "cached1", "cached2"])
+        try seed(q, gmailIds: ["old", "done", "noBody"])
+        try q.write { db in
+            try MessageBody(messageId: "\(account):old", bodyText: "x",
+                            bodyHTML: "<p>x</p>").save(db)
+            try MessageBody(messageId: "\(account):done", bodyText: "x",
+                            bodyHTML: "<p>x</p>\(EmbeddedMessage.blockMarker)>y</div>").save(db)
         }
-        XCTAssertEqual(stored, ["cached2", "cached1"])
+        let ids = try q.read {
+            try SyncEngine.filterGmailIdsNeedingEmbeddedRepair(
+                $0, accountId: account, listed: ["new1", "noBody", "old", "done", "old"])
+        }
+        XCTAssertEqual(ids, ["noBody", "old"])
     }
 
     func testEmptyListedReturnsEmpty() throws {

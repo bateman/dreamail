@@ -5582,7 +5582,11 @@ struct ComposeRequest: Identifiable {
         // cut out of the raw message.
         if let path = EmbeddedMessage.path(fromAttachmentId: attachment.gmailAttachmentId) {
             let raw = try await client(for: message.accountId).getRawMessage(id: message.gmailId)
-            if let data = EmbeddedMessage.rawPart(in: raw, path: path) { return data }
+            // Up to ~47 MB parsed: off the main actor.
+            let part = await Task.detached(priority: .userInitiated) {
+                EmbeddedMessage.rawPart(in: raw, path: path)
+            }.value
+            if let part { return part }
             throw CocoaError(.fileNoSuchFile)
         }
         return try await client(for: message.accountId)

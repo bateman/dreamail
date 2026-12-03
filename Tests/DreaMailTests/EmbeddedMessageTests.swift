@@ -233,6 +233,29 @@ final class EmbeddedMessageTests: XCTestCase {
             message: m, threadInSpam: false, policy: .vip, vipEmails: vips))
     }
 
+    /// A reply's own quoted trail collapses behind "…"; the attached
+    /// message after it stays shown, as in Gmail.
+    func testQuotedTrailCollapseKeepsTheAttachedMessage() {
+        let attached = EmbeddedMessage(
+            headers: [.init(name: "Subject", value: "Allegato")],
+            text: "Testo allegato", html: "<p>Testo allegato</p>")
+        let joined = EmbeddedMessage.joined(
+            text: "Ecco.\n\nOn Mon, 30 Nov 2026, Anna <anna@example.net> wrote:\n> prima\n",
+            html: "<div>Ecco.</div><div class=\"gmail_quote\">prima</div>",
+            embedded: [attached])
+        let head = QuotedReply.authoredHTMLHead(joined.html ?? "")
+        XCTAssertEqual(head, "<div>Ecco.</div>" + attached.htmlBlock)
+        let text = QuotedReply.splitText(joined.text)
+        XCTAssertEqual(text?.head, "Ecco." + attached.textBlock)
+        XCTAssertFalse(text?.head.contains("> prima") ?? true)
+        // A quote inside the attached message alone does not collapse it.
+        let quoted = EmbeddedMessage(headers: [], text: "",
+                                     html: "<div>x</div><div class=\"gmail_quote\">y</div>")
+        let only = EmbeddedMessage.joined(text: "Ecco.", html: "<div>Ecco.</div>",
+                                          embedded: [quoted])
+        XCTAssertNil(QuotedReply.authoredHTMLHead(only.html ?? ""))
+    }
+
     func testDepthLimitStopsInlineButKeepsTheFile() throws {
         var inner = part("text/plain", headers: [("Subject", "deepest")], data: "deepest body")
         for level in 0..<(EmbeddedMessage.maxDepth + 2) {

@@ -45,10 +45,23 @@ struct EmbeddedMessage {
     /// Class of the block an attached message is shown in.
     static let blockClass = "dreamail-embedded-message"
 
+    /// Start of the first attached-message block in a body.
+    static let blockMarker = "<div class=\"\(blockClass)\""
+
+    /// Start of the first attached message in a plain-text body.
+    static let textSeparator = "\n\n---------- Attached message ----------\n"
+
+    /// A body split before its first attached message: the message's own
+    /// HTML, then the attached messages (empty when there are none).
+    static func splitOuter(_ html: String) -> (outer: String, attached: String) {
+        guard let start = html.range(of: blockMarker)?.lowerBound else { return (html, "") }
+        return (String(html[..<start]), String(html[start...]))
+    }
+
     /// The body shows an attached message. A sender can fake the marker,
     /// which only makes their own message stricter (`RemoteImagePolicy`).
     static func isShown(in html: String?) -> Bool {
-        html?.contains("class=\"\(blockClass)\"") ?? false
+        html?.contains(blockMarker) ?? false
     }
 
     /// The attached message's markup without style sheets: `<style>` (and
@@ -91,7 +104,7 @@ struct EmbeddedMessage {
 
     var textBlock: String {
         let lines = headerLines.map { "\($0): \($1)" }.joined(separator: "\n")
-        return "\n\n---------- Attached message ----------\n\(lines)\n\n\(text)"
+        return Self.textSeparator + "\(lines)\n\n\(text)"
     }
 
     static func plainTextHTML(_ text: String) -> String {
