@@ -183,6 +183,11 @@ struct AccountRail: View {
             Rectangle()
                 .fill(AccountRailPalette.glyph.opacity(0.15))
                 .frame(width: Self.avatarSize, height: 1)
+            // Directly above the gear (DEC-118); absent with the switch off.
+            if ChatShell.railShown(enabled: ChatFeatures.isEnabled, demo: store.demoMode,
+                                   accountIds: store.accounts.map(\.id)) {
+                ChatRailButton()
+            }
             SettingsLink {
                 Image(systemName: "gearshape")
                     .font(.system(size: 18))

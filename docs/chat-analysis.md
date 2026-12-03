@@ -125,7 +125,7 @@ nothing there.
 |---|---|---|
 | Personal Gmail accounts only (owner's decision, 2 December) | "Connect Google Chat" is offered only for accounts whose address is `@gmail.com` or `@googlemail.com`. In a Gmail client every personal account has such an address; a Workspace account has its own domain [A] | Workspace accounts: no Chat button content, no consent, no admin handling. The rail button hides when no personal account exists [P] |
 | Entry point: a button in the sidebar, above Settings | The account rail's bottom area, directly above the gear (2.1). Section 10.1 | The gear sits in the account rail, the strip left of the sidebar. "Sidebar" is read as that strip |
-| Chat in the main area: list in the middle column, conversation in the reading pane | Yes, a "Chat" mode of the main window (10.2) | Gmail web's Chat opens the conversation in place of the list, not beside it [A]. The owner's layout is kept: it is DreaMail's three-pane mail layout |
+| Chat in the main area: list in the middle column, conversation in the reading pane | Replaced by the owner on 3 December 2026: a Chat panel docked like the compose card, the mail columns untouched (10.2) | Gmail web's chat panel, list then conversation with Back |
 | v1: list DMs and spaces, read, send text, unread markers and badge | Yes (sections 9–13) | Group chats (`GROUP_CHAT`) count as DMs, as Gmail lists them [A] |
 | Deferred items | Section 19, each with its reason | |
 | Per-account consent like Calendar | Yes. The pattern is DEC-042's separate consent (`CalendarAuthorization`). DEC-112 is "no new scope", which Chat cannot follow: it is all new scopes, on a new grant | |
@@ -451,9 +451,10 @@ per-account rate-limit pause. It logs nothing.
 
 ### 8.6 Views
 
-`ChatListView` (middle column), `ChatConversationView` (reading pane),
-`ChatComposeBox`, `ChatRailButton`, `ChatAccountSettings`
-(Settings → Accounts).
+`ChatPanelView` (the card, 10.2) holding `ChatListView` and
+`ChatConversationView` with its compose box, `ChatRailButton`,
+`ChatAccountSettings` (Settings → Accounts). `ChatShell` holds the panel's
+state; `ChatPanelLayout` its geometry; `ChatPanelKeys` its key routing.
 
 ### 8.7 Demo
 
@@ -489,7 +490,7 @@ Per account with Chat connected:
 
 | State | What is polled | Every |
 |---|---|---|
-| Chat mode on screen, app frontmost | The open conversation: `messages.list` with `createTime > newest cached` | 10 s |
+| Chat panel open, app frontmost | The open conversation: `messages.list` with `createTime > newest cached` | 10 s |
 | same | `spaces.list` (all pages), then read state and new messages for spaces whose `lastActiveTime` moved | 30 s |
 | App frontmost, Chat not on screen | `spaces.list` and changed spaces | 60 s (`PollCadence.active`) |
 | App in background | same | 180 s (`PollCadence.background`) |
@@ -559,9 +560,10 @@ Per account with Chat connected:
     gear.
   - Tooltip "Chat (⌥⌘J)", accessibility label "Chat", identifier
     `accountRail.chat`.
-  - Its "on" state while Chat is shown: accessibility value and selected
-    trait, plus the rail's selection ring [A: to match the account avatars'
-    style].
+  - Its "on" state while Chat is shown: the selected accessibility trait
+    only. No ring: the ring belongs to the account avatars; the button is a
+    plain glyph with the gear's style, weight, colour and hover (owner's
+    decision of 3 December 2026).
 - **Badge:** as Gmail [A: Gmail's exact drawing]. For the accounts the
   rail shows (all accounts with Chat connected, or the selected one):
   - a number: unread DMs and group chats, plus spaces with an unread
@@ -575,28 +577,49 @@ Per account with Chat connected:
   (`@gmail.com`) account. With the switch on and a personal account not yet
   connected, the button opens Chat with "Connect Google Chat in Settings".
 - **Menu and keys:** View → "Chat" (⌥⌘J [A: free in DreaMail, which uses
-  ⌥⌘0, E, K, M, S; to check against macOS text views]). Going back to
-  mail: any mailbox in the sidebar, a click on an account avatar, or ⌥⌘J
-  again.
+  ⌥⌘0, E, K, M, S; to check against macOS text views]) opens and closes
+  the panel, as the button does.
 
 ### 10.2 Layout
 
-The main window gets a **Chat mode**, with the same columns as mail:
+Owner's change of 3 December 2026, replacing the "Chat mode" of the first
+version of DEC-118: **Chat never replaces the mail columns.** It opens in
+a panel docked like the compose card (DEC-105), and reuses its placement
+code (`ComposePlacement`: gutters, card height, full-screen height).
 
-- **Sidebar:** unchanged, mail's own. A click on a mailbox returns to
-  mail. Gmail's Chat sections (Home, Direct messages, Spaces, Mentions,
-  Starred) are deferred (section 19): v1 has one list.
-- **Middle column:** the conversation list (10.3).
-- **Reading pane:** the open conversation (10.4), with the compose box at
-  the bottom.
-- **Layout modes** follow `MailLayout` as for mail: three panes, list only
-  (the conversation replaces the list, Back returns), compact, focus. Ask
-  AI is unavailable in Chat mode (privacy, section 14). The Calendar panel
-  stays available: it shows no Chat data.
+- **Mail:** sidebar, list and reading pane stay where they are and stay
+  usable while the panel is open; their dividers move as without it
+  (C-100).
+- **Card:** 360 pt wide, as tall as the compose card (500 pt, less on a
+  short window), at the window's bottom-trailing corner. Inside: the
+  conversation list (10.3); a click opens the conversation (10.4) with the
+  compose box at the bottom and a Back to the list, as Gmail's chat panel.
+  Gmail's Chat sections (Home, Direct messages, Spaces, Mentions, Starred)
+  are deferred (section 19): v1 has one list.
+- **Full screen:** the header's Full screen button (the compose card's
+  symbol) widens the panel over the sidebar, the list and the reading pane
+  (the account rail stays), list and conversation side by side when both
+  fit (320 pt + 420 pt); the same button returns to the card. Closing the
+  panel leaves full screen.
+- **Beside compose (owner's decision of 3 December 2026, "as Gmail"):**
+  the cards line up along the bottom from the right. The compose card
+  takes the rightmost place and the Chat card slides to its left, 12 pt
+  apart, whatever the compose card's form (floating, minimized, full
+  screen, inline, side by side: its width and gutter as `ComposePlacement`
+  draws it). Where the Chat card does not fit there, it shrinks to its
+  title bar, "Chat" and the unread badge; a click on the bar opens it
+  again, minimizing the compose card to make room. The two never overlap,
+  and nothing is lost: the open conversation and the text being written
+  stay.
+- **Close:** the header's ×, the rail button, ⌥⌘J, or Esc with the focus
+  in the panel when not typing (in the compose box Esc only leaves the
+  box).
+- **Calendar and Ask AI** stay available beside the panel; neither reads
+  or shows Chat data (owner's decision of 3 December 2026, DEC-121).
 - **Unified view** ("All accounts" in the rail): the lists of all
-  accounts with Chat connected, merged by `lastActiveTime`. Each row shows
-  its account's colour mark, as unified mail rows do. A single account
-  shows only its own.
+  accounts with Chat connected, merged by `lastActiveTime`. A single
+  account shows only its own. [PR 2: the account colour mark on unified
+  rows is not drawn yet.]
 
 ### 10.3 Conversation list
 
@@ -898,9 +921,11 @@ https://support.google.com/mail/answer/7655718 (section 4).
   - Esc leaves compose;
   - Enter send, Shift+Enter new line;
   - ⌘[ back in list-only mode.
-- **No single-key mail shortcuts in Chat mode:** archive, delete and
-  others act on conversations that are not mail. `KeyBindings` is told the
-  mode so a mail action cannot fire on a chat row.
+- **No mail shortcuts in the Chat panel:** with the focus in the panel
+  (`ChatPanelKeys`, by the first responder's place in the window), every
+  key goes to the panel and none to mail, so archive, delete and the
+  others cannot fire on a chat row. With the focus in mail, keys act on
+  mail as without the panel.
 - **Dynamic text size and contrast:** the list and the conversation use
   the mail list's fonts and the system colours.
 
@@ -934,7 +959,8 @@ https://support.google.com/mail/answer/7655718 (section 4).
     runs) within a time bound.
 - **UI tests** (CI only, `DREAMAIL_CHAT=YES`, demo):
   - the rail button sits above the gear and shows the badge;
-  - Chat mode in each layout;
+  - the panel opens and closes (button, ⌥⌘J, Esc) without moving the
+    mail columns; full screen and back; dividers with the panel open;
   - open a conversation: the dot clears after the dwell;
   - send in demo: the message appears;
   - VoiceOver labels via identifiers.
@@ -954,8 +980,8 @@ https://support.google.com/mail/answer/7655718 (section 4).
 | Chat content leaking into AI, MCP, search, logs, notifications | Section 14 with tests that fail the build |
 | Private messages at rest | Encrypted DB, bounded cache, `HISTORY_OFF` honoured, DEC-019 deletes |
 | A send retried twice | Client `messageId` + `requestId` (10.5) |
-| Mode switch breaks mail layout or split dividers (C-100 history) | Chat reuses the same columns; UI tests of dividers in Chat mode; the Calendar panel's rules unchanged |
-| Single-key mail shortcuts firing on chat rows | `KeyBindings` aware of the mode, with a unit test (16) |
+| The panel breaks mail layout or split dividers (C-100 history) | A card overlay, the columns untouched; UI tests of the columns and dividers with the panel open |
+| Single-key mail shortcuts firing on chat rows | `ChatPanelKeys` routes keys by focus, with a unit test (16) |
 
 ## 19. Deferred, with reasons
 
@@ -1006,7 +1032,9 @@ Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
    the unread-conversation badge; Chat mode with mail's
    sidebar unchanged and one conversation list in the middle column,
    conversation and compose box in the reading pane; unified view merges
-   accounts; ⌥⌘J. DEC-118.
+   accounts; ⌥⌘J. DEC-118. **Changed by the owner on 3 December 2026:**
+   a Chat panel docked like the compose card replaces the Chat mode;
+   the mail columns stay (10.2).
 4. **Polling:** 10 s open conversation and 30 s list with Chat on screen,
    60 s app active, 180 s background, 300 s Low Power; per-account
    backoff up to 64 s. DEC-119.
@@ -1033,9 +1061,9 @@ Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
 8. **Avatars:** initials only in v1 (recommended), or Google profile photos
    from Google's image hosts, downscaled into the encrypted DB as
    `AccountPhoto`. Part of DEC-118.
-9. **Privacy:** Chat data never in AI, Ask AI, MCP, mail search, logs;
-   Ask AI unavailable in Chat mode. DEC-121, the Chat twin of
-   DEC-113.
+9. **Privacy:** Chat data never in AI, Ask AI, MCP, mail search, logs.
+   DEC-121, the Chat twin of DEC-113. Ask AI stays available with the
+   Chat panel open (owner's decision of 3 December 2026).
 10. **Links in messages:** text plus visible host, full URL in the tooltip
     (recommended), or the bare URL as in plain-text mail. Part of DEC-121.
 11. **PR order:** section 21, connect-and-count first.
@@ -1047,7 +1075,7 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CHAT`.
 | # | PR (branch) | Content | Tier | Size | Tests |
 |---|---|---|---|---|---|
 | 1 | `feature/chat-connect` | `ChatFeatures`, `ChatAuthorization` and `ChatGrant`, Keychain token, Settings → Accounts "Connect Google Chat" / "Disconnect"; `ChatClient.spaces` and `readState`; after connecting, Settings shows "N conversations, M unread" (counts only, nothing stored, nothing shown of content). Enough for C-129 | Standard (auth, network) | S | Fake transport: grant parsing, partial grants, 401/403/429, switch off refuses everything, account-mismatch refused, not offered on non-`gmail.com` accounts |
-| 2 | `feature/chat-shell` | Rail button and badge (from demo), Chat mode, list and conversation views, compose box (Send wired to the fake only), markup renderer and link rule, demo data, CI UI job with `DREAMAIL_CHAT=YES`. No real network, no storage | Standard (CI change) | M | UI: button above the gear, modes, dividers in Chat mode; unit: markup parser, link rule, bidi stripping, key bindings in Chat mode |
+| 2 | `feature/chat-shell` | Rail button and badge (from demo), Chat panel docked like the compose card (owner's change of 3 December 2026), list and conversation views, compose box (Send wired to the fake only), markup renderer and link rule, demo data, CI UI job with `DREAMAIL_CHAT=YES`. No real network, no storage | Standard (CI change) | M | UI: button above the gear, panel opens and closes without moving the mail columns, full screen and back, dividers with the panel open; unit: markup parser, link rule, bidi stripping, key routing with the panel |
 | 3 | `feature/chat-readonly` | Cache migration, `ChatSync` polling and backoff, generation checks, read state, unread dots and badge, mark read on open, Mark as read, offline and staleness, purge rules, no-logging and no-AI/MCP tests | Standard (network, storage, deletion) | L | Fake transport: merges, a failed page of `spaces.list` deletes nothing, 200/30-day caps, `HISTORY_OFF`, deletes, disconnect and account removal purge, unread rules, cadence |
 | 4 | `feature/chat-send` | `messages.create` with `client-` id and `requestId`, sending/failed states, retry, length limit, read state after send | Standard (network, writes) | S | Request bodies, idempotent retry, 400/429/5xx, offline disabled, no send without the scope |
 | 5 | `feature/chat-notifications` | "Allow chat notifications" per account (on by default), chat through the mail notification path and its generic rule, indicator only when off, background cadence, withdrawal on read/switch off/disconnect/removal | Standard (notifications, privacy) | S | Text per "Show sender and subject" setting, nothing posted when off, identifiers hashed, withdrawal |
@@ -1083,8 +1111,11 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
   - no DM with a Chat app in the list; never-used DMs at the bottom;
   - last-message line;
   - dots and bold;
-  - all four layout modes, dividers dragged (C-100);
-  - ⌥⌘J.
+  - the panel as a card beside the compose card, mail columns unchanged
+    in all four layout modes, dividers dragged (C-100);
+  - full screen and back;
+  - ⌥⌘J and Esc.
+  In the plan as C-130, with demo data for PR 2.
 - **C-131** Unread and read state:
   - a message sent from another account shows a dot within 30 s with
     Chat on screen;
@@ -1124,7 +1155,7 @@ Next free after C-128 on `origin/main` (checked 2 December 2026).
     for a DM and a mention and a dot for other space activity;
   - background delay within about 4 minutes.
 - **C-136** Privacy and VoiceOver:
-  - Ask AI unavailable in Chat mode;
+  - Ask AI, open beside the Chat panel, never answers from chat text;
   - MCP tools and mail search find no chat text;
   - `diagnostics.log` after a session holds no names, ids or text;
   - VoiceOver reads rows, unread and mention state, messages, the compose

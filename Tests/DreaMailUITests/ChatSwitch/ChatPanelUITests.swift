@@ -1,0 +1,247 @@
+import XCTest
+
+/// The Google Chat panel (DEC-118, as changed by the owner on 3 December
+/// 2026). Needs a build with `DREAMAIL_CHAT=YES`: it runs only in CI's Chat
+/// UI job (`make ui-test UI_CHAT=1`), never in the default shards, which
+/// build with the switch off (.github/scripts/ui-shards.py leaves this
+/// folder out).
+///
+/// - The rail button sits directly above the gear, with the demo's badge.
+/// - The panel opens and closes (button, ⌥⌘J, Esc) as a card: the mail
+///   columns and their dividers do not move, and stay usable.
+/// - A conversation opens in the panel, with Back to the list; Send in the
+///   demo echoes the message.
+/// - Full screen and back.
+///
+/// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
+final class ChatPanelUITests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-readingPaneHidden", "NO",
+                                "-sidebarHidden", "NO"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        app.activate()
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// On macOS a static text's string is its value; a combined element's
+    /// is its label.
+    private func text(_ element: XCUIElement) -> String {
+        let value = element.value as? String ?? ""
+        return value.isEmpty ? element.label : value
+    }
+
+    /// A message of the open conversation whose reading contains `fragment`.
+    private func showing(_ app: XCUIApplication, _ fragment: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "chatPanel.message.", fragment)).firstMatch
+    }
+
+    private func chatButton(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(identifier: "accountRail.chat").firstMatch
+    }
+
+    private func panel(_ app: XCUIApplication) -> XCUIElement { element(app, "chatPanel") }
+
+    private func dividers(_ app: XCUIApplication) -> [XCUIElement] {
+        app.windows.firstMatch.splitters.allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.width < 20 }
+            .sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while element.exists, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return !element.exists
+    }
+
+    /// Kept in the result bundle even when the test passes: the CI's Chat
+    /// job uploads it, as a preview of each panel state.
+    private func attachScreenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func openPanel(_ app: XCUIApplication) {
+        let button = chatButton(app)
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "the Chat button is in the rail")
+        button.click()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "the Chat panel opened")
+    }
+
+    func testButtonSitsAboveTheGearWithTheBadge() {
+        let app = launch()
+        let chat = chatButton(app)
+        let gear = app.buttons.matching(identifier: "accountRail.settings").firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 10))
+        XCTAssertTrue(gear.exists)
+        XCTAssertLessThanOrEqual(chat.frame.maxY, gear.frame.minY + 1, "above the gear")
+        XCTAssertLessThan(gear.frame.minY - chat.frame.maxY, 20, "directly above it")
+        XCTAssertEqual(chat.frame.midX, gear.frame.midX, accuracy: 2)
+        // Ada's DM and the mention in Garden club (the demo's one account).
+        XCTAssertEqual(chat.value as? String, "2 unread conversations")
+    }
+
+    func testPanelOpensAndClosesWithoutMovingTheMailColumns() {
+        let app = launch()
+        let list = element(app, "composeButton")
+        XCTAssertTrue(list.waitForExistence(timeout: 10), "the sidebar is open")
+        let before = dividers(app).map(\.frame)
+        XCTAssertEqual(before.count, 2, "three panes")
+        openPanel(app)
+        XCTAssertEqual(dividers(app).map(\.frame), before, "opening the panel moved the mail columns")
+        XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        attachScreenshot(app, "chat-panel-list")
+        // ⌥⌘J closes and opens it.
+        app.typeKey("j", modifierFlags: [.command, .option])
+        XCTAssertTrue(waitGone(panel(app)), "⌥⌘J closed the panel")
+        XCTAssertEqual(dividers(app).map(\.frame), before)
+        app.typeKey("j", modifierFlags: [.command, .option])
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "⌥⌘J opened the panel")
+        // A conversation, Back to the list, another one, then Close.
+        element(app, "chatPanel.row.spaces/demoTrip").click()
+        element(app, "chatPanel.back").click()
+        XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
+        element(app, "chatPanel.close").click()
+        XCTAssertTrue(waitGone(panel(app)), "Close closed the panel")
+        // The mail list is still usable with the panel open.
+        openPanel(app)
+        let sent = app.descendants(matching: .any).matching(identifier: "sidebar.sent").firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        sent.click()
+        XCTAssertTrue(panel(app).exists, "the panel stays while mail is used")
+    }
+
+    func testConversationSendAndBack() {
+        let app = launch()
+        openPanel(app)
+        let ada = element(app, "chatPanel.row.spaces/demoAda")
+        XCTAssertTrue(ada.waitForExistence(timeout: 5))
+        ada.click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
+        XCTAssertEqual(text(element(app, "chatPanel.title")), "Ada Example")
+        XCTAssertTrue(showing(app, "(docs.example.com)").waitForExistence(timeout: 5),
+                      "the link shows its real host")
+        let box = element(app, "chatPanel.compose")
+        box.click()
+        box.typeText("Hello from the demo\r")
+        XCTAssertTrue(showing(app, "Hello from the demo").waitForExistence(timeout: 5),
+                      "the sent message appears")
+        attachScreenshot(app, "chat-panel-conversation")
+        // Esc while typing leaves the box; the panel stays. A second Esc,
+        // with the focus still in the panel, closes it.
+        box.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(panel(app).exists, "Esc in the compose box did not close the panel")
+        element(app, "chatPanel.back").click()
+        XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let bo = element(app, "chatPanel.compose")
+        XCTAssertTrue(bo.waitForExistence(timeout: 5))
+        bo.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(panel(app)), "the second Esc closed the panel")
+    }
+
+    func testFullScreenAndBack() {
+        let app = launch()
+        openPanel(app)
+        let card = panel(app).frame
+        let window = app.windows.firstMatch.frame
+        element(app, "chatPanel.fullScreen").click()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let full = panel(app).frame
+        XCTAssertGreaterThan(full.width, card.width + 300, "full screen widened the panel")
+        XCTAssertGreaterThan(full.height, card.height, "full screen made it taller")
+        XCTAssertLessThanOrEqual(full.maxX, window.maxX)
+        // Side by side when it fits: the list stays beside a conversation.
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "chatPanel.list").exists, "list and conversation side by side")
+        attachScreenshot(app, "chat-panel-full-screen")
+        element(app, "chatPanel.fullScreen").click()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertEqual(panel(app).frame.width, card.width, accuracy: 1, "back to the card")
+        // Esc with the focus in the panel's list (not typing) closes it.
+        element(app, "chatPanel.fullScreen").click()
+        let bo = element(app, "chatPanel.row.spaces/demoBo")
+        XCTAssertTrue(bo.waitForExistence(timeout: 5))
+        bo.click()
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
+    }
+
+    /// With a compose card open the Chat panel sits left of it; in a narrow
+    /// window it is only its title bar, and a click on the bar opens it
+    /// again (the compose card minimizes), with its conversation kept.
+    func testChatSitsLeftOfComposeAndCollapsesWhenNarrow() {
+        let app = launch()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(element(app, "composeButton").waitForExistence(timeout: 10))
+        // Narrow the window so the two cards cannot both fit.
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        edge.drag(to: edge.withOffset(CGVector(dx: -400, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 5))
+        element(app, "composeButton").click()
+        let composeEdge = element(app, "compose.fullScreen")
+        XCTAssertTrue(composeEdge.waitForExistence(timeout: 5), "the compose card opened")
+        let bar = element(app, "chatPanel.bar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "in a narrow window Chat is only its bar")
+        XCTAssertFalse(panel(app).exists)
+        // The compose card's left edge: 620 pt wide, 16 pt from the window's edge.
+        let composeLeft = window.frame.maxX - 16 - 620
+        XCTAssertLessThanOrEqual(bar.frame.maxX, composeLeft + 1, "Chat sits left of compose, never over it")
+        attachScreenshot(app, "chat-panel-collapsed-beside-compose")
+        bar.click()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "a click on the bar opens Chat again")
+        XCTAssertEqual(text(element(app, "chatPanel.title")), "Ada Example", "the conversation stayed open")
+        XCTAssertFalse(composeEdge.exists, "the compose card minimized to make room")
+    }
+
+    /// The divider rules (C-100) hold with the panel open: each divider
+    /// still moves only its neighbours.
+    func testDividersStillMoveWithThePanelOpen() {
+        let app = launch()
+        XCTAssertTrue(element(app, "composeButton").waitForExistence(timeout: 10))
+        openPanel(app)
+        var found = dividers(app)
+        guard found.count == 2 else { return XCTFail("expected two dividers, found \(found.count)") }
+        let window = app.windows.firstMatch
+        let paneBefore = window.frame.maxX - found[1].frame.maxX
+        let firstBefore = found[0].frame.minX
+        let start = found[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        start.drag(to: start.withOffset(CGVector(dx: -30, dy: 0)))
+        found = dividers(app)
+        XCTAssertEqual(found.count, 2)
+        guard found.count == 2 else { return }
+        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
+        XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
+                       "dragging 1|2 moved the reading pane")
+        XCTAssertTrue(panel(app).exists)
+    }
+}

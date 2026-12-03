@@ -18,7 +18,8 @@ The classes under Tests/DreaMailUITests/CalendarSwitch/ need a build with
 DREAMAIL_CALENDAR=YES: no shard runs them (the last one skips them too).
 CI's Calendar job builds with the switch on and runs them with the classes
 in CALENDAR_ALSO (`calendar`), and `check-calendar` fails when one of them
-ran no test.
+ran no test. The same for Tests/DreaMailUITests/ChatSwitch/ and
+DREAMAIL_CHAT=YES: CI's Chat job (`chat`, `check-chat`).
 
 Usage:
   ui-shards.py flags SHARD COUNT   xcodebuild arguments for shard SHARD of COUNT
@@ -26,6 +27,8 @@ Usage:
   ui-shards.py show COUNT          the split, with the expected time per shard
   ui-shards.py calendar            xcodebuild arguments for the Calendar job
   ui-shards.py check-calendar LOG
+  ui-shards.py chat                xcodebuild arguments for the Chat job
+  ui-shards.py check-chat LOG
 """
 
 import re
@@ -38,6 +41,9 @@ DURATIONS = REPO / ".github" / "ui-test-durations.txt"
 TARGET = "DreaMailUITests"
 # Classes that need DREAMAIL_CALENDAR=YES live in this folder.
 SWITCH_DIR = "CalendarSwitch"
+# Classes that need DREAMAIL_CHAT=YES live in this folder.
+CHAT_DIR = "ChatSwitch"
+SWITCH_DIRS = (SWITCH_DIR, CHAT_DIR)
 # Run again in the Calendar job, with the panel in the build: the three-pane
 # divider rules (C-100) must hold with the panel's code there.
 CALENDAR_ALSO = ["SplitDividerUITests"]
@@ -54,12 +60,15 @@ CLASS = re.compile(
 TEST_CASE = re.compile(r"Test Case '-\[(?:\w+\.)?(?P<cls>\w+) \w+\]' (?:passed|failed|skipped)")
 
 
-def find_classes(sources: Path = SOURCES, switch: bool = False) -> list[str]:
-    """The test classes of the default shards, or (`switch`) those that need
-    the Calendar switch."""
+def find_classes(sources: Path = SOURCES, switch: bool = False,
+                 folder: str = SWITCH_DIR) -> list[str]:
+    """The test classes of the default shards (outside every switch folder),
+    or (`switch`) those in `folder`, which need its switch."""
     classes = set()
     for path in sorted(sources.rglob("*.swift")):
-        if (SWITCH_DIR in path.relative_to(sources).parts[:-1]) == switch:
+        parts = path.relative_to(sources).parts[:-1]
+        inside = folder in parts if switch else not any(d in parts for d in SWITCH_DIRS)
+        if inside:
             classes.update(CLASS.findall(path.read_text(errors="replace")))
     return sorted(classes)
 
@@ -109,16 +118,16 @@ def calendar_classes(switch_classes: list[str]) -> list[str]:
     return sorted(set(switch_classes) | set(CALENDAR_ALSO))
 
 
-def check_calendar(log: str, classes: list[str]) -> int:
+def check_calendar(log: str, classes: list[str], job: str = "Calendar") -> int:
     ran: dict[str, int] = {}
     for match in TEST_CASE.finditer(log):
         ran[match["cls"]] = ran.get(match["cls"], 0) + 1
-    print(f"Calendar job: {len(classes)} classes, {sum(ran.values())} tests")
+    print(f"{job} job: {len(classes)} classes, {sum(ran.values())} tests")
     status = 0
     for name in classes:
         print(f"  {name}: {ran.get(name, 0)} tests")
         if name not in ran:
-            print(f"::error::{name} is part of the Calendar UI job but ran no test")
+            print(f"::error::{name} is part of the {job} UI job but ran no test")
             status = 1
     return status
 
@@ -160,10 +169,21 @@ def main(argv: list[str]) -> int:
             return 1
         durations = read_durations()
         switch_classes = find_classes(switch=True)
+        chat_classes = find_classes(switch=True, folder=CHAT_DIR)
         if command == "flags" and len(args) == 2:
             index, count = shard_index(*args)
-            print(" ".join(flags(split(classes, durations, count), index, switch_classes)))
+            print(" ".join(flags(split(classes, durations, count), index,
+                                 switch_classes + chat_classes)))
             return 0
+        if command == "chat" and not args:
+            if not chat_classes:
+                print(f"::error::no XCTestCase class found in {SOURCES / CHAT_DIR}", file=sys.stderr)
+                return 1
+            print(" ".join(f"-only-testing:{TARGET}/{name}" for name in chat_classes))
+            return 0
+        if command == "check-chat" and len(args) == 1:
+            log = Path(args[0]).read_text(errors="replace")
+            return check_calendar(log, chat_classes, job="Chat")
         if command == "calendar" and not args:
             if not switch_classes:
                 print(f"::error::no XCTestCase class found in {SOURCES / SWITCH_DIR}", file=sys.stderr)

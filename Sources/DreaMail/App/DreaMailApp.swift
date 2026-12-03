@@ -294,6 +294,12 @@ struct DreaMailApp: App {
                     .keyboardShortcut("k", modifiers: [.command, .option])
                     Divider()
                 }
+                // ⌥⌘J opens and closes the Chat panel (DEC-118).
+                if ChatFeatures.isEnabled {
+                    Button("Chat") { ChatShell.shared.toggle() }
+                        .keyboardShortcut("j", modifiers: [.command, .option])
+                    Divider()
+                }
             }
             CommandGroup(after: .help) {
                 Button("Keyboard Shortcuts") { store.showShortcutsHelp = true }
