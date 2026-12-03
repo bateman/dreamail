@@ -174,8 +174,11 @@ extension ChatIntegration {
 
     /// One list poll of one account.
     func refresh(accountId: String) async {
-        guard status(for: accountId) == .connected, !isPaused(accountId) else { return }
+        guard status(for: accountId) == .connected, !isPaused(accountId),
+              !refreshing.contains(accountId) else { return }
         let started = generation[accountId, default: 0]
+        refreshing.insert(accountId)
+        defer { if isCurrent(accountId, started) { refreshing.remove(accountId) } }
         let tokens = tokenSource(accountId)
         let db = deps.database()
         do {
@@ -218,10 +221,7 @@ extension ChatIntegration {
                                        userName: account.userName, started: started)
             }
             guard isCurrent(accountId, started) else { return }
-            try await db.write { db in
-                try ChatStore.markPolled(db, accountId: accountId, at: at)
-                try ChatStore.purge(db, now: at)
-            }
+            try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
             swept.insert(accountId)
             noteSuccess(accountId)
         } catch {
@@ -334,6 +334,7 @@ extension ChatIntegration {
         let db = deps.database()
         // The read time before, once it was changed here.
         var restore: Date?? = nil
+        var written: Date?
         do {
             let found = try await db.read { db in
                 try (ChatStore.newestMessage(db, accountId: accountId, space: key.space),
@@ -345,6 +346,7 @@ extension ChatIntegration {
                 try ChatStore.saveReadState($0, accountId: accountId, space: key.space, lastRead: newest)
             }
             restore = .some(row.lastRead)
+            written = newest
             await reload()
             guard status(for: accountId) == .connected, !isPaused(accountId) else { return }
             let tokens = tokenSource(accountId)
@@ -355,11 +357,14 @@ extension ChatIntegration {
             try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
                 .markRead(space: key.space, at: ChatClient.formatTime(newest.addingTimeInterval(0.001)))
         } catch {
-            guard isCurrent(accountId, started) else { return }
-            // Google kept it unread: so does the cache, until the next poll.
-            if case .some(let previous) = restore {
+            guard isCurrent(accountId, started), !(error is CancellationError),
+                  (error as? URLError)?.code != .cancelled else { return }
+            // Google kept it unread: so does the cache, until the next poll,
+            // unless a poll has saved Google's own read time meanwhile.
+            if case .some(let previous) = restore, let mine = written {
                 try? await db.write {
-                    try ChatStore.saveReadState($0, accountId: accountId, space: key.space, lastRead: previous)
+                    try ChatStore.restoreReadState($0, accountId: accountId, space: key.space,
+                                                   lastRead: previous, ifStill: mine)
                 }
             }
             failures[accountId] = Self.markReadMessage(error)

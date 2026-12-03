@@ -553,7 +553,14 @@ private struct ChatPanelNotices: View {
     let panelShown: Bool
 
     var body: some View {
-        let lines = self.lines
+        // Read again as time passes: the staleness note appears on its own.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            content(lines(now: context.date))
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ lines: [String]) -> some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -571,12 +578,13 @@ private struct ChatPanelNotices: View {
         }
     }
 
-    private var lines: [String] {
+    private func lines(now: Date) -> [String] {
         let connected = accounts.filter { integration.connected.contains($0) }
         var out: [String] = []
-        let period = ChatPolling.listInterval(panelShown: panelShown, appActive: true, lowPower: false)
+        let period = ChatPolling.listInterval(panelShown: panelShown, appActive: true,
+                                              lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         if let note = ChatPolling.staleness(polled: connected.map { integration.polledAt[$0] }, offline: offline,
-                                            period: period, now: Date(),
+                                            period: period, now: now,
                                             time: { $0.formatted(date: .omitted, time: .shortened) }) {
             out.append(note)
         }

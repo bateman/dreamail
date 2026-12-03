@@ -220,6 +220,15 @@ enum ChatStore {
                        arguments: [lastRead, accountId, space])
     }
 
+    /// Puts back the read time a refused mark-read replaced, only if the
+    /// row still holds the one written then.
+    static func restoreReadState(_ db: Database, accountId: String, space: String, lastRead: Date?,
+                                 ifStill written: Date) throws {
+        try db.execute(sql: """
+            UPDATE googleChatSpace SET lastRead = ? WHERE accountId = ? AND name = ? AND lastRead = ?
+            """, arguments: [lastRead, accountId, space, written])
+    }
+
     static func saveMembers(_ db: Database, accountId: String, space: String, members: [GChatUser],
                             at: Date) throws {
         guard try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil else { return }
@@ -328,10 +337,11 @@ enum ChatStore {
         try db.execute(sql: """
             DELETE FROM googleChatMessage
             WHERE rowid IN (
-                SELECT m.rowid FROM googleChatMessage m
-                WHERE (SELECT COUNT(*) FROM googleChatMessage n
-                       WHERE n.accountId = m.accountId AND n.spaceName = m.spaceName
-                         AND (n.created > m.created OR (n.created = m.created AND n.name > m.name))) >= ?)
+                SELECT rowid FROM (
+                    SELECT rowid, ROW_NUMBER() OVER (PARTITION BY accountId, spaceName
+                                                     ORDER BY created DESC, name DESC) AS rank
+                    FROM googleChatMessage)
+                WHERE rank > ?)
             """, arguments: [maxMessages])
         try db.execute(sql: """
             DELETE FROM googleChatSpace

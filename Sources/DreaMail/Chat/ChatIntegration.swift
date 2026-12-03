@@ -85,6 +85,8 @@ final class ChatIntegration {
     @ObservationIgnored var generation: [String: Int] = [:]
     /// Accounts whose read states were all read since launch (§12).
     @ObservationIgnored var swept: Set<String> = []
+    /// Accounts with a list poll running: one at a time per account.
+    @ObservationIgnored var refreshing: Set<String> = []
     /// The conversation open in the panel: its messages are kept loaded.
     @ObservationIgnored var openKey: (accountId: String, space: String)?
     @ObservationIgnored var syncTask: Task<Void, Never>?
@@ -186,6 +188,7 @@ final class ChatIntegration {
         failuresInARow[accountId] = nil
         failures[accountId] = nil
         polledAt[accountId] = nil
+        refreshing.remove(accountId)
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }

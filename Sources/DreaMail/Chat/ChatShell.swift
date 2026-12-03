@@ -303,7 +303,9 @@ final class ChatShell {
             try? await Task.sleep(nanoseconds: MarkReadOnOpen.dwellNanoseconds)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelShown,
                   NSApp?.isActive ?? false else { return }
-            await integration.markRead(space.key)
+            // Only the dwell is cancelled by leaving: a request already sent
+            // runs to its end in a task of its own.
+            Task { await integration.markRead(space.key) }
         }
     }
 
