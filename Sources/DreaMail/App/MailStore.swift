@@ -1402,11 +1402,12 @@ final class MailStore {
     }
 
     /// "Mail notifications" of an account (`MailNotificationMode`). "Off"
-    /// also removes its notifications already in Notification Center.
+    /// also removes its new-mail notifications already in Notification
+    /// Center; reminders and scheduled sends stay.
     func setMailNotifications(_ id: String, _ mode: MailNotificationMode) {
         try? db.write { db in
             try MailNotificationMode.set(db, accountId: id, mode: mode) {
-                Notifier.removeNotifications(forAccount: $0)
+                Notifier.removeNotifications(forAccount: $0, kinds: [.mail])
             }
         }
         reloadAccounts()

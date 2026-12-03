@@ -40,16 +40,19 @@ enum Notifier {
     /// Withdraws the delivered and pending notifications of a removed
     /// account, plus any from earlier builds whose identifiers name no
     /// account (see `NotificationContent.belongs`).
-    static func removeNotifications(forAccount accountId: String) {
+    /// `kinds`: only those (e.g. new mail when its notifications go off);
+    /// nil, every kind.
+    static func removeNotifications(forAccount accountId: String,
+                                    kinds: Set<NotificationContent.Kind>? = nil) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request.identifier)
-                .filter { NotificationContent.belongs($0, toAccount: accountId) }
+                .filter { NotificationContent.belongs($0, toAccount: accountId, kinds: kinds) }
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
         center.getPendingNotificationRequests { pending in
             let ids = pending.map(\.identifier)
-                .filter { NotificationContent.belongs($0, toAccount: accountId) }
+                .filter { NotificationContent.belongs($0, toAccount: accountId, kinds: kinds) }
             if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
         }
     }
@@ -153,8 +156,7 @@ enum Notifier {
 
 /// Shows a notification posted while DreaMail is frontmost as a banner and
 /// in Notification Center, as when it is in the background (DEC-122): the
-/// user's System Settings still decide what appears. A click opens the app,
-/// the system's default.
+/// user's System Settings still decide what appears.
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
 
@@ -163,10 +165,6 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     ) async -> UNNotificationPresentationOptions {
         Self.foregroundOptions
     }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async {}
 }
 
 /// The center's delegate slot, so a test can check what launch installs.

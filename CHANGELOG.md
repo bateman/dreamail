@@ -14,7 +14,8 @@ minor versions may still change behavior.
   notifies at once instead of staying silent. Settings ▸ Accounts has
   "Mail notifications" for each account: "All new mail" (the default),
   "Important mail only" (Gmail's Important label) or "Off", which also
-  removes the account's notifications already in Notification Center.
+  removes the account's new-mail notifications already in Notification
+  Center.
   Unread counts and the Dock badge do not change. A line under it shows
   whether macOS allows DreaMail's notifications and when the account's
   last mail notification was posted, never what it said.

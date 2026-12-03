@@ -443,6 +443,14 @@ extension MailStore {
         newMailNotifications.seed(current)
     }
 
+    /// Each account's "Mail notifications", from the published accounts,
+    /// which `setMailNotifications` reloads in the same main-actor step as
+    /// its withdraw.
+    private func mailNotificationModes() -> [String: MailNotificationMode] {
+        Dictionary(accounts.map { ($0.id, MailNotificationMode(stored: $0.mailNotifications)) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
     private func notifyNewMail() async {
         // `applyBlocklist` runs just before this and moves blocked senders'
         // mail to Spam optimistically; the row write is still queued. Reading
@@ -451,25 +459,24 @@ extension MailStore {
         guard !isShuttingDown else { return }
         let current = await currentUnreadInboxCandidates()
         let pool = db
-        let modes = (try? await pool.read { MailNotificationMode.modes($0) }) ?? [:]
         // The blocked check repeats here: a block that lands after the sweep
         // above has no Spam move yet.
         let fresh = newMailNotifications.fresh(
             current: current, now: Date(), demoMode: demoMode,
             hide: inboxBadgeHideCategories,
             categoryRowsOff: categoryRowsOff,
-            modes: modes,
+            modes: mailNotificationModes(),
             isBlocked: { self.isBlocked($0) })
         guard !fresh.isEmpty else { return }
-        // The modes again, in the read that posts: a switch to "Off" made
-        // meanwhile has already withdrawn the account's notifications, and
-        // nothing may be posted after it.
-        let (newThreads, detailAccounts, modesNow) = (try? await pool.read { db in
+        let (newThreads, detailAccounts) = (try? await pool.read { db in
             (try MailThread.filter(fresh.contains(Column("id")))
                 .order(Column("lastDate").desc).fetchAll(db),
-             NotificationContent.detailAccounts(db),
-             MailNotificationMode.modes(db))
-        }) ?? ([], [], [:])
+             NotificationContent.detailAccounts(db))
+        }) ?? ([], [])
+        // The modes again, with no wait before posting: a switch to "Off"
+        // during the read above has already withdrawn the account's
+        // notifications and reloaded `accounts`, and nothing may follow it.
+        let modesNow = mailNotificationModes()
         // Generic text unless the thread's account opted in to sender and
         // subject (F-11).
         let items = newThreads.filter {
@@ -481,13 +488,13 @@ extension MailStore {
         let postedAt = Date()
         for request in NotificationContent.newMail(
             items, detailAccounts: detailAccounts) {
-            let accounts = Set(items.map(\.accountId).filter {
+            let named = Set(items.map(\.accountId).filter {
                 NotificationContent.belongs(request.id, toAccount: $0)
             })
             Notifier.notify(request) { code in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
-                    for id in accounts where self.isKnownAccount(id) {
+                    for id in named where self.isKnownAccount(id) {
                         self.lastMailNotification[id] = MailNotificationPost(
                             at: postedAt, errorCode: code)
                     }

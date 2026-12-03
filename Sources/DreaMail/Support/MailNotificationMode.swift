@@ -31,6 +31,8 @@ enum MailNotificationMode: String, CaseIterable, Identifiable {
     /// Whether a fresh Inbox thread with these Gmail label ids
     /// (space-separated) notifies. Important-only uses Gmail's own
     /// IMPORTANT label, as Gmail's "Important mail notifications on" does.
+    /// Known limit: the thread's labels are the union of its messages', so
+    /// an earlier important message lets a later reply through.
     func allows(labelIds: String) -> Bool {
         switch self {
         case .all: true
@@ -39,24 +41,8 @@ enum MailNotificationMode: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Every account whose mode is not the default, read from the database
-    /// at the time of notifying, like `NotificationContent.detailAccounts`.
-    /// A failed read gives no entry: every account notifies (the default).
-    static func modes(_ db: Database) -> [String: MailNotificationMode] {
-        let rows = (try? Row.fetchAll(db, sql: """
-            SELECT id, mailNotifications FROM account WHERE mailNotifications != 'all'
-            """)) ?? []
-        var modes: [String: MailNotificationMode] = [:]
-        for row in rows {
-            let id: String = row["id"]
-            modes[id] = MailNotificationMode(stored: row["mailNotifications"])
-        }
-        return modes
-    }
-
-    /// Stores an account's choice. "Off" also withdraws what Notification
-    /// Center still holds for the account (`withdraw`), as turning sender
-    /// and subject off does.
+    /// Stores an account's choice. "Off" also withdraws the account's
+    /// new-mail notifications Notification Center still holds (`withdraw`).
     static func set(_ db: Database, accountId: String, mode: MailNotificationMode,
                     withdraw: (String) -> Void) throws {
         try db.execute(sql: "UPDATE account SET mailNotifications = ? WHERE id = ?",

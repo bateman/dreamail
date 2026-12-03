@@ -107,12 +107,16 @@ final class MailNotificationModeTests: XCTestCase {
         }
     }
 
+    private func modes(_ q: DatabaseQueue) throws -> [String: MailNotificationMode] {
+        try q.read { db in
+            Dictionary(uniqueKeysWithValues: try Account.fetchAll(db)
+                .map { ($0.id, MailNotificationMode(stored: $0.mailNotifications)) })
+        }
+    }
+
     func testExistingAccountsKeepAllNewMail() throws {
         let q = try migratedDatabase()
-        try q.read { db in
-            XCTAssertEqual(try Account.fetchAll(db).map(\.mailNotifications), ["all", "all"])
-            XCTAssertEqual(MailNotificationMode.modes(db), [:])
-        }
+        XCTAssertEqual(try modes(q), ["w@x.com": .all, "h@x.com": .all])
     }
 
     /// "Off" withdraws the account's delivered notifications, as turning
@@ -121,18 +125,28 @@ final class MailNotificationModeTests: XCTestCase {
         let q = try migratedDatabase()
         XCTAssertEqual(try set(q, "w@x.com", .important), [])
         XCTAssertEqual(try set(q, "h@x.com", .off), ["h@x.com"])
-        try q.read { db in
-            XCTAssertEqual(MailNotificationMode.modes(db),
-                           ["w@x.com": .important, "h@x.com": .off])
-        }
+        XCTAssertEqual(try modes(q), ["w@x.com": .important, "h@x.com": .off])
         XCTAssertEqual(try set(q, "h@x.com", .all), [])
-        try q.read { db in XCTAssertEqual(MailNotificationMode.modes(db), ["w@x.com": .important]) }
+        XCTAssertEqual(try modes(q), ["w@x.com": .important, "h@x.com": .all])
     }
 
-    /// A read that fails leaves every account on the default.
-    func testAFailedReadKeepsEveryAccountNotifying() throws {
-        let q = try DatabaseQueue()
-        try q.read { db in XCTAssertEqual(MailNotificationMode.modes(db), [:]) }
+    /// "Off" withdraws only new-mail notifications: the account's
+    /// reminders and scheduled sends stay, as do other accounts'.
+    func testOffWithdrawsOnlyTheAccountsMailNotifications() {
+        let salt = "s"
+        let mail = NotificationContent.identifier(kind: .mail, accounts: ["h@x.com"], key: "k", salt: salt)
+        let reminder = NotificationContent.identifier(kind: .reminder, accounts: ["h@x.com"], key: "k", salt: salt)
+        let other = NotificationContent.identifier(kind: .mail, accounts: ["w@x.com"], key: "k", salt: salt)
+        func withdrawn(_ id: String) -> Bool {
+            NotificationContent.belongs(id, toAccount: "h@x.com", kinds: [.mail], salt: salt)
+        }
+        XCTAssertTrue(withdrawn(mail))
+        XCTAssertFalse(withdrawn(reminder))
+        XCTAssertFalse(withdrawn(other))
+        XCTAssertTrue(withdrawn("mail.legacy"))
+        XCTAssertFalse(withdrawn("reminder.legacy"))
+        // Without kinds, removal of the account still takes every kind.
+        XCTAssertTrue(NotificationContent.belongs(reminder, toAccount: "h@x.com", salt: salt))
     }
 
     // MARK: - Regression: posted while frontmost, nothing appeared
