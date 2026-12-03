@@ -61,9 +61,12 @@ English).
 C-ids, DEC numbers and register versions must be unique across all pending
 fragments and the shared documents: `make docs-check` (and CI) fails on a
 duplicate. Take the next free number after both the shared documents and
-the other fragments on `main`. If two open pull requests pick the same one,
-the check fails for the second (on its next run, or on `main` once both are
-merged): renumber in that pull request's fragment.
+the other fragments on `main`, and the numbers the orchestrator gave the
+other open pull requests. If two open pull requests pick the same one, the
+check fails for the second on its next run: renumber in its fragment. If
+both are already merged, the check fails on `main` and on every pull
+request: renumber on a `docs/collect-...` branch (the only one that may edit
+any fragment), run `make docs-collect` there and merge it first.
 
 ## Collecting
 
@@ -80,7 +83,12 @@ git add -A && git commit -m "Collect the pending doc fragments"
 `make docs-collect` places plan rows at the end of the "Stato" table by PR
 number, checks in the last C-nn list by C-id, decisions by DEC number,
 version rows by version, and changelog entries at the top of
-"Unreleased", the highest PR first. It refuses, writing nothing, on a
+"Unreleased", the highest PR first (entries without a known PR number
+above them). It refuses, writing nothing, on a
 malformed fragment or a duplicate id; with no fragment it changes nothing.
 The pull request changes only `docs/` and `CHANGELOG.md`, so CI skips the
 macOS jobs for it.
+
+A revert of a merged pull request removes its fragment, or its entries if
+they were already collected: both are edits another branch may not make, so
+do that part on a `docs/collect-...` branch.

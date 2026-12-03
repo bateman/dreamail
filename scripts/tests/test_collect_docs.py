@@ -288,12 +288,21 @@ class CollectDocsTests(unittest.TestCase):
                  "## docs/piano-sviluppo.md: Stato\n\n| — | `fix/b` | — | Unito: b. |\n")
         git("add", "-A")
         git("commit", "-q", "-m", "Fix b, not squash-merged")
+        # The name used again: the latest merge gives the number.
+        git("rm", "-q", "docs/pending/fix-a.md")
+        git("commit", "-q", "-m", "Collect (#10)")
+        self.put("docs/pending/fix-a.md",
+                 "## docs/piano-sviluppo.md: Stato\n\n| — | `fix/a` | — | Unito: a. |\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "Fix a again (#13)")
+        self.put("docs/pending/.DS_Store", "\0binary")
         self.put("docs/pending/fix-c.md",
                  "## docs/piano-sviluppo.md: Stato\n\n| — | `fix/c` | #7 | Unito: c. |\n")
         self.assertEqual(self.run_main()[0], 0)
         self.assertTrue(self.get("docs/piano-sviluppo.md").endswith(
             "| #5 | Unito |\n| — | `fix/c` | #7 | Unito: c. |\n"
-            "| — | `fix/a` | #9 | Unito: a. |\n| — | `fix/b` | — | Unito: b. |\n"))
+            "| — | `fix/a` | #13 | Unito: a. |\n| — | `fix/b` | — | Unito: b. |\n"))
+        self.assertTrue((self.root / "docs/pending/.DS_Store").exists())
 
 
 if __name__ == "__main__":

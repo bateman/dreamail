@@ -58,7 +58,7 @@ SECTIONS = {
     f"{REGISTER}: Versioni": "versions",
 }
 
-FRAGMENT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*\.md$")
+FRAGMENT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.md$")
 PLAN_ROW = re.compile(r"^\| [^|]+ \| .+ \| (?P<pr>#(?P<num>\d+)|—) \| .+ \|$")
 CHECK = re.compile(r"^- [☐☑] \*\*C-(?P<id>\d+)\*\* \S")
 DEC_ROW = re.compile(r"^\| DEC-(?P<id>\d{3,}) \| .+ \| .+ \|$")
@@ -102,7 +102,9 @@ def fragment_paths(root: Path) -> List[Path]:
         raise CollectError(f"{PENDING}: a symbolic link; it must be a folder of the repository")
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.name != "README.md")
+    # Hidden files (.DS_Store, editor swap files) are not fragments.
+    return sorted(p for p in folder.iterdir()
+                  if p.name != "README.md" and not p.name.startswith("."))
 
 
 def parse_fragment(path: Path, root: Path) -> Tuple[Fragment, List[str]]:
@@ -174,7 +176,8 @@ def merged_pr(path: Path, root: Path) -> Optional[int]:
     except OSError:
         return None
     subjects = result.stdout.splitlines() if result.returncode == 0 else []
-    match = MERGE_SUBJECT.search(subjects[-1]) if subjects else None
+    # Newest first: a branch name used again gets its latest merge.
+    match = MERGE_SUBJECT.search(subjects[0]) if subjects else None
     return int(match.group(1)) if match else None
 
 
