@@ -1367,21 +1367,28 @@ struct CalendarPanelButton: View {
     @AppStorage(CalendarPanelLayout.shownKey) private var shown = false
 
     var body: some View {
-        // The look of the sidebar and reading-pane toolbar buttons on
-        // macOS 27: an icon in a glass capsule, at the control's own size
-        // and symbol weight, with the system's hover and pressed states. Like
-        // those two, it keeps its colour while the panel is open (the "on"
-        // state is for accessibility only). A toolbar item would
-        // get this for free, but this is a title-bar accessory: a toolbar
-        // item broke the split dividers (#182).
+        // The look of the sidebar toggle on macOS 27, measured in CI (the
+        // title-bar screenshot and the frames the UI test prints): a glass
+        // circle 36 pt across, inside a 44 x 52 pt button (the toolbar item's
+        // hit area, as tall as the title bar), the symbol centred. A `.glass`
+        // button style came out 26 pt whatever the control size, so the
+        // circle is drawn here, with the same interactive glass (hover and
+        // pressed). Like the toolbar buttons it keeps its colour while the
+        // panel is open (the "on" state is for accessibility only). A toolbar
+        // item would give all this for free, but this is a title-bar
+        // accessory: a toolbar item broke the split dividers (#182).
         Button {
             shown.toggle()
         } label: {
-            Label(shown ? "Hide Calendar" : "Show Calendar", systemImage: "calendar")
-                .labelStyle(.iconOnly)
+            Image(systemName: "calendar")
+                .font(.system(size: 17, weight: .regular))
+                .frame(width: 36, height: 36)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(.plain)
         .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
         // XCUITest on macOS does not read `isSelected` from the trait: the
         // value says it too.
