@@ -44,7 +44,7 @@ extension MailStore {
             subject: message.subject, bodyText: message.bodyText, from: message.fromHeader,
             to: message.toHeader, cc: message.ccHeader, accountId: message.accountId,
             ownAddresses: ownEmailAddresses, pgpMIME: message.isPGPMIME == true,
-            readingEncrypted: readingEncrypted, now: Date())
+            readingEncrypted: readingEncrypted || message.isEncrypted == true, now: Date())
         UserDefaults.standard.set(true, forKey: CalendarPanelLayout.shownKey)
     }
 

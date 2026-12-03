@@ -82,6 +82,8 @@ final class CalendarMessageEventTests: XCTestCase {
                        "only reply and forward prefixes")
         XCTAssertEqual(CalendarMessageEvent.title("Call\u{202E}gnp.exe\nnow"), "Callgnp.exe now",
                        "no bidi override, no line break")
+        XCTAssertEqual(CalendarMessageEvent.title("Pay\u{200B}ment\u{FEFF} due\u{E0041}"), "Payment due",
+                       "no invisible characters")
         let long = CalendarMessageEvent.title(String(repeating: "x", count: 2_000))
         XCTAssertLessThanOrEqual(long.count, CalendarEventBody.maxTitle)
         XCTAssertTrue(long.hasSuffix("…"))

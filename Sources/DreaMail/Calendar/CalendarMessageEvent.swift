@@ -43,7 +43,8 @@ enum CalendarMessageEvent {
 
     /// The prefill for `message`. `ownAddresses` are the user's (accounts
     /// and send-as aliases, any case); `readingEncrypted` is the OpenPGP
-    /// check's verdict, when the message was checked.
+    /// check's verdict when the message was checked, or the MIME structure
+    /// recorded at sync (`Message.isEncrypted`).
     static func request(subject: String, bodyText: String, from: String, to: String, cc: String,
                         accountId: String, ownAddresses: Set<String>, pgpMIME: Bool,
                         readingEncrypted: Bool, now: Date) -> CalendarMessageEventRequest {
@@ -58,10 +59,14 @@ enum CalendarMessageEvent {
     }
 
     /// The subject without Gmail's reply and forward prefixes ("Re:",
-    /// "Fwd:", "Fw:", repeated, any case), on one line, within the title's
+    /// "Fwd:", "Fw:", repeated, any case), on one line, without invisible
+    /// characters (as the description, `textSafe`), within the title's
     /// bound (`CalendarEventBody.maxTitle`, the "…" included).
     static func title(_ subject: String) -> String {
-        var s = CalendarInvite.displaySafe(subject, limit: subject.unicodeScalars.count)
+        // `textSafe` drops the invisible characters `displaySafe` keeps;
+        // `displaySafe` then puts it on one line.
+        var s = CalendarInvite.displaySafe(CalendarInvite.textSafe(subject, limit: subject.unicodeScalars.count),
+                                           limit: subject.unicodeScalars.count)
         while let colon = s.firstIndex(of: ":"),
               ["re", "fwd", "fw"].contains(s[..<colon].trimmingCharacters(in: .whitespaces).lowercased()) {
             s = s[s.index(after: colon)...].trimmingCharacters(in: .whitespaces)
@@ -95,8 +100,9 @@ enum CalendarMessageEvent {
 
     /// Encrypted, for this rule: an armored OpenPGP message in the stored
     /// text (inline, whole or in part), a PGP/MIME message whose stored
-    /// text is empty (its encrypted entity is not text), or the OpenPGP
-    /// check's verdict. A signed message is not encrypted: its text goes.
+    /// text is empty (its encrypted entity is not text), or
+    /// `readingEncrypted` (the OpenPGP check's verdict, or the structure
+    /// recorded at sync). A signed message is not encrypted: its text goes.
     static func isEncrypted(bodyText: String, pgpMIME: Bool, readingEncrypted: Bool) -> Bool {
         readingEncrypted
             || bodyText.contains("-----BEGIN PGP MESSAGE-----")
