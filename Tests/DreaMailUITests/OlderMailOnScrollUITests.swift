@@ -16,6 +16,7 @@ final class OlderMailOnScrollUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-readingPaneHidden", "YES",
+                                "-sidebarHidden", "NO",
                                 "-groupBy", "date"]
         app.terminate()
         app.launch()
@@ -69,19 +70,26 @@ final class OlderMailOnScrollUITests: XCTestCase {
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'"))
         XCTAssertTrue(rows.firstMatch.appears(timeout: 10))
+        let window = app.windows.firstMatch.frame
+        // On screen: inside the window (a scrolled-out row keeps an
+        // accessibility element, framed outside the visible list).
+        func onScreen(_ e: XCUIElement) -> Bool {
+            e.exists && !e.frame.isEmpty && window.contains(e.frame)
+        }
         let firstId = rows.allElementsBoundByIndex
-            .filter { !$0.frame.isEmpty }
+            .filter(onScreen)
             .min { $0.frame.minY < $1.frame.minY }?.identifier ?? ""
+        XCTAssertFalse(firstId.isEmpty)
         let first = app.descendants(matching: .any).matching(identifier: firstId).firstMatch
         // The demo Inbox fits the window, so the first older page loads at
         // once; the end of the second page is below the fold.
         XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")))
-        XCTAssertTrue(UITestWait.until(10) { !first.exists || !first.isHittable },
+        XCTAssertTrue(UITestWait.until(10) { !onScreen(first) },
                       "the first row is still on screen after scrolling to the end")
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
         guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
-        XCTAssertTrue(UITestWait.until(10) { first.exists && first.isHittable },
+        XCTAssertTrue(UITestWait.until(10) { onScreen(first) },
                       "the first row is not visible after a click on the current folder")
         XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
                       "the loaded older pages are gone after going back to the top")
