@@ -73,6 +73,43 @@ final class SettingsWindowUITests: XCTestCase {
         XCTAssertEqual(again.title, "Settings")
     }
 
+    /// Settings stays above the mail window while DreaMail is active, even
+    /// after a click on the mail (owner's decision of 03/12/2026, DEC-122);
+    /// ⌘, brings it to the front and Esc closes it.
+    func testSettingsStaysAboveTheMailAfterAClickOnIt() {
+        let app = launch()
+        let main = app.windows.matching(
+            NSPredicate(format: "NOT (title CONTAINS 'Settings')")).firstMatch
+        XCTAssertTrue(main.appears(timeout: 10))
+        let settings = openSettings(app)
+        let pane = element("settings.pane.appearance", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 5))
+        XCTAssertTrue(pane.isHittable)
+
+        // A point of the mail window that Settings does not cover.
+        let spot = [CGVector(dx: 0.5, dy: 0.97), CGVector(dx: 0.97, dy: 0.5),
+                    CGVector(dx: 0.03, dy: 0.5)].first { offset in
+            let point = CGPoint(x: main.frame.minX + main.frame.width * offset.dx,
+                                y: main.frame.minY + main.frame.height * offset.dy)
+            return !settings.frame.contains(point)
+        }
+        guard let spot else { return XCTFail("Settings covers the whole mail window") }
+        main.coordinate(withNormalizedOffset: spot).click()
+
+        XCTAssertTrue(waitUntil { settings.exists && pane.isHittable },
+                      "Settings stays visible above the mail window after a click on it")
+
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(waitUntil { pane.isHittable })
+        // Esc first leaves a focused field, then closes (the Settings
+        // ladder in ContentView).
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        if !settings.waitForNonExistence(timeout: 2) {
+            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        }
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5), "Esc closes Settings")
+    }
+
     /// Distance from one row's top to the next one's: the row's height with
     /// its spacing, whatever the frame of the label inside it.
     private func pitch(_ app: XCUIApplication, _ upper: String, _ lower: String) -> CGFloat {

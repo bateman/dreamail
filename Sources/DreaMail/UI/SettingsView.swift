@@ -87,6 +87,8 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: 800, height: 520)
+        // Above the mail windows while DreaMail is active (DEC-122).
+        .background(SettingsWindowKeeper())
         // The system builds "<app name> Settings"; the window is just "Settings".
         .navigationTitle("Settings")
         .onAppear {

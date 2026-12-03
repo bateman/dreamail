@@ -7,6 +7,11 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Settings stays above the mail window.** While DreaMail is active, the
+  Settings window stays in front of the mail window even after a click on
+  the mail, which stays usable. Switching to another app sends Settings
+  behind with the rest of DreaMail.
+
 - **New mail notifies again, and each account chooses which mail does, as
   Gmail.** Notifications now appear also while DreaMail is the frontmost
   app: before, macOS dropped every notification posted then. Mail that a
