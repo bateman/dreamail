@@ -166,7 +166,7 @@ final class LabelSyncTests: XCTestCase {
         try AppDatabase.migrator.migrate(q, upTo: "v69")
         try q.write { db in
             try Account(id: account, displayName: "P", historyId: nil,
-                        lastSyncAt: nil, senderName: "").save(db)
+                        lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             for (name, type, order) in [("Zeta", "user", 0), ("alpha", "user", 2), ("p", "user", 1),
                                         ("p/b", "user", 3), ("p/a", "user", 4), ("INBOX", "system", 7)] {
                 // Raw SQL: `LabelRow` now has columns added after v69 (v71).
