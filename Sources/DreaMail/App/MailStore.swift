@@ -142,6 +142,7 @@ final class MailStore {
             let old = listFocus.id
             listFocus.id = newValue
             guard old != newValue else { return }
+            markedUnreadSinceOpen = []
             // pendingSelectionIntent is set by setSelectionFocus before this
             // write; List/direct paths default to .click via consumeSelectionIntent
             // parity (drop is correct for click).
@@ -156,6 +157,12 @@ final class MailStore {
     /// Conversation whose content is mounted in the reading pane. This can
     /// intentionally lag list focus while keyboard browsing coalesces repeats.
     private(set) var openedThreadId: String?
+    /// Conversations the user marked unread (or marked a message of unread)
+    /// since the selection last changed: auto mark-read must not undo that
+    /// (`MarkReadOnOpen`). Emptied on a new selection or when the
+    /// conversation closes.
+    @ObservationIgnored var markedUnreadSinceOpen: Set<String> = []
+    @ObservationIgnored private var demoArrivalScheduled = false
     private var pendingSelectionIntent: ThreadSelectionIntent?
     /// Gmail drafts retained remotely during Undo Send but hidden locally so
     /// the thread never shows both "Draft" and "Sending…".
@@ -1429,6 +1436,18 @@ final class MailStore {
         reloadAccounts()
     }
 
+    /// "Mail notifications" of an account (`MailNotificationMode`). "Off"
+    /// also removes its new-mail notifications already in Notification
+    /// Center; reminders and scheduled sends stay.
+    func setMailNotifications(_ id: String, _ mode: MailNotificationMode) {
+        try? db.write { db in
+            try MailNotificationMode.set(db, accountId: id, mode: mode) {
+                Notifier.removeNotifications(forAccount: $0, kinds: [.mail])
+            }
+        }
+        reloadAccounts()
+    }
+
     /// `NotificationContent.detailAccounts`, read now, off main.
     func notificationDetailAccounts() async -> Set<String> {
         let pool = db
@@ -2032,6 +2051,10 @@ struct ComposeRequest: Identifiable {
     /// what is there rather than announcing all of it.
     @ObservationIgnored
     var newMailNotifications = NewMailNotifications()
+    /// The last new-mail notification posted for each account in this
+    /// session, for the diagnostic line in Settings ▸ Accounts: a time and
+    /// the system's error code, never what it said; not stored.
+    var lastMailNotification: [String: MailNotificationPost] = [:]
     /// Serial tail for optimistic thread writes. UI updates happen first; the
     /// tail preserves mutation order and is awaited before database shutdown.
     @ObservationIgnored
@@ -2891,7 +2914,7 @@ struct ComposeRequest: Identifiable {
         // Snapshot then clear so a late completion cannot re-schedule work.
         // Only these tracked tasks are cancelled and awaited — anything
         // untracked can still outlive the pool close.
-        let tasks = [
+        var tasks = [
             contactsRebuildTask,
             threadReloadTask,
             loadMoreTask,
@@ -2908,6 +2931,8 @@ struct ComposeRequest: Identifiable {
             photoLoadTask,
         ].compactMap { $0 } + photoRefreshTasks.values.map(\.task)
             + firstSyncTasks.values.map(\.task)
+        // Chat's polling writes its cache (`ChatSync`).
+        if let chatSync = ChatIntegration.shared.stopSync() { tasks.append(chatSync) }
         photoRefreshTasks = [:]
         firstSyncTasks = [:]
         photoLoadTask = nil
@@ -5190,8 +5215,31 @@ struct ComposeRequest: Identifiable {
         guard openedThreadId != id else { return }
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
             openedThreadId = id
+            // Leaving the conversation; a new selection clears it too (in
+            // `selectedThreadId`), not a lagging open, which would drop a
+            // "Mark as unread" made on the selection before it opened.
+            if id == nil { markedUnreadSinceOpen = [] }
             noteCachedImagesShown(threadId: id)
             scheduleNeighborPrefetch(openedId: id)
+        }
+        scheduleDemoArrivalIfRequested(openedId: id)
+    }
+
+    /// UI tests only (`DemoArrival`): new mail lands in the demo
+    /// conversation a few seconds after its first open, as a sync would
+    /// deliver it.
+    private func scheduleDemoArrivalIfRequested(openedId: String?) {
+        guard demoMode, !demoArrivalScheduled, let openedId,
+              openedId == DemoArrival.threadId(environment: ProcessInfo.processInfo.environment)
+        else { return }
+        demoArrivalScheduled = true
+        let pool = db
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: DemoArrival.delayAfterOpen)
+            guard let self, !self.isShuttingDown, self.demoMode,
+                  (try? DemoArrival.deliver(pool, threadId: openedId)) == true else { return }
+            self.applyThreadContentChange(.threads([openedId]))
+            self.reloadThreads()
         }
     }
 
@@ -5520,8 +5568,21 @@ struct ComposeRequest: Identifiable {
             }
             return decrypted.attachments
         }
+        var rows = attachments(for: message.id)
+        // An attached message (a PEC `postacert.eml`) is listed with its own
+        // files: the forward takes the .eml only, which holds them. Which
+        // rows are inside it comes from Gmail's tree, read again here.
+        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
+            let g = try await client(for: message.accountId)
+                .getMessage(id: message.gmailId, format: "full")
+            let accountId = message.accountId
+            // The whole body is parsed again: off the main actor.
+            rows = await Task.detached(priority: .userInitiated) {
+                MessageParser.forwardAttachments(g, accountId: accountId)
+            }.value
+        }
         var out: [MIMEBuilder.Attachment] = []
-        for att in attachments(for: message.id) {
+        for att in rows {
             let data = try await downloadAttachment(att, message: message)
             out.append(.init(filename: MessageParser.safeFilename(att.filename),
                              mimeType: att.mimeType, data: data))
@@ -5713,6 +5774,17 @@ struct ComposeRequest: Identifiable {
             if let data = try await extractInlineCalendarData(message: message) {
                 return data
             }
+            throw CocoaError(.fileNoSuchFile)
+        }
+        // An attached message (`postacert.eml`) Gmail gave no attachment id:
+        // cut out of the raw message.
+        if let path = EmbeddedMessage.path(fromAttachmentId: attachment.gmailAttachmentId) {
+            let raw = try await client(for: message.accountId).getRawMessage(id: message.gmailId)
+            // Up to ~47 MB parsed: off the main actor.
+            let part = await Task.detached(priority: .userInitiated) {
+                EmbeddedMessage.rawPart(in: raw, path: path)
+            }.value
+            if let part { return part }
             throw CocoaError(.fileNoSuchFile)
         }
         return try await client(for: message.accountId)

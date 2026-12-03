@@ -191,15 +191,21 @@ enum NotificationContent {
     /// True when the notification `identifier` must go once `accountId` is
     /// removed: it names that account, or it predates account-scoped
     /// identifiers and cannot say which account it was about.
+    /// `kinds` narrows it to those kinds (nil: every kind); a legacy
+    /// identifier counts as the kind its prefix names.
     static func belongs(_ identifier: String, toAccount accountId: String,
+                        kinds: Set<Kind>? = nil,
                         salt: String = identifierSalt) -> Bool {
         let parts = identifier.split(separator: "/", maxSplits: 2,
                                      omittingEmptySubsequences: false)
-        if parts.count == 3, Kind(rawValue: String(parts[0])) != nil {
+        if parts.count == 3, let kind = Kind(rawValue: String(parts[0])) {
+            guard kinds?.contains(kind) ?? true else { return false }
             let target = hashed(accountId, salt: salt)
             return parts[1].split(separator: ",").contains { String($0) == target }
         }
-        return isLegacy(identifier)
+        guard isLegacy(identifier) else { return false }
+        guard let kinds else { return true }
+        return kinds.contains { identifier.hasPrefix($0.rawValue + ".") }
     }
 
     /// 16 hex chars of SHA-256(salt, value). Exact match on the value:

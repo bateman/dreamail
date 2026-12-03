@@ -114,6 +114,11 @@ struct ChatPanelView: View {
         return VStack(spacing: 0) {
             header(opened)
             Divider()
+            if let integration = shell.integration {
+                ChatPanelNotices(integration: integration, offline: store.isOffline,
+                                 accounts: Self.scoped(store.activeAccountId, store.accounts.map(\.id)),
+                                 panelShown: shell.panelShown)
+            }
             if frame.sideBySide {
                 HStack(spacing: 0) {
                     ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
@@ -144,6 +149,11 @@ struct ChatPanelView: View {
         })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chatPanel")
+    }
+
+    /// The accounts the rail's scope shows: one, or all.
+    static func scoped(_ scope: String?, _ accounts: [String]) -> [String] {
+        scope.map { accounts.contains($0) ? [$0] : [] } ?? accounts
     }
 
     private func header(_ opened: ChatSpaceItem?) -> some View {
@@ -254,7 +264,14 @@ struct ChatListView: View {
                     }
                 }
                 .listStyle(.plain)
-                .contextMenu(forSelectionType: String.self, menu: { _ in EmptyView() }, primaryAction: { ids in
+                .contextMenu(forSelectionType: String.self, menu: { ids in
+                    // Gmail's label (§10.3); Mark as unread is deferred.
+                    let unread = ids.filter { id in shell.space(id)?.unread == true }
+                    if !unread.isEmpty {
+                        Button("Mark as read") { unread.forEach { shell.markRead($0) } }
+                            .accessibilityIdentifier("chatPanel.markRead")
+                    }
+                }, primaryAction: { ids in
                     if let id = ids.first { shell.open(id) }
                 })
                 .onKeyPress(keys: ["j", "k"]) { press in
@@ -276,10 +293,16 @@ struct ChatListView: View {
     }
 
     private var emptyText: String {
-        if ChatIntegration.shared.connected.isEmpty {
-            return "Connect Google Chat in Settings → Accounts."
+        guard let integration = shell.integration else { return "No conversations" }
+        let ids = ChatPanelView.scoped(scope, accounts)
+        let connected = ids.filter { integration.status(for: $0) != .notConnected
+            && integration.status(for: $0) != .notOffered }
+        if connected.isEmpty { return "Connect Google Chat in Settings → Accounts." }
+        if connected.allSatisfy({ integration.status(for: $0) == .needsUpgrade }) {
+            return "Reconnect Google Chat in Settings → Accounts to show your conversations."
         }
-        return "No conversations to show yet."
+        if connected.contains(where: { integration.polledAt[$0] == nil }) { return "Loading conversations…" }
+        return "No conversations"
     }
 
     private func move(by step: Int, in spaces: [ChatSpaceItem]) {
@@ -367,7 +390,9 @@ struct ChatConversationView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
+                        let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if index == firstUnread { unreadLine }
                             ChatPanelMessageRow(message: message,
                                            showsHeader: Self.startsGroup(messages, at: index))
                                 .id(message.id)
@@ -382,6 +407,19 @@ struct ChatConversationView: View {
             Divider()
             ChatComposeBox(shell: shell, space: space)
         }
+    }
+
+    /// "Unread" above the first unread message, as Gmail (§10.4).
+    private var unreadLine: some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(Color.accentColor).frame(height: 1)
+            Text("Unread").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
+            Rectangle().fill(Color.accentColor).frame(height: 1)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Unread")
+        .accessibilityIdentifier("chatPanel.unreadLine")
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
@@ -424,7 +462,7 @@ private struct ChatPanelMessageRow: View {
     let showsHeader: Bool
 
     var body: some View {
-        let blocks = message.placeholder == nil ? ChatMarkup.parse(message.text, syntax: message.syntax) : []
+        let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
         let urls = ChatMarkup.linkURLs(blocks)
         VStack(alignment: .leading, spacing: 2) {
             if showsHeader {
@@ -437,14 +475,13 @@ private struct ChatPanelMessageRow: View {
                 }
                 .padding(.top, 6)
             }
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                blockView(block)
+            }
             if let placeholder = message.placeholder {
                 Text(ChatText.line(placeholder))
                     .italic()
                     .foregroundStyle(.secondary)
-            } else {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                    blockView(block)
-                }
             }
             HStack(spacing: 6) {
                 if message.edited { Text("Edited") }
@@ -470,7 +507,8 @@ private struct ChatPanelMessageRow: View {
 
     private func accessibilityText(_ blocks: [ChatMarkup.Block]) -> String {
         let sender = message.isOwn ? "You" : ChatText.line(message.senderName)
-        let body = message.placeholder.map { ChatText.line($0) } ?? ChatMarkup.plain(blocks)
+        let body = ([ChatMarkup.plain(blocks)] + [message.placeholder.map { ChatText.line($0) }].compactMap { $0 })
+            .filter { !$0.isEmpty }.joined(separator: " ")
         var parts = ["\(sender), \(message.created.formatted(message.created.threadListFormat)): \(body)"]
         if message.edited { parts.append("Edited") }
         if message.threadReply { parts.append("Reply in a thread") }
@@ -500,6 +538,67 @@ private struct ChatPanelMessageRow: View {
                 .background(RoundedRectangle(cornerRadius: PMRadius.sm)
                     .fill(Color.secondary.opacity(0.12)))
         }
+    }
+}
+
+// MARK: - Notices
+
+/// One line per thing the panel must say (§15): offline or stale data, an
+/// account to reconnect, Google refusing an account, a failure. Never a
+/// response body.
+private struct ChatPanelNotices: View {
+    let integration: ChatIntegration
+    let offline: Bool
+    let accounts: [String]
+    let panelShown: Bool
+
+    var body: some View {
+        // Read again as time passes: the staleness note appears on its own.
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            content(lines(now: context.date))
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ lines: [String]) -> some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line).lineLimit(2)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("chatPanel.notice")
+            Divider()
+        }
+    }
+
+    private func lines(now: Date) -> [String] {
+        let connected = accounts.filter { integration.connected.contains($0) }
+        var out: [String] = []
+        let period = ChatPolling.listInterval(panelShown: panelShown, appActive: true,
+                                              lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        if let note = ChatPolling.staleness(polled: connected.map { integration.polledAt[$0] }, offline: offline,
+                                            period: period, now: now,
+                                            time: { $0.formatted(date: .omitted, time: .shortened) }) {
+            out.append(note)
+        }
+        for id in connected {
+            switch integration.status(for: id) {
+            case .needsConsent: out.append("Reconnect Google Chat for \(id) in Settings → Accounts.")
+            case .needsUpgrade:
+                out.append("Reconnect Google Chat for \(id) in Settings → Accounts to show its conversations.")
+            case .unavailable: out.append("Google Chat isn't available for \(id).")
+            default:
+                if let failure = integration.failures[id] { out.append(failure) }
+            }
+        }
+        return out
     }
 }
 

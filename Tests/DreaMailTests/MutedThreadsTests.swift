@@ -471,7 +471,7 @@ final class LocalSnoozeMigrationTests: XCTestCase {
         let wake = Date(timeIntervalSince1970: 1_900_000_000)
         try q.write { db in
             try Account(id: "a@example.com", displayName: "A", historyId: nil,
-                        lastSyncAt: nil, senderName: "").insert(db)
+                        lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             for (id, snooze, gmail) in [("local", wake as Date?, 0), ("gmail", nil, 1), ("muted", nil, 0)] {
                 try db.execute(sql: """
                     INSERT INTO thread (id, accountId, gmailThreadId, subject, snippet, fromDisplay,

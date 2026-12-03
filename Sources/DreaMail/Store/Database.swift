@@ -16,6 +16,10 @@ struct Account: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// Notifications about this account's mail show sender and subject
     /// (`NotificationContent`). Off for a new account (generic by default).
     var notificationDetails: Bool = false
+    /// "Mail notifications": `MailNotificationMode` raw value, "all" by
+    /// default (DEC-122). Kept as text so an unknown value cannot fail the
+    /// whole row's decoding.
+    var mailNotifications: String = MailNotificationMode.all.rawValue
 }
 
 struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, PersistableRecord {
@@ -3165,6 +3169,22 @@ final class AppDatabase: @unchecked Sendable {
         // (the panel's RSVP). The cached events are read again.
         m.registerMigration("v82") { db in
             try CalendarPanelStore.addAnswerColumns(db)
+        }
+        // v83: "Mail notifications" of each account (DEC-122), as Gmail's
+        // desktop notifications: every existing account keeps today's
+        // behaviour, all new mail.
+        m.registerMigration("v83") { db in
+            try db.alter(table: "account") { t in
+                t.add(column: "mailNotifications", .text).notNull()
+                    .defaults(to: MailNotificationMode.all.rawValue)
+            }
+        }
+        // v84: the Google Chat cache (DEC-119): connected accounts, their
+        // spaces, members and newest messages, each cascading from the one
+        // before and the first from `account`. Empty with the Chat switch
+        // off.
+        m.registerMigration("v84") { db in
+            try ChatStore.createTables(db)
         }
         // v86: the inbox-style lists sort on `lastDate`, the date the row
         // shows, as every other list (DEC-124). The v42 indexes ended in

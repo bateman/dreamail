@@ -87,6 +87,8 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: 800, height: 520)
+        // Above the mail windows while DreaMail is active (DEC-122).
+        .background(SettingsWindowKeeper())
         // The system builds "<app name> Settings"; the window is just "Settings".
         .navigationTitle("Settings")
         .onAppear {
@@ -439,7 +441,9 @@ struct AccountsSettings: View {
                             }
                         }
                         SyncWindowPicker(accountId: account.id)
+                        mailNotificationsPicker(account)
                         notificationToggle(account)
+                        MailNotificationStatusRow(accountId: account.id)
                         categoryRowsToggle(account)
                         LabeledContent("Gmail filters") {
                             Button("Show Filters…") {
@@ -513,6 +517,21 @@ struct AccountsSettings: View {
                 .accessibilityIdentifier("settings.account.categoryRows.\(account.id)")
                 .accessibilityLabel("Show Promotions and Social for \(account.id)")
             Text("Off: this account has no Promotions and Social views. Its mail stays in the Inbox, All Mail and search.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Gmail's Desktop notifications, per account (DEC-122).
+    private func mailNotificationsPicker(_ account: Account) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Picker("Mail notifications", selection: Binding(
+                get: { MailNotificationMode(stored: account.mailNotifications) },
+                set: { store.setMailNotifications(account.id, $0) })) {
+                ForEach(MailNotificationMode.allCases) { Text($0.title).tag($0) }
+            }
+            .accessibilityIdentifier("settings.account.mailNotifications.\(account.id)")
+            .accessibilityLabel("Mail notifications for \(account.id)")
+            Text("New mail in the Inbox, or only mail Gmail marks important. Off: no notifications for this account's mail, and those already in Notification Center are removed; unread counts and the Dock badge stay.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1247,6 +1266,8 @@ struct AppearanceSettings: View {
     @AppStorage("priorityWindowDays") private var priorityWindowDays = 7
     /// Cap on Priority section size; 0 = no limit. Default 10.
     @AppStorage("priorityMaxCount") private var priorityMaxCount = 10
+    @AppStorage(MarkReadDelay.storageKey) private var markReadDelayRaw =
+        MarkReadDelay.defaultDelay.rawValue
     @AppStorage(ThreadOpenStyle.storageKey) private var threadOpenStyleRaw =
         ThreadOpenStyle.defaultStyle.rawValue
     /// Unset follows `RemoteImagePolicy.defaultPolicy`.
@@ -1310,6 +1331,18 @@ struct AppearanceSettings: View {
                     }
                 } footer: {
                     Text("The reading pane (the default, as in Gmail) shows the conversation beside the message list; a narrow window swaps between the two. Fills the window: click a conversation (or press o or ↩) and it takes over the window; Esc, u or g i (any go-to) returns to the list. The centered card (center peek) floats the conversation over the list; Esc, u or clicking outside it returns to the list.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Picker("Mark a conversation as read", selection: $markReadDelayRaw) {
+                        ForEach(MarkReadDelay.allCases, id: \.rawValue) { delay in
+                            Text(delay.title).tag(delay.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.markReadDelay")
+                } footer: {
+                    Text("As in Gmail: how long a conversation stays in the reading pane before it is marked read, also when new mail arrives in the conversation you are reading. Mail that arrives while DreaMail is in the background stays unread until you come back to it. A conversation that fills the window or opens in a centered card is marked read at once.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

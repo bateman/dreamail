@@ -1366,6 +1366,7 @@ extension MailStore {
 
     func setRead(_ thread: MailThread, read: Bool) {
         if readStateFilterActive { readStateKeepIds.insert(thread.id) }
+        if !read { markedUnreadSinceOpen.insert(thread.id) }
         mutateThread(thread, remote: .modify(add: read ? [] : ["UNREAD"],
                                              remove: read ? ["UNREAD"] : [])) {
             $0.isUnread = !read
@@ -1394,6 +1395,7 @@ extension MailStore {
         // Same keep-pin as `setRead`, then one bulk mutation so a
         // multi-select mark-read batches like archive and star do.
         pinReadStateKeep(targets.map(\.id))
+        if !read { markedUnreadSinceOpen.formUnion(targets.map(\.id)) }
         mutateThreads(targets, remote: .modify(add: read ? [] : ["UNREAD"],
                                                remove: read ? ["UNREAD"] : [])) {
             $0.isUnread = !read

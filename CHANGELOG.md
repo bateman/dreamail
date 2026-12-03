@@ -22,6 +22,34 @@ minor versions may still change behavior.
   row. Your own reply now moves a conversation up in the Inbox, and a row
   dated 10 Sep no longer sits among the 9 Sep ones.
 
+- **Settings stays above the mail window.** While DreaMail is active, the
+  Settings window stays in front of the mail window even after a click on
+  the mail, which stays usable. Switching to another app sends Settings
+  behind with the rest of DreaMail.
+
+- **New mail notifies again, and each account chooses which mail does, as
+  Gmail.** Notifications now appear also while DreaMail is the frontmost
+  app: before, macOS dropped every notification posted then. Mail that a
+  sync of a single account brings in (after sending, for example) now
+  notifies at once instead of staying silent. Settings ▸ Accounts has
+  "Mail notifications" for each account: "All new mail" (the default),
+  "Important mail only" (Gmail's Important label) or "Off", which also
+  removes the account's new-mail notifications already in Notification
+  Center.
+  Unread counts and the Dock badge do not change. A line under it shows
+  whether macOS allows DreaMail's notifications and when the account's
+  last mail notification was posted, never what it said.
+
+- **Mark as read as in Gmail, also for new mail in the open
+  conversation.** Settings → Appearance → "Mark a conversation as read"
+  offers Gmail's choices: Immediately, After 1 second, After 3 seconds
+  (the default, as in Gmail; it was 1 second) and Never. New mail that
+  arrives in the conversation you are reading is marked read after the
+  same delay, but only while DreaMail is in front; otherwise it stays
+  unread until you come back to it. "Mark as unread" on the open
+  conversation is never undone, in DreaMail or on another device. A conversation that fills the window or
+  opens in a centered card is marked read at once.
+
 - **Calendar side panel: clicks as in Gmail, and deletes and edits that
   stick (behind the Calendar build switch).** A click on an event now
   selects it; a double click, or Return or Space, opens its details; a

@@ -172,6 +172,7 @@ extension MailStore {
         // it; again after the purge, below), and its backlog date.
         LocalThreadEdits.shared.forget(accountId: id)
         newMailNotifications.forgetBacklog(accountId: id)
+        lastMailNotification[id] = nil
         forgetAccountPhoto(id)
         forgetSignatureSettingsAccount(id)
         signatureSync[id] = nil
