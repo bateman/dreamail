@@ -417,9 +417,10 @@ struct ContentView: View {
             // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
             // Sidebar hidden: here, at the leading edge of the first visible
             // column, right after the window buttons, where the system
-            // toggle sat. Sidebar shown: on the sidebar column
-            // (`sidebarColumn`); as a root item it went to the list column,
-            // beside the view's title (owner's report after #232).
+            // toggle sits in that state. Sidebar shown: at the trailing edge
+            // of the sidebar column (`sidebarColumn`); as a root item it
+            // went to the list column, beside the view's title (owner's
+            // report after #232).
             if layoutMode != .threadFocus, sidebarHidden {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
@@ -836,18 +837,20 @@ struct ContentView: View {
     /// not the ideal, and the 1|2 divider could not move left
     /// (ChatPanelUITests, train 3).
     ///
-    /// With the sidebar shown, our toggle is this column's leading toolbar
-    /// item, right after the window buttons: the place of the system toggle
-    /// and of Mail's and Finder's. Items declared on a split view's column
-    /// go to that column's part of the toolbar (WWDC23 "What's new in
-    /// SwiftUI", toolbars per column), and `.navigation` puts them at its
-    /// leading edge. Hidden, the column and its items are gone: the root
-    /// toolbar shows the button instead, so only one exists at a time.
+    /// With the sidebar shown, our toggle is this column's trailing toolbar
+    /// item, against the divider: where the system toggle sat before #232
+    /// (owner's report). Items declared on a split view's column go to that
+    /// column's part of the toolbar, and with `.automatic` macOS lays them
+    /// out leading to trailing in that part (`ToolbarItemPlacement.automatic`
+    /// docs), so the flexible spacer before it pushes it to the trailing
+    /// edge. Hidden, the column and its items are gone: the root toolbar
+    /// shows the button instead, so only one exists at a time.
     private var sidebarColumn: some View {
         Sidebar()
             .toolbar {
                 if !sidebarHidden {
-                    ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                    ToolbarSpacer(.flexible)
+                    ToolbarItem { sidebarToggleButton }
                         .pmHideSharedBackground()
                 }
             }

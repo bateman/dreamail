@@ -92,8 +92,9 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(splits, 3)
         XCTAssertEqual(columns, splits, "every split view must use the sidebar column")
         XCTAssertTrue(ui.contains("Sidebar()\n            .toolbar {\n                if !sidebarHidden {\n"
-                                  + "                    ToolbarItem(placement: .navigation) { sidebarToggleButton }\n"),
-                      "shown, the button is the sidebar column's leading item")
+                                  + "                    ToolbarSpacer(.flexible)\n"
+                                  + "                    ToolbarItem { sidebarToggleButton }\n"),
+                      "shown, the button is the sidebar column's trailing item")
         XCTAssertTrue(ui.contains("if layoutMode != .threadFocus, sidebarHidden {\n"),
                       "hidden, the root toolbar shows it instead: one button at a time")
         XCTAssertTrue(ui.contains("            .toolbar(removing: .sidebarToggle)\n"
