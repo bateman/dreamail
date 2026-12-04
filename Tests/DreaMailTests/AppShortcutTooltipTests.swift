@@ -35,6 +35,7 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(AppShortcut.sideBySide.glyphs, "⇧⌘↩")
         XCTAssertEqual(AppShortcut.askAI.glyphs, "⌥⌘M")
         XCTAssertEqual(AppShortcut.readingPane.glyphs, "⌥⌘0")
+        XCTAssertEqual(AppShortcut.sidebar.glyphs, "⌃⌘S")
     }
 
     func testSingleKeyTooltipUsesTheBindingNotTheDefault() {

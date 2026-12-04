@@ -127,6 +127,8 @@ struct DreaMailApp: App {
         return MailStore()
     }()
     @AppStorage("fontScale") private var fontScale = 1.0
+    // Same key and default as ContentView; ←/→ animate it the same way.
+    @AppStorage("sidebarHidden") private var sidebarHidden = true
     /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
     @AppStorage(CalendarPanelLayout.shownKey) private var calendarPanelShown = false
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
@@ -280,6 +282,13 @@ struct DreaMailApp: App {
                 .keyboardShortcut("v", modifiers: [.command, .shift])
             }
             CommandGroup(after: .sidebar) {
+                // ⌃⌘S writes `sidebarHidden` itself, like ←/→, so the menu,
+                // the keys and the split view never disagree.
+                Button(sidebarHidden ? "Show Sidebar" : "Hide Sidebar") {
+                    withAnimation { sidebarHidden.toggle() }
+                }
+                .appShortcut(.sidebar)
+                Divider()
                 Button("Increase Text Size") {
                     fontScale = AppFontScale.step(fontScale, direction: 1)
                 }
