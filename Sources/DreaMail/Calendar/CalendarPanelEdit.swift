@@ -70,6 +70,11 @@ struct CalendarEventDraft: Equatable, Sendable {
     /// The user picked a rule for an existing event (DEC-129): a single
     /// event becomes a series, a series takes the rule ("All events").
     var repeatEdited = false
+    /// Busy (Google's `opaque`, the default) or Free (`transparent`).
+    var busy = true
+    var visibility: CalendarVisibility = .default
+    /// The calendar's notifications (Google's default) or the event's own.
+    var reminders: CalendarReminders = .calendarDefault
     /// A timed event's zone: the event's own when editing, else the
     /// display zone (the Mac's, DEC-112).
     var timeZone: String
@@ -127,6 +132,9 @@ struct CalendarEventDraft: Equatable, Sendable {
         guests = record.attendeeList.filter { !$0.isSelf }.map(\.email)
         addMeet = false
         colorId = record.colorId
+        busy = record.transparency != "transparent"
+        visibility = CalendarVisibility(google: record.visibility)
+        reminders = CalendarReminders.fromCache(record.reminders)
     }
 
     /// Moved to another zone as Google Calendar does (the editor's time
@@ -361,6 +369,7 @@ enum CalendarEventBody {
     /// The draft can be saved: a time span forward, guests that are
     /// addresses, nothing over Google's or the cache's bounds.
     static func problem(_ draft: CalendarEventDraft) -> String? {
+        if let problem = draft.reminders.problem { return problem }
         // Google takes an event that ends as it starts (a reminder).
         if draft.end < draft.start {
             return "The event must end after it starts."
@@ -432,6 +441,9 @@ enum CalendarEventBody {
         if !d.guests.isEmpty { body["attendees"] = d.guests.map { ["email": $0] } }
         if let colorId = d.colorId { body["colorId"] = colorId }
         if d.addMeet { body["conferenceData"] = meetRequest(requestId) }
+        if !d.busy { body["transparency"] = "transparent" }
+        if d.visibility != .default { body["visibility"] = d.visibility.rawValue }
+        if !d.reminders.useDefault { body["reminders"] = d.reminders.body }
         // The rule's weekday is the start's in the event's zone, where
         // Google expands it (an all-day event's days are the display zone's).
         var calendar = Calendar(identifier: .gregorian)
@@ -477,6 +489,12 @@ enum CalendarEventBody {
         return current.filter { !$0.uppercased().hasPrefix("RRULE:") } + [rule.line]
     }
 
+    /// Busy / Free, visibility or notifications changed (DEC-131): never
+    /// news to guests, so never part of `guestsSeeChange`.
+    static func settingsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
+        old.busy != new.busy || old.visibility != new.visibility || old.reminders != new.reminders
+    }
+
     static func guestsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
         Set(old.guests.map { $0.lowercased() }) != Set(new.guests.map { $0.lowercased() })
     }
@@ -504,6 +522,9 @@ enum CalendarEventBody {
         if repeatChanged(from: old, to: new) {
             body["recurrence"] = recurrence(new, current: new.recurrence ?? [], displayZone: displayZone)
         }
+        if old.busy != new.busy { body["transparency"] = new.busy ? "opaque" : "transparent" }
+        if old.visibility != new.visibility { body["visibility"] = new.visibility.rawValue }
+        if old.reminders != new.reminders { body["reminders"] = new.reminders.body }
         return body
     }
 
@@ -796,7 +817,8 @@ extension CalendarIntegration {
         let fields = CalendarEventBody.fieldsChanged(from: old, to: draft)
         let guests = CalendarEventBody.guestsChanged(from: old, to: draft)
         let meet = draft.addMeet && !old.addMeet
-        let refused = (fields && !p.editFields) || (guests && !p.editGuests) || (meet && !p.addMeet)
+        let settings = CalendarEventBody.settingsChanged(from: old, to: draft)
+        let refused = ((fields || settings) && !p.editFields) || (guests && !p.editGuests) || (meet && !p.addMeet)
             || (old.colorId != draft.colorId && !p.changeColor) || (moved && !p.move)
             || draft.accountId != event.accountId
         if refused { return .refused(p.note ?? Self.notAllowedMessage) }
@@ -807,7 +829,8 @@ extension CalendarIntegration {
         }
         // Never the cache's plain, shortened copy over Google's text.
         if (event.titleLossy && old.title != draft.title) || (event.locationLossy && old.location != draft.location)
-            || (event.detailsLossy && old.details != draft.details) {
+            || (event.detailsLossy && old.details != draft.details)
+            || (event.remindersLossy && old.reminders != draft.reminders) {
             return .refused(Self.lossyTextMessage)
         }
         var destination: CalendarPanelCalendarRecord?
