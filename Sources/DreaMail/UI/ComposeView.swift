@@ -1953,7 +1953,7 @@ struct ComposeView: View {
                         }
                         .buttonStyle(.plain)
                         .fixedSize()
-                        .help("More send options")
+                        .help("Schedule send")
                     }
                     .opacity(cannotSend ? 0.5 : 1)
                     .disabled(cannotSend)

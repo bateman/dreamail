@@ -91,11 +91,11 @@ final class AppShortcutTooltipTests: XCTestCase {
     }
 
     /// Compose's split Send button shows its real shortcut; the arrow beside
-    /// it says what it opens.
+    /// it says what it opens (the schedule picker).
     func testComposeSendButtonsHaveTooltips() throws {
         let ui = try sourceFiles().first { $0.name == "ComposeView.swift" }!.text
         XCTAssertTrue(ui.contains(#".help("Send", shortcut: .commandReturn)"#))
-        XCTAssertTrue(ui.contains(#".help("More send options")"#))
+        XCTAssertTrue(ui.contains(#".help("Schedule send")"#))
     }
 
     /// A button drawn as an icon alone (an `Image(systemName:)` and no text)
