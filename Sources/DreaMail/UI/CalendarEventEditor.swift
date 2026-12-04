@@ -47,6 +47,10 @@ struct CalendarEventEditor: View {
     /// scrolling fields): each change asks to close or expand.
     var closeTick = 0
     var expandTick = 0
+    /// A popover of the editor's own opened or closed (the visibility
+    /// "?"): the panel then owns Esc as for its other popovers, so the
+    /// mailbox's Esc does not act behind it.
+    var onPopover: (Bool) -> Void = { _ in }
 
     /// Where the editor is: the quick-create popover, the Calendar panel
     /// in place of the day, or the large editor in a sheet.
@@ -142,7 +146,11 @@ struct CalendarEventEditor: View {
                 requestCancel()
             }
         }
-        .onChange(of: visibilityHelp) { if !visibilityHelp { visibilityHelpClosedAt = Date() } }
+        .onChange(of: visibilityHelp) {
+            if !visibilityHelp { visibilityHelpClosedAt = Date() }
+            onPopover(visibilityHelp)
+        }
+        .onDisappear { if visibilityHelp { onPopover(false) } }
         .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
