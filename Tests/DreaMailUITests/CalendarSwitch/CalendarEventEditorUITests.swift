@@ -244,10 +244,17 @@ final class CalendarEventEditorUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { selected.isHittable }, "and visible, without scrolling")
         XCTAssertEqual(minutes(selected.label), startBefore)
         XCTAssertGreaterThan(selected.frame.minY, start.frame.maxY - 1, "the list is under the chip")
-        let visible = timeRows(app).allElementsBoundByIndex.filter { $0.isHittable }
+        // The popover is about five rows high; a lazy list also keeps rows
+        // outside it, which `isHittable` still counts: only those inside count.
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.appears(timeout: 5), "the list is a popover")
+        XCTAssertLessThan(popover.frame.height, 200, "about five rows, not the whole day")
+        let visible = timeRows(app).allElementsBoundByIndex.filter {
+            $0.frame.minY >= popover.frame.minY && $0.frame.maxY <= popover.frame.maxY
+        }
         XCTAssertLessThanOrEqual(visible.count, 8, "about five rows, not the whole day")
 
-        // Another row: the start moves, the end keeps the length.
+        // Another row in view: the start moves, the end keeps the length.
         guard let other = visible.first(where: { ($0.value as? String) != "selected" }),
               let picked = minutes(other.label) else { return XCTFail("no other row in view") }
         other.click()
