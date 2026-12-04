@@ -61,17 +61,6 @@ enum OutboxUpload {
         return "“" + (flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat) + "”"
     }
 
-    /// The addresses as a message lists them: “a”, “b” and 2 more.
-    static func addressList(_ addresses: [String]) -> String {
-        let shown = addresses.prefix(2).map { "“\(clip($0))”" }
-        let more = addresses.count - shown.count
-        switch (shown.count, more) {
-        case (1, _): return shown[0]
-        case (_, 0): return shown.joined(separator: " and ")
-        default: return shown.joined(separator: ", ") + " and \(more) more"
-        }
-    }
-
     private static func clip(_ text: String) -> String {
         let flat = text.split(whereSeparator: { $0.isNewline || $0.isWhitespace }).joined(separator: " ")
         return flat.count > 80 ? String(flat.prefix(79)) + "…" : flat
@@ -91,18 +80,6 @@ enum OutboxUpload {
     static func rejectionMessage(count: Int) -> String {
         "Couldn't upload \(count) offline drafts to Gmail. "
             + "They're still in the Outbox: open each one, check it, and close it to save it again, or discard it."
-    }
-
-    /// Notice for a draft saved to Gmail without the entries that are not
-    /// email addresses (Gmail would refuse the whole draft for them).
-    /// `subject` nil: the draft open in compose, or `several` drafts.
-    static func savedWithoutMessage(dropped: [String], subject: String?,
-                                    several: Bool = false) -> String {
-        let what = several ? "Offline drafts"
-            : subject.map { "Draft \(draftName(subject: $0))" } ?? "Draft"
-        let noun = dropped.count == 1 ? "it isn't a valid email address"
-                                      : "they aren't valid email addresses"
-        return "\(what) saved to Drafts without \(addressList(dropped)): \(noun)."
     }
 }
 
