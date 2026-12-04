@@ -138,7 +138,60 @@ final class SidebarToggleUITests: XCTestCase {
 
         let ours = app.buttons["sidebarToggle"].firstMatch
         XCTAssertEqual(ours.label, label, state)
+        checkPlacement(app, ours, state: state, sidebarShown: label == "Hide Sidebar")
         XCTAssertTrue(helpTagAppears(over: ours, in: app, record: state), "\(state): no help tag on hover")
+    }
+
+    /// The button sits where macOS puts the system toggle, and Mail and
+    /// Finder theirs: right after the window buttons, before every other
+    /// toolbar item; with the sidebar shown, inside the sidebar column. After
+    /// #232 it sat in the list column, beside the view's title.
+    private func checkPlacement(_ app: XCUIApplication, _ ours: XCUIElement,
+                                state: String, sidebarShown: Bool) {
+        let window = app.windows.firstMatch
+        let close = window.buttons[XCUIIdentifierCloseWindow]
+        let zoom = window.buttons[XCUIIdentifierZoomWindow]
+        XCTAssertTrue(close.exists && zoom.exists, "\(state): the window buttons")
+        let lights = close.frame.union(zoom.frame)
+        let button = ours.frame
+        let gap = button.minX - lights.maxX
+        XCTAssertTrue((0...40).contains(gap),
+                      "\(state): the button must start within 40 pt after the window buttons "
+                      + "(lights \(lights), button \(button), gap \(gap))")
+        XCTAssertEqual(button.width, 44, accuracy: 1, "\(state): 44 pt wide")
+        XCTAssertLessThan(abs(button.midY - lights.midY), 20, "\(state): on the window buttons' row")
+
+        // Every other item of the toolbar starts after it.
+        let types: [XCUIElement.ElementType] = [.button, .staticText, .textField, .searchField,
+                                                .popUpButton, .menuButton, .checkBox, .segmentedControl]
+        let windowButtons: Set<String> = [XCUIIdentifierCloseWindow, XCUIIdentifierMinimizeWindow,
+                                          XCUIIdentifierZoomWindow, XCUIIdentifierFullScreenWindow]
+        var others: [String] = []
+        var before: [String] = []
+        for toolbar in window.toolbars.allElementsBoundByIndex {
+            for type in types {
+                for item in toolbar.descendants(matching: type).allElementsBoundByIndex {
+                    guard item.exists, !item.frame.isEmpty,
+                          item.identifier != "sidebarToggle",
+                          !windowButtons.contains(item.identifier) else { continue }
+                    let name = "\(item.identifier)|\(item.label)|\(item.frame)"
+                    others.append(name)
+                    if item.frame.minX < button.maxX - 1 { before.append(name) }
+                }
+            }
+        }
+        XCTAssertFalse(others.isEmpty, "\(state): other toolbar items to compare with")
+        XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
+
+        // Shown: inside the sidebar column, whose rows end at its edge.
+        if sidebarShown {
+            let starred = app.descendants(matching: .any)
+                .matching(identifier: "sidebar.starred").firstMatch
+            XCTAssertTrue(starred.exists, "\(state): the sidebar column")
+            XCTAssertLessThanOrEqual(button.maxX, starred.frame.maxX,
+                                     "\(state): the button must be inside the sidebar column "
+                                     + "(button \(button), sidebar row \(starred.frame))")
+        }
     }
 
     /// Hovers `button` and waits for a help tag; keeps a screenshot of the

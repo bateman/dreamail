@@ -91,7 +91,12 @@ final class AppShortcutTooltipTests: XCTestCase {
         let removed = ui.components(separatedBy: ".toolbar(removing: .sidebarToggle)").count - 1
         XCTAssertEqual(splits, 3)
         XCTAssertEqual(columns, splits, "every split view must use the sidebar column")
-        XCTAssertTrue(ui.contains("Sidebar()\n            .toolbar(removing: .sidebarToggle)\n"
+        XCTAssertTrue(ui.contains("Sidebar()\n            .toolbar {\n                if !sidebarHidden {\n"
+                                  + "                    ToolbarItem(placement: .navigation) { sidebarToggleButton }\n"),
+                      "shown, the button is the sidebar column's leading item")
+        XCTAssertTrue(ui.contains("if layoutMode != .threadFocus, sidebarHidden {\n"),
+                      "hidden, the root toolbar shows it instead: one button at a time")
+        XCTAssertTrue(ui.contains("            .toolbar(removing: .sidebarToggle)\n"
                                   + "            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)"),
                       "the sidebar column drops the system toggle, the column width outermost")
         XCTAssertEqual(removed, splits + 1, "every split view must drop the system toggle")

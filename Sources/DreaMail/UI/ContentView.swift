@@ -415,7 +415,12 @@ struct ContentView: View {
         .toolbar {
             // Our own sidebar toggle: the system one (removed on the sidebar
             // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
-            if layoutMode != .threadFocus {
+            // Sidebar hidden: here, at the leading edge of the first visible
+            // column, right after the window buttons, where the system
+            // toggle sat. Sidebar shown: on the sidebar column
+            // (`sidebarColumn`); as a root item it went to the list column,
+            // beside the view's title (owner's report after #232).
+            if layoutMode != .threadFocus, sidebarHidden {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
                 ToolbarItem(placement: .navigation) { sidebarToggleButton }
@@ -830,8 +835,22 @@ struct ContentView: View {
     /// toolbar modifier outside it the sidebar opened at its minimum width,
     /// not the ideal, and the 1|2 divider could not move left
     /// (ChatPanelUITests, train 3).
+    ///
+    /// With the sidebar shown, our toggle is this column's leading toolbar
+    /// item, right after the window buttons: the place of the system toggle
+    /// and of Mail's and Finder's. Items declared on a split view's column
+    /// go to that column's part of the toolbar (WWDC23 "What's new in
+    /// SwiftUI", toolbars per column), and `.navigation` puts them at its
+    /// leading edge. Hidden, the column and its items are gone: the root
+    /// toolbar shows the button instead, so only one exists at a time.
     private var sidebarColumn: some View {
         Sidebar()
+            .toolbar {
+                if !sidebarHidden {
+                    ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                        .pmHideSharedBackground()
+                }
+            }
             .toolbar(removing: .sidebarToggle)
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
     }
