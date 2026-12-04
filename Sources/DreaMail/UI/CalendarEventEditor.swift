@@ -675,7 +675,7 @@ struct CalendarEventEditor: View {
     /// Editing would replace a list the user never saw, so the rows stay
     /// shut with a line saying why.
     private var remindersHidden: String? {
-        if original?.remindersLossy == true { return CalendarIntegration.lossyRemindersMessage }
+        if original?.remindersLossy == true { return CalendarReminders.lossyMessage }
         if draft.reminders.useDefault, calendarReminders == nil { return "The calendar's default notifications" }
         return nil
     }

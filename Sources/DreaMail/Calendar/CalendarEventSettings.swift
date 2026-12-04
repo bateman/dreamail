@@ -106,6 +106,10 @@ struct CalendarReminders: Codable, Equatable, Sendable {
     var overrides: [CalendarReminder]
 
     static let calendarDefault = CalendarReminders(useDefault: true, overrides: [])
+    /// Notifications not read as Google has them (`remindersLossy`): the
+    /// editor shows this instead of the rows, and a save refuses to change
+    /// them.
+    static let lossyMessage = "Notifications can only be changed in Google Calendar."
 
     /// Google's `reminders`; none means the calendar's, as Google reads it.
     /// Entries this code cannot write back as they came make the list
