@@ -443,13 +443,27 @@ struct ContentView: View {
 
     /// Same writer and animation as ⌃⌘S (View menu) and ←/→. The shortcut is
     /// bound by the menu item only; a second binding here would be ambiguous.
+    ///
+    /// Drawn as the system toggle it replaces, and as `CalendarPanelButton`:
+    /// a glass circle 36 pt across in a 44 x 52 pt plain button. As a
+    /// default toolbar button (a `Label`) it became an AppKit toolbar item:
+    /// 47 pt wide, and with an empty tooltip, `.help` never reached it (CI:
+    /// help tag with no text; owner: no tooltip). A plain button is a hosted
+    /// view, which shows `.help` as every other view does.
     private var sidebarToggleButton: some View {
         let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
         return Button {
             withAnimation { sidebarHidden.toggle() }
         } label: {
-            Label(label, systemImage: "sidebar.left")
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 17, weight: .regular))
+                .frame(width: 36, height: 36)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("sidebarToggle")
         .accessibilityLabel(label)
         .help(label, shortcut: .sidebar)
