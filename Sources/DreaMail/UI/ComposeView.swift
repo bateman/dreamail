@@ -588,6 +588,16 @@ struct ComposeView: View {
         let fingerprint = contentFingerprint
         if fingerprint == lastSavedFingerprint && lastSaveMatchesEncryption {
             draftStatus = localDraft != nil ? .savedOffline : .saved
+            // Closing after a silent autosave that left out entries that are
+            // not addresses: say which, as a save on close would (DEC-130).
+            if !silent, localDraft == nil, liveDraft != nil {
+                let dropped = AddressHeader.invalid(toTokens.joined(separator: ", "),
+                                                    ccTokens.joined(separator: ", "),
+                                                    bccTokens.joined(separator: ", "))
+                if !dropped.isEmpty {
+                    store.lastError = OutboxUpload.savedWithoutMessage(dropped: dropped, subject: nil)
+                }
+            }
             // Already on the server — still sync on dismiss so Drafts/thread UI
             // pick up a silent autosave that never called sync().
             if syncAfter, didSilentSave || liveDraft != nil {
@@ -1443,6 +1453,7 @@ struct ComposeView: View {
 
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
                               unreadable: unreadableRecipients,
+                              invalid: Self.invalidChips(toTokens),
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
                               // has recipients — the body keeps focus there.
@@ -1473,11 +1484,13 @@ struct ComposeView: View {
             if showCc || !ccTokens.isEmpty {
                 TokenAddressField(label: "Cc", tokens: $ccTokens, draft: $ccDraft,
                                   unreadable: unreadableRecipients,
+                                  invalid: Self.invalidChips(ccTokens),
                                   focusRequest: ccFocusRequest)
                     .zIndex(2)
             }
             if showBcc || !bccTokens.isEmpty {
                 TokenAddressField(label: "Bcc", tokens: $bccTokens, draft: $bccDraft,
+                                  invalid: Self.invalidChips(bccTokens),
                                   focusRequest: bccFocusRequest)
                     .zIndex(1)
             }
@@ -1683,8 +1696,9 @@ struct ComposeView: View {
             }
 
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
                     .padding(.bottom, 4)
+                    .accessibilityIdentifier("composeError")
             }
 
             if showAIInstructions || proposalPhase.proposal != nil {
@@ -1933,7 +1947,7 @@ struct ComposeView: View {
                         // Never compress to "Se…" when the footer gets crowded.
                         .fixedSize()
                         .appShortcut(.commandReturn)
-                        .help("Send — 10s undo window", shortcut: .commandReturn)
+                        .help("Send", shortcut: .commandReturn)
 
                         // Opens the same natural-language picker as snooze —
                         // presets plus "type a date" — instead of a menu.
@@ -3591,6 +3605,14 @@ struct ComposeView: View {
         }
         toDraft = ""; ccDraft = ""; bccDraft = ""
         guard !toTokens.isEmpty || !bccTokens.isEmpty else { return nil }
+        // As Gmail: an entry that is not an address keeps the message here,
+        // its chip red, with Gmail's message (DEC-130).
+        if let invalid = RecipientCheck.firstInvalid(
+            to: toTokens.joined(separator: ", "), cc: ccTokens.joined(separator: ", "),
+            bcc: bccTokens.joined(separator: ", ")) {
+            error = invalid.errorDescription
+            return nil
+        }
 
         error = nil
         do {
@@ -3615,6 +3637,19 @@ struct ComposeView: View {
             self.error = error.localizedDescription
             return nil
         }
+    }
+
+    /// The chips drawn as errors: not an email address (Gmail's red chip).
+    /// The draft is saved without them; Send refuses them.
+    static func invalidChips(_ tokens: [String]) -> Set<String> {
+        Set(tokens.filter { !AddressHeader.isValidMailbox($0) })
+    }
+
+    /// Typed-but-uncommitted text that Send would turn into a recipient
+    /// (`buildPendingSend`).
+    static func typedRecipient(_ draft: String) -> [String] {
+        let cleaned = draft.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+        return cleaned.contains("@") ? [cleaned] : []
     }
 
     private func send() {
@@ -4020,6 +4055,15 @@ struct ComposeView: View {
             error = encryptsOutgoing ? PGPComposeEncryption.bccRefused : PGPComposeSigning.bccRefused
             return
         }
+        // Before Google's permission and the passphrase, as a plain send
+        // would refuse it (DEC-130).
+        if let invalid = RecipientCheck.firstInvalid(
+            to: (toTokens + Self.typedRecipient(toDraft)).joined(separator: ", "),
+            cc: (ccTokens + Self.typedRecipient(ccDraft)).joined(separator: ", "),
+            bcc: bccTokens.joined(separator: ", ")) {
+            error = invalid.errorDescription
+            return
+        }
         if encryptsOutgoing {
             if let readiness = currentEncryptReadiness, !readiness.notReady.isEmpty {
                 error = PGPComposeEncryption.message(
@@ -4124,7 +4168,10 @@ struct ComposeView: View {
             // A save already on its way finishes first, so the draft the
             // message replaces is the one that exists.
             await awaitPersistIdle()
-            guard let unprotected = buildPendingSend() else { return }
+            guard let unprotected = buildPendingSend() else {
+                signPrompt = nil
+                return
+            }
             var pending = unprotected
             do {
                 if encrypting {

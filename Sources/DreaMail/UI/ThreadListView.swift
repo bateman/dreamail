@@ -1599,6 +1599,7 @@ struct FilterBar: View {
                     Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help("Back")
                 Text(field.title).font(.system(size: 12, weight: .semibold))
                 if field == .from || field == .label {
                     Menu(fieldExclude ? "does not contain" : "contains") {
@@ -1984,6 +1985,7 @@ private struct ActiveFilterChip: View {
                     .pmHitTarget(extra: 8)
             }
             .buttonStyle(PressScaleButtonStyle()).foregroundStyle(.secondary)
+            .help("Remove filter")
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
         .background(.accentFill.opacity(hovering ? 0.22 : 0.16), in: Capsule())

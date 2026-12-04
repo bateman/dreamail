@@ -227,6 +227,9 @@ targets:
       base:
         SWIFT_VERSION: 5.10
         GENERATE_INFOPLIST_FILE: true
+        # UITestBundleObserver: opens the runner's CoreGraphics connection
+        # before the first test (see its comment).
+        INFOPLIST_KEY_NSPrincipalClass: DreaMailUITestBundleObserver
 schemes:
   DreaMail:
     build:
@@ -251,5 +254,10 @@ schemes:
         DreaMailUITests: [test]
     test:
       config: Debug
+      # No automatic screen recording (systemAttachmentLifetime keepNever):
+      # testmanagerd's recording wedged on CI runners, and every later launch
+      # then hung without a process ID (runs 47330465603, 47341276622). The
+      # screenshots a test attaches itself (XCTAttachment) are kept.
+      captureScreenshotsAutomatically: false
       targets:
         - DreaMailUITests

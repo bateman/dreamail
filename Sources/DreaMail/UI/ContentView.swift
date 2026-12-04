@@ -413,6 +413,14 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
+            // Our own sidebar toggle: the system one (removed on each split
+            // view, `mailboxLayout`) has a fixed tooltip without ⌃⌘S.
+            if layoutMode != .threadFocus {
+                // No shared capsule: it painted over the rail's top band
+                // (TopBandSeamUITests).
+                ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                    .pmHideSharedBackground()
+            }
             // List only (no reading-pane column): the list column's toolbar
             // shows them instead, after the search field (`paneButtons`).
             // This root toolbar is never left empty: with no item in it, the
@@ -431,6 +439,20 @@ struct ContentView: View {
                 ToolbarItemGroup { paneButtons }
             }
         }
+    }
+
+    /// Same writer and animation as ⌃⌘S (View menu) and ←/→. The shortcut is
+    /// bound by the menu item only; a second binding here would be ambiguous.
+    private var sidebarToggleButton: some View {
+        let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
+        return Button {
+            withAnimation { sidebarHidden.toggle() }
+        } label: {
+            Label(label, systemImage: "sidebar.left")
+        }
+        .accessibilityIdentifier("sidebarToggle")
+        .accessibilityLabel(label)
+        .help(label, shortcut: .sidebar)
     }
 
     /// The window's pane toggle, focus button and Ask AI. With a reading pane
@@ -795,6 +817,7 @@ struct ContentView: View {
             } detail: {
                 calendarColumn(listColumnWithSearch)
             }
+            .toolbar(removing: .sidebarToggle)
         case .compactDetail:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
                 Sidebar()
@@ -802,6 +825,7 @@ struct ContentView: View {
             } detail: {
                 calendarColumn(detailPane(compact: true))
             }
+            .toolbar(removing: .sidebarToggle)
         case .threePane:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .doubleColumn)) {
                 Sidebar()
@@ -844,6 +868,7 @@ struct ContentView: View {
                         ToolbarSpacer(.flexible)
                     }
             }
+            .toolbar(removing: .sidebarToggle)
         case .threadFocus:
             // Full-app conversation: no sidebar / list chrome.
             calendarColumn(detailPane(compact: false))
@@ -2912,7 +2937,7 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
 /// not taken off `MailLayout.modeWidth`) and never the sidebar: with three
 /// panes the width comes from the list and the conversation in proportion,
 /// by moving divider 1 only (`SplitColumns`); closing gives it back. Where
-/// they cannot give 260 pt above their minimums, or below a 900 pt window,
+/// they cannot give 340 pt above their minimums, or below a 900 pt window,
 /// the panel overlays the column and nothing is resized
 /// (`CalendarPanelLayout`, §8.2 of `docs/calendar-side-panel-analysis.md`).
 private extension ContentView {
@@ -3036,8 +3061,13 @@ private extension ContentView {
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }
-                calendarShown = CalendarPanelLayout.sidePanels(
+                let keep = CalendarPanelLayout.sidePanels(
                     opening: .askAI, calendar: calendarShown, askAI: true).calendar
+                guard calendarShown, !keep else { calendarShown = keep; return }
+                // The panel's editor with changes: asked first; kept, Ask AI
+                // does not open.
+                CalendarPanelCloseGuard.shared.close({ calendarShown = false },
+                                                     onKeep: { store.showAskAI = false })
             }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.
