@@ -16,8 +16,11 @@
 #                  Locally it refuses unless UI_TEST_LOCAL=1.
 #   make build     just compile the test (Debug) app; don't launch it.
 #   make checks    the Linux CI checks: workflow/package pins, the Python
-#                  tests of the scripts (`make script-tests`) and shellcheck
-#                  (`make shellcheck`). No Xcode needed.
+#                  tests of the scripts (`make script-tests`), shellcheck
+#                  (`make shellcheck`) and the pending doc fragments
+#                  (`make docs-check`). No Xcode needed.
+#   make docs-collect  fold the docs/pending/ fragments into CHANGELOG.md,
+#                  the plan and the decision register (consolidation PR).
 #   make release   build Release, zip the app, publish a GitHub release
 #                  (only builds with DREAMAIL_UPDATE_CHANNEL set look at them;
 #                  the tracked configuration leaves it empty).
@@ -97,7 +100,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck
+.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -549,9 +552,20 @@ clean:
 
 # The checks CI runs on Linux (the "Workflow hardening" job). Need python3
 # and shellcheck (`brew install shellcheck`), not Xcode.
-checks: script-tests shellcheck
+checks: script-tests shellcheck docs-check
 	python3 .github/scripts/check-workflows.py
 	python3 .github/scripts/check-package-pins.py
+
+# Pull requests write their plan rows, C-nn checks, changelog entry and
+# DEC/version rows to docs/pending/<branch-with-dashes>.md, never to the
+# shared documents (docs/pending/README.md). `docs-collect` folds every
+# fragment in and deletes it, on a `docs/collect-...` branch; `docs-check`
+# only validates them (format, ids unique), as CI does.
+docs-collect:
+	python3 scripts/collect_docs.py
+
+docs-check:
+	python3 scripts/collect_docs.py --check
 
 # Unit tests of the Python scripts: the CI guards in .github/scripts and the
 # MCP helpers in scripts/. The helpers run with HOME in the git-ignored build
