@@ -1,20 +1,22 @@
 import SwiftUI
 import AppKit
 
-/// Quick create and the full editor of the Calendar side panel (§10.3 and
-/// §10.4 of `docs/calendar-side-panel-analysis.md`), laid out as Google
+/// The event editor of the Calendar side panel (§10.3 and §10.4 of
+/// `docs/calendar-side-panel-analysis.md`), laid out as Google
 /// Calendar's quick editor in Gmail on the web: a large title without a
 /// border, then one row per field with a grey icon in a fixed column and
 /// dividers between rows: time (date and time chips, all day, time zone,
 /// repeat), guests as chips, Google Meet, place, description, calendar
 /// and colour; the blue Save at the bottom right. It opens in the panel in
 /// place of the day (`Layout.panel`, DEC-129), with close and expand at the
-/// top; expand moves it, as typed, to a sheet; "More options" (quick
-/// create) opens it in the panel. Cancel, Esc and close ask before
-/// dropping changes, as Gmail's "Discard unsaved changes?". Fields the
-/// permission table refuses are dimmed. Saving is the panel's (`CalendarPanelView`): this
-/// view only edits the draft. The description is plain text: DreaMail does
-/// not write HTML descriptions (one with formatting is read-only here).
+/// top; expand (↗, Gmail's "More options") moves it, as typed, to a sheet.
+/// A new event opens here too, from "+" or from a click, a double click or
+/// a drag on an empty slot (DEC-132): no popover. Cancel, Esc and close
+/// ask before dropping changes, as Gmail's "Discard unsaved changes?".
+/// Fields the permission table refuses are dimmed. Saving is the panel's
+/// (`CalendarPanelView`): this view only edits the draft. The description
+/// is plain text: DreaMail does not write HTML descriptions (one with
+/// formatting is read-only here).
 /// Nothing logs (DEC-113).
 struct CalendarEventEditor: View {
     @Binding var draft: CalendarEventDraft
@@ -34,13 +36,12 @@ struct CalendarEventEditor: View {
     /// "Add Google Meet".
     let hasVideo: Bool
     let busy: Bool
-    /// A line under the description (the full editor only).
+    /// A line under the description.
     var notice: String? = nil
-    /// Save and "More options" get the draft with the guests still typed
-    /// in the field, as Gmail takes them along.
+    /// Save and expand get the draft with the guests still typed in the
+    /// field, as Gmail takes them along.
     let onSave: (CalendarEventDraft) -> Void
     let onCancel: () -> Void
-    let onMoreOptions: ((CalendarEventDraft) -> Void)?
     /// The panel's ↗: the same draft, as typed, in the large editor.
     var onExpand: ((CalendarEventDraft) -> Void)? = nil
     /// The panel's x and ↗ (`CalendarPanelView`'s header, outside the
@@ -48,9 +49,9 @@ struct CalendarEventEditor: View {
     var closeTick = 0
     var expandTick = 0
 
-    /// Where the editor is: the quick-create popover, the Calendar panel
-    /// in place of the day, or the large editor in a sheet.
-    enum Layout { case quick, panel, sheet }
+    /// Where the editor is: the Calendar panel in place of the day, or the
+    /// large editor in a sheet.
+    enum Layout { case panel, sheet }
 
     /// The panel's narrowest width (`CalendarPanelLayout.minWidth`) less
     /// the padding and the icon column: what the guests' suggestions get.
@@ -69,6 +70,11 @@ struct CalendarEventEditor: View {
     @State private var confirmDiscard = false
     /// "Event time zone" is up (a series).
     @State private var zoneDialog = false
+    /// "Custom recurrence" is up, on this rule; the menu's identity, bumped
+    /// when "Custom…" is picked.
+    @State private var customDialog = false
+    @State private var customOpened: CalendarCustomRecurrence?
+    @State private var repeatMenuRevision = 0
 
     private enum DateField: String, Identifiable {
         case start, end
@@ -82,15 +88,8 @@ struct CalendarEventEditor: View {
         if !draft.isAllDay { c.timeZone = zone }
         return c
     }
-    private var full: Bool { layout != .quick }
-    /// Fixed in the popover and the sheet; the panel's width in the panel.
-    private var width: CGFloat? {
-        switch layout {
-        case .quick: return 380
-        case .sheet: return 460
-        case .panel: return nil
-        }
-    }
+    /// Fixed in the sheet; the panel's width in the panel.
+    private var width: CGFloat? { layout == .sheet ? 460 : nil }
     /// The fixed icon column, as `TokenAddressField`'s label column.
     private static let iconColumn: CGFloat = 30
 
@@ -126,10 +125,11 @@ struct CalendarEventEditor: View {
         .frame(maxWidth: layout == .panel ? CGFloat.infinity : nil, alignment: .leading)
         // A container: its identifier must not replace the fields' own.
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
+        .accessibilityIdentifier("calendarEventEditor")
         .onExitCommand { if layout == .panel { requestCancel() } }
         .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
+        .sheet(isPresented: $customDialog) { customDialogView }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
             Button("Cancel", role: .cancel) {}
                 .accessibilityIdentifier("calendarDiscardKeep")
@@ -171,12 +171,10 @@ struct CalendarEventEditor: View {
             row("text.alignleft", "Description") { description }
             Divider()
             row("calendar", "Calendar") { calendarRow }
-            if full {
-                Divider()
-                row("bell", "Notifications") { notificationRows }
-                Divider()
-                row("briefcase", "Busy or free and visibility") { settingsRow }
-            }
+            Divider()
+            row("bell", "Notifications") { notificationRows }
+            Divider()
+            row("briefcase", "Busy or free and visibility") { settingsRow }
             notes
         }
     }
@@ -385,7 +383,7 @@ struct CalendarEventEditor: View {
     /// Calendar's "Event time zone" dialog, one for start and end.
     private var seriesZone: Bool {
         if original?.recurringEventId != nil { return true }
-        return (original == nil || draft.repeatEdited) && draft.repeats != .never
+        return (original == nil || draft.repeatEdited) && draft.repeatsAtAll
     }
 
     private var zoneLabel: some View {
@@ -441,46 +439,81 @@ struct CalendarEventEditor: View {
         .accessibilityIdentifier("calendarEditorZone")
     }
 
-    /// Google's "Does not repeat" menu. An existing event's first entry is
-    /// what it does now, its series' rule in words (`CalendarRepeatMenu`);
-    /// picking a preset changes the whole series (DEC-129).
-    @ViewBuilder
+    /// Google's "Does not repeat" menu: the presets named after the start,
+    /// then "Custom…", which opens "Custom recurrence" (DEC-132); a rule
+    /// made there is listed in words and selected. An existing event's
+    /// first entry is what it does now, its series' rule in words
+    /// (`CalendarRepeatMenu`); picking a rule changes the whole series
+    /// (DEC-129).
     private var repeatMenu: some View {
-        if let original {
-            let series = original.recurringEventId != nil
-            Picker("Repeat", selection: Binding<String>(
-                get: { draft.repeatEdited ? draft.repeats.rawValue : Self.currentRepeat },
-                set: { tag in
-                    if let picked = CalendarRepeat(rawValue: tag) {
-                        draft.repeats = picked
-                        draft.repeatEdited = true
-                    } else {
-                        draft.repeats = .never
-                        draft.repeatEdited = false
-                    }
-                })) {
+        let series = original?.recurringEventId != nil
+        let customTitle = CalendarRepeatMenu.customTitle(draft, calendar: calendar)
+        return Picker("Repeat", selection: Binding<String>(get: { repeatTag }, set: { pickRepeat($0) })) {
+            if original != nil {
                 Text(CalendarRepeatMenu.currentTitle(series: series, recurrence: draft.recurrence,
                                                      start: draft.start, zone: calendar.timeZone))
                     .tag(Self.currentRepeat)
-                ForEach(CalendarRepeatMenu.presets(series: series, recurrence: draft.recurrence,
-                                                   start: draft.start, calendar: calendar), id: \.self) { option in
-                    Text(option.title(start: draft.start, calendar: calendar)).tag(option.rawValue)
-                }
             }
-            .labelsHidden()
-            .modifier(RepeatWidth(panel: layout == .panel))
-            .disabled(!permissions.editFields)
-            .help(series ? "A new rule applies to all events of the series." : "Repeat")
-            .accessibilityIdentifier("calendarEditorRepeat")
-        } else {
-            Picker("Repeat", selection: $draft.repeats) {
-                ForEach(CalendarRepeat.allCases, id: \.self) { option in
-                    Text(option.title(start: draft.start, calendar: calendar)).tag(option)
-                }
+            if let customTitle {
+                Text(customTitle).tag(CalendarRepeatMenu.customRuleTag)
             }
-            .labelsHidden()
-            .modifier(RepeatWidth(panel: layout == .panel))
-            .accessibilityIdentifier("calendarEditorRepeat")
+            ForEach(repeatPresets, id: \.self) { option in
+                Text(option.title(start: draft.start, calendar: calendar)).tag(option.rawValue)
+            }
+            Text(CalendarRepeatMenu.custom).tag(CalendarRepeatMenu.customTag)
+        }
+        .labelsHidden()
+        // Rebuilt when "Custom…" is picked: the menu keeps showing the
+        // rule it had until Done.
+        .id(repeatMenuRevision)
+        .modifier(RepeatWidth(panel: layout == .panel))
+        .disabled(!permissions.editFields)
+        .help(series ? "A new rule applies to all events of the series." : "Repeat")
+        .accessibilityIdentifier("calendarEditorRepeat")
+    }
+
+    private var repeatPresets: [CalendarRepeat] {
+        guard let original else { return CalendarRepeat.allCases }
+        return CalendarRepeatMenu.presets(series: original.recurringEventId != nil, recurrence: draft.recurrence,
+                                          start: draft.start, calendar: calendar)
+    }
+
+    private var repeatTag: String {
+        if draft.custom != nil { return CalendarRepeatMenu.customRuleTag }
+        if original != nil, !draft.repeatEdited { return Self.currentRepeat }
+        return draft.repeats.rawValue
+    }
+
+    private func pickRepeat(_ tag: String) {
+        switch tag {
+        case CalendarRepeatMenu.customTag:
+            customOpened = CalendarCustomRecurrence.prefill(draft, existing: original != nil, zone: calendar.timeZone)
+            repeatMenuRevision += 1
+            customDialog = true
+        case CalendarRepeatMenu.customRuleTag:
+            break
+        case Self.currentRepeat:
+            draft.repeats = .never
+            draft.custom = nil
+            draft.repeatEdited = false
+        default:
+            guard let picked = CalendarRepeat(rawValue: tag) else { return }
+            draft.repeats = picked
+            draft.custom = nil
+            if original != nil { draft.repeatEdited = true }
+        }
+    }
+
+    /// "Custom recurrence", on the rule the menu had.
+    @ViewBuilder
+    private var customDialogView: some View {
+        let opened = customOpened
+            ?? CalendarCustomRecurrence.prefill(draft, existing: original != nil, zone: calendar.timeZone)
+        CalendarRecurrenceDialog(value: opened, start: draft.start, zone: calendar.timeZone) { chosen in
+            customDialog = false
+            customOpened = nil
+            guard let chosen else { return }
+            draft = CalendarCustomRecurrence.applying(chosen, opened: opened, to: draft, existing: original != nil)
         }
     }
 
@@ -638,7 +671,7 @@ struct CalendarEventEditor: View {
                 .help(original?.recurringEventId != nil ? CalendarEventBody.seriesMoveMessage : "Calendar")
                 .accessibilityIdentifier("calendarEditorCalendar")
             }
-            if full, !palette.isEmpty {
+            if !palette.isEmpty {
                 Picker("Colour", selection: $draft.colorId) {
                     Text("Calendar colour").tag(String?.none)
                     ForEach(palette, id: \.id) { entry in
@@ -813,11 +846,6 @@ struct CalendarEventEditor: View {
 
     private var buttons: some View {
         HStack {
-            if let onMoreOptions {
-                Button("More options") { onMoreOptions(committed) }
-                    .buttonStyle(.borderless)
-                    .accessibilityIdentifier("calendarEditorMoreOptions")
-            }
             Spacer()
             Button("Cancel", role: .cancel, action: requestCancel)
                 .keyboardShortcut(.cancelAction)
