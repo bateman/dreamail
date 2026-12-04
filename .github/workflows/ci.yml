@@ -325,7 +325,6 @@ jobs:
       # shard that ran the class has them. Fictional demo data; seven days.
       - name: Export the sidebar toolbar screenshots
         if: success()
-        continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/sidebar-toolbar"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" \
