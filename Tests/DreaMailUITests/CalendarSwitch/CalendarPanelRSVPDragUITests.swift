@@ -148,7 +148,7 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertEqual(review.frame.minY, reviewTop, accuracy: 1, "no drag on an event the user cannot change")
         XCTAssertFalse(app.buttons["Send"].exists)
-        XCTAssertFalse(element(app, "calendarQuickCreate").exists, "nor a new event under it")
+        XCTAssertFalse(element(app, "calendarPanelEditor").exists, "nor a new event under it")
     }
 
     func testRecurringEventsAskThisOrAllEvents() {
