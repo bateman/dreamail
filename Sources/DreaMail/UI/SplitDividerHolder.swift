@@ -39,9 +39,72 @@ struct SplitDividerHolder: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        // TEMP probe (test/fix-divider-drag-flake), removed before review:
+        // what the split view and the window see around a divider drag.
+        // UI tests only; read through the accessibility value.
+        private let probing = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+        private var probeLog: [String] = []
+        private var probeObservers: [NSObjectProtocol] = []
+        private var probeMonitor: Any?
+
+        private func note(_ text: String) {
+            guard probing, probeLog.last != text else { return }
+            probeLog.append(text)
+            if probeLog.count > 40 { probeLog.removeFirst(probeLog.count - 40) }
+            setAccessibilityValue(probeLog.joined(separator: " | "))
+        }
+
+        private static func positions(_ split: NSSplitView) -> String {
+            let ends = split.arrangedSubviews.dropLast().map { String(format: "%.1f", $0.frame.maxX) }
+            return "[" + ends.joined(separator: ",") + "]"
+        }
+
+        private func startProbe(_ split: NSSplitView) {
+            guard probing else { return }
+            setAccessibilityElement(true)
+            setAccessibilityIdentifier("splitDividerProbe")
+            setAccessibilityLabel("splitDividerProbe")
+            note("attach split#\(ObjectIdentifier(split).hashValue % 10_000) \(Self.positions(split))")
+            let center = NotificationCenter.default
+            probeObservers.append(center.addObserver(
+                forName: NSSplitView.didResizeSubviewsNotification, object: split, queue: .main
+            ) { [weak self, weak split] notification in
+                MainActor.assumeIsolated {
+                    guard let self, let split else { return }
+                    let index = notification.userInfo?["NSSplitViewDividerIndex"] as? Int
+                    self.note("did d\(index.map { "\($0)" } ?? "-") \(Self.positions(split))")
+                }
+            })
+            probeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
+                [weak self, weak split] event in
+                guard let self, let split, let window = split.window, event.window === window else { return event }
+                let point = event.locationInWindow
+                if event.type == .leftMouseDown {
+                    let root = window.contentView?.superview ?? window.contentView
+                    let hit = root?.hitTest(point)
+                    let name = hit.map { String(describing: type(of: $0)) } ?? "nil"
+                    self.note("down (\(Int(point.x)),\(Int(point.y))) hit \(name)\(hit === split ? "=split" : "")"
+                              + " key \(window.isKeyWindow) \(Self.positions(split))")
+                } else {
+                    self.note("up (\(Int(point.x)),\(Int(point.y))) \(Self.positions(split))")
+                }
+                return event
+            }
+        }
+
+        private func stopProbe() {
+            for item in probeObservers { NotificationCenter.default.removeObserver(item) }
+            probeObservers = []
+            if let probeMonitor { NSEvent.removeMonitor(probeMonitor) }
+            probeMonitor = nil
+        }
+        // End of TEMP probe.
+
         deinit {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             restoreWork?.cancel()
+            for item in probeObservers { NotificationCenter.default.removeObserver(item) }
+            if let probeMonitor { NSEvent.removeMonitor(probeMonitor) }
         }
 
         override func viewDidMoveToWindow() {
@@ -49,12 +112,17 @@ struct SplitDividerHolder: NSViewRepresentable {
             restore()
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
+            stopProbe()
             guard window != nil, let split = splitView() else { return }
+            startProbe(split)
             observer = NotificationCenter.default.addObserver(
                 forName: NSSplitView.willResizeSubviewsNotification, object: split, queue: .main
             ) { [weak self, weak split] notification in
                 MainActor.assumeIsolated {
                     guard let self, let split else { return }
+                    let index = notification.userInfo?["NSSplitViewDividerIndex"] as? Int
+                    self.note("will d\(index.map { "\($0)" } ?? "-") ev \(NSApp.currentEvent.map { "\($0.type.rawValue)" } ?? "nil")"
+                              + " \(Self.positions(split))")
                     self.hold(split, notification)
                 }
             }
@@ -75,7 +143,9 @@ struct SplitDividerHolder: NSViewRepresentable {
             if !Self.settled.contains(split) {
                 Self.settled.add(split)
                 settling = true
+                note("settle d1 to \(split.arrangedSubviews[1].frame.maxX) from \(Self.positions(split))")
                 split.setPosition(split.arrangedSubviews[1].frame.maxX, ofDividerAt: 1)
+                note("settled \(Self.positions(split))")
                 settling = false
             }
             // 1|2 holds the reading pane, 2|3 the sidebar.

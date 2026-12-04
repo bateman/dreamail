@@ -33,6 +33,13 @@ final class SplitDividerUITests: XCTestCase {
             .sorted { $0.frame.minX < $1.frame.minX }
     }
 
+    /// TEMP probe (test/fix-divider-drag-flake): the app's log of the split's
+    /// resizes and of the mouse down/up around a drag.
+    private func probe(_ app: XCUIApplication) -> String {
+        let element = app.descendants(matching: .any).matching(identifier: "splitDividerProbe").firstMatch
+        return element.exists ? (element.value as? String ?? "no value") : "no probe"
+    }
+
     private func drag(_ divider: XCUIElement, by dx: CGFloat) {
         let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.drag(to: start.withOffset(CGVector(dx: dx, dy: 0)))
@@ -73,7 +80,8 @@ final class SplitDividerUITests: XCTestCase {
         found = dividers(app)
         report("after 1|2 drag")
         XCTAssertEqual(found.count, 2)
-        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
+        print("SplitDividerProbe [1|2]: \(probe(app))")
+        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move; probe: \(probe(app))")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
                        "dragging 1|2 moved the reading pane (\(paneBefore) -> \(window.frame.maxX - found[1].frame.maxX))")
         // 2|3: the sidebar keeps its width.
