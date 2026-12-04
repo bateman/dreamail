@@ -91,7 +91,7 @@ struct AccountRail: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("All accounts (⌘1)")
+        .help("All accounts", shortcut: .account(1))
         .accessibilityLabel("All accounts")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("accountRail.all")
@@ -105,7 +105,7 @@ struct AccountRail: View {
         let needsReauth = store.accountsNeedingReauth.contains(account.id)
         let tooltip = [title, account.id, unread > 0 ? "\(unread) unread" : nil]
             .compactMap { $0 }.joined(separator: " · ")
-            + (shortcut <= 9 ? " (⌘\(shortcut))" : "")
+            + (shortcut <= 9 ? " (\(AppShortcut.account(shortcut).glyphs))" : "")
         return Button {
             store.setActiveAccount(account.id)
         } label: {
@@ -196,7 +196,7 @@ struct AccountRail: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Settings (⌘,)")
+            .help("Settings", shortcut: .settings)
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("accountRail.settings")
         }

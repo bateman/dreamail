@@ -1,0 +1,126 @@
+import XCTest
+import SwiftUI
+@testable import DreaMail
+
+/// Every control bound to a shortcut shows it in its tooltip, and the text
+/// comes from the shortcut tables (`AppShortcut`, `KeyBindings`), never from
+/// a hand-written string. The checks read the UI sources, so a new control
+/// without a tooltip fails here.
+@MainActor
+final class AppShortcutTooltipTests: XCTestCase {
+    private static var sourcesDir: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/DreaMail")
+    }
+
+    private func sourceFiles() throws -> [(name: String, text: String)] {
+        let urls = FileManager.default.enumerator(at: Self.sourcesDir, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(urls.isEmpty, "sources not found at \(Self.sourcesDir.path)")
+        return try urls.map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
+    }
+
+    private func caseName(_ s: AppShortcut) -> String {
+        if case .account = s { return "account" }
+        return "\(s)"
+    }
+
+    func testGlyphsUseMacOSOrderAndSymbols() {
+        XCTAssertEqual(AppShortcut.settings.glyphs, "⌘,")
+        XCTAssertEqual(AppShortcut.account(1).glyphs, "⌘1")
+        XCTAssertEqual(AppShortcut.account(7).glyphs, "⌘7")
+        XCTAssertEqual(AppShortcut.compose.glyphs, "⌘N")
+        XCTAssertEqual(AppShortcut.syncAll.glyphs, "⇧⌘R")
+        XCTAssertEqual(AppShortcut.commandReturn.glyphs, "⌘↩")
+        XCTAssertEqual(AppShortcut.sideBySide.glyphs, "⇧⌘↩")
+        XCTAssertEqual(AppShortcut.askAI.glyphs, "⌥⌘M")
+        XCTAssertEqual(AppShortcut.readingPane.glyphs, "⌥⌘0")
+    }
+
+    func testSingleKeyTooltipUsesTheBindingNotTheDefault() {
+        let defaults = UserDefaults(suiteName: "AppShortcutTooltipTests")!
+        defaults.removePersistentDomain(forName: "AppShortcutTooltipTests")
+        let bindings = KeyBindings(defaults: defaults)
+        XCTAssertEqual(bindings.displayKey(for: .archive), "e")
+        XCTAssertEqual(bindings.rebind(.archive, to: "q"), .ok)
+        XCTAssertEqual(bindings.displayKey(for: .archive), "q")
+    }
+
+    /// Every `.appShortcut(.x)` has a `.help` naming the same shortcut within
+    /// the same modifier chain. The one hidden, zero-sized button is marked.
+    func testEveryBoundControlHasATooltipWithItsShortcut() throws {
+        let bind = try NSRegularExpression(pattern: #"\.appShortcut\(\.(\w+)"#)
+        var missing: [String] = []
+        var seen = 0
+        // DreaMailApp.swift binds menu-bar commands: menu items have no tooltip.
+        for (name, text) in try sourceFiles() where !["AppShortcuts.swift", "DreaMailApp.swift"].contains(name) {
+            let lines = text.components(separatedBy: "\n")
+            for (i, line) in lines.enumerated() {
+                let ns = line as NSString
+                guard let m = bind.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)),
+                      !line.contains("hidden: no tooltip") else { continue }
+                seen += 1
+                let case_ = ns.substring(with: m.range(at: 1))
+                let window = lines[i..<min(i + 12, lines.count)].joined(separator: "\n")
+                let shown = window.contains("shortcut: .\(case_)")
+                    || window.contains("AppShortcut.\(case_)")
+                    || (case_ == "snippets" && window.contains("ComposeToolbarItem.snippets.help"))
+                if !(window.contains(".help(") && shown) {
+                    missing.append("\(name):\(i + 1) .appShortcut(.\(case_))")
+                }
+            }
+        }
+        XCTAssertGreaterThan(seen, 5, "the scan found no bound controls: pattern out of date?")
+        XCTAssertEqual(missing, [], "controls bound to a shortcut without a tooltip showing it")
+    }
+
+    /// Any raw SwiftUI key binding outside the allowed ones bypasses the table.
+    func testNoHandWrittenKeyboardShortcutLiteralsRemain() throws {
+        let raw = try NSRegularExpression(pattern: #"\.keyboardShortcut\(\s*(\"|\.return|\.escape)"#)
+        var offenders: [String] = []
+        for (name, text) in try sourceFiles() where name != "AppShortcuts.swift" {
+            for (i, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//")
+                && raw.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil {
+                offenders.append("\(name):\(i + 1)")
+            }
+        }
+        // Menu-bar commands carry their key in the menu itself.
+        let allowed = Set(["DreaMailApp.swift"])
+        XCTAssertEqual(offenders.filter { !allowed.contains($0.components(separatedBy: ":")[0]) }, [])
+    }
+
+    /// A case that no tooltip ever shows is a table entry that went stale.
+    func testEveryAppShortcutIsShownSomewhere() throws {
+        let all = try sourceFiles().filter { $0.name != "AppShortcuts.swift" }
+            .map(\.text).joined(separator: "\n")
+        for s in AppShortcut.all {
+            let n = caseName(s)
+            let shown = all.contains("shortcut: .\(n)") || all.contains("AppShortcut.\(n)")
+            XCTAssertTrue(shown, "AppShortcut.\(n) is in no tooltip")
+        }
+    }
+
+    /// Walk the single-key table: each command either has a control whose
+    /// tooltip reads its key from `KeyBindings`, or is listed here as having
+    /// no control. A new command lands in neither and fails.
+    func testEveryKeyBindingHasAHelpAtItsCallSite() throws {
+        let noControl: Set<ShortcutCommand> = [
+            .toggleCheck, .open, .backToList, .archiveNext, .archivePrevious,
+            .nextMessage, .previousMessage, .expandAll, .collapseAll,
+        ]
+        let ui = try sourceFiles().filter { !["KeyBindings.swift", "ShortcutsSettings.swift",
+                                              "ShortcutsHelpView.swift", "CommandPalette.swift"].contains($0.name) }
+            .map(\.text).joined(separator: "\n")
+        for spec in KeyBindings.catalog where !noControl.contains(spec.command) {
+            let c = "\(spec.command)"
+            let pattern = #"(displayKey|key)\(for: \.\#(c)\)|command = \.\#(c)\b"#
+            XCTAssertNotNil(ui.range(of: pattern, options: .regularExpression),
+                            "\(c) has a key but no tooltip reads it")
+        }
+        for command in noControl {
+            XCTAssertTrue(KeyBindings.catalog.contains { $0.command == command })
+        }
+    }
+}

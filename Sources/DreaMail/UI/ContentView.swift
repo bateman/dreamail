@@ -448,12 +448,12 @@ struct ContentView: View {
                 Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
                       systemImage: "sidebar.trailing")
             }
-            .keyboardShortcut("0", modifiers: [.command, .option])
+            .appShortcut(.readingPane)
             // Explicit labels: in one toolbar item both buttons were read
             // now and then as "Hide Reading Pane" (macOS 27, UI test).
             .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
-            .help(readingPaneHidden ? "Show the reading pane (⌥⌘0)"
-                                    : "Hide the reading pane (⌥⌘0)")
+            .help(readingPaneHidden ? "Show the reading pane" : "Hide the reading pane",
+                  shortcut: .readingPane)
         }
         Button {
             guard store.selectedThreadId != nil else { return }
@@ -467,8 +467,8 @@ struct ContentView: View {
         .disabled(!focusFacts.hasSelection)
         .accessibilityLabel(store.threadFocusMode ? "Exit Focus" : "Focus Conversation")
         .help(store.threadFocusMode
-              ? "Exit full-app conversation (esc or ⌘↩)"
-              : "Open conversation full-app (⌘↩)")
+              ? "Exit full-app conversation (esc or \(AppShortcut.focusConversation.glyphs))"
+              : "Open conversation full-app (\(AppShortcut.focusConversation.glyphs))")
         // No button, so no ⌥⌘M, in a build without AI features.
         if AIFeatures.isEnabled {
             Button {
@@ -476,9 +476,9 @@ struct ContentView: View {
             } label: {
                 Label("Ask AI", systemImage: "sparkles")
             }
-            .keyboardShortcut("m", modifiers: [.command, .option])
+            .appShortcut(.askAI)
             .accessibilityLabel("Ask AI")
-            .help("Ask AI (⌥⌘M)")
+            .help("Ask AI", shortcut: .askAI)
         }
     }
 
@@ -2090,8 +2090,8 @@ struct Sidebar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .keyboardShortcut("n", modifiers: .command)
-                .help("Compose (⌘N or \(store.keyBindings.displayKey(for: .compose)))")
+                .appShortcut(.compose)
+                .help("Compose (\(AppShortcut.compose.glyphs) or \(store.keyBindings.displayKey(for: .compose)))")
                 .accessibilityLabel("Compose")
                 .accessibilityIdentifier("composeButton")
             }

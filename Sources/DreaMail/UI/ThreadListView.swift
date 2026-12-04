@@ -1342,9 +1342,9 @@ struct FilterBar: View {
             .buttonStyle(.plain)
             .help(store.demoMode ? "Fictional mail — syncing is disabled"
                   : store.isOffline ? "Offline — showing cached mail. Queued edits, drafts and sends go out when you're back online. Click to retry."
-                  : lastSyncFailed ? "The last sync did not complete. Click to try again (Cmd-Shift-R)."
-                  : "Sync now (Cmd-Shift-R)")
-            .keyboardShortcut("r", modifiers: [.command, .shift])
+                  : lastSyncFailed ? "The last sync did not complete. Click to try again (\(AppShortcut.syncAll.glyphs))."
+                  : "Sync now (\(AppShortcut.syncAll.glyphs))")
+            .appShortcut(.syncAll)
             .disabled(store.demoMode)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)

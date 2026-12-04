@@ -48,7 +48,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
         case .attach: return "Attach files"
         case .link: return "Insert link (⌘K)"
         case .signature: return "Insert signature"
-        case .snippets: return "Insert a saved snippet (⌘/)"
+        case .snippets: return "Insert a saved snippet (\(AppShortcut.snippets.glyphs))"
         case .ai: return "Write with AI — give instructions and review a draft"
         case .bold: return "Bold (⌘B)"
         case .italic: return "Italic (⌘I)"

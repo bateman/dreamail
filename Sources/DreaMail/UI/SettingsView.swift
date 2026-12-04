@@ -1119,10 +1119,10 @@ private struct SnippetEditor: View {
                 Button("Save") { save() }
                     // ⌘↩ — plain Return inserts a newline in the body editor
                     // (NSTextView), same contract as compose Send.
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .appShortcut(.commandReturn)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSave)
-                    .help("Save (⌘↩)")
+                    .help("Save", shortcut: .commandReturn)
             }
         }
         .padding(16)
