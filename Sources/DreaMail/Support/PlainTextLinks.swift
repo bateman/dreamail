@@ -2,11 +2,13 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// Link detection for plain-text message bodies shown in a SwiftUI `Text`.
+/// Link detection for plain-text message bodies shown in a SwiftUI `Text`,
+/// and for the text nodes of HTML bodies (`HTMLAutolink`).
 ///
 /// The body is untrusted. Only `http`, `https` and `mailto` become links, and
 /// the visible text of a link is always its destination (a bare address gets
-/// `mailto:` in front), so a link cannot show one target and open another.
+/// `mailto:` in front, a bare `www.` host gets `http://`, as in Gmail), so a
+/// link cannot show one target and open another.
 enum PlainTextLinks {
     struct Link: Equatable {
         /// UTF-16 range in the source text.
@@ -23,10 +25,12 @@ enum PlainTextLinks {
     private static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
 
     /// Brackets are allowed inside (`…/Swift_(language)`); `trimmed` removes
-    /// the unbalanced ones at the end.
+    /// the unbalanced ones at the end. A bare `www.` must not continue a
+    /// longer token (`x.www.a.com`, `a@www.b.com`). One character class, no
+    /// nested quantifier: linear time on any input.
     private static let urlRegex: NSRegularExpression = {
         try! NSRegularExpression(
-            pattern: #"(?i)\b(?:https?://|mailto:)[^\s<>"]+"#)
+            pattern: #"(?i)(?:\b(?:https?://|mailto:)|(?<![\w.@/\-])www\.)[^\s<>"]+"#)
     }()
 
     /// ASCII mailbox with a dotted domain. The lookbehind keeps a match from
@@ -36,7 +40,8 @@ enum PlainTextLinks {
             pattern: #"(?<![\w.+\-/:@=])[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}@(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24}(?![\w@\-]|\.\w|:[\w/~])"#)
     }()
 
-    private static let trailingPunctuation = Set(".,;:!?'\"".utf16)
+    /// Sentence punctuation and closing quotes, typographic ones included.
+    private static let trailingPunctuation = Set(".,;:!?'\"\u{2019}\u{201D}\u{00BB}".utf16)
     private static let closers: [unichar: unichar] = [
         0x29: 0x28,  // ) (
         0x5D: 0x5B,  // ] [
@@ -48,7 +53,8 @@ enum PlainTextLinks {
     /// Links in `text`, sorted by position, never overlapping.
     static func links(in text: String) -> [Link] {
         // Cheap reject: most bodies with no link have neither marker.
-        guard text.contains("@") || text.contains("://") else { return [] }
+        guard text.contains("@") || text.contains("://")
+                || text.range(of: "www.", options: .caseInsensitive) != nil else { return [] }
         let ns = text as NSString
         let scan = NSRange(location: 0, length: min(ns.length, maxScanLength))
         let truncated = scan.length < ns.length
@@ -61,7 +67,7 @@ enum PlainTextLinks {
             // A match that runs into the cap may be the front of a longer URL.
             if truncated, NSMaxRange(match.range) == scan.length { return }
             guard let range = trimmed(match.range, in: ns),
-                  let url = URL(string: ns.substring(with: range)),
+                  let url = linkURL(ns.substring(with: range)),
                   isOpenable(url) else { return }
             found.append(Link(range: range, url: url))
             if found.count >= maxLinks { stop.pointee = true }
@@ -119,6 +125,15 @@ enum PlainTextLinks {
             }
         }
         return r.length > 0 ? r : nil
+    }
+
+    /// `www.example.com/x` opens as `http://www.example.com/x`, as in Gmail,
+    /// and only when the host looks real (known TLD, as compose autolink).
+    private static func linkURL(_ matched: String) -> URL? {
+        guard matched.prefix(4).lowercased() == "www." else { return URL(string: matched) }
+        guard let url = URL(string: "http://" + matched), let host = url.host,
+              TextDirection.isLinkableHost(host) else { return nil }
+        return url
     }
 
     private static func isOpenable(_ url: URL) -> Bool {

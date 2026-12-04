@@ -584,8 +584,39 @@ enum DemoSeed {
             body: "Hi Alex,\n\nAll the documents for the review are attached: the deck, the budget, the signed amendment and the scans.\n\nRiley",
             hoursAgo: 90, unread: false, attachment: true)
 
+        // An HTML message whose web address and e-mail address are plain
+        // text, without `<a>`: the reading pane links them, as Gmail does
+        // (`HTMLAutolink`). Older than t13 and read, so the rows above keep
+        // their places and the unread counts stay as they were.
+        add("t14", from: "Editorial Office <editorial@journal.example>",
+            subject: "Invitation to review a manuscript",
+            snippet: "You are invited to review a manuscript. Accept or decline this invitation online.",
+            body: "Dear Alex,\n\nYou are invited to review a manuscript.\n\n"
+                + "Accept or decline this invitation: \(reviewInvitationURL)\n\n"
+                + "Contact \(reviewContactAddress) if you need assistance.\n\nEditorial Office",
+            hoursAgo: 100, unread: false, html: reviewInvitationHTML)
+
         return out
     }
+
+    /// The bare web address of demo t14 (a link only once the reading pane
+    /// makes one).
+    static let reviewInvitationURL =
+        "https://reviews.example.com/review-invitation/6f1c2a9e-0b7d-4c3e-9a51-2d8f7e4b1c00"
+    static let reviewContactAddress = "editor@journal.example.com"
+
+    /// Demo t14's HTML: a publisher's template with no `<a>` around its
+    /// addresses. Self-contained, no remote resources.
+    static let reviewInvitationHTML = """
+        <html><body style="font-family:Helvetica,Arial,sans-serif">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width:640px">
+        <tr><td style="padding:16px 0"><p>Dear Alex,</p>
+        <p>You are invited to review a manuscript submitted to the journal.</p>
+        <p>Accept or decline this invitation: \(reviewInvitationURL)</p>
+        <p>Contact \(reviewContactAddress) if you need assistance.</p>
+        <p>Editorial Office</p></td></tr>
+        </table></body></html>
+        """
 
     /// Attachment rows of the demo thread t13 (file names long enough to
     /// truncate, short ones, and enough of them to wrap). No bytes behind

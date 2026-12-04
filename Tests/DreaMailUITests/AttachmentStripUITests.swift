@@ -34,7 +34,7 @@ final class AttachmentStripUITests: XCTestCase {
             .allElementsBoundByIndex
     }
 
-    /// t13 is the oldest Inbox conversation: scroll the list down to it, open it.
+    /// t13 is near the bottom of the Inbox (only t14 is older): scroll the list down to it, open it.
     private func openT13(_ app: XCUIApplication) {
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
