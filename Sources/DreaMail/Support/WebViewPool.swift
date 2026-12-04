@@ -81,6 +81,16 @@ enum HTMLWebViewPool {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true)
         config.userContentController.addUserScript(contrast)
+        // Bare URLs and addresses in text become links (after the contrast
+        // pass, whose classes they copy). Detection runs in the app
+        // (`PlainTextLinks`) through this reply handler.
+        config.userContentController.addScriptMessageHandler(
+            HTMLAutolinkHandler(), contentWorld: .page, name: HTMLAutolink.handlerName)
+        let autolink = WKUserScript(
+            source: HTMLAutolink.script,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true)
+        config.userContentController.addUserScript(autolink)
         // After the contrast pass: the host may measure from here on,
         // without waiting for remote images (`HTMLDOMReadyGate`).
         let domReady = WKUserScript(
