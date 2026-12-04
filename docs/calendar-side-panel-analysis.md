@@ -889,7 +889,7 @@ the instance's changed fields, and a new time of day and length on the
 master's own date (wall clock in the event's zone); never `recurrence`,
 never an instance, so instances changed on their own keep their changes
 [A: Google's behaviour for an exception whose own field the series then
-changes, to check on C-123]. "All events" refuses a move to another day
+changes, to check on C-139]. "All events" refuses a move to another day
 and a switch between all-day and timed (Google Calendar would change
 the rule). An instance or series is never moved to another calendar.
 The §8.3 keys are still not built.
@@ -963,7 +963,7 @@ events Google still lists under the old series from the split on
 (changed on their own) are deleted, each under its ETag, from the instance's original start on
 (`sendUpdates=none` after an edit, whose new series invited the guests;
 the cancel prompt's choice after a delete) [A: whether Google drops
-them itself when the rule ends; to check on C-123]. A delete "this and
+them itself when the rule ends; to check on C-139]. A delete "this and
 following" is the master's patch alone (with the cancel prompt's
 choice), then the same clean-up; meanwhile the events
 from the instance on stay hidden behind "Event deleted · Undo". The
