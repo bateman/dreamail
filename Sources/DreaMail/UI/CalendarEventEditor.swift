@@ -47,6 +47,10 @@ struct CalendarEventEditor: View {
     /// scrolling fields): each change asks to close or expand.
     var closeTick = 0
     var expandTick = 0
+    /// A popover of the editor's own opened or closed (the visibility
+    /// "?"): the panel then owns Esc as for its other popovers, so the
+    /// mailbox's Esc does not act behind it.
+    var onPopover: (Bool) -> Void = { _ in }
 
     /// Where the editor is: the quick-create popover, the Calendar panel
     /// in place of the day, or the large editor in a sheet.
@@ -69,6 +73,13 @@ struct CalendarEventEditor: View {
     @State private var confirmDiscard = false
     /// "Event time zone" is up (a series).
     @State private var zoneDialog = false
+    /// The visibility "?" is open: Esc closes it, not the editor. The
+    /// popover is in the editor's view tree, so its Esc reaches the
+    /// editor's exit command too.
+    @State private var visibilityHelp = false
+    /// When the popover closed itself on that same Esc, before the exit
+    /// command came: that Esc was the help's too.
+    @State private var visibilityHelpClosedAt: Date?
 
     private enum DateField: String, Identifiable {
         case start, end
@@ -127,7 +138,19 @@ struct CalendarEventEditor: View {
         // A container: its identifier must not replace the fields' own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
-        .onExitCommand { if layout == .panel { requestCancel() } }
+        .onExitCommand {
+            let justClosed = visibilityHelpClosedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
+            if visibilityHelp || justClosed {
+                visibilityHelp = false
+            } else if layout == .panel {
+                requestCancel()
+            }
+        }
+        .onChange(of: visibilityHelp) {
+            if !visibilityHelp { visibilityHelpClosedAt = Date() }
+            onPopover(visibilityHelp)
+        }
+        .onDisappear { if visibilityHelp { onPopover(false) } }
         .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
@@ -171,6 +194,12 @@ struct CalendarEventEditor: View {
             row("text.alignleft", "Description") { description }
             Divider()
             row("calendar", "Calendar") { calendarRow }
+            if full {
+                Divider()
+                row("bell", "Notifications") { notificationRows }
+                Divider()
+                row("briefcase", "Busy or free and visibility") { settingsRow }
+            }
             notes
         }
     }
@@ -654,6 +683,134 @@ struct CalendarEventEditor: View {
         .font(.system(size: 13))
     }
 
+    // MARK: Notifications, Busy / Free, visibility (DEC-131)
+
+    /// The draft's calendar's own notifications, for an event that uses
+    /// them; nil when not known.
+    private var calendarReminders: [CalendarReminder]? {
+        CalendarReminders.defaults(fromCache: calendars.first {
+            $0.accountId == draft.accountId && $0.calendarId == draft.calendarId
+        }?.defaultReminders)
+    }
+
+    /// What the rows cannot show: notifications Google has that are not
+    /// written back here as they came, or the calendar's own not known.
+    /// Editing would replace a list the user never saw, so the rows stay
+    /// shut with a line saying why.
+    private var remindersHidden: String? {
+        if original?.remindersLossy == true { return CalendarReminders.lossyMessage }
+        if draft.reminders.useDefault, calendarReminders == nil { return "The calendar's default notifications" }
+        return nil
+    }
+
+    private var reminderRows: [CalendarReminder] {
+        draft.reminders.useDefault ? calendarReminders ?? [] : draft.reminders.overrides
+    }
+
+    private var remindersEditable: Bool { permissions.editFields && remindersHidden == nil }
+
+    /// Any change to the rows makes the list the event's own, starting from
+    /// what is shown (the calendar's, when the event used them).
+    private func editReminders(_ change: (inout [CalendarReminder]) -> Void) {
+        var rows = reminderRows
+        change(&rows)
+        draft.reminders = .edited(rows)
+    }
+
+    /// Google's rows: "30 minutes before" as a count and a unit, each with
+    /// its x; "Add notification" below, up to five.
+    private var notificationRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let remindersHidden {
+                Text(remindersHidden)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("calendarEditorNotificationsFixed")
+            } else {
+                editableReminderRows
+            }
+        }
+        .font(.system(size: 13))
+        .disabled(!remindersEditable)
+    }
+
+    @ViewBuilder
+    private var editableReminderRows: some View {
+            ForEach(Array(reminderRows.enumerated()), id: \.offset) { index, reminder in
+                HStack(spacing: 6) {
+                    TextField("", value: Binding(
+                        get: { reminder.count },
+                        set: { value in editReminders { rows in
+                            if rows.indices.contains(index) { rows[index] = reminder.with(count: value, unit: reminder.unit) }
+                        } }),
+                              format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 44)
+                        .accessibilityLabel("Notification \(index + 1) count")
+                        .accessibilityIdentifier("calendarEditorNotificationCount.\(index)")
+                    Picker("Unit", selection: Binding(
+                        get: { reminder.unit },
+                        set: { unit in editReminders { rows in
+                            if rows.indices.contains(index) { rows[index] = reminder.with(count: reminder.count, unit: unit) }
+                        } })) {
+                        ForEach(CalendarReminderUnit.allCases, id: \.self) { unit in
+                            Text(reminder.count == 1 ? unit.singular : unit.plural).tag(unit)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityIdentifier("calendarEditorNotificationUnit.\(index)")
+                    Text(reminder.method == CalendarReminder.email ? "before, by email" : "before")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Button {
+                        // A row from the last render: the calendar's list may have
+                        // changed since.
+                        editReminders { rows in if rows.indices.contains(index) { rows.remove(at: index) } }
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove notification")
+                    .accessibilityLabel("Remove notification")
+                    .accessibilityIdentifier("calendarEditorNotificationRemove.\(index)")
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("calendarEditorNotification.\(index)")
+            }
+            if reminderRows.count < CalendarReminder.maxCount {
+                Button("Add notification") { editReminders { $0.append(.added) } }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("calendarEditorAddNotification")
+            }
+    }
+
+    /// "Busy" and "Default visibility" with its "?", as Google's editor.
+    private var settingsRow: some View {
+        let stack = layout == .panel ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return stack {
+            Picker("Busy or free", selection: $draft.busy) {
+                Text("Busy").tag(true)
+                Text("Free").tag(false)
+            }
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("calendarEditorBusy")
+            HStack(spacing: 4) {
+                Picker("Visibility", selection: $draft.visibility) {
+                    ForEach(CalendarVisibility.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("calendarEditorVisibility")
+                VisibilityHelp(shown: $visibilityHelp)
+            }
+        }
+        .font(.system(size: 13))
+        .disabled(!permissions.editFields)
+    }
+
     // MARK: Notes and buttons
 
     @ViewBuilder
@@ -773,5 +930,28 @@ struct CalendarZoneDialog: View {
         .frame(width: 380)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarZoneDialog")
+    }
+}
+
+/// The "?" next to the visibility menu: Google's help in a popover.
+private struct VisibilityHelp: View {
+    @Binding var shown: Bool
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "questionmark.circle")
+        }
+        .buttonStyle(.borderless)
+        .help("About visibility")
+        .accessibilityLabel("About visibility")
+        .accessibilityIdentifier("calendarEditorVisibilityHelp")
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            Text(CalendarVisibility.help)
+                .font(.system(size: 12))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 280, alignment: .leading)
+                .padding(12)
+                .accessibilityIdentifier("calendarEditorVisibilityHelpText")
+        }
     }
 }
