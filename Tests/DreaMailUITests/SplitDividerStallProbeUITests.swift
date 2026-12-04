@@ -65,11 +65,44 @@ final class SplitDividerStallProbeUITests: XCTestCase {
         print("SplitDividerStallProbe stall=\(stallMilliseconds) \(kind) \(moved) \(before) -> \(after): \(probe(app))")
     }
 
-    func testElementAnchoredFirstDrag() { firstDrag(stallMilliseconds: 0) }
+    /// A two-phase drag posted as CGEvents: mouse down, then wait until the
+    /// app reports it saw that down (the probe's accessibility value), then
+    /// the drag steps and the mouse up.
+    private func twoPhaseFirstDrag(stallMilliseconds: Int) {
+        let app = launch(stallMilliseconds: stallMilliseconds)
+        let found = dividers(app)
+        guard found.count == 2 else { return XCTFail("found \(found.count) dividers") }
+        let before = found[0].frame.minX
+        let point = CGPoint(x: found[0].frame.midX, y: found[0].frame.midY)
+        let source = CGEventSource(stateID: .hidSystemState)
+        func post(_ type: CGEventType, _ at: CGPoint) {
+            CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        post(.mouseMoved, point)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let downsBefore = probe(app).components(separatedBy: "down (").count
+        let posted = Date()
+        post(.leftMouseDown, point)
+        let seen = UITestWait.until(10) { self.probe(app).components(separatedBy: "down (").count > downsBefore }
+        let waited = Int(Date().timeIntervalSince(posted) * 1000)
+        var current = point
+        for _ in 0..<6 {
+            current.x -= 5
+            post(.leftMouseDragged, current)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        post(.leftMouseUp, current)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let after = dividers(app).first?.frame.minX ?? before
+        let moved = abs(after - before) > 5 ? "MOVED" : "LOST"
+        print("SplitDividerStallProbe stall=\(stallMilliseconds) twophase \(moved) seen=\(seen) waited=\(waited)ms "
+              + "\(before) -> \(after): \(probe(app))")
+    }
 
-    func testAppAnchoredFirstDrag() { firstDrag(stallMilliseconds: 0, anchoredToApp: true) }
+    func testElementAnchoredStalledFirstDrag() { firstDrag(stallMilliseconds: 300) }
 
-    /// With the main thread blocked 300 ms at the mouse down: lost before
-    /// (9 of 10, run 47333173705), whatever the anchor.
-    func testAppAnchoredStalledFirstDrag() { firstDrag(stallMilliseconds: 300, anchoredToApp: true) }
+    func testTwoPhaseFirstDrag() { twoPhaseFirstDrag(stallMilliseconds: 0) }
+
+    func testTwoPhaseStalledFirstDrag() { twoPhaseFirstDrag(stallMilliseconds: 300) }
 }
