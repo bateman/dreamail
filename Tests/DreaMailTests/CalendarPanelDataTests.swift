@@ -685,6 +685,9 @@ final class CalendarPanelDataTests: XCTestCase {
             "Sources/DreaMail/Calendar/CalendarPanelStore.swift",
             "Sources/DreaMail/Calendar/CalendarPanelSync.swift",
             "Sources/DreaMail/Calendar/CalendarPanelEdit.swift",
+            // The panel's "This and following" writes (PR 5), split out of
+            // CalendarPanelEdit.swift: Calendar folder, panel code.
+            "Sources/DreaMail/Calendar/CalendarPanelSplit.swift",
             "Sources/DreaMail/Calendar/CalendarDayLayout.swift",
             "Sources/DreaMail/Calendar/CalendarStore.swift",
             "Sources/DreaMail/Store/Database.swift",

@@ -668,12 +668,14 @@ The dialog before save or delete: "This event", "This and following events"
 - All events: patch the series (`recurringEventId`), keeping each instance's
   date and moving only the time of day when the time changed. Existing
   exceptions keep their overrides [A: Calendar behaviour].
-- This and following: no API operation [V]. The client patches the series'
-  `RRULE` with `UNTIL` just before the instance and inserts a new series
-  from it with the changes. Consequences: a new event id and series, guests
-  get a change and a new invitation, exceptions after the split are lost,
-  RSVPs to the new series start again. Proposed as its own PR (PR 5) with
-  these limits stated in the dialog's help.
+- This and following: no API operation [V] (the recurring-events guide,
+  read again on 4 December 2026, only warns against changing instances one
+  by one). The client inserts a new series from the instance with the
+  changes and patches the old series' `RRULE` with `UNTIL` just before the
+  instance. Consequences: a new event id and series, guests get a change
+  and a new invitation, events changed on their own after the split lose
+  their changes, RSVPs to the new series start again. Built in PR 5, with
+  these limits stated under the dialog's choices (see "As built (PR 5)").
 - Delete "this and following": only the `UNTIL` patch.
 
 ### 10.6 Drag [P]
@@ -809,7 +811,7 @@ Tiers as in `CLAUDE.md`. All behind `DREAMAIL_CALENDAR`.
 | 2 | `feature/calendar-panel-readonly` | `calendarList` colours, `colors.get`, window polling, cache tables (migration), staleness, offline read-only, calendar picker, unified/single view, popover (read-only parts), "Open in Google Calendar", no-logging test | Standard (network, storage) | L | Fake transport: window replace, account removal/disconnect purge, 410/429, picker defaults; UI with demo data |
 | 3 | `feature/calendar-panel-edit` | Quick create, full editor, Meet, guest prompt and `sendUpdates`, edit/delete single events, permission table, `If-Match`/412, undo of a delete (10 s notice before sending), `events.move` | Standard (network, deletion) | L | Request bodies per case; no write offline; read-only calendars refuse |
 | 4 | `feature/calendar-panel-rsvp-drag` | RSVP in the popover (shared with the invite card), drag move/resize, recurrence "This event / All events" for edit, delete, RSVP | Standard | M | Instance vs series bodies; card ↔ panel agreement |
-| 5 | `feature/calendar-panel-recurrence-split` | "This and following" (UNTIL patch + new series), with its limits | Standard | M | Split bodies, first occurrence hides the option |
+| 5 | `feature/calendar-panel-recurrence-split` | "This and following" (new series + UNTIL patch, rollback), with its limits | Standard | M | Split bodies, COUNT, BYDAY, exceptions, rollback, first occurrence hides the option; UI on demo data |
 | 6 | `feature/calendar-create-from-message` | "Create event" in the message's More menu, prefill, encrypted-message rule | Standard (sends mail text to Google) | S | Prefill from fixtures; Bcc never; PGP empty description |
 
 As built (PR 2): the cache is migration v80 (`calendarPanelCalendar`,
@@ -891,6 +893,82 @@ changes, to check on C-123]. "All events" refuses a move to another day
 and a switch between all-day and timed (Google Calendar would change
 the rule). An instance or series is never moved to another calendar.
 The §8.3 keys are still not built.
+
+As built (PR 5): "This and following events" for edit, delete and drag,
+between "This event" and "All events" in the series dialog (Google
+Calendar's label), with a line under the choices (DEC-126): for an edit
+"“This and following events” makes them a new series: guests are
+invited to it again.", plus, when later events of the series were
+changed on their own (moved, or their own title, place, description or
+colour), "N later events were changed on their own: their changes won't
+be kept." (Google web keeps them "in many cases", Google Developers blog,
+December 2013; rebuilding them through the API would take a write and a
+notice per event); for a delete "“This and following events” ends the
+series before this event." It is
+offered only where the user may split: an edit by the organizer with
+the whole guest list in hand (a guest who may modify would become the
+new series' organizer), a delete that is not a guest's "remove from my
+calendar"; never for an
+RSVP (an answer is the instance's or the series'). Before the dialog
+the panel reads the instance and the master: on the series' first
+event (its `originalStartTime` day is the master's first day) the
+choice is not shown, as in Google Calendar [V]; offline or if the read
+fails it is shown and Save says why it cannot go. The rule handling is
+pure (`CalendarRecurrenceSplit`): the old series keeps its rule with
+`COUNT` removed and `UNTIL` set, a DATE (the day before) for an all-day
+series, else UTC one second before the instance's original start (RFC
+5545; Google web writes the end of the previous day [A], the same
+events for any daily or longer rule); the new series starts at the
+edited instance with the same rule, `COUNT` recounted (`COUNT` less the
+rule's events before the split, EXDATE not subtracted, RFC 5545), a
+former `UNTIL` carried to the end of the same last day in the new
+series' form (DATE or UTC), all-day ↔ timed allowed. A new day (measured from the day the
+instance is on now, so renaming an event moved on its own moves no
+rule) moves the rule with it: every `BYDAY` weekday of a weekly rule, the
+`BYMONTHDAY` or the `nBYDAY` (`-1` kept as last) of a monthly one;
+anything else (several month days, a yearly date, `BYMONTH`) is refused
+with "use Google Calendar". Rules are expanded (to recount `COUNT`)
+only for what Google's editor makes: DAILY, WEEKLY, MONTHLY, YEARLY
+with INTERVAL, BYDAY, BYMONTHDAY, BYMONTH, WKST; a sub-daily FREQ,
+several RRULEs, RDATE or EXRULE are refused before any write, and
+`BYSETPOS` or another unknown part only where COUNT or a day change
+needs it; BYHOUR/BYMINUTE/BYSECOND always, and INTERVAL or COUNT above
+10,000 wherever they are read (a rule is the series owner's text, so no
+arithmetic may overflow). Times and zones: days are read in the series' own zone
+(`start.timeZone`, else the calendar's), the new series' wall clock in
+the event's zone, so a split across a DST change keeps the hour.
+Deleted events after the split (cancelled instances from
+`events.instances` with `showDeleted`, and the master's EXDATEs) go to
+the new series as EXDATE at its new time, so they stay deleted; the
+read looks from a week before the split to two years after it [limit:
+a deleted event further on comes back]. Order and rollback: nothing is
+written before Save; reads first (the instance under its cached ETag,
+whole, as the new series' template, so the description stays Google's
+HTML, with reminders, visibility, guest settings and the Meet link;
+then the master and its ETag); then `events.insert` of the new series
+(client-made id, the guest prompt's `sendUpdates`, guests' answers
+reset, the user's own kept), then `events.patch` of the master's
+`recurrence` alone under its ETag; a new start earlier than the
+instance's own ends the old series before that start instead (refused
+if the old series would be left empty), so no day is in both. A Meet
+link Google refuses to copy is dropped and the panel says so. If the patch is refused, the new
+series is deleted again (same `sendUpdates`) and the panel says why
+(412: changed elsewhere); if its outcome is unknown (timeout, 5xx), the
+master is read back: the lines sent count as saved, the lines read
+before as unchanged (undone), anything else as unknown (nothing undone,
+"Couldn't confirm the change"); a
+failed undo says "The following events were saved as a new series, but
+the original series could not be ended. Check Google Calendar." Last,
+events Google still lists under the old series from the split on
+(changed on their own) are deleted, each under its ETag, from the instance's original start on
+(`sendUpdates=none` after an edit, whose new series invited the guests;
+the cancel prompt's choice after a delete) [A: whether Google drops
+them itself when the rule ends; to check on C-139]. A delete "this and
+following" is the master's patch alone (with the cancel prompt's
+choice), then the same clean-up; meanwhile the events
+from the instance on stay hidden behind "Event deleted · Undo". The
+demo's stand-up now began two weeks ago, so the option shows from
+today; the demo expands created series and honours `UNTIL`.
 
 As built (PR 6): "Create event" sits in the message's More menu after
 "Filter messages like this" (`MessageActions.createEvent`), only with

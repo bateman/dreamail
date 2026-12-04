@@ -76,6 +76,14 @@ struct CalendarPanelView: View {
     @State private var scopeQuestion: PendingWrite?
     @State private var scopeShown = false
     @State private var scopeChoice: CalendarRecurrenceScope?
+    /// PR 5: "This and following events" is in the dialog (an edit or a
+    /// delete the user may split, not on the series' first event).
+    @State private var followingOffered = false
+    /// Events after this one changed on their own (DEC-126): the dialog
+    /// warns that the split does not keep their changes.
+    @State private var followingChanged: Int?
+    /// Google is being asked what the dialog offers: another write waits.
+    @State private var askingScope = false
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
@@ -286,17 +294,26 @@ struct CalendarPanelView: View {
             promptAnswer = nil
             if let answer { perform(write, answer) } else { back(write) }
         }
-        // Before a write on an instance of a series (§10.5). "This and
-        // following" comes with PR 5.
+        // Before a write on an instance of a series (§10.5): Google
+        // Calendar's three choices, "This and following events" only from
+        // the series' second event, with its limits said under them.
         .confirmationDialog(scopeQuestion.map(Self.scopeTitle) ?? "",
                             isPresented: $scopeShown, titleVisibility: .visible,
                             presenting: scopeQuestion) { _ in
             Button("This event") { scopeChoice = .thisEvent }
                 .accessibilityIdentifier("calendarScopeThis")
+            if followingOffered {
+                Button("This and following events") { scopeChoice = .thisAndFollowing }
+                    .accessibilityIdentifier("calendarScopeFollowing")
+            }
             Button("All events") { scopeChoice = .allEvents }
                 .accessibilityIdentifier("calendarScopeAll")
             Button("Cancel", role: .cancel) { scopeChoice = nil }
                 .accessibilityIdentifier("calendarScopeCancel")
+        } message: { write in
+            if followingOffered {
+                Text(Self.followingNote(write, changed: followingChanged))
+            }
         }
         // However the dialog went away: on with the choice, else back.
         .onChange(of: scopeShown) { _, shown in
@@ -320,16 +337,62 @@ struct CalendarPanelView: View {
         }
     }
 
+    /// Under the series' choices when "This and following events" is one
+    /// (DEC-126): what the split does, and, for an edit, a warning when
+    /// events after this one have changes of their own it will not keep.
+    static func followingNote(_ write: PendingWrite, changed: Int?) -> String {
+        guard case .update = write.kind else {
+            return "“This and following events” ends the series before this event."
+        }
+        var note = "“This and following events” makes them a new series: guests are invited to it again."
+        switch changed {
+        case 0?: break
+        case 1?: note += " 1 later event was changed on its own: its changes won't be kept."
+        case let n?: note += " \(n) later events were changed on their own: their changes won't be kept."
+        case nil: note += " Changes made to single later events may not be kept."
+        }
+        return note
+    }
+
     /// A write on an instance of a series asks which events first; others
-    /// go on to the guest prompt.
+    /// go on to the guest prompt. An edit or delete the user may split asks
+    /// Google first whether this is the series' first event, where "This
+    /// and following" is not offered (Google Calendar's rule).
     private func begin(_ write: PendingWrite) {
-        if write.record?.recurringEventId != nil {
-            opened = nil
-            scopeChoice = nil
+        guard let record = write.record, record.recurringEventId != nil else {
+            proceed(write)
+            return
+        }
+        guard !askingScope else {
+            cancelScope(write)
+            return
+        }
+        opened = nil
+        scopeChoice = nil
+        followingOffered = false
+        followingChanged = nil
+        let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
+        let splittable: Bool
+        switch write.kind {
+        case .update:
+            splittable = p.editFields && record.organizerIsSelf && !record.attendeesOmitted && !record.guestsHidden
+        case .delete: splittable = p.delete && !p.deleteRemovesOwnCopyOnly
+        case .create, .respond: splittable = false
+        }
+        guard splittable else {
             scopeQuestion = write
             scopeShown = true
-        } else {
-            proceed(write)
+            return
+        }
+        let isOffline = offline
+        askingScope = true
+        Task {
+            let offer = await integration.panelFollowingOffer(record, offline: isOffline)
+            askingScope = false
+            followingOffered = offer.offered
+            followingChanged = offer.changedAfter
+            scopeQuestion = write
+            scopeShown = true
         }
     }
 
