@@ -75,7 +75,11 @@ enum HTMLBodyDarkMode {
         return """
         :root { color-scheme: light dark; }
         html, body { height: auto !important; min-height: 0 !important; }
-        body { font: \(font)px -apple-system, sans-serif; color: canvastext; margin: 0; background: transparent; }
+        body { font: \(font)px Arial, Helvetica, sans-serif; color: canvastext; margin: 0; background: transparent; }
+        /* The wrapper has no doctype, so WebKit is in quirks mode: tables do not
+           inherit the body font and fall back to Times. Type selector, lowest
+           specificity: any font the mail declares still wins. */
+        table { font-family: inherit; }
         /* Isolate links so bare URLs inside RTL Hebrew/Arabic do not shred
            under the Unicode Bidirectional Algorithm (compose + reading pane). */
         a { unicode-bidi: isolate; }
