@@ -245,6 +245,7 @@ struct PGPKeySettings: View {
                         .font(.system(size: 10))
                 }
                 .buttonStyle(.plain)
+                .help(expanded.contains(key.key) ? "Hide details" : "Show details")
                 .accessibilityLabel("Details")
                 VStack(alignment: .leading, spacing: 2) {
                     if key.userIDs.isEmpty {
@@ -289,6 +290,7 @@ struct PGPKeySettings: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .help("Delete key")
                 .accessibilityLabel("Delete key \(PGPDisplay.grouped(key.key.fingerprint))")
             }
             if !key.hasSecretKey, missingSecrets.contains(key.key) {
