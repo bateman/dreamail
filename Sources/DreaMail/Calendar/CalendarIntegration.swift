@@ -294,7 +294,7 @@ final class CalendarIntegration {
     /// Return and Space are the panel's (`CalendarPanelKeys`), not the
     /// mail list's.
     @ObservationIgnored var panelOwnsKeys = false
-    /// A popover of the panel is up (an event's details, quick create):
+    /// A popover of the panel is up (an event's details):
     /// Escape closes it, never the mailbox's reading pane behind it.
     @ObservationIgnored var panelPopoverOpen = false
     /// The panel's frame while its event editor is open (DEC-129): Escape
