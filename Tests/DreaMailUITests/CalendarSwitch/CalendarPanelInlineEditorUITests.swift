@@ -93,8 +93,11 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         element(app, "calendarEditorExpand").click()
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.appears(timeout: 5), "the large editor")
-        XCTAssertTrue(sheet.descendants(matching: .any).matching(identifier: "calendarEventEditor").firstMatch
+        // The sheet takes the editor's identifier itself (its only
+        // content): its fields are the sheet's descendants.
+        XCTAssertTrue(sheet.descendants(matching: .any).matching(identifier: "calendarEditorTitle").firstMatch
             .exists, "the editor in the sheet")
+        XCTAssertTrue(element(app, "calendarEventEditor").exists)
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanelEditor").exists },
                       "no longer in the panel")
         XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Inline planning", "what was typed goes along")
