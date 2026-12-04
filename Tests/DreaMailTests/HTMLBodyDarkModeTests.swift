@@ -7,6 +7,24 @@ final class HTMLBodyDarkModeTests: XCTestCase {
         XCTAssertTrue(css.contains("#e6e6e6"))
     }
 
+    func testBodyDefaultsToArialSansSerif() {
+        let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
+        // Low-specificity `body` rule: author fonts always win; pre/code/tt
+        // keep the UA monospace (they do not inherit the body font).
+        XCTAssertTrue(css.contains("body { font: 14px Arial, Helvetica, sans-serif;"))
+    }
+
+    func testTablesInheritBodyFontInQuirksMode() {
+        let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
+        XCTAssertTrue(css.contains("table { font-family: inherit; }"))
+        // The assembled document has no doctype (quirks mode), which is why
+        // tables need the rule.
+        let doc = HTMLBodyDocument.assemble(
+            html: "<table><tr><td>Hello</td></tr></table>", cspMeta: "", styleCSS: css)
+        XCTAssertFalse(doc.lowercased().contains("<!doctype"))
+        XCTAssertTrue(doc.contains("table { font-family: inherit; }"))
+    }
+
     func testLinksAreBidiIsolated() {
         let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
         // Hebrew/Arabic + bare URLs must not shred under UBA in the pane.
