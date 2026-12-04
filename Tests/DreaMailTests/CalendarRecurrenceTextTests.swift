@@ -68,6 +68,10 @@ final class CalendarRecurrenceTextTests: XCTestCase {
         XCTAssertNil(words("RRULE:FREQ=WEEKLY;BYDAY=XX"))
         XCTAssertNil(words("RRULE:FREQ=WEEKLY;UNTIL=soon"))
         XCTAssertNil(words("not a rule"))
+        // Another organizer's rule: numbers that would trap in `abs`.
+        XCTAssertNil(words("RRULE:FREQ=MONTHLY;BYDAY=-9223372036854775808MO"))
+        XCTAssertNil(words("RRULE:FREQ=MONTHLY;BYMONTHDAY=-9223372036854775808"))
+        XCTAssertNil(words("RRULE:FREQ=YEARLY;BYMONTH=-9223372036854775808"))
         XCTAssertNil(CalendarRecurrenceText.describe([], start: monday, zone: rome))
     }
 
@@ -134,6 +138,11 @@ final class CalendarRecurrenceTextTests: XCTestCase {
                                                               "RRULE:FREQ=WEEKLY;BYDAY=MO"],
                                                  displayZone: .current)
         XCTAssertEqual(lines, ["EXDATE;TZID=Europe/Rome:20261214T100000", "RRULE:FREQ=MONTHLY;BYDAY=1MO"])
+        // The series' end goes along: a finite series stays finite.
+        XCTAssertEqual(CalendarEventBody.recurrence(d, current: ["RRULE:FREQ=WEEKLY;UNTIL=20270131"], displayZone: rome),
+                       ["RRULE:FREQ=MONTHLY;BYDAY=1MO;UNTIL=20270131"])
+        XCTAssertEqual(CalendarEventBody.recurrence(d, current: ["RRULE:FREQ=DAILY;COUNT=8"], displayZone: rome),
+                       ["RRULE:FREQ=MONTHLY;BYDAY=1MO;COUNT=8"])
         // The weekday is the event's own zone's: Monday 10:00 in Rome is
         // 22:00 on Monday in Auckland.
         d.timeZone = "Pacific/Auckland"

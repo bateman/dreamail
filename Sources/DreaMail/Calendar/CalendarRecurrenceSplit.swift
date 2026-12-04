@@ -177,7 +177,8 @@ enum CalendarRecurrenceSplit {
                 guard let weekday = weekdayCodes.firstIndex(of: code) else { return nil }
                 let prefix = String(item.dropLast(2))
                 if prefix.isEmpty { out.append((nil, weekday)); continue }
-                guard let n = Int(prefix), n != 0, abs(n) <= 53 else { return nil }
+                // The range first: `abs(Int.min)` traps, and the rule is someone else's.
+                guard let n = Int(prefix), (-53...53).contains(n), n != 0 else { return nil }
                 out.append((n, weekday))
             }
             return out
@@ -192,7 +193,8 @@ enum CalendarRecurrenceSplit {
             guard let raw else { return [] }
             var out: [Int] = []
             for item in raw.split(separator: ",") {
-                guard let n = Int(item), range.contains(abs(n)), negative || n > 0 else { return nil }
+                guard let n = Int(item), n.magnitude <= UInt(range.upperBound), range.contains(abs(n)),
+                      negative || n > 0 else { return nil }
                 out.append(n)
             }
             return out

@@ -459,12 +459,18 @@ enum CalendarEventBody {
     /// The `recurrence` an existing event takes from its menu: `current`'s
     /// lines with its rule replaced by the one picked (EXDATE and RDATE
     /// lines kept), the weekday the start's in the event's zone; empty for
-    /// "Does not repeat".
+    /// "Does not repeat". The series' end (UNTIL or COUNT) is kept: a
+    /// finite series never becomes endless for its guests.
     static func recurrence(_ d: CalendarEventDraft, current: [String], displayZone: TimeZone) -> [String] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = d.isAllDay ? displayZone : TimeZone(identifier: d.timeZone) ?? displayZone
-        guard let rule = d.repeats.rule(start: d.start, calendar: calendar) else { return [] }
-        return current.filter { !$0.uppercased().hasPrefix("RRULE:") } + [rule]
+        guard var rule = d.repeats.rule(start: d.start, calendar: calendar).flatMap(CalendarRecurrenceSplit.Rule.init)
+        else { return [] }
+        if let old = current.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first {
+            rule["UNTIL"] = old["UNTIL"]
+            if old["UNTIL"] == nil { rule["COUNT"] = old["COUNT"] }
+        }
+        return current.filter { !$0.uppercased().hasPrefix("RRULE:") } + [rule.line]
     }
 
     static func guestsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
