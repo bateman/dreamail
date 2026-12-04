@@ -1933,7 +1933,7 @@ struct ComposeView: View {
                         // Never compress to "Se…" when the footer gets crowded.
                         .fixedSize()
                         .appShortcut(.commandReturn)
-                        .help("Send — 10s undo window", shortcut: .commandReturn)
+                        .help("Send", shortcut: .commandReturn)
 
                         // Opens the same natural-language picker as snooze —
                         // presets plus "type a date" — instead of a menu.
@@ -1953,7 +1953,7 @@ struct ComposeView: View {
                         }
                         .buttonStyle(.plain)
                         .fixedSize()
-                        .help("Schedule send")
+                        .help("More send options")
                     }
                     .opacity(cannotSend ? 0.5 : 1)
                     .disabled(cannotSend)

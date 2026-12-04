@@ -12,3 +12,6 @@
 
 - **Sidebar button.** Its tooltip now reads "Hide Sidebar (⌃⌘S)" /
   "Show Sidebar (⌃⌘S)".
+- **Tooltips.** Compose's Send button reads "Send (⌘↩)" and the arrow
+  beside it "More send options". The OpenPGP key list (details, delete) and
+  the search filter chips (back, remove) now have tooltips too.

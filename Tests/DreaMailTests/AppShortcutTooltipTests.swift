@@ -90,6 +90,48 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(removed, splits, "every split view must drop the system toggle")
     }
 
+    /// Compose's split Send button shows its real shortcut; the arrow beside
+    /// it says what it opens.
+    func testComposeSendButtonsHaveTooltips() throws {
+        let ui = try sourceFiles().first { $0.name == "ComposeView.swift" }!.text
+        XCTAssertTrue(ui.contains(#".help("Send", shortcut: .commandReturn)"#))
+        XCTAssertTrue(ui.contains(#".help("More send options")"#))
+    }
+
+    /// A button drawn as an icon alone (an `Image(systemName:)` and no text)
+    /// has a `.help`. The checkbox style takes its label from the caller.
+    func testEveryIconOnlyButtonHasATooltip() throws {
+        let allowed: Set<String> = ["Styles.swift"]
+        let hasText = try NSRegularExpression(pattern: #"Text\(|\bLabel\(|Button\(""#)
+        var missing: [String] = []
+        var seen = 0
+        for (name, text) in try sourceFiles() where !allowed.contains(name) {
+            let lines = text.components(separatedBy: "\n")
+            for (i, line) in lines.enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard trimmed.hasPrefix("Button") else { continue }
+                let indent = line.count - line.drop(while: { $0 == " " }).count
+                var j = i + 1
+                while j < lines.count {
+                    let t = lines[j]
+                    let s = t.trimmingCharacters(in: .whitespaces)
+                    let k = t.count - t.drop(while: { $0 == " " }).count
+                    if s.isEmpty || k > indent || (k == indent && (s.hasPrefix(".") || s.hasPrefix("}") || s.hasPrefix("//"))) {
+                        j += 1
+                    } else { break }
+                }
+                let block = lines[i..<j].joined(separator: "\n")
+                guard block.contains("Image(systemName") else { continue }
+                let range = NSRange(location: 0, length: (block as NSString).length)
+                guard hasText.firstMatch(in: block, range: range) == nil else { continue }
+                seen += 1
+                if !block.contains(".help(") { missing.append("\(name):\(i + 1)") }
+            }
+        }
+        XCTAssertGreaterThan(seen, 5, "the scan found no icon-only buttons: pattern out of date?")
+        XCTAssertEqual(missing, [], "icon-only buttons without a tooltip")
+    }
+
     /// Any raw SwiftUI key binding outside the allowed ones bypasses the table.
     func testNoHandWrittenKeyboardShortcutLiteralsRemain() throws {
         let raw = try NSRegularExpression(pattern: #"\.keyboardShortcut\(\s*(\"|\.return|\.escape)"#)
