@@ -1368,7 +1368,10 @@ private extension ContentView {
             if store.snoozingThread != nil || store.snoozingChecked { return event }
             // The Calendar panel's keys: Escape while its popover is up,
             // Return and Space on its selected event (the last click there).
-            if store.calendarPanelOwnsKey(event) { return event }
+            if store.calendarPanelOwnsKey(event) {
+                if event.keyCode == 53 { CalendarEscTrace.log("mailbox monitor: Esc left to the Calendar panel") }
+                return event
+            }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {
@@ -1710,6 +1713,7 @@ private extension ContentView {
                 // must not turn the first Esc into a blur, or leaving a
                 // full-window conversation would cost two presses.
                 if TextFocus.isEditing(event.window?.firstResponder) {
+                    CalendarEscTrace.log("mailbox Esc ladder: blur text")
                     event.window?.makeFirstResponder(nil)
                     // Drop the `/` panel immediately on Esc (don't wait for
                     // the deferred blur dismiss used by mouse clicks).
@@ -1719,30 +1723,36 @@ private extension ContentView {
                 // Panel still up after the field already blurred (click-away
                 // grace window) — next Esc closes it.
                 if store.searchActive {
+                    CalendarEscTrace.log("mailbox Esc ladder: dismiss search panel")
                     store.dismissSearchPanel()
                     return nil
                 }
                 // Clear multi-select checks first (Gmail-style Esc ladder).
                 if !store.checkedThreadIds.isEmpty {
+                    CalendarEscTrace.log("mailbox Esc ladder: clear checks")
                     store.clearCheckedThreads()
                     return nil
                 }
                 // Exit full-app conversation before collapsing the pane.
                 if store.threadFocusMode {
+                    CalendarEscTrace.log("mailbox Esc ladder: leave thread focus")
                     store.threadFocusMode = false
                     return nil
                 }
                 // Next Esc drops an active search back to the plain inbox
                 // (so from the search field, Esc-Esc gets you home).
                 if !store.committedSearch.isEmpty || !store.searchText.isEmpty {
+                    CalendarEscTrace.log("mailbox Esc ladder: clear search")
                     store.clearSearch()
                     return nil
                 }
                 if layoutMode == .compactDetail {
+                    CalendarEscTrace.log("mailbox Esc ladder: clear selection")
                     store.clearSelection()
                     return nil
                 }
                 if !fullWindowThreads, !readingPaneHidden {
+                    CalendarEscTrace.log("mailbox Esc ladder: hide reading pane")
                     readingPaneHidden = true
                     return nil
                 }

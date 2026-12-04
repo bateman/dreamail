@@ -105,8 +105,15 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(help.appears(timeout: 5), "the help")
         XCTAssertTrue(text(help).contains("Private: only people who can change events"), text(help))
         app.typeKey(.escape, modifierFlags: [])
+        // What the window shows right after Esc; the app's `[esc-trace]`
+        // lines on stdout name each handler that saw it.
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "after Esc in the visibility help"
+        shot.lifetime = .keepAlways
+        add(shot)
         XCTAssertTrue(UITestWait.until(5) { !help.exists }, "the help closed")
-        XCTAssertTrue(element(app, "calendarPanelEditor").exists, "still editing")
+        XCTAssertTrue(element(app, "calendarPanelEditor").exists,
+                      "still editing; panel trail: \(text(element(app, "calendarPanelSelectionProbe")))")
 
         // Back up to the title, scrolled away for the "?".
         reveal(app, "calendarEditorTitle")
