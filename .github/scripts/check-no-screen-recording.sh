@@ -19,9 +19,9 @@ if [ "$logs" -eq 0 ]; then
   exit 1
 fi
 
-hits=$(grep -rlE 'Starting diagnostic screen recording|kXCTAttachmentScreenRecording' "$out" | wc -l | tr -d ' ')
-if [ "$hits" -ne 0 ]; then
-  echo "::error::XCTest recorded the screen ($hits of $logs session logs): the scheme setting did not take effect"
+pattern='Starting diagnostic screen recording|kXCTAttachmentScreenRecording'
+if grep -rqE "$pattern" "$out"; then
+  echo "::error::XCTest recorded the screen ($(grep -rlE "$pattern" "$out" | wc -l | tr -d ' ') of $logs session logs): the scheme setting did not take effect"
   exit 1
 fi
 echo "No screen recording in $logs XCTest session log(s)"
