@@ -19,7 +19,11 @@ if [ "$logs" -eq 0 ]; then
   exit 1
 fi
 
-pattern='Starting diagnostic screen recording|requesting to start screen recording|kXCTAttachmentScreenRecording'
+# "Starting diagnostic screen recording" is logged only when a recording
+# starts. Every test still logs "requesting to start screen recording", then
+# "Not starting diagnostic screen recording - system attachments are
+# disabled." when the scheme turns it off, so neither of those counts.
+pattern='Starting diagnostic screen recording|kXCTAttachmentScreenRecording'
 if grep -rqE --include="Session-*.log" "$pattern" "$out"; then
   echo "::error::XCTest recorded the screen ($(grep -rlE --include="Session-*.log" "$pattern" "$out" | wc -l | tr -d ' ') of $logs session logs): the scheme setting did not take effect"
   exit 1
