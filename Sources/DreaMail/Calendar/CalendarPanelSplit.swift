@@ -98,7 +98,7 @@ extension CalendarIntegration {
                          setup: WriteSetup, calendar: CalendarPanelCalendarRecord,
                          window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
         let changed = CalendarEventBody.fieldsChanged(from: old, to: draft) || guests || meet
-            || old.colorId != draft.colorId
+            || old.colorId != draft.colorId || CalendarEventBody.settingsChanged(from: old, to: draft)
         guard changed else { return CalendarPanelWriteResult(saved: true, message: nil) }
         let api = setup.client
         let context: SplitContext
