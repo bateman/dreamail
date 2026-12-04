@@ -1211,7 +1211,7 @@ extension MailStore {
             if !localDrafts.isEmpty { reloadLocalDrafts() }
             return
         }
-        // One refused draft never holds up the others (DEC-129): only a lost
+        // One refused draft never holds up the others (DEC-130): only a lost
         // connection or a sign-in to renew stops the run.
         var lastTried: LocalDraft?
         let report = await OutboxUpload.run(
