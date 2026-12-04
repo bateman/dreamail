@@ -25,6 +25,8 @@ enum HTMLAutolink {
     /// units and the link count are `PlainTextLinks`' own, over the whole
     /// document.
     static let maxNodes = 2_000
+    /// Bound on the text nodes the script walks, sent or not.
+    static let maxVisitedNodes = 100_000
 
     /// Ancestors whose text is left as written.
     static let skippedAncestors =
@@ -68,11 +70,13 @@ enum HTMLAutolink {
           if(!h||!document.body) return;
           var SKIP='\(skippedAncestors)';
           var HINT=/:\\/\\/|@|www\\./i;
-          var MAX_CHARS=\(PlainTextLinks.maxScanLength), MAX_NODES=\(maxNodes);
+          var MAX_CHARS=\(PlainTextLinks.maxScanLength), MAX_NODES=\(maxNodes), MAX_VISITED=\(maxVisitedNodes);
           var ON_LIGHT='\(HTMLBodyDarkMode.fgOnLightClass)', ON_DARK='\(HTMLBodyDarkMode.fgOnDarkClass)';
-          var nodes=[], texts=[], total=0;
+          var nodes=[], texts=[], total=0, visited=0;
           var w=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
           for(var n=w.nextNode(); n; n=w.nextNode()){
+            /* Skipped text counts too: a huge body stops the walk. */
+            if(++visited>MAX_VISITED) break;
             var t=n.data;
             if(t.length<5||!HINT.test(t)) continue;
             var p=n.parentElement;

@@ -36,6 +36,10 @@ final class HTMLAutolinkTests: XCTestCase {
         // Not a host, or part of a longer token.
         XCTAssertEqual(urls("www. and www.x and www.readme.md and x.www.example.com"), [])
         XCTAssertEqual(urls("a@www.example.com"), ["mailto:a@www.example.com"])
+        // User info before the host: an address, never a web link to the
+        // host after the `@`.
+        XCTAssertEqual(urls("www.bank.com@other.com/login"), ["mailto:www.bank.com@other.com"])
+        XCTAssertEqual(urls("www.example.com/u@x"), ["http://www.example.com/u@x"])
         // Inside a full URL: one link only.
         XCTAssertEqual(urls("https://www.example.com/x"), ["https://www.example.com/x"])
     }

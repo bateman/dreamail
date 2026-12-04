@@ -63,6 +63,9 @@ enum PlainTextLinks {
         var urlSpans: [NSRange] = []
         urlRegex.enumerateMatches(in: text, options: [], range: scan) { match, _, stop in
             guard let match else { return }
+            // `www.a.com@b.com` is an address, as in Gmail, not a web link
+            // whose host is `b.com`: leave it to the address pass.
+            if isBareWWWWithUserInfo(match.range, in: ns) { return }
             urlSpans.append(match.range)
             // A match that runs into the cap may be the front of a longer URL.
             if truncated, NSMaxRange(match.range) == scan.length { return }
@@ -125,6 +128,17 @@ enum PlainTextLinks {
             }
         }
         return r.length > 0 ? r : nil
+    }
+
+    /// A bare `www.` match with an `@` before its first `/`.
+    private static func isBareWWWWithUserInfo(_ range: NSRange, in ns: NSString) -> Bool {
+        guard range.length > 4,
+              ns.substring(with: NSRange(location: range.location, length: 4)).lowercased() == "www."
+        else { return false }
+        let at = ns.range(of: "@", options: [], range: range)
+        guard at.location != NSNotFound else { return false }
+        let slash = ns.range(of: "/", options: [], range: range)
+        return slash.location == NSNotFound || at.location < slash.location
     }
 
     /// `www.example.com/x` opens as `http://www.example.com/x`, as in Gmail,
