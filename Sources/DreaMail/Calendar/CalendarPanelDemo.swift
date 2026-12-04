@@ -138,8 +138,15 @@ enum CalendarPanelDemo {
 
     private static func calendarListJSON(account: String) -> Data {
         let items: [[String: Any]] = calendars.filter { $0.account == account }.map { c -> [String: Any] in
-            ["id": c.id, "summary": c.name, "primary": c.primary, "accessRole": c.role,
-             "backgroundColor": c.colorHex, "foregroundColor": "#ffffff", "selected": c.selected]
+            var entry: [String: Any] = ["id": c.id, "summary": c.name, "primary": c.primary, "accessRole": c.role,
+                                        "backgroundColor": c.colorHex, "foregroundColor": "#ffffff",
+                                        "selected": c.selected]
+            // Google's default for a calendar one can write to: a popup
+            // half an hour before (DEC-131).
+            if ["owner", "writer"].contains(c.role) {
+                entry["defaultReminders"] = [["method": "popup", "minutes": 30]]
+            }
+            return entry
         }
         return (try? JSONSerialization.data(withJSONObject: ["items": items])) ?? Data()
     }
@@ -456,7 +463,8 @@ enum CalendarPanelDemo {
             guard let master = edited[key(calendarId, series)] else { return item }
             if Self.beyondEnd(item, master: master) { return nil }
             var next = item
-            for field in ["summary", "location", "description", "colorId", "attendees"] {
+            for field in ["summary", "location", "description", "colorId", "attendees", "transparency",
+                          "visibility", "reminders"] {
                 next[field] = master[field]
             }
             func instant(_ value: Any?) -> Date? {
