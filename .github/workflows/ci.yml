@@ -60,6 +60,35 @@ jobs:
       - name: Shellcheck the shell scripts
         run: make shellcheck
 
+  # A pull request writes its plan rows, C-nn checks, changelog entry and
+  # DEC/version rows to its own fragment in docs/pending/, never to the
+  # shared documents, so merging one pull request does not put the others in
+  # conflict (docs/pending/README.md). Linux only, a few seconds.
+  shared-docs:
+    name: Shared docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its first parent, main.
+          fetch-depth: 2
+
+      # Every fragment well formed; no C-id, DEC or version used twice across
+      # the fragments and the shared documents.
+      - name: Check the pending fragments
+        run: python3 scripts/collect_docs.py --check
+
+      # Only a consolidation branch (`docs/collect-...`) edits the shared
+      # documents, and each branch edits only its own fragment. The branch
+      # name goes through the environment, never into the script text.
+      - name: Check that the shared documents are not edited directly
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || '' }}
+          BRANCH: ${{ github.head_ref }}
+        run: python3 .github/scripts/check-shared-docs.py "$BASE" "$BRANCH"
+
   # Whether the macOS jobs below have anything to do: not when every changed
   # file is documentation that neither the build nor a test reads
   # (.github/scripts/needs-build.py has the list). A pull request into main
@@ -482,7 +511,7 @@ jobs:
   # A failed, cancelled or timed-out job fails it.
   ci-result:
     name: CI result
-    needs: [workflow-hardening, changes, test, ui-test, ui-test-calendar, ui-test-chat]
+    needs: [workflow-hardening, shared-docs, changes, test, ui-test, ui-test-calendar, ui-test-chat]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

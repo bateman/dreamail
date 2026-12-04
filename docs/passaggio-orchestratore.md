@@ -96,10 +96,22 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
   controllata, e se è rossa si corregge subito),
   documenti, avviso alle sessioni che toccano gli stessi file perché
   riallineino a `main`.
-- I documenti li tiene l'orchestratore, non le sessioni: `CHANGELOG.md`
-  (sezione Unreleased, in inglese), `docs/piano-sviluppo.md` (tabella di stato e
-  lista di controllo manuale C-nn), `docs/registro-decisioni.md` (DEC-nnn, riga
-  di versione, intestazione "Versione:"). Push con
+- Documenti condivisi: `CHANGELOG.md` (sezione Unreleased, in inglese),
+  `docs/piano-sviluppo.md` (tabella di stato e lista di controllo manuale
+  C-nn), `docs/registro-decisioni.md` (DEC-nnn, riga di versione). Nessuna PR
+  li modifica direttamente: ogni sessione scrive le sue voci in un file suo,
+  `docs/pending/<branch con "/" sostituito da "-">.md`, nel formato di
+  `docs/pending/README.md` (la CI, job "Shared docs", rifiuta le modifiche
+  dirette e quelle al frammento di un altro branch). Nel compito a una
+  sessione indicare i numeri da usare (C-nn, DEC-nnn, versione), tenendo
+  conto dei frammenti già su `main` e di quelli delle PR aperte.
+  L'orchestratore li consolida con una PR da un branch `docs/collect-<data>`
+  (l'unico ammesso a toccare i documenti condivisi): `make docs-collect`,
+  commit, PR. La PR tocca solo documenti, quindi la CI salta i job macOS.
+  Intestazioni "Versione:" e "Ultimo aggiornamento:" del registro le
+  aggiorna lo script. I branch aperti il 3 dicembre 2026 (elenco
+  `GRANDFATHERED` in `.github/scripts/check-shared-docs.py`) si uniscono
+  come sono; togliere ciascun nome dopo la sua fusione. Push con
   `git -c push.negotiate=true push origin HEAD:main`.
 - Non indebolire mai test o controlli della CI; un cambio di comportamento può
   ripuntare un controllo ma ogni controllo esistente tiene una controparte

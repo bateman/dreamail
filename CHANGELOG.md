@@ -7,6 +7,16 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Create a calendar event from a message (behind the Calendar build
+  switch).** As in Gmail, a message's More menu (⋮) has "Create event"
+  when Google Calendar is connected with write access. It opens the
+  Calendar panel on the full event editor, filled in with the subject
+  (without "Re:" and "Fwd:"), the message's text and its sender, To and
+  Cc recipients as guests (never Bcc, never your own addresses), at the
+  next full hour. Nothing goes to Google until Save. For an encrypted
+  OpenPGP message the description stays empty, so its text never leaves
+  the Mac.
+
 - **Label chips in the conversation header work as in Gmail.** Each chip
   has two parts: click the name to search for every conversation with
   that label (the search field shows `label:projects-alpha-beta` for a
@@ -17,6 +27,11 @@ minor versions may still change behavior.
   chip is now shown too; its x archives, with Undo, as `e` does. Keyboard and VoiceOver reach the
   two parts separately. Search also understands `in:inbox`,
   `is:important` and `category:` typed by hand.
+- **VoiceOver no longer crashes DreaMail on the "VIA" row.** A message
+  that reached you as Bcc, through a list or a forward shows a "VIA" row in
+  the reading pane. Reading that row with VoiceOver (or any accessibility
+  tool) could make DreaMail quit. VoiceOver now reads the row as
+  "Delivered to …", and its text can still be selected.
 
 - **Settings stays above the mail window.** While DreaMail is active, the
   Settings window stays in front of the mail window even after a click on

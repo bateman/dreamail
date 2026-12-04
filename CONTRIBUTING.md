@@ -16,6 +16,12 @@ make demo      # same app with fictional demo mail (no signing needed)
 make checks    # shellcheck + Python script tests + CI pin checks (no Xcode)
 ```
 
+A pull request does not edit `CHANGELOG.md`, `docs/piano-sviluppo.md` or
+`docs/registro-decisioni.md` directly: it writes its entries to
+`docs/pending/<branch-with-dashes>.md` (format in
+[`docs/pending/README.md`](docs/pending/README.md)), and a consolidation pull
+request folds them in with `make docs-collect`.
+
 The Xcode project is **generated** from [`project.yml`](project.yml) by
 xcodegen — it is git-ignored, so never commit `DreaMail.xcodeproj`. Edit
 `project.yml` (targets, settings, dependencies) and re-run `xcodegen generate`.
