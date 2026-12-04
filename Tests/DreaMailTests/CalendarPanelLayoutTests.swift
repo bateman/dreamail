@@ -28,6 +28,18 @@ final class CalendarPanelLayoutTests: XCTestCase {
         XCTAssertEqual(Layout.clampedWidth(-50), 340)
     }
 
+    func testPanelMinimumIsLoweredOnlyForUITests() {
+        XCTAssertEqual(Layout.resolvedMinWidth(environment: [:]), 340)
+        XCTAssertEqual(Layout.resolvedMinWidth(environment: ["DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"]), 340)
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"]), 260)
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "500"]), 340,
+                       "never above the editor's width")
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "x"]), 340)
+    }
+
     func testPaneMinimumIsLoweredOnlyForUITests() {
         XCTAssertEqual(Layout.paneMinWidth, 360)
         XCTAssertEqual(Layout.resolvedPaneMinWidth(environment: [:]), 360)

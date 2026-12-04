@@ -43,6 +43,10 @@ struct CalendarEventEditor: View {
     let onMoreOptions: ((CalendarEventDraft) -> Void)?
     /// The panel's ↗: the same draft, as typed, in the large editor.
     var onExpand: ((CalendarEventDraft) -> Void)? = nil
+    /// The panel's x and ↗ (`CalendarPanelView`'s header, outside the
+    /// scrolling fields): each change asks to close or expand.
+    var closeTick = 0
+    var expandTick = 0
 
     /// Where the editor is: the quick-create popover, the Calendar panel
     /// in place of the day, or the large editor in a sheet.
@@ -100,8 +104,42 @@ struct CalendarEventEditor: View {
     private var problem: String? { CalendarEventBody.problem(committed) }
 
     var body: some View {
+        Group {
+            if layout == .panel {
+                // The fields scroll; Cancel and Save stay at the bottom.
+                VStack(spacing: 0) {
+                    ScrollView { fields.padding(16) }
+                    Divider()
+                    buttons
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    fields
+                    buttons
+                }
+                .padding(16)
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .frame(maxWidth: layout == .panel ? CGFloat.infinity : nil, alignment: .leading)
+        // A container: its identifier must not replace the fields' own.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
+        .onExitCommand { if layout == .panel { requestCancel() } }
+        .onChange(of: closeTick) { requestCancel() }
+        .onChange(of: expandTick) { onExpand?(committed) }
+        .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("calendarDiscardKeep")
+            Button("Discard", role: .destructive) { onCancel() }
+                .accessibilityIdentifier("calendarDiscardConfirm")
+        }
+    }
+
+    private var fields: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if layout == .panel { panelHeader }
             title
                 .padding(.bottom, 8)
             Divider()
@@ -134,20 +172,6 @@ struct CalendarEventEditor: View {
             Divider()
             row("calendar", "Calendar") { calendarRow }
             notes
-            buttons
-        }
-        .padding(16)
-        .frame(width: width, alignment: .leading)
-        .frame(maxWidth: layout == .panel ? CGFloat.infinity : nil, alignment: .leading)
-        // A container: its identifier must not replace the fields' own.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
-        .onExitCommand { if layout == .panel { requestCancel() } }
-        .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
-            Button("Cancel", role: .cancel) {}
-                .accessibilityIdentifier("calendarDiscardKeep")
-            Button("Discard", role: .destructive) { onCancel() }
-                .accessibilityIdentifier("calendarDiscardConfirm")
         }
     }
 
@@ -159,30 +183,6 @@ struct CalendarEventEditor: View {
         } else {
             onCancel()
         }
-    }
-
-    /// The panel's editor: expand (↗) and close (x) at the top right.
-    private var panelHeader: some View {
-        HStack(spacing: 10) {
-            Spacer()
-            if let onExpand {
-                Button { onExpand(committed) } label: {
-                    Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
-                }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Open in a larger editor")
-                .accessibilityIdentifier("calendarEditorExpand")
-            }
-            Button(action: requestCancel) {
-                Label("Close", systemImage: "xmark")
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .help("Close")
-            .accessibilityIdentifier("calendarEditorClose")
-        }
-        .padding(.bottom, 4)
     }
 
     /// One field: its grey icon in the fixed column, then the field.
@@ -568,7 +568,7 @@ struct CalendarEventEditor: View {
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(4)
-                .frame(height: layout == .sheet ? 110 : layout == .panel ? 80 : 60)
+                .frame(height: layout == .sheet ? 110 : 60)
                 .overlay(alignment: .topLeading) {
                     if draft.details.isEmpty {
                         Text("Add description")

@@ -15,7 +15,20 @@ enum CalendarPanelLayout {
     /// The event editor opens in the panel (DEC-129): 340 pt holds its
     /// rows without cutting a field (icon column, the date on its own
     /// line, the time chips, Cancel and Save). Wider by dragging.
-    static let minWidth: CGFloat = 340
+    /// UI tests only (`DREAMAIL_UI_TEST=1`) may lower it with
+    /// `DREAMAIL_CALENDAR_PANEL_MIN_WIDTH`: the three-pane layout tests need
+    /// the panel pushed on the 1,024 pt CI screen, where list and
+    /// conversation have about 720 pt between them.
+    static let minWidth: CGFloat = resolvedMinWidth(environment: ProcessInfo.processInfo.environment)
+
+    static func resolvedMinWidth(environment: [String: String]) -> CGFloat {
+        if environment["DREAMAIL_UI_TEST"] == "1",
+           let raw = environment["DREAMAIL_CALENDAR_PANEL_MIN_WIDTH"],
+           let value = Double(raw), value.isFinite, value > 0, value <= 340 {
+            return CGFloat(value)
+        }
+        return 340
+    }
     static let maxWidth: CGFloat = 480
     static let defaultWidth: CGFloat = 340
     /// The list column's minimum (`ContentView.mailboxLayout`).

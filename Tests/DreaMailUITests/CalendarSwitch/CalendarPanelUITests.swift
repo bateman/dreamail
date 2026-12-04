@@ -224,12 +224,16 @@ final class CalendarPanelUITests: XCTestCase {
     /// Three panes with the sidebar open and the conversation's minimum at
     /// 20 pt, the list made wide enough that it gives its full share.
     private func launchThreePanes() -> XCUIApplication? {
-        let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"],
+        // The panel's minimum lowered to its pre-DEC-129 260 pt: the CI
+        // screen leaves list and conversation about 720 pt, short of
+        // 420 + 20 + 340, and these tests are about pushing.
+        let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20",
+                               "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"],
                          args: ["-readingPaneHidden", "NO", "-sidebarHidden", "NO",
-                                "-calendarPanelWidth", "340"])
+                                "-calendarPanelWidth", "260"])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 10), "the sidebar is open")
         guard let before = columns(app, "launch") else { return nil }
-        // 72 % list: 340 pt then come 72 % from the list without taking it
+        // 72 % list: 260 pt then come 72 % from the list without taking it
         // below its 420 pt minimum (list + pane is about 900 pt on CI).
         let total = before.list + before.pane
         drag(dividers(app)[1], by: (0.72 * total - before.list).rounded())
@@ -367,8 +371,8 @@ final class CalendarPanelUITests: XCTestCase {
     func testRelaunchDoesNotTakeTheWidthTwice() {
         guard let first = launchThreePanes() else { return }
         quitAndWait(first)
-        let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"]
-        let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "340"]
+        let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"]
+        let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "260"]
         // Whatever the split view keeps across launches, with no panel.
         let second = launch(env: env, args: args, keepDefaults: true)
         XCTAssertTrue(element(second, "composeButton").appears(timeout: 10), "the sidebar is open")

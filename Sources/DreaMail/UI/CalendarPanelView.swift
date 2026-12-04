@@ -65,6 +65,9 @@ struct CalendarPanelView: View {
     /// The editor in the panel, in place of the day (DEC-129): "+",
     /// Edit, "More options" and "Create event" from a message open it.
     @State private var inline: Editing?
+    /// The panel editor's x and ↗, passed down to the editor.
+    @State private var inlineCloseTick = 0
+    @State private var inlineExpandTick = 0
     @State private var pendingPrompt: CalendarGuestPrompt?
     @State private var pendingWrite: PendingWrite?
     /// The guest prompt is up; `promptAnswer` is its button's choice, read
@@ -198,7 +201,12 @@ struct CalendarPanelView: View {
             if integration.panelUndo != nil { undoBanner }
             if let writeMessage { writeBanner(writeMessage) }
             if let item = inline {
-                inlineEditor(item)
+                // Two elements, the header and the editor: the panel's
+                // identifier stays on the panel, never on a lone child.
+                inlineHeader
+                Divider()
+                editor(item, binding: Binding(get: { inline?.draft ?? item.draft },
+                                              set: { inline?.draft = $0 }))
             } else {
                 Divider()
                 allDayBand
@@ -805,6 +813,32 @@ struct CalendarPanelView: View {
         }
     }
 
+    /// The editor in the panel: expand (↗) and close (x), above its
+    /// scrolling fields, as Gmail's side panel.
+    private var inlineHeader: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button { inlineExpandTick += 1 } label: {
+                Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .help("Open in a larger editor")
+            .accessibilityIdentifier("calendarEditorExpand")
+            Button { inlineCloseTick += 1 } label: {
+                Label("Close", systemImage: "xmark")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .help("Close")
+            .accessibilityIdentifier("calendarEditorClose")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("calendarPanelEditor")
+    }
+
     @ViewBuilder
     private func editor(_ item: Editing, binding: Binding<CalendarEventDraft>) -> some View {
         let permissions = item.original.map { integration.panelPermissions($0, calendars: calendars,
@@ -855,18 +889,9 @@ struct CalendarPanelView: View {
                 large.layout = .sheet
                 inline = nil
                 sheet = large
-            })
-    }
-
-    /// The editor in the panel, in place of the day; it scrolls when the
-    /// panel is short.
-    private func inlineEditor(_ item: Editing) -> some View {
-        ScrollView {
-            editor(item, binding: Binding(get: { inline?.draft ?? item.draft },
-                                          set: { inline?.draft = $0 }))
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("calendarPanelEditor")
+            },
+            closeTick: item.layout == .panel ? inlineCloseTick : 0,
+            expandTick: item.layout == .panel ? inlineExpandTick : 0)
     }
 
     private func sendPendingDelete() {
