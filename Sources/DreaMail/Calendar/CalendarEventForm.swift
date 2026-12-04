@@ -174,34 +174,6 @@ enum CalendarZoneChoices {
     }
 }
 
-extension CalendarZoneChoices {
-    /// A timed event moved to another zone as Google Calendar does: its
-    /// start and end keep their clock time and date, now in `id`. An
-    /// all-day event only takes the zone (it has no time).
-    static func moving(_ draft: CalendarEventDraft, to id: String,
-                       fallback: TimeZone = .current) -> CalendarEventDraft {
-        var moved = draft
-        moved.timeZone = id
-        guard !draft.isAllDay, let target = TimeZone(identifier: id) else { return moved }
-        let source = TimeZone(identifier: draft.timeZone) ?? fallback
-        moved.start = CalendarEventDraft.sameClock(draft.start, from: source, to: target)
-        moved.end = CalendarEventDraft.sameClock(draft.end, from: source, to: target)
-        return moved
-    }
-}
-
-extension CalendarEventDraft {
-    /// The same date and clock time as `date` in `from`, read in `to`.
-    static func sameClock(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
-        var source = Calendar(identifier: .gregorian)
-        source.timeZone = from
-        var target = Calendar(identifier: .gregorian)
-        target.timeZone = to
-        let parts = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        return target.date(from: parts) ?? date
-    }
-}
-
 // MARK: - Meeting link pasted in the place or description
 
 /// A Zoom, Teams, Meet, Webex (or other known conferencing) link someone pasted into an event's place

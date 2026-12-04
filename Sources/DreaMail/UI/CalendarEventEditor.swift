@@ -313,12 +313,12 @@ struct CalendarEventEditor: View {
     private var zoneLink: some View {
         Menu {
             let mac = Calendar.current.timeZone.identifier
-            Button("Mac's time zone (\(mac))") { draft = CalendarZoneChoices.moving(draft, to: mac) }
+            Button("Mac's time zone (\(mac))") { draft = draft.movingZone(to: mac) }
             Divider()
             ForEach(CalendarZoneChoices.all, id: \.0) { entry in
                 Menu(entry.0) {
                     ForEach(entry.1, id: \.self) { id in
-                        Button(id) { draft = CalendarZoneChoices.moving(draft, to: id) }
+                        Button(id) { draft = draft.movingZone(to: id) }
                     }
                 }
             }

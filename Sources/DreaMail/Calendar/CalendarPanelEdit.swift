@@ -121,6 +121,29 @@ struct CalendarEventDraft: Equatable, Sendable {
         colorId = record.colorId
     }
 
+    /// Moved to another zone as Google Calendar does (the editor's time
+    /// zone link): a timed event's start and end keep their date and clock
+    /// time, now in `id`. An all-day event only takes the zone.
+    func movingZone(to id: String, fallback: TimeZone = .current) -> CalendarEventDraft {
+        var moved = self
+        moved.timeZone = id
+        guard !isAllDay, let target = TimeZone(identifier: id) else { return moved }
+        let source = TimeZone(identifier: timeZone) ?? fallback
+        moved.start = Self.sameClock(start, from: source, to: target)
+        moved.end = Self.sameClock(end, from: source, to: target)
+        return moved
+    }
+
+    /// The same date and clock time as `date` in `from`, read in `to`.
+    static func sameClock(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
+        var source = Calendar(identifier: .gregorian)
+        source.timeZone = from
+        var target = Calendar(identifier: .gregorian)
+        target.timeZone = to
+        let parts = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return target.date(from: parts) ?? date
+    }
+
     /// Midnight in `to` of the calendar day `date` falls on in `from`.
     static func sameDay(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
         var source = Calendar(identifier: .gregorian)

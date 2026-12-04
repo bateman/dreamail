@@ -157,11 +157,12 @@ final class CalendarEventFormTests: XCTestCase {
         allDayNew.timeZone = "America/New_York"
         XCTAssertFalse(CalendarEventBody.zoneChanged(from: allDay, to: allDayNew), "an all-day event has no zone")
         // As Google Calendar: 10:00 Rome becomes 10:00 New York, same day.
-        let moved = CalendarZoneChoices.moving(old, to: "America/New_York")
+        let moved = old.movingZone(to: "America/New_York")
         XCTAssertEqual(moved.timeZone, "America/New_York")
-        XCTAssertEqual(moved.start, date("2026-12-04T14:00:00Z"), "09:00Z is 10:00 in Rome; 10:00 in New York")
-        XCTAssertEqual(moved.end, date("2026-12-04T15:00:00Z"), "the length is kept")
-        let allDayMoved = CalendarZoneChoices.moving(allDay, to: "America/New_York")
+        XCTAssertEqual(moved.start, date("2026-12-04T15:00:00Z"),
+                       "09:00Z is 10:00 in Rome (UTC+1); 10:00 in New York (UTC-5) is 15:00Z")
+        XCTAssertEqual(moved.end, date("2026-12-04T16:00:00Z"), "the length is kept")
+        let allDayMoved = allDay.movingZone(to: "America/New_York")
         XCTAssertEqual(allDayMoved.start, allDay.start, "an all-day event keeps its days")
         let regions = CalendarZoneChoices.regions(["Europe/Rome", "America/New_York", "Europe/Berlin", "UTC"])
         XCTAssertEqual(regions.map(\.0), ["America", "Europe"])
