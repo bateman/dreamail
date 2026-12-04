@@ -227,6 +227,9 @@ targets:
       base:
         SWIFT_VERSION: 5.10
         GENERATE_INFOPLIST_FILE: true
+        # UITestBundleObserver: opens the runner's CoreGraphics connection
+        # before the first test (see its comment).
+        INFOPLIST_KEY_NSPrincipalClass: DreaMailUITestBundleObserver
 schemes:
   DreaMail:
     build:
