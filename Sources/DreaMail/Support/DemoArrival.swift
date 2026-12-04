@@ -35,7 +35,7 @@ enum DemoArrival {
             var message = last
             message.id = "\(last.id)-arrival"
             message.gmailId = "\(last.gmailId)-arrival"
-            message.date = Date()
+            message.date = AppClock.now
             message.snippet = snippet
             message.bodyText = snippet
             message.bodyHTML = nil

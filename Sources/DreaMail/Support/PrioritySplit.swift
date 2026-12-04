@@ -24,7 +24,7 @@ enum PrioritySplit {
 
     /// Cutoff for the Priority recency window. `days <= 0` means no window
     /// (all starred / IMPORTANT qualify by mode alone).
-    static func cutoff(days: Int, now: Date = Date()) -> Date? {
+    static func cutoff(days: Int, now: Date = AppClock.now) -> Date? {
         guard days > 0 else { return nil }
         return now.addingTimeInterval(-TimeInterval(days) * 86_400)
     }
