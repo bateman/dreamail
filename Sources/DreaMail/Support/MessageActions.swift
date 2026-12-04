@@ -22,6 +22,7 @@ enum MessageActions {
         case reportSpam
         case reportNotSpam
         case filterLikeThis
+        case createEvent
         case print
         case downloadMessage
         case showOriginal
@@ -38,6 +39,10 @@ enum MessageActions {
         /// discarded draft). Nothing that acts on the conversation is
         /// offered: its live messages are not on screen (DEC-081).
         var isTrashed: Bool
+        /// "Create event" (Calendar side panel, §11): the build switch on
+        /// and Calendar connected for the message's account with a grant
+        /// that writes events.
+        var canCreateEvent = false
     }
 
     /// The menu's groups, as Gmail draws them with a divider between:
@@ -59,7 +64,9 @@ enum MessageActions {
         if !context.isTrashed {
             sender.append(context.threadInSpam ? .reportNotSpam : .reportSpam)
         }
-        let message: [MenuItem] = [.filterLikeThis, .print, .downloadMessage, .showOriginal]
+        var message: [MenuItem] = [.filterLikeThis]
+        if context.canCreateEvent { message.append(.createEvent) }
+        message += [.print, .downloadMessage, .showOriginal]
         return [answer, state, sender, message].filter { !$0.isEmpty }
     }
 
@@ -74,6 +81,7 @@ enum MessageActions {
         case .replyAll: return "Reply all"
         case .forward: return "Forward"
         case .filterLikeThis: return "Filter messages like this"
+        case .createEvent: return "Create event"
         case .deleteMessage: return "Delete"
         case .blockSender: return "Block \"\(senderName)\""
         case .unblockSender: return "Unblock \"\(senderName)\""
@@ -93,6 +101,7 @@ enum MessageActions {
         case .replyAll: return "arrowshape.turn.up.left.2"
         case .forward: return "arrowshape.turn.up.right"
         case .filterLikeThis: return "line.3.horizontal.decrease.circle"
+        case .createEvent: return "calendar.badge.plus"
         case .deleteMessage: return "trash"
         case .blockSender: return "nosign"
         case .unblockSender: return "checkmark.circle"
