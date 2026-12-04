@@ -17,7 +17,8 @@ import GRDB
 //    read back first: ended means saved, unchanged means undone.
 //    Delete: only the patch.
 // 3. Events changed on their own after the split that Google still lists
-//    under the old series are deleted (`sendUpdates=none`), so they do not
+//    under the old series are deleted (nobody told after an edit; after a
+//    delete, as the user chose), so they do not
 //    show beside the new series [A: whether Google drops them itself].
 //
 // The rule handling is pure (`CalendarRecurrenceSplit`); this file only
@@ -154,7 +155,7 @@ extension CalendarIntegration {
             }
         }
         // 3. What Google still lists of the old series after the split.
-        if await !clearLeftovers(event, seriesId: seriesId, context: context, client: api) {
+        if await !clearLeftovers(event, seriesId: seriesId, context: context, notify: .none, client: api) {
             message = message ?? Self.splitLeftoversMessage
         }
         await panelRefresh(accountId: event.accountId, window: window, zone: zone)
@@ -198,7 +199,8 @@ extension CalendarIntegration {
                 return await writeFailure(error, accountId: event.accountId, window: window, zone: zone)
             }
         }
-        let cleared = await clearLeftovers(event, seriesId: seriesId, context: context, client: api)
+        // Their guests hear of it as the user chose for the delete.
+        let cleared = await clearLeftovers(event, seriesId: seriesId, context: context, notify: notify, client: api)
         await panelRefresh(accountId: event.accountId, window: window, zone: zone)
         return CalendarPanelWriteResult(saved: true, message: cleared ? nil : Self.splitLeftoversMessage)
     }
@@ -300,10 +302,12 @@ extension CalendarIntegration {
 
     /// Events of the old series Google still lists from the split on, once
     /// its rule ended: changed events whose day the rule no longer has.
-    /// Deleted without telling anyone (the new series told them). False
-    /// when one could not be read or deleted.
+    /// After an edit nobody is told (the new series invited them); after
+    /// a delete, as the user chose. Only events from the instance's own
+    /// original start on, each under its ETag. False when one could not be
+    /// read or deleted.
     private func clearLeftovers(_ event: CalendarPanelEventRecord, seriesId: String, context: SplitContext,
-                                client api: CalendarClient) async -> Bool {
+                                notify: CalendarClient.SendUpdates, client api: CalendarClient) async -> Bool {
         let span = DateInterval(start: context.split.originalStart.addingTimeInterval(-Self.splitLookBack),
                                 duration: Self.splitHorizon)
         guard let page = try? await api.seriesInstances(calendarId: event.calendarId, seriesId: seriesId,
@@ -311,11 +315,12 @@ extension CalendarIntegration {
         var clean = !page.truncated
         for left in page.events where left.status != "cancelled" {
             guard let original = left.originalStartTime ?? left.start,
-                  let day = Self.splitDay(original, zone: context.series.zone),
-                  day >= context.split.originalDay else { continue }
+                  let at = Self.splitInstant(original, zone: context.series.zone),
+                  at >= context.split.originalStart else { continue }
+            guard let etag = left.etag else { clean = false; continue }
             do {
-                try await api.deleteEvent(calendarId: event.calendarId, eventId: left.id, etag: left.etag ?? "*",
-                                          sendUpdates: .none)
+                try await api.deleteEvent(calendarId: event.calendarId, eventId: left.id, etag: etag,
+                                          sendUpdates: notify)
             } catch CalendarError.http(let code, _) where code == 404 || code == 410 {
                 continue
             } catch {

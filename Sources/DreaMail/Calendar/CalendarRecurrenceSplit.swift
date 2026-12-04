@@ -149,16 +149,24 @@ enum CalendarRecurrenceSplit {
         static let frequencies: Set<String> = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"]
 
         var freq: String { (self["FREQ"] ?? "").uppercased() }
-        var interval: Int { self["INTERVAL"].flatMap(Int.init).map { max($0, 1) } ?? 1 }
+        var interval: Int { self["INTERVAL"].flatMap(Int.init).map { min(max($0, 1), Self.maxNumber) } ?? 1 }
         var count: Int? { self["COUNT"].flatMap(Int.init) }
+
+        /// INTERVAL and COUNT past this are refused: the rule comes from
+        /// whoever owns the series, and no arithmetic may overflow.
+        static let maxNumber = 10_000
 
         /// Every part understood, and a daily or longer frequency.
         var supported: Bool {
             Self.frequencies.contains(freq) && parts.allSatisfy { Self.known.contains($0.key) }
                 && byDay != nil && byMonthDay != nil && byMonth != nil
-                && (self["INTERVAL"] == nil || Int(self["INTERVAL"] ?? "") != nil)
-                && (self["COUNT"] == nil || (count ?? 0) > 0)
+                && (self["INTERVAL"] == nil || (1...Self.maxNumber).contains(Int(self["INTERVAL"] ?? "") ?? 0))
+                && (self["COUNT"] == nil || (1...Self.maxNumber).contains(count ?? 0))
         }
+
+        /// Parts that make several events a day: never split here, where
+        /// a day names an event.
+        var subDaily: Bool { parts.contains { ["BYHOUR", "BYMINUTE", "BYSECOND"].contains($0.key) } }
 
         /// `BYDAY`: an optional ordinal (`2MO`, `-1FR`) and a weekday.
         var byDay: [(ordinal: Int?, weekday: Int)]? {
@@ -362,7 +370,7 @@ enum CalendarRecurrenceSplit {
         // One rule, no RDATE or EXRULE: what Google's editor makes.
         guard rules.count == 1, var rule = rules.first,
               others.allSatisfy({ $0.uppercased().hasPrefix("EXDATE") }) else { throw Problem.unsupported }
-        guard Rule.frequencies.contains(rule.freq) else { throw Problem.unsupported }
+        guard Rule.frequencies.contains(rule.freq), !rule.subDaily else { throw Problem.unsupported }
         let original = rule
 
         rule["COUNT"] = nil
@@ -373,8 +381,9 @@ enum CalendarRecurrenceSplit {
 
         let shift = start.day.ordinal - split.originalDay.ordinal
         var next = try remap(original, shift: shift, to: start.day)
-        if let count = original.count {
-            guard let before = expand(original, start: series.firstDay, limit: count + 1,
+        if original["COUNT"] != nil {
+            guard original.supported, let count = original.count,
+                  let before = expand(original, start: series.firstDay, limit: count + 1,
                                       while: { $0 < split.originalDay }) else { throw Problem.unsupported }
             // The instance exists, so it is within COUNT.
             next["COUNT"] = String(max(count - before.count, 1))

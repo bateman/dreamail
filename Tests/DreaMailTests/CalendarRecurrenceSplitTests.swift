@@ -229,6 +229,9 @@ final class CalendarRecurrenceSplitTests: XCTestCase {
         for recurrence in [["RRULE:FREQ=DAILY", "RRULE:FREQ=WEEKLY"],
                            ["RRULE:FREQ=DAILY", "RDATE;VALUE=DATE:20270101"],
                            ["RRULE:FREQ=HOURLY;INTERVAL=4"],
+                           ["RRULE:FREQ=DAILY;BYHOUR=9,15"],
+                           ["RRULE:FREQ=WEEKLY;COUNT=9223372036854775807"],
+                           ["RRULE:FREQ=DAILY;INTERVAL=9223372036854775807;COUNT=3"],
                            ["EXDATE;VALUE=DATE:20270101"]] {
             XCTAssertThrowsError(try Split.plan(series(recurrence, first: "20261201"), split: split("20261205"),
                                                 new: timed("20261205")), "\(recurrence)") {

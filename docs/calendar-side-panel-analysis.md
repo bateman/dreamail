@@ -905,8 +905,10 @@ be kept." (Google web keeps them "in many cases", Google Developers blog,
 December 2013; rebuilding them through the API would take a write and a
 notice per event); for a delete "“This and following events” ends the
 series before this event." It is
-offered only where the user may split: an edit with `editFields`, a
-delete that is not a guest's "remove from my calendar"; never for an
+offered only where the user may split: an edit by the organizer with
+the whole guest list in hand (a guest who may modify would become the
+new series' organizer), a delete that is not a guest's "remove from my
+calendar"; never for an
 RSVP (an answer is the instance's or the series'). Before the dialog
 the panel reads the instance and the master: on the series' first
 event (its `originalStartTime` day is the master's first day) the
@@ -929,7 +931,9 @@ only for what Google's editor makes: DAILY, WEEKLY, MONTHLY, YEARLY
 with INTERVAL, BYDAY, BYMONTHDAY, BYMONTH, WKST; a sub-daily FREQ,
 several RRULEs, RDATE or EXRULE are refused before any write, and
 `BYSETPOS` or another unknown part only where COUNT or a day change
-needs it. Times and zones: days are read in the series' own zone
+needs it; BYHOUR/BYMINUTE/BYSECOND always, and INTERVAL or COUNT above
+10,000 wherever they are read (a rule is the series owner's text, so no
+arithmetic may overflow). Times and zones: days are read in the series' own zone
 (`start.timeZone`, else the calendar's), the new series' wall clock in
 the event's zone, so a split across a DST change keeps the hour.
 Deleted events after the split (cancelled instances from
@@ -950,10 +954,12 @@ master is read back: ended counts as saved, unchanged is undone; a
 failed undo says "The following events were saved as a new series, but
 the original series could not be ended. Check Google Calendar." Last,
 events Google still lists under the old series from the split on
-(changed on their own) are deleted with `sendUpdates=none` [A: whether
-Google drops them itself when the rule ends; to check on C-123]. A
-delete "this and following" is the master's patch alone (with the
-cancel prompt's choice), then the same clean-up; meanwhile the events
+(changed on their own) are deleted, each under its ETag, from the instance's original start on
+(`sendUpdates=none` after an edit, whose new series invited the guests;
+the cancel prompt's choice after a delete) [A: whether Google drops
+them itself when the rule ends; to check on C-123]. A delete "this and
+following" is the master's patch alone (with the cancel prompt's
+choice), then the same clean-up; meanwhile the events
 from the instance on stay hidden behind "Event deleted · Undo". The
 demo's stand-up now began two weeks ago, so the option shows from
 today; the demo expands created series and honours `UNTIL`.

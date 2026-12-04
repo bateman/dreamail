@@ -368,7 +368,7 @@ struct CalendarPanelView: View {
         let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
         let splittable: Bool
         switch write.kind {
-        case .update: splittable = p.editFields
+        case .update: splittable = p.editFields && record.organizerIsSelf && !record.attendeesOmitted
         case .delete: splittable = p.delete && !p.deleteRemovesOwnCopyOnly
         case .create, .respond: splittable = false
         }

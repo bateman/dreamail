@@ -739,9 +739,11 @@ extension CalendarIntegration {
             CalendarGuestPrompt.forUpdate(from: old, to: draft, hadHiddenGuests: event.guestsHidden
                                               || event.attendeesOmitted) == nil ? .none : sendUpdates
         if let seriesId = event.recurringEventId, scope == .thisAndFollowing {
-            // The split rewrites the series: the organizer's (or a guest's
-            // who may change it) to make.
-            guard let source = sourceCalendar, p.editFields else {
+            // The split rewrites the series and its guest list: the
+            // organizer's alone (a guest would become the new series'
+            // organizer), and only with the whole guest list in hand.
+            guard let source = sourceCalendar, p.editFields, event.organizerIsSelf,
+                  !event.attendeesOmitted, !event.guestsHidden else {
                 return .refused(p.note ?? Self.notAllowedMessage)
             }
             return await updateFollowing(event, seriesId: seriesId, from: old, to: draft, guests: guests,
