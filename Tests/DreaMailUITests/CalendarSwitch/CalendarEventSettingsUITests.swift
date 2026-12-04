@@ -43,10 +43,34 @@ final class CalendarEventSettingsUITests: XCTestCase {
         element.value as? String ?? element.label
     }
 
+    /// The panel's fields scroll under Cancel and Save, which stay at the
+    /// bottom: a field below them is not under the pointer (on CI the "?"
+    /// sat at y 675–688 of a window ending at 688, and its click hit the
+    /// panel). The editor scrolls until the field is wholly above the
+    /// buttons.
+    private func reveal(_ app: XCUIApplication, _ id: String) {
+        let target = element(app, id)
+        XCTAssertTrue(target.appears(timeout: 5), id)
+        let save = element(app, "calendarEditorSave")
+        let editor = element(app, "calendarEventEditor")
+        func clear() -> Bool { target.frame.maxY <= save.frame.minY - 8 && target.frame.minY > editor.frame.minY }
+        var delta: CGFloat = -60
+        for _ in 0..<12 where !clear() {
+            // Up when it is under the buttons, down when above the fields.
+            let wantsUp = target.frame.maxY > save.frame.minY - 8
+            let before = target.frame.minY
+            editor.scroll(byDeltaX: 0, deltaY: delta)
+            let after = target.frame.minY
+            // The other way when this one did not move it where it must go.
+            if wantsUp ? after >= before : after <= before { delta = -delta }
+        }
+        XCTAssertTrue(clear(), "\(id) above Cancel and Save: \(target.frame) vs \(save.frame)")
+    }
+
     /// A pop-up menu's choice.
     private func choose(_ app: XCUIApplication, _ id: String, _ item: String) {
+        reveal(app, id)
         let menu = element(app, id)
-        XCTAssertTrue(menu.appears(timeout: 5), id)
         menu.click()
         let entry = app.menuItems[item]
         XCTAssertTrue(entry.appears(timeout: 5), "\(item) in \(id)")
@@ -75,6 +99,7 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertFalse(element(app, "calendarEditorNotification.1").exists, "one, as the calendar has")
 
         // The "?": Google's help on visibility; Esc closes only the help.
+        reveal(app, "calendarEditorVisibilityHelp")
         element(app, "calendarEditorVisibilityHelp").click()
         let help = element(app, "calendarEditorVisibilityHelpText")
         XCTAssertTrue(help.appears(timeout: 5), "the help")
@@ -83,6 +108,8 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !help.exists }, "the help closed")
         XCTAssertTrue(element(app, "calendarPanelEditor").exists, "still editing")
 
+        // Back up to the title, scrolled away for the "?".
+        reveal(app, "calendarEditorTitle")
         let title = element(app, "calendarEditorTitle")
         title.click()
         title.typeText("Focus block")
@@ -91,10 +118,12 @@ final class CalendarEventSettingsUITests: XCTestCase {
 
         // The rows: a second one added, the first one's unit changed, then
         // the second removed.
+        reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
         choose(app, "calendarEditorNotificationUnit.0", "hours")
+        reveal(app, "calendarEditorNotificationRemove.1")
         element(app, "calendarEditorNotificationRemove.1").click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
 
