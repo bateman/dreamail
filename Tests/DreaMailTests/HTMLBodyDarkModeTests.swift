@@ -7,6 +7,13 @@ final class HTMLBodyDarkModeTests: XCTestCase {
         XCTAssertTrue(css.contains("#e6e6e6"))
     }
 
+    func testBodyDefaultsToArialSansSerif() {
+        let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
+        // Low-specificity `body` rule: author fonts always win; pre/code/tt
+        // keep the UA monospace (they do not inherit the body font).
+        XCTAssertTrue(css.contains("body { font: 14px Arial, Helvetica, sans-serif;"))
+    }
+
     func testLinksAreBidiIsolated() {
         let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
         // Hebrew/Arabic + bare URLs must not shred under UBA in the pane.
