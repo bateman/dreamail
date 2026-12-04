@@ -836,18 +836,32 @@ class CIWorkflowShapeTests(unittest.TestCase):
         self.assertIsNotNone(job, f"no {name} job in ci.yml")
         return job["body"]
 
-    def test_main_and_release_runs_are_never_cancelled(self):
-        # A run on main or a tag gets a group of its own (its run id); every
-        # other run shares its branch's group; a fork's pull request is `pr:N`.
+    def test_main_push_runs_share_a_group_and_release_runs_are_never_cancelled(self):
+        # A push run on main shares `push:main` (a newer push cancels it); a
+        # manual run on main or a run on a tag gets a group of its own (its
+        # run id); every other run shares its branch's group; a fork's pull
+        # request is `pr:N`. No branch name can hold a colon.
         group = re.search(r"^concurrency:\n  group: (.+)\n  cancel-in-progress: true$",
                           self.TEXT, re.M)
         self.assertIsNotNone(group, "ci.yml lost its top-level concurrency block")
-        self.assertIn("(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))"
-                      " && format('run:{0}', github.run_id) ||", group[1])
+        self.assertIn("${{ github.event_name == 'push' && github.ref == 'refs/heads/main'"
+                      " && 'push:main' || (github.ref == 'refs/heads/main' || "
+                      "startsWith(github.ref, 'refs/tags/')) && format('run:{0}', "
+                      "github.run_id) ||", group[1])
         self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request"
                       ".head.repo.full_name != github.repository) && format('pr:{0}', "
                       "github.event.pull_request.number) ||", group[1])
         self.assertTrue(group[1].endswith("|| github.head_ref || github.ref_name }}"), group[1])
+
+    def test_a_cancellable_main_run_compares_with_the_last_green_push_run(self):
+        # Push runs on main cancel each other, so each compares with the last
+        # commit whose push run passed, never with the commit before the push.
+        body = self.job("changes")
+        self.assertNotIn("github.event.before", body)
+        self.assertIn("      actions: read\n", body)
+        self.assertIn("event=push&status=success", body)
+        self.assertIn("^[0-9a-f]{40}$", body)
+        self.assertIn("github.event_name == 'push' && steps.green.outputs.sha || ''", body)
 
     def test_a_pull_request_run_is_the_whole_ci(self):
         # The UI shards run on every event, skipped only with the unit tests

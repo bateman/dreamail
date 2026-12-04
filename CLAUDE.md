@@ -61,7 +61,8 @@ of trains, and so do branches allowed to edit the shared documents
   the orchestrator the branch, its head and the pull request text.
 - When at least 2 branches wait, the orchestrator builds `ci/train-N` from
   `origin/main` by merging their heads, without rebasing, in the order it
-  chooses: CI and test fixes first. With a single branch waiting, it opens
+  chooses: CI and test fixes first, and a branch built on another branch of
+  the train after that branch. With a single branch waiting, it opens
   that pull request alone instead.
 - Before the push it runs `make docs-check` on the train, and
   `.github/scripts/check-shared-docs.py origin/main <branch>` on each
@@ -72,8 +73,9 @@ of trains, and so do branches allowed to edit the shared documents
 - Green train: the orchestrator opens each pull request at the head the
   train carried, cancels its CI at once (the train verified that head) and
   squash-merges them in train order. Then the train is closed and its
-  branch deleted. Every CI run on `main` after the merges must still be
-  green.
+  branch deleted. A push to `main` cancels the push run before it, and each
+  run compares with the last green push run, so only the run of the last
+  merge finishes and it judges them all. It must be green.
 - Red train: the culprit (the branch whose files or tests the failure
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
   built without it. One re-run per job, as always.
