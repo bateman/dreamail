@@ -64,8 +64,10 @@ struct CalendarReminder: Codable, Equatable, Hashable, Sendable {
         "\(count) \(count == 1 ? unit.singular : unit.plural) before" + (method == Self.email ? ", by email" : "")
     }
 
+    /// A typed count: never negative, and bounded before the product so a
+    /// huge number cannot overflow; past four weeks it is `problem`.
     func with(count: Int, unit: CalendarReminderUnit) -> CalendarReminder {
-        CalendarReminder(method: method, minutes: max(count, 0) * unit.rawValue)
+        CalendarReminder(method: method, minutes: min(max(count, 0), Self.maxMinutes + 1) * unit.rawValue)
     }
 
     /// Google's entry, or nil for one this code does not write back as it

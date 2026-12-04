@@ -38,6 +38,9 @@ final class CalendarEventSettingsTests: XCTestCase {
         XCTAssertEqual(row.with(count: 2, unit: .hours), CalendarReminder(method: CalendarReminder.email, minutes: 120))
         XCTAssertEqual(row.with(count: 3, unit: .weeks).minutes, 30_240)
         XCTAssertEqual(row.with(count: -1, unit: .days).minutes, 0, "never after the start")
+        let huge = row.with(count: Int.max, unit: .weeks)
+        XCTAssertGreaterThan(huge.minutes, CalendarReminder.maxMinutes, "no overflow, and refused")
+        XCTAssertNotNil(CalendarReminders.edited([huge]).problem)
         XCTAssertEqual(CalendarReminder.added, CalendarReminder(method: "popup", minutes: 30))
     }
 
