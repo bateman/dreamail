@@ -234,44 +234,30 @@ struct CalendarEventEditor: View {
         return style
     }
 
-    private func clock(_ date: Date) -> String {
-        var style = Date.FormatStyle(date: .omitted, time: .shortened)
-        style.timeZone = calendar.timeZone
-        return date.formatted(style)
-    }
-
+    /// Start time: a chip you can type in, with a list of the day's
+    /// quarter hours. The length is kept (`movingStart`).
     private var startMenu: some View {
-        Menu {
-            ForEach(CalendarTimeChoices.starts(on: draft.start, calendar: calendar), id: \.self) { time in
-                Button(clock(time)) { draft = draft.movingStart(to: time, calendar: calendar) }
-            }
-        } label: {
-            chip { Text(clock(draft.start)) }
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Start time")
-        .accessibilityIdentifier("calendarEditorStart")
+        CalendarTimeChip(
+            time: draft.start,
+            rows: CalendarTimeChoices.starts(on: draft.start, calendar: calendar),
+            calendar: calendar,
+            parse: { CalendarTimeChoices.parse($0, on: draft.start, calendar: calendar) },
+            onCommit: { draft = draft.movingStart(to: $0, calendar: calendar) },
+            identifier: "calendarEditorStart",
+            help: "Start time")
     }
 
+    /// End time: the list begins at the start and shows each length.
     private var endMenu: some View {
-        Menu {
-            ForEach(CalendarTimeChoices.ends(after: draft.start), id: \.self) { time in
-                Button("\(clock(time)) \(CalendarTimeChoices.length(from: draft.start, to: time))") {
-                    draft.end = time
-                }
-            }
-        } label: {
-            chip { Text(clock(draft.end)) }
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("End time")
-        .accessibilityIdentifier("calendarEditorEnd")
+        CalendarTimeChip(
+            time: draft.end,
+            rows: CalendarTimeChoices.ends(after: draft.start),
+            length: { CalendarTimeChoices.length(from: draft.start, to: $0) },
+            calendar: calendar,
+            parse: { CalendarTimeChoices.parseEnd($0, start: draft.start, end: draft.end, calendar: calendar) },
+            onCommit: { draft.end = $0 },
+            identifier: "calendarEditorEnd",
+            help: "End time")
     }
 
     /// An all-day event's last day; the draft keeps the exclusive end.

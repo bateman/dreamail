@@ -206,4 +206,100 @@ final class CalendarEventEditorUITests: XCTestCase {
         XCTAssertFalse(element(app, "calendarPopoverJoin").exists, "no Meet conference on it")
         app.typeKey(.escape, modifierFlags: [])
     }
+
+    // MARK: Time lists
+
+    /// "09:30", "9:30 AM" or "09:30 (1 hr 30 mins)" as minutes of the day.
+    private func minutes(_ text: String) -> Int? {
+        guard let match = text.range(of: #"(\d{1,2}):(\d{2})\s*([AaPp][Mm])?"#, options: .regularExpression) else {
+            return nil
+        }
+        let found = String(text[match])
+        let digits = found.split(whereSeparator: { !$0.isNumber })
+        guard digits.count >= 2, var hour = Int(digits[0]), let minute = Int(digits[1]) else { return nil }
+        let lower = found.lowercased()
+        if lower.hasSuffix("pm") { hour = hour % 12 + 12 } else if lower.hasSuffix("am") { hour %= 12 }
+        return hour * 60 + minute
+    }
+
+    private func timeRows(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "calendarTimeRow")
+    }
+
+    private func fieldText(_ element: XCUIElement) -> String { element.value as? String ?? "" }
+
+    func testStartListOpensOnTheSelectedTimeAndKeepsTheLength() {
+        let app = launch()
+        openEditor(app)
+        let start = element(app, "calendarEditorStart"), end = element(app, "calendarEditorEnd")
+        let startBefore = minutes(fieldText(start)), endBefore = minutes(fieldText(end))
+        XCTAssertNotNil(startBefore, fieldText(start))
+        XCTAssertNotNil(endBefore, fieldText(end))
+        let length = ((endBefore ?? 0) - (startBefore ?? 0) + 1_440) % 1_440
+
+        // The list is under the chip, already on the selected time, highlighted.
+        start.click()
+        let selected = timeRows(app).matching(NSPredicate(format: "value == %@", "selected")).firstMatch
+        XCTAssertTrue(selected.appears(timeout: 5), "the selected time is in the list")
+        XCTAssertTrue(UITestWait.until(5) { selected.isHittable }, "and visible, without scrolling")
+        XCTAssertEqual(minutes(selected.label), startBefore)
+        XCTAssertGreaterThan(selected.frame.minY, start.frame.maxY - 1, "the list is under the chip")
+        // The popover is about five rows high; a lazy list also keeps rows
+        // outside it, which `isHittable` still counts: only those inside count.
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.appears(timeout: 5), "the list is a popover")
+        XCTAssertLessThan(popover.frame.height, 200, "about five rows, not the whole day")
+        let visible = timeRows(app).allElementsBoundByIndex.filter {
+            $0.frame.minY >= popover.frame.minY && $0.frame.maxY <= popover.frame.maxY
+        }
+        XCTAssertLessThanOrEqual(visible.count, 8, "about five rows, not the whole day")
+
+        // Another row in view: the start moves, the end keeps the length.
+        guard let other = visible.first(where: { ($0.value as? String) != "selected" }),
+              let picked = minutes(other.label) else { return XCTFail("no other row in view") }
+        other.click()
+        XCTAssertTrue(UITestWait.until(5) { self.minutes(self.fieldText(start)) == picked }, "the start is the row's")
+        XCTAssertEqual(minutes(fieldText(end)), (picked + length) % 1_440, "the length is kept")
+
+        // The end list starts at the start and says each length.
+        end.click()
+        let endSelected = timeRows(app).matching(NSPredicate(format: "value == %@", "selected")).firstMatch
+        XCTAssertTrue(endSelected.appears(timeout: 5))
+        XCTAssertTrue(endSelected.label.contains("(") && endSelected.label.contains(")"), endSelected.label)
+        XCTAssertEqual(minutes(endSelected.label), minutes(fieldText(end)))
+        endSelected.click()
+        XCTAssertTrue(UITestWait.until(5) { !endSelected.exists }, "the list closed")
+        XCTAssertEqual(minutes(fieldText(end)), (picked + length) % 1_440, "the same end")
+        element(app, "calendarEditorCancel").click()
+    }
+
+    func testTimeChipsTakeTypedTimes() {
+        let app = launch()
+        openEditor(app)
+        let start = element(app, "calendarEditorStart"), end = element(app, "calendarEditorEnd")
+        let startBefore = fieldText(start)
+        let length = ((minutes(fieldText(end)) ?? 0) - (minutes(startBefore) ?? 0) + 1_440) % 1_440
+
+        start.click()
+        start.typeKey("a", modifierFlags: .command)
+        start.typeText("910\r")
+        XCTAssertTrue(UITestWait.until(5) { self.minutes(self.fieldText(start)) == 9 * 60 + 10 }, "910 is 9:10")
+        XCTAssertEqual(minutes(fieldText(end)), (9 * 60 + 10 + length) % 1_440, "the length is kept")
+        XCTAssertTrue(UITestWait.until(5) { !self.timeRows(app).firstMatch.exists }, "the list closed")
+
+        // Not a time: the chip goes back to the time it had.
+        let before = fieldText(start)
+        start.click()
+        start.typeKey("a", modifierFlags: .command)
+        start.typeText("zzz\r")
+        XCTAssertTrue(UITestWait.until(5) { self.fieldText(start) == before }, "back to \(before)")
+
+        // The end takes "11:45", and leaving the field takes it too.
+        end.click()
+        end.typeKey("a", modifierFlags: .command)
+        end.typeText("11:45")
+        element(app, "calendarEditorTitle").click()
+        XCTAssertTrue(UITestWait.until(5) { self.minutes(self.fieldText(end)) == 11 * 60 + 45 }, "11:45")
+        element(app, "calendarEditorCancel").click()
+    }
 }
