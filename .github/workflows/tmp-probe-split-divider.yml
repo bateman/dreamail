@@ -1,0 +1,63 @@
+name: TEMP probe split divider
+
+# Temporary: repeats the divider probe to test whether a quick first drag
+# is lost. Removed before review.
+on:
+  push:
+    branches: [test/fix-split-divider-flakes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe split divider (${{ matrix.runner }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [a, b]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
+
+      - name: Repeat the probe 20 times
+        timeout-minutes: 50
+        run: |
+          set -o pipefail
+          make gen
+          defaults delete io.github.bateman.DreaMail.uitest 2>/dev/null || true
+          xcodebuild test -project DreaMail.xcodeproj -scheme DreaMailUITests \
+            -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build/dd.noindex \
+            DREAMAIL_WARNINGS_AS_ERRORS=YES \
+            DREAMAIL_DEBUG_BUNDLE_ID=io.github.bateman.DreaMail.uitest \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            -only-testing:DreaMailUITests/SplitDividerProbeUITests \
+            -test-iterations 20 \
+            -resultBundlePath "$RUNNER_TEMP/probe.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/probe.log"
+
+      - name: Count passes and failures
+        if: always()
+        run: |
+          for t in testA_QuickFirstDragOfTheSidebarDivider testB_QuickDragOfTheSidebarDividerAfterASlowDrag; do
+            echo "$t passed: $(grep -c "$t\]' passed" "$RUNNER_TEMP/probe.log") failed: $(grep -c "$t\]' failed" "$RUNNER_TEMP/probe.log")"
+          done
+          grep "SplitDividerProbe [AB]:" "$RUNNER_TEMP/probe.log" | sort | uniq -c || true
+
+      - name: Upload the result bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-${{ matrix.runner }}
+          path: ${{ runner.temp }}/probe.xcresult
+          retention-days: 3
+          if-no-files-found: warn

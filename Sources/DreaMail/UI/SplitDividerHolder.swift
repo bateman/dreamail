@@ -72,11 +72,18 @@ struct SplitDividerHolder: NSViewRepresentable {
             // The first hold on a split squeezed the reading pane (macOS 27):
             // on its first drag, set divider 1 where it already is, so the
             // hold finds a settled layout. Never before the user drags.
+            // TEMPORARY probe log, removed before review.
+            let probe = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+            func positions() -> String {
+                split.arrangedSubviews.map { "\($0.frame.minX)-\($0.frame.maxX)" }.joined(separator: " ")
+            }
+            if probe { NSLog("SplitDividerProbe hold: event %ld index %ld settled %ld views %@", Int(event.type.rawValue), index, Self.settled.contains(split) ? 1 : 0, positions()) }
             if !Self.settled.contains(split) {
                 Self.settled.add(split)
                 settling = true
                 split.setPosition(split.arrangedSubviews[1].frame.maxX, ofDividerAt: 1)
                 settling = false
+                if probe { NSLog("SplitDividerProbe settled: views %@", positions()) }
             }
             // 1|2 holds the reading pane, 2|3 the sidebar.
             let column = index == 0 ? 2 : 0
