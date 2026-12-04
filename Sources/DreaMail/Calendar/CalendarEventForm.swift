@@ -60,7 +60,7 @@ enum CalendarEventMenuItem: Equatable {
 /// The guests field's chips (`TokenAddressField`) and the draft's guest list.
 enum CalendarGuestChips {
     /// The draft's guests: the chips, then what is still typed in the field
-    /// (Save and "More options" take it along, as Gmail does), as bare
+    /// (Save and expand take it along, as Gmail does), as bare
     /// lower-case addresses, each once. Text without an `@` is no guest.
     static func guests(chips: [String], typed: String = "") -> [String] {
         let all = TokenAddressEditing.commit(tokens: chips, draft: typed).tokens
@@ -136,6 +136,17 @@ enum CalendarRepeat: String, CaseIterable, Equatable, Sendable {
 /// listed twice, and "Does not repeat" is not offered for a series.
 enum CalendarRepeatMenu {
     static let custom = "Custom…"
+    /// The menu's tags past the presets' raw values: Gmail's "Custom…",
+    /// which opens the dialog, and the rule made there, in words.
+    static let customTag = "custom.open"
+    static let customRuleTag = "custom.rule"
+
+    /// The custom rule the draft holds, in words (DEC-132); nil without
+    /// one. `calendar`: the editor's, in the event's zone.
+    static func customTitle(_ draft: CalendarEventDraft, calendar: Calendar) -> String? {
+        guard let line = draft.repeatRule(calendar: calendar), draft.custom != nil else { return nil }
+        return CalendarRecurrenceText.describe([line], start: draft.start, zone: calendar.timeZone) ?? custom
+    }
 
     static func currentTitle(series: Bool, recurrence: [String]?, start: Date, zone: TimeZone) -> String {
         guard series else { return CalendarRepeat.never.title(start: start, calendar: .current) }

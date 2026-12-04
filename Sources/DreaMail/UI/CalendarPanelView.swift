@@ -55,15 +55,13 @@ struct CalendarPanelView: View {
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
-    // Writes (PR 3): the quick-create popover, the full editor, Gmail's
-    // guest prompt, and the last write's message.
-    @State private var quick: Editing?
-    /// Where the quick-create popover points: the slot clicked, in the
-    /// grid's content coordinates.
-    @State private var quickAnchor = CGRect.zero
+    // Writes (PR 3): the editor, Gmail's guest prompt, and the last
+    // write's message.
     @State private var sheet: Editing?
-    /// The editor in the panel, in place of the day (DEC-129): "+",
-    /// Edit, "More options" and "Create event" from a message open it.
+    /// The editor in the panel, in place of the day (DEC-129): "+", a
+    /// click, double click or drag on an empty slot (DEC-132), Edit and
+    /// "Create event" from a message open it. Its ↗ is Gmail's "More
+    /// options": the large editor (`sheet`).
     @State private var inline: Editing?
     /// The panel editor's x and ↗, passed down to the editor.
     @State private var inlineCloseTick = 0
@@ -289,7 +287,6 @@ struct CalendarPanelView: View {
             integration.panelPopoverOpen = popoverOpen
             Self.trace($selectionTrail, "popover \(opened ?? "closed")")
         }
-        .onChange(of: quick == nil) { integration.panelPopoverOpen = popoverOpen }
         // The editor in the panel owns Esc while the focus is in it.
         .onChange(of: inline == nil) { integration.panelEditorFrame = inline == nil ? nil : panelFrame }
         .onChange(of: panelFrame) { if inline != nil { integration.panelEditorFrame = panelFrame } }
@@ -478,7 +475,6 @@ struct CalendarPanelView: View {
     /// The editor again where it was, with what was typed.
     private func reopen(_ editing: Editing) {
         switch editing.layout {
-        case .quick: quick = editing
         case .panel: inline = editing
         case .sheet: sheet = editing
         }
@@ -494,7 +490,7 @@ struct CalendarPanelView: View {
 
     /// A popover is up: the mailbox lets Esc through to it
     /// (`MailStore.calendarPanelOwnsKey`).
-    private var popoverOpen: Bool { opened != nil || quick != nil }
+    private var popoverOpen: Bool { opened != nil }
 
     /// Gmail's guest prompt where guests would hear of the write, then the
     /// write. An answer never asks: Google tells the organizer, as the
@@ -588,7 +584,9 @@ struct CalendarPanelView: View {
                                   end: end, timeZone: calendar.timeZone.identifier)
     }
 
-    /// A click or a drag on an empty part of the grid (§10.3).
+    /// A click, a double click or a drag on an empty part of the grid
+    /// (§10.3): the editor in the panel, as "+" opens it (DEC-132), with
+    /// the slot's time.
     private func newEvent(fromY: CGFloat, toY: CGFloat, day: DateInterval) {
         guard !offline else { writeMessage = CalendarPanelPermissions.offlineNote; return }
         let span = CalendarPanelNewEvent.span(fromY: fromY, toY: toY, day: day)
@@ -599,10 +597,7 @@ struct CalendarPanelView: View {
         selected = nil
         Self.trace($selectionTrail, "new event")
         opened = nil
-        let top = CalendarDayLayout.offset(of: span.start, in: day)
-        quickAnchor = CGRect(x: Self.gutterWidth, y: top, width: 40,
-                             height: max(CalendarDayLayout.offset(of: span.end, in: day) - top, 12))
-        quick = Editing(draft: draft, original: nil, layout: .quick)
+        inline = Editing(draft: draft, original: nil, layout: .panel)
     }
 
     /// How long a request seen by the panel waits for the calendars.
@@ -701,7 +696,6 @@ struct CalendarPanelView: View {
         draft.guests = request.guests
         selected = nil
         opened = nil
-        quick = nil
         dayStart = calendar.startOfDay(for: start)
         Self.trace($selectionTrail, "create from message")
         sheet = nil
@@ -738,7 +732,6 @@ struct CalendarPanelView: View {
     }
 
     private func save(_ item: Editing) {
-        quick = nil
         sheet = nil
         inline = nil
         let d = item.draft
@@ -871,16 +864,8 @@ struct CalendarPanelView: View {
                 save(saved)
             },
             onCancel: {
-                quick = nil
                 sheet = nil
                 inline = nil
-            },
-            onMoreOptions: item.layout != .quick ? nil : { draft in
-                var more = item
-                more.draft = draft
-                more.layout = .panel
-                quick = nil
-                inline = more
             },
             onExpand: item.layout != .panel ? nil : { draft in
                 // The same editor, as typed, in the large one.
@@ -1249,15 +1234,20 @@ struct CalendarPanelView: View {
                             .offset(x: Self.gutterWidth)
                             // A click: SpatialTapGesture (a zero-distance drag
                             // is not reliably reported for a plain click in a
-                            // scroll view). A drag: its span.
-                            .onTapGesture(coordinateSpace: .local) { point in
+                            // scroll view). A double click first: its second
+                            // click would land on the editor that replaced
+                            // the day. A drag: its span. Each opens the
+                            // editor in the panel (DEC-132).
+                            .onTapGesture(count: 2, coordinateSpace: .local) { point in
+                                newEvent(fromY: point.y, toY: point.y, day: shownDay)
+                            }
+                            .onTapGesture(count: 1, coordinateSpace: .local) { point in
                                 newEvent(fromY: point.y, toY: point.y, day: shownDay)
                             }
                             .gesture(DragGesture(minimumDistance: 4).onEnded { value in
                                 newEvent(fromY: value.startLocation.y, toY: value.location.y, day: shownDay)
                             })
                             .accessibilityHidden(true)
-                        newEventPlaceholder(day: shownDay, width: width)
                         ForEach(CalendarDayLayout.layout(shownEvents, on: shownDay), id: \.event.id) { placed in
                             eventChip(placed.event, compact: placed.isShort, day: shownDay)
                                 .frame(width: max(placed.width * width - 2, 0),
@@ -1268,16 +1258,6 @@ struct CalendarPanelView: View {
                     }
                 }
                 .frame(height: height)
-                // On the grid itself, a view that is always there and
-                // visible: on a transparent, non-hit-testable block the
-                // popover did not show in CI.
-                .popover(isPresented: Binding(get: { quick != nil }, set: { if !$0 { quick = nil } }),
-                         attachmentAnchor: .rect(.rect(quickAnchor)), arrowEdge: .leading) {
-                    if let item = quick {
-                        editor(item, binding: Binding(get: { quick?.draft ?? item.draft },
-                                                      set: { quick?.draft = $0 }))
-                    }
-                }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Calendar, \(CalendarDayLayout.dateLabel(shownDay, calendar: calendar))")
                 .accessibilityIdentifier("calendarPanelGrid")
@@ -1294,29 +1274,6 @@ struct CalendarPanelView: View {
             }
             .onAppear { scroll(reader, day: shownDay) }
             .onChange(of: dayStart) { scroll(reader, day: day) }
-        }
-    }
-
-    /// The new event's block while its quick-create popover is open. The
-    /// form stays open when All day is ticked or another day picked: only
-    /// the block hides.
-    @ViewBuilder
-    private func newEventPlaceholder(day: DateInterval, width: CGFloat) -> some View {
-        if let item = quick, item.draft.start < day.end, item.draft.end > day.start, !item.draft.isAllDay {
-            let top = CalendarDayLayout.offset(of: item.draft.start, in: day)
-            let bottom = CalendarDayLayout.offset(of: item.draft.end, in: day)
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.accentColor.opacity(0.35))
-                .frame(width: max(width - 2, 0), height: max(bottom - top - 2, 12))
-                .overlay(alignment: .topLeading) {
-                    Text(item.draft.title.isEmpty ? CalendarPanelStore.untitled : item.draft.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(4)
-                }
-                .allowsHitTesting(false)
-                .offset(x: Self.gutterWidth, y: top + 1)
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("calendarNewEventBlock")
         }
     }
 
@@ -1564,10 +1521,14 @@ struct CalendarPanelView: View {
         ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
             ForEach(group, id: \.title) { item in
+                // macOS draws a Label in a menu title-only unless asked
+                // for both (as `ThreadListView`'s row menu).
                 Button { menuAction(item, on: event) } label: {
                     Label(item.title, systemImage: item.symbol)
+                        .labelStyle(.titleAndIcon)
                 }
                 .disabled(!item.isEnabled(permissions))
+                .accessibilityIdentifier("calendarEventMenu.\(item.title)")
             }
         }
     }

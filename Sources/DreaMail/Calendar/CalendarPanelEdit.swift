@@ -41,7 +41,7 @@ enum CalendarRecurrenceScope: Equatable, Sendable {
 
 // MARK: - Draft
 
-/// An event as the quick-create popover and the full editor hold it. Times
+/// An event as the editor (in the panel or expanded) holds it. Times
 /// are absolute; an all-day event's `end` is the midnight after its last
 /// day, as Google's exclusive end date.
 struct CalendarEventDraft: Equatable, Sendable {
@@ -62,6 +62,9 @@ struct CalendarEventDraft: Equatable, Sendable {
     /// How a new event repeats ("Does not repeat" menu); for an existing
     /// event, the rule chosen in its menu when `repeatEdited`.
     var repeats: CalendarRepeat = .never
+    /// The rule made in "Custom recurrence" (DEC-132), in place of a
+    /// preset; nil when a preset (or the series' own rule) applies.
+    var custom: CalendarCustomRecurrence?
     /// An existing event's `recurrence` lines, its series' master's, read
     /// when the editor opens (`panelSeriesRecurrence`); nil for a single
     /// event or lines not read. Only the menu's words come from it: a
@@ -89,6 +92,16 @@ struct CalendarEventDraft: Equatable, Sendable {
         self.start = start
         self.end = end
         self.timeZone = timeZone
+    }
+
+    /// The menu makes the event repeat: a preset or a custom rule.
+    var repeatsAtAll: Bool { custom != nil || repeats != .never }
+
+    /// The rule the "Repeat" menu sets, the weekday and day the start's in
+    /// `calendar` (the event's zone); nil for "Does not repeat".
+    func repeatRule(calendar: Calendar) -> String? {
+        if let custom { return custom.rule(start: start, zone: calendar.timeZone, allDay: isAllDay) }
+        return repeats.rule(start: start, calendar: calendar)
     }
 
     static func makeEventId() -> String {
@@ -368,11 +381,18 @@ enum CalendarEventBody {
 
     /// The draft can be saved: a time span forward, guests that are
     /// addresses, nothing over Google's or the cache's bounds.
+    static let repeatEndMessage = "The repeat must not end before the event starts."
+
     static func problem(_ draft: CalendarEventDraft) -> String? {
         if let problem = draft.reminders.problem { return problem }
         // Google takes an event that ends as it starts (a reminder).
         if draft.end < draft.start {
             return "The event must end after it starts."
+        }
+        if let custom = draft.custom {
+            // An all-day event's days are the display zone's (the Mac's).
+            let zone = draft.isAllDay ? TimeZone.current : TimeZone(identifier: draft.timeZone) ?? .current
+            if !custom.isValid(start: draft.start, zone: zone) { return repeatEndMessage }
         }
         if draft.guests.count > maxGuests { return "An event can have at most \(maxGuests) guests here." }
         if let bad = draft.guests.first(where: { !isAddress($0) }) { return "“\(bad)” is not an email address." }
@@ -448,7 +468,7 @@ enum CalendarEventBody {
         // Google expands it (an all-day event's days are the display zone's).
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = d.isAllDay ? displayZone : TimeZone(identifier: d.timeZone) ?? displayZone
-        if let rule = d.repeats.rule(start: d.start, calendar: calendar) { body["recurrence"] = [rule] }
+        if let rule = d.repeatRule(calendar: calendar) { body["recurrence"] = [rule] }
         return body
     }
 
@@ -475,14 +495,16 @@ enum CalendarEventBody {
     /// The `recurrence` an existing event takes from its menu: `current`'s
     /// lines with its rule replaced by the one picked (EXDATE and RDATE
     /// lines kept), the weekday the start's in the event's zone; empty for
-    /// "Does not repeat". The series' end (UNTIL or COUNT) is kept: a
-    /// finite series never becomes endless for its guests.
+    /// "Does not repeat". A preset keeps the series' end (UNTIL or COUNT):
+    /// a finite series never becomes endless for its guests. A custom rule
+    /// has the end the user chose in its dialog, which opened on the
+    /// series' own (DEC-132).
     static func recurrence(_ d: CalendarEventDraft, current: [String], displayZone: TimeZone) -> [String] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = d.isAllDay ? displayZone : TimeZone(identifier: d.timeZone) ?? displayZone
-        guard var rule = d.repeats.rule(start: d.start, calendar: calendar).flatMap(CalendarRecurrenceSplit.Rule.init)
+        guard var rule = d.repeatRule(calendar: calendar).flatMap(CalendarRecurrenceSplit.Rule.init)
         else { return [] }
-        if let old = current.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first {
+        if d.custom == nil, let old = current.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first {
             rule["UNTIL"] = old["UNTIL"]
             if old["UNTIL"] == nil { rule["COUNT"] = old["COUNT"] }
         }
@@ -665,7 +687,7 @@ enum CalendarPanelKeys {
     }
 }
 
-// MARK: - Quick create (§10.3)
+// MARK: - New event from the grid (§10.3)
 
 /// Where a new event goes and when, from a click or a drag on the grid.
 enum CalendarPanelNewEvent {
@@ -746,7 +768,7 @@ extension CalendarIntegration {
                                            offline: offline)
     }
 
-    /// Quick create and "More options" → Save. The draft's own event id
+    /// A new event's Save (in the panel or expanded). The draft's own event id
     /// makes a retry safe: Google answers 409 for an id it already has.
     func panelCreate(_ draft: CalendarEventDraft, sendUpdates: CalendarClient.SendUpdates, offline: Bool,
                      window: DateInterval, zone: TimeZone) async -> CalendarPanelWriteResult {
@@ -778,7 +800,7 @@ extension CalendarIntegration {
             if event.conferenceData?.createRequest?.status?.statusCode == "failure" {
                 message = Self.meetFailedMessage
             }
-            if draft.repeats != .never {
+            if draft.repeatsAtAll {
                 // A new series: its instances come from a read of the account.
                 await panelRefresh(accountId: draft.accountId, window: window, zone: zone)
             } else {
@@ -786,7 +808,7 @@ extension CalendarIntegration {
                             window: window, started: setup.started)
             }
             followPendingMeet(event, accountId: draft.accountId, calendar: calendar, client: setup.client,
-                              started: setup.started, series: draft.repeats != .never, window: window, zone: zone)
+                              started: setup.started, series: draft.repeatsAtAll, window: window, zone: zone)
             return CalendarPanelWriteResult(saved: true, message: message)
         } catch CalendarError.http(409, _) {
             // A retry of a create that went: it is there already.
