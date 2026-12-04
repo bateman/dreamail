@@ -7,17 +7,6 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
-- **"This and following events" for recurring events in the Calendar
-  panel (behind the Calendar build switch).** As in Google Calendar on
-  the web, editing, dragging or deleting an event of a series now offers
-  "This and following events" next to "This event" and "All events"
-  (not on the series' first event). The series is split: the original
-  ends before that event and a new series starts from it with your
-  changes; guests are invited to the new series again. If Google refuses
-  the second step, the new series is removed again, so the same days
-  never end up in two series. Deleted events after the split stay
-  deleted.
-
 - **Create a calendar event from a message (behind the Calendar build
   switch).** As in Gmail, a message's More menu (⋮) has "Create event"
   when Google Calendar is connected with write access. It opens the
