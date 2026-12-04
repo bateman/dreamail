@@ -107,7 +107,7 @@ struct AskAIPanelView: View {
                 }
                 .buttonStyle(PressScaleButtonStyle())
                 .foregroundStyle(.secondary)
-                .help("Close Ask AI (⌥⌘M)")
+                .help("Close Ask AI", shortcut: .askAI)
                 .accessibilityLabel("Close Ask AI")
                 .pmHitTarget()
             }

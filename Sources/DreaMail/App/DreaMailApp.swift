@@ -196,7 +196,7 @@ struct DreaMailApp: App {
             }
             CommandGroup(after: .newItem) {
                 Button("Sync All") { Task { await store.syncAll() } }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .appShortcut(.syncAll)
             }
             // No key equivalents here on purpose: menu chords reach AppKit
             // even while a text field is typing (⌘⌫ would trash a thread from
@@ -298,13 +298,13 @@ struct DreaMailApp: App {
                     Button(calendarPanelShown ? "Hide Calendar" : "Show Calendar") {
                         calendarPanelShown.toggle()
                     }
-                    .keyboardShortcut("k", modifiers: [.command, .option])
+                    .appShortcut(.calendar)
                     Divider()
                 }
                 // ⌥⌘J opens and closes the Chat panel (DEC-118).
                 if ChatFeatures.isEnabled {
                     Button("Chat") { ChatShell.shared.toggle() }
-                        .keyboardShortcut("j", modifiers: [.command, .option])
+                        .appShortcut(.chat)
                     Divider()
                 }
             }

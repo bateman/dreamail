@@ -110,7 +110,7 @@ struct ThreadDetailToolbar: ViewModifier {
                             Label("Exit Side by Side",
                                   systemImage: "arrow.down.right.and.arrow.up.left")
                         }
-                        .help("Exit side by side (esc or ⇧⌘↩)")
+                        .help("Exit side by side (esc or \(AppShortcut.sideBySide.glyphs))")
                         .accessibilityIdentifier("exitSplitButton")
                         .focusable(false)
                         .focusEffectDisabled()
@@ -119,7 +119,7 @@ struct ThreadDetailToolbar: ViewModifier {
                             Label("Exit Focus",
                                   systemImage: "arrow.down.right.and.arrow.up.left")
                         }
-                        .help("Exit full-app conversation (esc or ⌘↩)")
+                        .help("Exit full-app conversation (esc or \(AppShortcut.focusConversation.glyphs))")
                         .accessibilityIdentifier("exitFocusButton")
                         .focusable(false)
                         .focusEffectDisabled()
@@ -260,7 +260,7 @@ struct ThreadDetailToolbar: ViewModifier {
                         } label: {
                             Label("Copy Gmail link", systemImage: ThreadRowMenuItem.copyLink.symbol)
                         }
-                        .help("Copy Gmail link (⌘L)")
+                        .help("Copy Gmail link", shortcut: .copyLink)
                         Divider()
                         Button {
                             store.setRead(thread, read: thread.isUnread)
