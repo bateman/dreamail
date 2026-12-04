@@ -126,6 +126,23 @@ final class CalendarEventSettingsTests: XCTestCase {
         XCTAssertEqual(CalendarVisibility.allCases.map(\.title), ["Default visibility", "Public", "Private"])
     }
 
+    /// The "?" opens Google Calendar Help's article on event visibility in
+    /// the browser, as Google's own "?" does: no popover, no text of ours.
+    /// The source is read because a runner reads neither tooltips nor the
+    /// browser a click would open.
+    func testTheVisibilityQuestionMarkOpensGooglesHelp() throws {
+        XCTAssertEqual(CalendarVisibility.helpURL.absoluteString,
+                       "https://support.google.com/calendar/answer/34580")
+        let source = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/CalendarEventEditor.swift")
+        let start = try XCTUnwrap(source.range(of: "private struct VisibilityHelp: View {"))
+        let end = try XCTUnwrap(source.range(of: "\n}\n", range: start.upperBound..<source.endIndex))
+        let help = String(source[start.lowerBound..<end.upperBound])
+        XCTAssertTrue(help.contains("Button { openURL(CalendarVisibility.helpURL) }"), help)
+        XCTAssertTrue(help.contains(".help(\"About visibility\")"), help)
+        XCTAssertTrue(help.contains(".accessibilityIdentifier(\"calendarEditorVisibilityHelp\")"), help)
+        XCTAssertFalse(help.contains(".popover("), help)
+    }
+
     func testTheCacheKeepsAnEventsSettings() throws {
         let calendar = CalendarPanelCalendarRecord(
             accountId: "a@example.com", calendarId: "a@example.com", name: "Me", colorHex: "#039be5",

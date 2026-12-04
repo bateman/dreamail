@@ -47,10 +47,6 @@ struct CalendarEventEditor: View {
     /// scrolling fields): each change asks to close or expand.
     var closeTick = 0
     var expandTick = 0
-    /// A popover of the editor's own opened or closed (the visibility
-    /// "?"): the panel then owns Esc as for its other popovers, so the
-    /// mailbox's Esc does not act behind it.
-    var onPopover: (Bool) -> Void = { _ in }
 
     /// Where the editor is: the quick-create popover, the Calendar panel
     /// in place of the day, or the large editor in a sheet.
@@ -73,13 +69,6 @@ struct CalendarEventEditor: View {
     @State private var confirmDiscard = false
     /// "Event time zone" is up (a series).
     @State private var zoneDialog = false
-    /// The visibility "?" is open: Esc closes it, not the editor. The
-    /// popover is in the editor's view tree, so its Esc reaches the
-    /// editor's exit command too.
-    @State private var visibilityHelp = false
-    /// When the popover closed itself on that same Esc, before the exit
-    /// command came: that Esc was the help's too.
-    @State private var visibilityHelpClosedAt: Date?
 
     private enum DateField: String, Identifiable {
         case start, end
@@ -138,19 +127,8 @@ struct CalendarEventEditor: View {
         // A container: its identifier must not replace the fields' own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
-        .onExitCommand {
-            CalendarEscTrace.log("editor onExitCommand help \(visibilityHelp) justClosed \(helpJustClosed)")
-            if visibilityHelp || helpJustClosed {
-                setVisibilityHelp(false)
-            } else if layout == .panel {
-                requestCancel("onExitCommand")
-            }
-        }
-        .onDisappear {
-            CalendarEscTrace.log("editor disappeared help \(visibilityHelp)")
-            if visibilityHelp { onPopover(false) }
-        }
-        .onChange(of: closeTick) { requestCancel("close button") }
+        .onExitCommand { if layout == .panel { requestCancel() } }
+        .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
             Button("Cancel", role: .cancel) {}
@@ -203,35 +181,9 @@ struct CalendarEventEditor: View {
         }
     }
 
-    /// The "?" popover's state, told to the panel in the same call that
-    /// changes it: the mailbox's key monitor reads `panelPopoverOpen` for
-    /// the very Esc that closes the popover, before any `onChange` runs.
-    private func setVisibilityHelp(_ shown: Bool) {
-        CalendarEscTrace.log("editor help \(visibilityHelp) -> \(shown)")
-        if !shown, visibilityHelp { visibilityHelpClosedAt = Date() }
-        visibilityHelp = shown
-        onPopover(shown)
-    }
-
-    private var visibilityHelpBinding: Binding<Bool> {
-        Binding(get: { visibilityHelp }, set: { setVisibilityHelp($0) })
-    }
-
-    /// The Esc that closed the "?" popover can reach the editor after it.
-    private var helpJustClosed: Bool {
-        visibilityHelpClosedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
-    }
-
     /// Cancel, Esc and close: at once when nothing changed, else after
     /// Gmail's question.
-    private func requestCancel(_ source: String) {
-        CalendarEscTrace.log("editor requestCancel from \(source) help \(visibilityHelp) justClosed \(helpJustClosed)")
-        // Esc in the "?" popover closes only the popover, whichever path
-        // it took to get here (Cancel's key equivalent, the exit command).
-        if source != "close button", visibilityHelp || helpJustClosed {
-            setVisibilityHelp(false)
-            return
-        }
+    private func requestCancel() {
         if CalendarEventDraft.hasUnsavedChanges(from: initial, to: committed) {
             confirmDiscard = true
         } else {
@@ -829,7 +781,7 @@ struct CalendarEventEditor: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier("calendarEditorVisibility")
-                VisibilityHelp(shown: visibilityHelpBinding)
+                VisibilityHelp()
             }
         }
         .font(.system(size: 13))
@@ -867,16 +819,13 @@ struct CalendarEventEditor: View {
                     .accessibilityIdentifier("calendarEditorMoreOptions")
             }
             Spacer()
-            Button("Cancel", role: .cancel) { requestCancel("Cancel button") }
-                // Not Esc while the "?" popover is up: AppKit offers a key
-                // equivalent the popover does not take to the main window
-                // too, and Esc would press Cancel behind the popover.
-                .keyboardShortcut(visibilityHelp ? nil : .cancelAction)
+            Button("Cancel", role: .cancel, action: requestCancel)
+                .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("calendarEditorCancel")
             Button("Save") { onSave(committed) }
                 .buttonStyle(.borderedProminent)
                 .tint(.blue)
-                .keyboardShortcut(visibilityHelp ? nil : .defaultAction)
+                .keyboardShortcut(.defaultAction)
                 .disabled(busy || problem != nil || !permissions.canEdit && original != nil)
                 .accessibilityIdentifier("calendarEditorSave")
         }
@@ -961,25 +910,18 @@ struct CalendarZoneDialog: View {
     }
 }
 
-/// The "?" next to the visibility menu: Google's help in a popover.
+/// The "?" next to the visibility menu: Google's help article on event
+/// visibility, in the browser, as Google Calendar's own "?" links to it.
 private struct VisibilityHelp: View {
-    @Binding var shown: Bool
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
-        Button { shown.toggle() } label: {
+        Button { openURL(CalendarVisibility.helpURL) } label: {
             Image(systemName: "questionmark.circle")
         }
         .buttonStyle(.borderless)
         .help("About visibility")
         .accessibilityLabel("About visibility")
         .accessibilityIdentifier("calendarEditorVisibilityHelp")
-        .popover(isPresented: $shown, arrowEdge: .bottom) {
-            Text(CalendarVisibility.help)
-                .font(.system(size: 12))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 280, alignment: .leading)
-                .padding(12)
-                .accessibilityIdentifier("calendarEditorVisibilityHelpText")
-        }
     }
 }

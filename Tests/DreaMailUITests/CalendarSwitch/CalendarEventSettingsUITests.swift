@@ -7,7 +7,8 @@ import XCTest
 ///
 /// - A new event starts from its calendar's notifications (the demo's: a
 ///   popup 30 minutes before), Busy and Default visibility.
-/// - The "?" next to the visibility menu shows Google's help.
+/// - The "?" next to the visibility menu is there (it opens Google's help
+///   in the browser, checked on the source).
 /// - Free, Private and a changed notification list are saved and come
 ///   back when the event is edited again.
 final class CalendarEventSettingsUITests: XCTestCase {
@@ -98,22 +99,11 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertEqual(text(element(app, "calendarEditorNotificationUnit.0")), "minutes")
         XCTAssertFalse(element(app, "calendarEditorNotification.1").exists, "one, as the calendar has")
 
-        // The "?": Google's help on visibility; Esc closes only the help.
+        // The "?": a link to Google's help (its action and tooltip are
+        // checked on the source, CalendarEventSettingsTests; the browser
+        // is not opened here).
         reveal(app, "calendarEditorVisibilityHelp")
-        element(app, "calendarEditorVisibilityHelp").click()
-        let help = element(app, "calendarEditorVisibilityHelpText")
-        XCTAssertTrue(help.appears(timeout: 5), "the help")
-        XCTAssertTrue(text(help).contains("Private: only people who can change events"), text(help))
-        app.typeKey(.escape, modifierFlags: [])
-        // What the window shows right after Esc; the app's `[esc-trace]`
-        // lines on stdout name each handler that saw it.
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        shot.name = "after Esc in the visibility help"
-        shot.lifetime = .keepAlways
-        add(shot)
-        XCTAssertTrue(UITestWait.until(5) { !help.exists }, "the help closed")
-        XCTAssertTrue(element(app, "calendarPanelEditor").exists,
-                      "still editing; panel trail: \(text(element(app, "calendarPanelSelectionProbe")))")
+        XCTAssertTrue(element(app, "calendarEditorVisibilityHelp").exists, "the \"?\"")
 
         // Back up to the title, scrolled away for the "?".
         reveal(app, "calendarEditorTitle")
