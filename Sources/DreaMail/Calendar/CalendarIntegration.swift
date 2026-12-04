@@ -279,6 +279,10 @@ final class CalendarIntegration {
     /// The panel's recent writes, which a refresh keeps over its read
     /// (`CalendarPanelStore.merged`). Memory only, bounded, short-lived.
     @ObservationIgnored var panelLocalWrites: [CalendarPanelLocalWrite.Key: CalendarPanelLocalWrite] = [:]
+    /// Seconds before each re-read of a Google Meet link Google is still
+    /// making (`followPendingMeet`): about half a minute in all, inside
+    /// the local write's lifetime. Tests shorten it.
+    @ObservationIgnored var meetFollowUpDelays: [TimeInterval] = [1, 2, 4, 8, 15]
     /// Deletes sent from the panel and not answered yet: hidden meanwhile,
     /// even if the panel was closed and opened again.
     var panelDeleting: [CalendarPanelPendingDelete] = []

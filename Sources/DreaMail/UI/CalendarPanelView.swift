@@ -715,26 +715,27 @@ struct CalendarPanelView: View {
         let palette = (integration.panelPalettes[binding.wrappedValue.accountId]?.event ?? [:])
             .compactMap { key, pair in LabelRGB.normalizedHex(pair.background).map { (id: key, hex: $0) } }
             .sorted { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }
-        let hasVideo = item.original.map {
-            CalendarPanelLinks.meetJoin(hangoutLink: $0.hangoutLink, entryPoints: $0.entryPointList) != nil
-                || CalendarPanelLinks.otherVideo(entryPoints: $0.entryPointList) != nil
-                || $0.conferenceStatus == "pending"
-        } ?? false
+        let videoLink = item.original.flatMap {
+            CalendarPanelLinks.meetJoin(hangoutLink: $0.hangoutLink, entryPoints: $0.entryPointList)
+                ?? CalendarPanelLinks.otherVideo(entryPoints: $0.entryPointList)
+        }
+        let hasVideo = videoLink != nil || item.original?.conferenceStatus == "pending"
         CalendarEventEditor(
             draft: binding, original: item.original, full: item.full, calendars: choices, palette: palette,
-            permissions: permissions, hasVideo: hasVideo, busy: writing, notice: item.notice,
-            onSave: {
+            permissions: permissions, videoLink: videoLink, hasVideo: hasVideo, busy: writing,
+            notice: item.notice,
+            onSave: { draft in
                 var saved = item
-                saved.draft = binding.wrappedValue
+                saved.draft = draft
                 save(saved)
             },
             onCancel: {
                 quick = nil
                 sheet = nil
             },
-            onMoreOptions: item.full ? nil : {
+            onMoreOptions: item.full ? nil : { draft in
                 var more = item
-                more.draft = binding.wrappedValue
+                more.draft = draft
                 more.full = true
                 quick = nil
                 sheet = more
@@ -1398,18 +1399,28 @@ struct CalendarPanelView: View {
     /// and the same series question and guest prompt behind them.
     @ViewBuilder
     private func eventMenu(_ event: CalendarDayEvent, permissions: CalendarPanelPermissions?) -> some View {
-        Button("Open") { openDetails(event) }
-        if let record = event.record, !record.busyOnly, let p = permissions {
-            Button("Edit event") { edit(record) }
-                .disabled(!p.canEdit)
-            Button(p.deleteRemovesOwnCopyOnly ? "Remove from calendar" : "Delete event") { delete(record) }
-                .disabled(!p.delete)
-            if p.isGuest {
-                Divider()
-                Button("Yes") { respond(record, .accepted) }.disabled(!p.respond)
-                Button("No") { respond(record, .declined) }.disabled(!p.respond)
-                Button("Maybe") { respond(record, .tentative) }.disabled(!p.respond)
+        let groups = CalendarEventMenuItem.groups(permissions: event.record == nil ? nil : permissions,
+                                                  busyOnly: event.record?.busyOnly ?? true)
+        ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+            if index > 0 { Divider() }
+            ForEach(group, id: \.title) { item in
+                Button { menuAction(item, on: event) } label: {
+                    Label(item.title, systemImage: item.symbol)
+                }
+                .disabled(!item.isEnabled(permissions))
             }
+        }
+    }
+
+    private func menuAction(_ item: CalendarEventMenuItem, on event: CalendarDayEvent) {
+        guard item != .open, let record = event.record else { return openDetails(event) }
+        switch item {
+        case .open: openDetails(event)
+        case .edit: edit(record)
+        case .delete, .removeFromCalendar: delete(record)
+        case .yes: respond(record, .accepted)
+        case .no: respond(record, .declined)
+        case .maybe: respond(record, .tentative)
         }
     }
 

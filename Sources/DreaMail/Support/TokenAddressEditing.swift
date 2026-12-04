@@ -165,6 +165,14 @@ enum TokenAddressEditing {
         return lastIsSeparator
     }
 
+    /// True when an edit inserted a whole list of mailboxes at once (a
+    /// paste or a drop), which Gmail turns into chips at once. Typing adds
+    /// one character at a time, so a half-typed second address is never
+    /// chipped.
+    static func isPastedList(old: String, new: String) -> Bool {
+        new.count - old.count > 1 && splitRecipients(new).count > 1
+    }
+
     /// Recipient state a draft save should use.
     ///
     /// `committing: false` is the silent autosave: it runs on a timer while

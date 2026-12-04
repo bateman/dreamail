@@ -59,6 +59,9 @@ struct CalendarEventDraft: Equatable, Sendable {
     var addMeet = false
     /// The event palette's key; nil is the calendar's colour.
     var colorId: String?
+    /// How a new event repeats ("Does not repeat" menu). An existing
+    /// event's rule is not read here: it stays `.never` and no rule is sent.
+    var repeats: CalendarRepeat = .never
     /// A timed event's zone: the event's own when editing, else the
     /// display zone (the Mac's, DEC-112).
     var timeZone: String
@@ -116,6 +119,29 @@ struct CalendarEventDraft: Equatable, Sendable {
         guests = record.attendeeList.filter { !$0.isSelf }.map(\.email)
         addMeet = false
         colorId = record.colorId
+    }
+
+    /// Moved to another zone as Google Calendar does (the editor's time
+    /// zone link): a timed event's start and end keep their date and clock
+    /// time, now in `id`. An all-day event only takes the zone.
+    func movingZone(to id: String, fallback: TimeZone = .current) -> CalendarEventDraft {
+        var moved = self
+        moved.timeZone = id
+        guard !isAllDay, let target = TimeZone(identifier: id) else { return moved }
+        let source = TimeZone(identifier: timeZone) ?? fallback
+        moved.start = Self.sameClock(start, from: source, to: target)
+        moved.end = Self.sameClock(end, from: source, to: target)
+        return moved
+    }
+
+    /// The same date and clock time as `date` in `from`, read in `to`.
+    static func sameClock(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
+        var source = Calendar(identifier: .gregorian)
+        source.timeZone = from
+        var target = Calendar(identifier: .gregorian)
+        target.timeZone = to
+        let parts = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return target.date(from: parts) ?? date
     }
 
     /// Midnight in `to` of the calendar day `date` falls on in `from`.
@@ -325,27 +351,6 @@ enum CalendarEventBody {
         return nil
     }
 
-    /// Guests typed as text: separated by commas, semicolons or spaces;
-    /// "Name <a@example.com>" keeps the address. Lower-cased, each once.
-    static func addresses(_ text: String) -> [String] {
-        var seen = Set<String>()
-        var out: [String] = []
-        for part in text.components(separatedBy: CharacterSet(charactersIn: ",;\n")) {
-            let tokens: [String]
-            if let open = part.lastIndex(of: "<") {
-                // "Name <address>": the address only.
-                tokens = [String(part[part.index(after: open)...].prefix { $0 != ">" })]
-            } else {
-                tokens = part.components(separatedBy: .whitespaces)
-            }
-            for token in tokens {
-                let address = token.trimmingCharacters(in: .whitespaces).lowercased()
-                if !address.isEmpty, seen.insert(address).inserted { out.append(address) }
-            }
-        }
-        return out
-    }
-
     /// One `@`, a dotted domain, no space, control or angle bracket.
     static func isAddress(_ s: String) -> Bool {
         let parts = s.split(separator: "@", omittingEmptySubsequences: false)
@@ -406,11 +411,21 @@ enum CalendarEventBody {
         if !d.guests.isEmpty { body["attendees"] = d.guests.map { ["email": $0] } }
         if let colorId = d.colorId { body["colorId"] = colorId }
         if d.addMeet { body["conferenceData"] = meetRequest(requestId) }
+        // The rule's weekday is the start's in the event's zone, where
+        // Google expands it (an all-day event's days are the display zone's).
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = d.isAllDay ? displayZone : TimeZone(identifier: d.timeZone) ?? displayZone
+        if let rule = d.repeats.rule(start: d.start, calendar: calendar) { body["recurrence"] = [rule] }
         return body
     }
 
     static func timeChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
-        old.isAllDay != new.isAllDay || old.start != new.start || old.end != new.end
+        old.isAllDay != new.isAllDay || old.start != new.start || old.end != new.end || zoneChanged(from: old, to: new)
+    }
+
+    /// A timed event's own zone changed (the editor's time zone link).
+    static func zoneChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
+        !new.isAllDay && old.timeZone != new.timeZone
     }
 
     static func fieldsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
@@ -473,6 +488,7 @@ enum CalendarEventBody {
     static let seriesAllDayMessage = "A whole series can't switch between all-day and timed here. "
         + "Use Google Calendar."
     static let seriesDayMessage = "To move a whole series to another day, use Google Calendar."
+    static let seriesZoneMessage = "To change the time zone of a recurring event, use Google Calendar."
 
     /// What "All events" cannot do here: switch between all-day and timed,
     /// or move to another day (a weekly rule would need its weekday
@@ -679,9 +695,18 @@ extension CalendarIntegration {
                                                            sendUpdates: notify, conference: false)
                 message = Self.meetFailedMessage
             }
-            let record = await cache(event, accountId: draft.accountId, calendar: calendar, zone: zone,
-                                     window: window, started: setup.started)
-            if record?.conferenceStatus == "failure" { message = Self.meetFailedMessage }
+            if event.conferenceData?.createRequest?.status?.statusCode == "failure" {
+                message = Self.meetFailedMessage
+            }
+            if draft.repeats != .never {
+                // A new series: its instances come from a read of the account.
+                await panelRefresh(accountId: draft.accountId, window: window, zone: zone)
+            } else {
+                await cache(event, accountId: draft.accountId, calendar: calendar, zone: zone,
+                            window: window, started: setup.started)
+            }
+            followPendingMeet(event, accountId: draft.accountId, calendar: calendar, client: setup.client,
+                              started: setup.started, series: draft.repeats != .never, window: window, zone: zone)
             return CalendarPanelWriteResult(saved: true, message: message)
         } catch CalendarError.http(409, _) {
             // A retry of a create that went: it is there already.
@@ -717,6 +742,9 @@ extension CalendarIntegration {
             || (old.colorId != draft.colorId && !p.changeColor) || (moved && !p.move)
             || draft.accountId != event.accountId
         if refused { return .refused(p.note ?? Self.notAllowedMessage) }
+        if event.recurringEventId != nil, CalendarEventBody.zoneChanged(from: old, to: draft) {
+            return .refused(CalendarEventBody.seriesZoneMessage)
+        }
         // Never the cache's plain, shortened copy over Google's text.
         if (event.titleLossy && old.title != draft.title) || (event.locationLossy && old.location != draft.location)
             || (event.detailsLossy && old.details != draft.details) {
@@ -767,6 +795,10 @@ extension CalendarIntegration {
                 current = written.etag ?? etag
                 await cache(written, accountId: event.accountId, calendar: source, zone: zone,
                             window: window, started: setup.started, replacing: event)
+                if destination == nil {
+                    followPendingMeet(written, accountId: event.accountId, calendar: source, client: setup.client,
+                                      started: setup.started, series: false, window: window, zone: zone)
+                }
             } catch {
                 return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                           event: event)
@@ -780,6 +812,9 @@ extension CalendarIntegration {
             await dropCached(event, started: setup.started, window: window, zone: zone)
             await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
                         window: window, started: setup.started)
+            // A Meet link asked for with the move: read again where it went.
+            followPendingMeet(written, accountId: event.accountId, calendar: destination, client: setup.client,
+                              started: setup.started, series: false, window: window, zone: zone)
             return CalendarPanelWriteResult(saved: true, message: nil)
         } catch {
             let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
@@ -1017,13 +1052,14 @@ extension CalendarIntegration {
         }
         var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
         guard !body.isEmpty || guests else { return CalendarPanelWriteResult(saved: true, message: nil) }
+        let master: GCalendarEvent
         do {
-            let master = try await currentSeries(event, seriesId: seriesId, client: setup.client)
-            guard let masterETag = master.etag else { throw CalendarError.badResponse }
+            let current = try await currentSeries(event, seriesId: seriesId, client: setup.client)
+            guard let masterETag = current.etag else { throw CalendarError.badResponse }
             if CalendarEventBody.timeChanged(from: old, to: draft) {
-                let zoneId = master.start?.timeZone ?? draft.timeZone
+                let zoneId = current.start?.timeZone ?? draft.timeZone
                 guard let eventZone = TimeZone(identifier: zoneId),
-                      let first = CalendarSpan.from(start: master.start, end: master.end,
+                      let first = CalendarSpan.from(start: current.start, end: current.end,
                                                     calendarTimeZone: zoneId, fallback: zone),
                       !first.isAllDay else { throw CalendarError.badResponse }
                 let span = CalendarEventBody.seriesTime(masterStart: first.start, newStart: draft.start,
@@ -1033,7 +1069,7 @@ extension CalendarIntegration {
                 body["end"] = CalendarEventBody.time(span.end, allDay: false, eventZone: zoneId,
                                                      displayZone: zone, clearing: false)
             }
-            _ = try await setup.client.patchEvent(
+            master = try await setup.client.patchEvent(
                 calendarId: event.calendarId, eventId: seriesId, etag: masterETag, body: Self.json(body),
                 guests: guests ? (old: old.guests, new: draft.guests) : nil, sendUpdates: notify, conference: meet)
         } catch {
@@ -1041,6 +1077,10 @@ extension CalendarIntegration {
         }
         // Every instance may have changed: the account is read again.
         await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+        if let source = await panelCalendar(event.accountId, event.calendarId) {
+            followPendingMeet(master, accountId: event.accountId, calendar: source, client: setup.client,
+                              started: setup.started, series: true, window: window, zone: zone)
+        }
         return CalendarPanelWriteResult(saved: true, message: nil)
     }
 
@@ -1106,6 +1146,42 @@ extension CalendarIntegration {
         refreshAgainIfRunning(accountId, window: window, zone: zone)
         panelRevision += 1
         return record
+    }
+
+    /// A Meet link Google is still making ("pending" in the write's
+    /// answer): Google Calendar's API makes it asynchronously and no
+    /// earlier than the write, so the panel reads the event again a few
+    /// times (`meetFollowUpDelays`) and shows the link as soon as Google
+    /// has it, instead of at the next five-minute refresh. A single event's
+    /// read goes into the cache unless the panel wrote the event again
+    /// meanwhile; a series (`series`) is read again as the account.
+    /// Stops on a disconnect, an error or a link made or refused.
+    func followPendingMeet(_ written: GCalendarEvent, accountId: String, calendar: CalendarPanelCalendarRecord,
+                           client: CalendarClient, started: Int, series: Bool,
+                           window: DateInterval, zone: TimeZone) {
+        guard written.conferenceData?.createRequest?.status?.statusCode == "pending" else { return }
+        let key = CalendarPanelLocalWrite.Key(accountId: accountId, calendarId: calendar.calendarId,
+                                              eventId: written.id)
+        let delays = meetFollowUpDelays
+        Task { [weak self] in
+            for delay in delays {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, self.generation[accountId, default: 0] == started,
+                      let read = try? await client.event(calendarId: calendar.calendarId, eventId: written.id),
+                      self.generation[accountId, default: 0] == started else { return }
+                if read.conferenceData?.createRequest?.status?.statusCode == "pending" { continue }
+                if series {
+                    await self.panelRefresh(accountId: accountId, window: window, zone: zone)
+                    return
+                }
+                // A later write of the panel's on this event wins over this read.
+                guard case .put(let mine, _)? = self.panelLocalWrites[key]?.change,
+                      mine.etag == written.etag else { return }
+                await self.cache(read, accountId: accountId, calendar: calendar, zone: zone, window: window,
+                                 started: started, replacing: mine)
+                return
+            }
+        }
     }
 
     private func dropCached(_ event: CalendarPanelEventRecord, started: Int, window: DateInterval,
