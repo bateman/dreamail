@@ -75,7 +75,7 @@ final class DraftRecipientsTests: XCTestCase {
 
     /// Compose reopens the draft with them as chips, as typed.
     func testReopenedDraftShowsThemAsChips() {
-        XCTAssertEqual(ComposeView.draftChips("Bo <b@example.com>, mario@, \"Rossi, Mário\" <m@>, Mario Rossi"),
+        XCTAssertEqual(DraftRecipients.chips("Bo <b@example.com>, mario@, \"Rossi, Mário\" <m@>, Mario Rossi"),
                        ["b@example.com", "mario@", "\"Rossi, Mário\" <m@>", "Mario Rossi"])
     }
 }

@@ -78,6 +78,15 @@ enum DraftRecipients {
         return (lists[0], lists[1])
     }
 
+    /// A draft's recipients as compose chips: a mailbox as its address, an
+    /// entry that is not one as typed, so it comes back red (as Gmail keeps
+    /// it) instead of being lost at the next save.
+    static func chips(_ header: String) -> [String] {
+        AddressHeader.entries(header).map { entry in
+            entry.mailbox == nil ? entry.text : MessageParser.emailAddress(entry.text)
+        }
+    }
+
     /// Percent-encoded, clipped to whole characters under the cap.
     private static func encode(_ text: String) -> String? {
         var text = String(text.prefix(maxEncodedEntry))
