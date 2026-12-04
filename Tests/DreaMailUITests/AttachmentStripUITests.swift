@@ -41,10 +41,12 @@ final class AttachmentStripUITests: XCTestCase {
         let anchor = element("threadRow.\(account):t1", in: app)
         XCTAssertTrue(anchor.appears(timeout: 10))
         let row = element("threadRow.\(account):t13", in: app)
+        guard let overList = app.threadListPoint() else {
+            XCTFail("no thread row on screen"); return
+        }
         var tries = 0
         while !(row.exists && row.isHittable), tries < 20 {
-            let target = row.exists ? row : anchor
-            if target.exists { target.scroll(byDeltaX: 0, deltaY: -300) }
+            overList.scroll(byDeltaX: 0, deltaY: -300)
             tries += 1
         }
         XCTAssertTrue(row.exists && row.isHittable, "the t13 row is on screen")
