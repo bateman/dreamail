@@ -339,7 +339,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             throw MCPToolError("Mail store is unavailable")
         }
         // The draft would be saved without an entry that is not an address
-        // (DEC-129): tell the agent instead of reporting success.
+        // (DEC-130): tell the agent instead of reporting success.
         if let invalid = RecipientCheck.firstInvalid(to: toHeader, cc: ccHeader, bcc: bccHeader) {
             throw MCPToolError(invalid.errorDescription ?? "Invalid address")
         }

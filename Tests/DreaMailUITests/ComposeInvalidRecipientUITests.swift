@@ -3,7 +3,7 @@ import XCTest
 /// A half-typed address ("mario@") used to go into the To header as it was:
 /// Gmail refused the draft ("Invalid To header") and the send. As Gmail, the
 /// chip is an error, and Send keeps the message in compose with Gmail's
-/// message instead of reaching the network (DEC-129). Demo data.
+/// message instead of reaching the network (DEC-130). Demo data.
 final class ComposeInvalidRecipientUITests: XCTestCase {
     func testIncompleteAddressBlocksSendAndStaysInCompose() {
         let app = XCUIApplication()

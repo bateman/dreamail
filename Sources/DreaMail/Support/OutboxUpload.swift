@@ -4,7 +4,7 @@ import Foundation
 /// and what it tells the user. `MailStore.flushLocalDrafts` supplies the
 /// upload; the rules are unit-tested here.
 ///
-/// The rule (DEC-129): a draft Gmail refuses never blocks the others and
+/// The rule (DEC-130): a draft Gmail refuses never blocks the others and
 /// never leaves the Outbox on its own. Only a lost connection or an account
 /// that must sign in again stops the run, since every later upload would
 /// fail the same way.
