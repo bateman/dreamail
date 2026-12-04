@@ -481,9 +481,18 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertEqual(open.divider0, before.divider0, accuracy: 1)
         XCTAssertEqual(open.divider1, before.divider1, accuracy: 1, "an overlay must resize nothing")
         XCTAssertGreaterThan(panel(app).frame.minX, open.columnMinX, "over the reading pane")
-        XCTAssertLessThanOrEqual(panel(app).frame.width,
-                                 app.windows.firstMatch.frame.maxX - open.columnMinX - 39,
-                                 "the overlay covers the whole column")
+        // The real 340 pt minimum (no override here): the overlay leaves 40
+        // pt of the column, but never goes below the editor's 340 pt while
+        // the column has them (DEC-129).
+        let column = app.windows.firstMatch.frame.maxX - open.columnMinX
+        if column >= 340 + 40 {
+            XCTAssertLessThanOrEqual(panel(app).frame.width, column - 39, "the overlay covers the whole column")
+            XCTAssertGreaterThanOrEqual(panel(app).frame.width, 339, "the overlay keeps 340 pt (column \(column))")
+        } else if column >= 340 {
+            XCTAssertEqual(panel(app).frame.width, 340, accuracy: 1, "340 pt over a \(column) pt column")
+        } else {
+            XCTAssertLessThanOrEqual(panel(app).frame.width, column - 39, "the overlay covers the whole column")
+        }
         toggle(app, open: false)
         guard let closed = columns(app, "closed") else { return }
         XCTAssertEqual(closed.divider1, before.divider1, accuracy: 1, "closing an overlay resized the columns")
