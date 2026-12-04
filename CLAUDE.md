@@ -31,8 +31,9 @@ doubt between two tiers, it uses the stricter one and says which it chose.
 | Standard | Everything else. | Opus, medium effort | `ponytail-review` in `full` mode and the security audit, in parallel. | Regular pull request, merged on green CI. |
 
 - `ponytail-review` runs in `full` mode, no longer `ultra`.
-- A Simple change is still checked after the merge: the full CI run on `main`
-  must be green, and a red run is fixed at once.
+- A Simple change is still checked after the merge: the next push run on
+  `main` that finishes must be green (a later push cancels an earlier run),
+  and a red run is fixed at once.
 
 ## Process: shared documents through fragments
 
@@ -47,6 +48,45 @@ fragments in with `make docs-collect` on a `docs/collect-<date>` branch,
 the only one allowed to edit the shared documents; that pull request
 changes only docs, so CI skips the macOS jobs. `make docs-check` validates
 the fragments and the uniqueness of C-ids, DECs and versions.
+
+## Process: CI trains
+
+Reviewed changes share one CI run, so the macOS runners do not saturate.
+CI runs on every pull request, drafts included, and not on branch pushes:
+a session therefore does not open its pull request. Simple changes stay out
+of trains, and so do branches allowed to edit the shared documents
+(`docs/collect-…`, `deps/dreamail-openpgp-v…`): on a train those edits fail
+"Shared docs".
+
+- A session pushes its branch once its tier's reviews are done and sends
+  the orchestrator the branch, its head and the pull request text. It
+  pushes only as `git push [-u] origin <branch>`, with nothing after the
+  branch name (e.g. `git push -u origin fix/xyz`): a hook approves that
+  form alone, and any other form asks for permission again.
+- When at least 2 branches wait, the orchestrator builds `ci/train-N` from
+  `origin/main` by merging their heads, without rebasing, in the order it
+  chooses: CI and test fixes first, and a branch built on another branch of
+  the train after that branch. With a single branch waiting, it opens
+  that pull request alone instead.
+- Before the push it runs `make docs-check` on the train, and
+  `.github/scripts/check-shared-docs.py origin/main <branch>` on each
+  branch (on the train every fragment is accepted). On a duplicate id, the
+  session of the most recent branch renumbers its own.
+- It opens a draft pull request "Train: <branches>" into `main`, never
+  merged, and stops pushes from the sessions involved.
+- Green train: the orchestrator opens each pull request at the head the
+  train carried, cancels its CI at once (the train verified that head) and
+  squash-merges them in train order. Then the train is closed and its
+  branch deleted. A push to `main` cancels the push run before it, and each
+  run compares with the last green push run, so only the run of the last
+  merge finishes and it judges them all. It must be green.
+- Red train: the culprit (the branch whose files or tests the failure
+  involves) leaves the train, its session fixes it, and `ci/train-N+1` is
+  built without it. One re-run per job, as always. On `main`, CI is run
+  again as a manual run, never as a re-run of an old push run: that would
+  cancel the push run of the newest commit.
+- CI recognises a train by its branch name: "Shared docs" accepts every
+  fragment on it, and still rejects edits of the shared documents.
 
 ## Product default: do as Gmail does
 
