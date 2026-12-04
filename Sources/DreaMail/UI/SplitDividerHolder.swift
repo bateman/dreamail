@@ -46,6 +46,9 @@ struct SplitDividerHolder: NSViewRepresentable {
         private var probeLog: [String] = []
         private var probeObservers: [NSObjectProtocol] = []
         private var probeMonitor: Any?
+        /// Probe only: block the main thread this long at the first mouse down
+        /// on the split, so the drag's events reach it in one burst.
+        private var probeStall = Double(ProcessInfo.processInfo.environment["DREAMAIL_PROBE_STALL_MS"] ?? "") ?? 0
 
         private func note(_ text: String) {
             guard probing, probeLog.last != text else { return }
@@ -85,6 +88,11 @@ struct SplitDividerHolder: NSViewRepresentable {
                     let name = hit.map { String(describing: type(of: $0)) } ?? "nil"
                     self.note("down (\(Int(point.x)),\(Int(point.y))) hit \(name)\(hit === split ? "=split" : "")"
                               + " key \(window.isKeyWindow) \(Self.positions(split))")
+                    if hit === split, self.probeStall > 0 {
+                        self.note("stall \(Int(self.probeStall)) ms")
+                        Thread.sleep(forTimeInterval: self.probeStall / 1000)
+                        self.probeStall = 0
+                    }
                 } else {
                     self.note("up (\(Int(point.x)),\(Int(point.y))) \(Self.positions(split))")
                 }
