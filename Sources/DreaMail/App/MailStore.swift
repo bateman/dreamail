@@ -505,6 +505,10 @@ final class MailStore {
     @ObservationIgnored var pendingOpsFlushInFlight = false
     @ObservationIgnored var localDraftFlushInFlight = false
     @ObservationIgnored var scheduledSendFlushInFlight = false
+    /// Outbox drafts whose refusal by Gmail was already reported in this
+    /// launch, with the edit time it was reported for: each flush retries
+    /// them, but the banner comes back only once the draft changes.
+    @ObservationIgnored var reportedOutboxRejections: [Int64: Date] = [:]
     /// The Outbox draft open in compose right now — the reconnect flush must
     /// not upload it underneath the editor.
     @ObservationIgnored var composingLocalDraftId: Int64?
