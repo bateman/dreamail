@@ -80,8 +80,12 @@ final class TopBandSeamUITests: XCTestCase {
         } else {
             // Rail colour on both sides of the old seam at x=104 (the toggle),
             // the same as the expanded band.
-            let right = rgb(collapsed, [128, 132, 136, 140, 144, 148, 152])
-            XCTAssertEqual(right.count, 7)
+            // To x=148: since the toolbar's own sidebar button (44 pt, as the
+            // system one) replaced the system toggle, the next toolbar item
+            // starts at x=152 (CI rows: 85,86,86 light, a7,a7,a7 dark at
+            // 152...164; at 160 with a 52 pt button).
+            let right = rgb(collapsed, [128, 132, 136, 140, 144, 148])
+            XCTAssertEqual(right.count, 6)
             let reference = try XCTUnwrap(rgb(expanded, [84, 88, 92, 96, 100]).first)
             // The top edge carries a faint window-material gradient (CI: E4...E9),
             // so compare to the rail colour with a margin that still rejects

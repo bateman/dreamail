@@ -116,6 +116,13 @@ enum MessageParser {
                 .joined(separator: ", "),
             precedence: header("Precedence")
         )
+        // A draft gets back its recipients that are not addresses, as Gmail
+        // keeps its red chips (`DraftRecipients`). Drafts only.
+        let kept = header(DraftRecipients.headerName)
+        if labels.contains("DRAFT"), !kept.isEmpty {
+            (message.toHeader, message.ccHeader) = DraftRecipients.restore(
+                to: message.toHeader, cc: message.ccHeader, header: kept)
+        }
         // OpenPGP (switch on): decided from the MIME structure only, never a
         // signature verdict. The ciphertext is not a snippet.
         if let outline {
@@ -1523,6 +1530,11 @@ enum MIMEBuilder {
         if let to = AddressHeader.line("To", envelope.to) { lines.append(to) }
         if let cc = AddressHeader.line("Cc", envelope.cc) { lines.append(cc) }
         if let bcc = AddressHeader.line("Bcc", envelope.bcc) { lines.append(bcc) }
+        // The entries left out above, kept for a draft (Gmail keeps its red
+        // chips); a send has none, `RecipientCheck` refuses them first.
+        if let kept = DraftRecipients.headerLine(to: envelope.to, cc: envelope.cc) {
+            lines.append(kept)
+        }
         lines.append("Subject: \(encodeHeader(clean(envelope.subject)))")
         if let messageId = envelope.messageId, !messageId.isEmpty {
             lines.append("Message-ID: \(clean(messageId))")

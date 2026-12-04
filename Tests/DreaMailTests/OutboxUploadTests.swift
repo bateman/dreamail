@@ -88,13 +88,4 @@ final class OutboxUploadTests: XCTestCase {
         XCTAssertEqual(long.count, 42)
         XCTAssertTrue(long.hasSuffix("…”"))
     }
-
-    func testSavedWithoutMessageListsTheDroppedEntries() {
-        XCTAssertEqual(OutboxUpload.savedWithoutMessage(dropped: ["mario@"], subject: nil),
-                       "Draft saved to Drafts without “mario@”: it isn't a valid email address.")
-        XCTAssertEqual(OutboxUpload.savedWithoutMessage(dropped: ["a@", "b"], subject: "Hi"),
-                       "Draft “Hi” saved to Drafts without “a@” and “b”: they aren't valid email addresses.")
-        XCTAssertEqual(OutboxUpload.savedWithoutMessage(dropped: ["a@", "b", "c", "d"], subject: nil, several: true),
-                       "Offline drafts saved to Drafts without “a@”, “b” and 2 more: they aren't valid email addresses.")
-    }
 }

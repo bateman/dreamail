@@ -949,16 +949,9 @@ extension MailStore {
                 await deleteUnderlyingDraft(draft, silent: true,
                                             removeLocal: swapped == nil)
             }
-            if !silent {
-                // Gmail would refuse the whole draft for an entry that is
-                // not an address, so it went without it: say which.
-                let dropped = AddressHeader.invalid(to, cc, bcc)
-                if dropped.isEmpty {
-                    showNotice("Draft saved — find it in Drafts")
-                } else {
-                    lastError = OutboxUpload.savedWithoutMessage(dropped: dropped, subject: nil)
-                }
-            }
+            // An entry that is not an address is kept in the draft
+            // (`DraftRecipients`) and named only at Send, as in Gmail.
+            if !silent { showNotice("Draft saved — find it in Drafts") }
             if shouldSync {
                 // Not awaited: a save must not wait behind a queued sync pass.
                 Task { await self.sync(accountId: apiAccountId) }
@@ -1254,18 +1247,9 @@ extension MailStore {
         for account in Set(report.uploaded.map(\.accountId)) {
             await syncDraftMailbox(account)
         }
-        // Entries that are not addresses went to Gmail without them. The
-        // banner stays and names them: nothing else holds them any more.
-        let trimmed = report.uploaded.compactMap { row -> (subject: String, dropped: [String])? in
-            let dropped = AddressHeader.invalid(row.toHeader, row.ccHeader, row.bccHeader)
-            return dropped.isEmpty ? nil : (row.subject, dropped)
-        }
-        if !trimmed.isEmpty, fresh.isEmpty {
-            lastError = OutboxUpload.savedWithoutMessage(
-                dropped: trimmed.flatMap(\.dropped),
-                subject: trimmed.count == 1 ? trimmed[0].subject : nil,
-                several: trimmed.count > 1)
-        } else if !report.uploaded.isEmpty {
+        // Entries that are not addresses travel in the draft
+        // (`DraftRecipients`): no banner for them, as in Gmail.
+        if !report.uploaded.isEmpty {
             let count = report.uploaded.count
             showNotice(count == 1 ? "Offline draft uploaded to Drafts"
                                   : "\(count) offline drafts uploaded to Drafts")

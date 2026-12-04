@@ -122,6 +122,9 @@ enum ContactMiner {
             if msg.rowid > maxRowId { maxRowId = msg.rowid }
             guard isEligibleForContacts(msg) else { continue }
             let isSent = msg.labelIds.contains("SENT")
+            // A draft keeps entries that are not addresses (`DraftRecipients`):
+            // they must not become suggestions.
+            let isDraft = msg.labelIds.split(separator: " ").contains("DRAFT")
             let headers: [(String, Bool)] = [
                 (msg.fromHeader, true),
                 (msg.toHeader, false),
@@ -131,7 +134,8 @@ enum ContactMiner {
                 for piece in MessageParser.splitAddresses(header) {
                     let email = MessageParser.emailAddress(piece).lowercased()
                     guard email.contains("@"), !email.contains(" "),
-                          !ownAddresses.contains(email) else { continue }
+                          !ownAddresses.contains(email),
+                          !isDraft || AddressHeader.isValidMailbox(piece) else { continue }
                     let raw = MessageParser.displayName(fromHeader: piece)
                     let name = isUsableDisplayName(raw, email: email) ? raw : ""
                     let add = isSent ? 5 : 1

@@ -82,12 +82,19 @@ final class AppShortcutTooltipTests: XCTestCase {
         let ui = try sourceFiles().first { $0.name == "ContentView.swift" }!.text
         XCTAssertTrue(ui.contains(".help(label, shortcut: .sidebar)"))
         XCTAssertTrue(ui.contains(#"sidebarHidden ? "Show Sidebar" : "Hide Sidebar""#))
-        XCTAssertTrue(ui.contains(#"systemImage: "sidebar.left""#))
+        XCTAssertTrue(ui.contains(#"Image(systemName: "sidebar.left")"#))
+        XCTAssertTrue(ui.contains(".frame(width: 36, height: 36)"), "44 pt wide in the toolbar, as the Calendar button")
         XCTAssertTrue(ui.contains("withAnimation { sidebarHidden.toggle() }"))
+        // On the sidebar column (Apple's documented place) and on each split.
         let splits = ui.components(separatedBy: "NavigationSplitView(columnVisibility:").count - 1
+        let columns = ui.components(separatedBy: "{\n                sidebarColumn\n").count - 1
         let removed = ui.components(separatedBy: ".toolbar(removing: .sidebarToggle)").count - 1
         XCTAssertEqual(splits, 3)
-        XCTAssertEqual(removed, splits, "every split view must drop the system toggle")
+        XCTAssertEqual(columns, splits, "every split view must use the sidebar column")
+        XCTAssertTrue(ui.contains("Sidebar()\n            .toolbar(removing: .sidebarToggle)\n"
+                                  + "            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)"),
+                      "the sidebar column drops the system toggle, the column width outermost")
+        XCTAssertEqual(removed, splits + 1, "every split view must drop the system toggle")
     }
 
     /// Compose's split Send button shows its real shortcut; the arrow beside
