@@ -79,8 +79,11 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
                        "the subject without Re:")
         XCTAssertTrue(text(element(app, "calendarEditorDescription"))
             .hasPrefix("Thanks for sending the mockups over"), "the message's text")
-        XCTAssertEqual(text(element(app, "calendarEditorGuests")), "dana@brightloop.io",
-                       "the sender; the user's own address left out")
+        // Guests are chips now (Gmail's "Add guests"); the field itself is empty.
+        XCTAssertTrue(element(app, "addressChip.Guests.dana@brightloop.io").exists,
+                      "the sender; the user's own address left out")
+        XCTAssertFalse(element(app, "addressChip.Guests.you@example.com").exists)
+        XCTAssertEqual(text(element(app, "calendarEditorGuests")), "")
         XCTAssertFalse(element(app, "calendarEditorNotice").exists, "not an encrypted message")
 
         // Cancel: nothing written.

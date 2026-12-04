@@ -162,6 +162,8 @@ extension CalendarIntegration {
             message = message ?? Self.splitLeftoversMessage
         }
         await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+        followPendingMeet(inserted, accountId: event.accountId, calendar: calendar, client: api,
+                          started: setup.started, series: true, window: window, zone: zone)
         return CalendarPanelWriteResult(saved: true, message: message)
     }
 
