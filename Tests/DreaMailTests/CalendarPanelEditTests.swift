@@ -1266,7 +1266,7 @@ extension CalendarPanelEditTests {
 
     func testACalendarsDefaultNotificationsAreKept() async throws {
         let h = try await harness()
-        let calendars = try h.db.read { try CalendarPanelCalendarRecord.fetchAll($0) }
+        let calendars = try await h.db.read { try CalendarPanelCalendarRecord.fetchAll($0) }
         let me = try XCTUnwrap(calendars.first { $0.calendarId == EditFixture.account })
         XCTAssertEqual(CalendarReminders.defaults(fromCache: me.defaultReminders),
                        [CalendarReminder(method: "popup", minutes: 10)])
