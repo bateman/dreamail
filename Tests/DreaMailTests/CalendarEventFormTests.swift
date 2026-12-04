@@ -140,6 +140,76 @@ final class CalendarEventFormTests: XCTestCase {
         XCTAssertEqual(CalendarTimeChoices.length(from: start, to: start.addingTimeInterval(2 * 3_600)), "(2 hrs)")
     }
 
+    func testTypedTimesAreReadAsGmailDoes() {
+        let c = calendar()
+        let day = date("2026-12-04T15:00:00Z")
+        func parse(_ text: String) -> Date? { CalendarTimeChoices.parse(text, on: day, calendar: c) }
+        for (text, iso) in [
+            ("9", "2026-12-04T09:00:00Z"), ("09", "2026-12-04T09:00:00Z"),
+            ("910", "2026-12-04T09:10:00Z"), ("0910", "2026-12-04T09:10:00Z"),
+            ("9:10", "2026-12-04T09:10:00Z"), ("09:10", "2026-12-04T09:10:00Z"),
+            ("9.10", "2026-12-04T09:10:00Z"), (" 21:30 ", "2026-12-04T21:30:00Z"),
+            ("9pm", "2026-12-04T21:00:00Z"), ("9:10 PM", "2026-12-04T21:10:00Z"),
+            ("9:10\u{202F}pm", "2026-12-04T21:10:00Z"), ("12am", "2026-12-04T00:00:00Z"),
+            ("12:30pm", "2026-12-04T12:30:00Z"), ("9a", "2026-12-04T09:00:00Z"),
+            ("0", "2026-12-04T00:00:00Z"), ("23:59", "2026-12-04T23:59:00Z"),
+        ] {
+            XCTAssertEqual(parse(text), date(iso), text)
+        }
+        for bad in ["", " ", "abc", "24", "25:00", "9:75", "9:5", "960", "12345", "9:10:00", ":30", "9:",
+                    "13pm", "0am", "9 x", "9,10", "-9", "pm", "9mm"] {
+            XCTAssertNil(parse(bad), "\"\(bad)\" is not a time")
+        }
+    }
+
+    func testATypedEndAfterTheStartCrossesMidnightOnlyWhenItMust() {
+        let c = calendar()
+        let start = date("2026-12-04T22:00:00Z"), end = date("2026-12-04T23:00:00Z")
+        func parseEnd(_ text: String) -> Date? {
+            CalendarTimeChoices.parseEnd(text, start: start, end: end, calendar: c)
+        }
+        XCTAssertEqual(parseEnd("23:30"), date("2026-12-04T23:30:00Z"))
+        XCTAssertEqual(parseEnd("0:15"), date("2026-12-05T00:15:00Z"), "before the start: the next day")
+        XCTAssertEqual(parseEnd("22:00"), date("2026-12-05T22:00:00Z"), "never an empty event")
+        XCTAssertNil(parseEnd("late"))
+    }
+
+    func testTheListOpensOnTheSelectedTime() {
+        let c = calendar()
+        let rows = CalendarTimeChoices.starts(on: date("2026-12-04T09:00:00Z"), calendar: c)
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T09:00:00Z"), in: rows), 36)
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T00:00:00Z"), in: rows), 0)
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T23:45:00Z"), in: rows), 95)
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T09:10:00Z"), in: rows), 36,
+                       "off the grid: the row before")
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-03T23:00:00Z"), in: rows), 0,
+                       "before every row: the first")
+        XCTAssertNil(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T09:00:00Z"), in: []))
+        // The end list starts at the start: the selected end is a row of it.
+        let start = date("2026-12-04T09:00:00Z")
+        let ends = CalendarTimeChoices.ends(after: start)
+        XCTAssertEqual(CalendarTimeChoices.scrollIndex(selected: date("2026-12-04T10:30:00Z"), in: ends), 5)
+        XCTAssertEqual(CalendarTimeChoices.length(from: start, to: ends[5]), "(1.5 hrs)")
+    }
+
+    func testTheClockHasAZeroInFrontOnA24HourMac() {
+        let c = calendar()
+        XCTAssertEqual(CalendarTimeChoices.clock(date("2026-12-04T08:00:00Z"), calendar: c, use24Hour: true), "08:00")
+        XCTAssertEqual(CalendarTimeChoices.clock(date("2026-12-04T00:15:00Z"), calendar: c, use24Hour: true), "00:15")
+        XCTAssertEqual(CalendarTimeChoices.clock(date("2026-12-04T21:05:00Z"), calendar: c, use24Hour: true), "21:05")
+        let rome = calendar(TimeZone(identifier: "Europe/Rome"))
+        XCTAssertEqual(CalendarTimeChoices.clock(date("2026-12-04T08:00:00Z"), calendar: rome, use24Hour: true), "09:00",
+                       "in the event's zone")
+        let twelve = CalendarTimeChoices.clock(date("2026-12-04T08:00:00Z"), calendar: c, use24Hour: false)
+        XCTAssertTrue(twelve.hasPrefix("8:00"), twelve)
+        // What it shows, it reads back.
+        for use24 in [true, false] {
+            let shown = CalendarTimeChoices.clock(date("2026-12-04T21:15:00Z"), calendar: c, use24Hour: use24)
+            XCTAssertEqual(CalendarTimeChoices.parse(shown, on: date("2026-12-04T00:00:00Z"), calendar: c),
+                           date("2026-12-04T21:15:00Z"), shown)
+        }
+    }
+
     func testAZoneChangeKeepsTheClockTimeAsGoogleCalendar() {
         let old = CalendarEventDraft(accountId: "you@example.com", calendarId: "you@example.com",
                                      start: date("2026-12-04T09:00:00Z"), end: date("2026-12-04T10:00:00Z"),
