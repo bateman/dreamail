@@ -143,10 +143,13 @@ final class SidebarToggleUITests: XCTestCase {
                           waitingFor expected: String) -> [String] {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
         button.hover()
+        // One snapshot per poll: the tag is a short-lived window, and an
+        // element bound by index can be gone by the time its label is read
+        // ("No matches found for Descendants matching type HelpTag", train 3).
+        // `snapshot()` throws instead of failing the test.
         func texts() -> [String] {
-            app.descendants(matching: .helpTag).allElementsBoundByIndex.compactMap { tag in
-                [tag.label, tag.title, tag.value as? String ?? ""].first { !$0.isEmpty }
-            }
+            guard let tag = try? app.descendants(matching: .helpTag).firstMatch.snapshot() else { return [] }
+            return [[tag.label, tag.title, tag.value as? String ?? ""].first { !$0.isEmpty } ?? ""]
         }
         _ = UITestWait.until(5) { texts().contains(expected) }
         return texts()
