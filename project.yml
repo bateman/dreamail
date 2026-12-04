@@ -251,5 +251,10 @@ schemes:
         DreaMailUITests: [test]
     test:
       config: Debug
+      # No automatic screen recording (systemAttachmentLifetime keepNever):
+      # testmanagerd's recording wedged on CI runners, and every later launch
+      # then hung without a process ID (runs 47330465603, 47341276622). The
+      # screenshots a test attaches itself (XCTAttachment) are kept.
+      captureScreenshotsAutomatically: false
       targets:
         - DreaMailUITests
