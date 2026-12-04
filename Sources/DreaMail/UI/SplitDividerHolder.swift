@@ -86,7 +86,8 @@ struct SplitDividerHolder: NSViewRepresentable {
                     let root = window.contentView?.superview ?? window.contentView
                     let hit = root?.hitTest(point)
                     let name = hit.map { String(describing: type(of: $0)) } ?? "nil"
-                    self.note("down (\(Int(point.x)),\(Int(point.y))) hit \(name)\(hit === split ? "=split" : "")"
+                    let lag = Int((ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
+                    self.note("down (\(Int(point.x)),\(Int(point.y))) lag \(lag) ms hit \(name)\(hit === split ? "=split" : "")"
                               + " key \(window.isKeyWindow) \(Self.positions(split))")
                     if hit === split, self.probeStall > 0 {
                         self.note("stall \(Int(self.probeStall)) ms")
@@ -94,7 +95,8 @@ struct SplitDividerHolder: NSViewRepresentable {
                         self.probeStall = 0
                     }
                 } else {
-                    self.note("up (\(Int(point.x)),\(Int(point.y))) \(Self.positions(split))")
+                    let lag = Int((ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
+                    self.note("up (\(Int(point.x)),\(Int(point.y))) lag \(lag) ms \(Self.positions(split))")
                 }
                 return event
             }

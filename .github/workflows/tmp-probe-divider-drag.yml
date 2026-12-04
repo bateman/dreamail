@@ -26,7 +26,7 @@ jobs:
           - name: stall
             chat: "NO"
             only: DreaMailUITests/SplitDividerStallProbeUITests
-            iterations: 10
+            iterations: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
@@ -62,7 +62,7 @@ jobs:
         run: |
           echo "passed: $(grep -c "' passed (" "$RUNNER_TEMP/probe.log") failed: $(grep -c "' failed (" "$RUNNER_TEMP/probe.log")"
           grep "SplitDividerProbe \[" "$RUNNER_TEMP/probe.log" || true
-          grep "SplitDividerStallProbe stall=" "$RUNNER_TEMP/probe.log" | grep -v "^ *t =" | cut -c1-60 | sort | uniq -c || true
+          grep -o "SplitDividerStallProbe stall=[0-9]* [a-z]* [A-Z]*" "$RUNNER_TEMP/probe.log" | sort | uniq -c || true
           grep "SplitDividerStallProbe stall=" "$RUNNER_TEMP/probe.log" || true
 
       - name: Upload the result bundle

@@ -39,21 +39,37 @@ final class SplitDividerStallProbeUITests: XCTestCase {
         return element.exists ? (element.value as? String ?? "no value") : "no probe"
     }
 
-    /// The first drag of divider 0, as SplitDividerUITests makes it.
-    private func firstDrag(stallMilliseconds: Int) {
+    /// The first drag of divider 0. `anchoredToApp`: from a point of the
+    /// window computed before the gesture, so XCUITest resolves only the
+    /// window, not the splitter, between its idle wait and the mouse down.
+    private func firstDrag(stallMilliseconds: Int, anchoredToApp: Bool = false) {
         let app = launch(stallMilliseconds: stallMilliseconds)
         let found = dividers(app)
         guard found.count == 2 else { return XCTFail("found \(found.count) dividers") }
         let before = found[0].frame.minX
-        let start = found[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let start: XCUICoordinate
+        if anchoredToApp {
+            let frame = found[0].frame
+            let window = app.windows.firstMatch
+            let origin = window.frame.origin
+            start = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y))
+        } else {
+            start = found[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
         start.drag(to: start.withOffset(CGVector(dx: -30, dy: 0)))
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         let after = dividers(app).first?.frame.minX ?? before
         let moved = abs(after - before) > 5 ? "MOVED" : "LOST"
-        print("SplitDividerStallProbe stall=\(stallMilliseconds) \(moved) \(before) -> \(after): \(probe(app))")
+        let kind = anchoredToApp ? "app" : "element"
+        print("SplitDividerStallProbe stall=\(stallMilliseconds) \(kind) \(moved) \(before) -> \(after): \(probe(app))")
     }
 
-    func testStalledFirstDrag() { firstDrag(stallMilliseconds: 300) }
+    func testElementAnchoredFirstDrag() { firstDrag(stallMilliseconds: 0) }
 
-    func testUnstalledFirstDrag() { firstDrag(stallMilliseconds: 0) }
+    func testAppAnchoredFirstDrag() { firstDrag(stallMilliseconds: 0, anchoredToApp: true) }
+
+    /// With the main thread blocked 300 ms at the mouse down: lost before
+    /// (9 of 10, run 47333173705), whatever the anchor.
+    func testAppAnchoredStalledFirstDrag() { firstDrag(stallMilliseconds: 300, anchoredToApp: true) }
 }
