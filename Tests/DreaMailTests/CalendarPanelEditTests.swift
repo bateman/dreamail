@@ -618,8 +618,14 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertEqual(patch.httpMethod, "PATCH")
         XCTAssertTrue(patch.url?.path.hasSuffix("/events/solo") ?? false)
         XCTAssertEqual(patch.value(forHTTPHeaderField: "If-Match"), "\"etag-solo\"")
-        XCTAssertEqual(body(patch) as NSDictionary, ["recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=TU"]] as NSDictionary,
-                       "Tuesday 1 December, 11:00 in Rome")
+        let b = body(patch)
+        XCTAssertEqual(b["recurrence"] as? [String], ["RRULE:FREQ=WEEKLY;BYDAY=TU"], "Tuesday 1 December, 11:00 in Rome")
+        // Google needs a series' zone on its start: the same times, with it.
+        let start = try XCTUnwrap(b["start"] as? [String: Any])
+        XCTAssertEqual(start["dateTime"] as? String, "2026-12-01T10:00:00Z")
+        XCTAssertEqual(start["timeZone"] as? String, "Europe/Rome")
+        XCTAssertEqual((b["end"] as? [String: Any])?["timeZone"] as? String, "Europe/Rome")
+        XCTAssertEqual(Set(b.keys), ["recurrence", "start", "end"], "nothing else")
     }
 
     func testFormattedTextIsNeverSentBackPlain() async throws {

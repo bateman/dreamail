@@ -152,16 +152,20 @@ struct CalendarEventDraft: Equatable, Sendable {
         return target.date(from: parts) ?? date
     }
 
-    /// Midnight in `to` of the calendar day `date` falls on in `from`.
     /// Something the user would lose on Cancel, Esc or close: anything but
     /// the lines read for the "Repeat" menu meanwhile.
     static func hasUnsavedChanges(from initial: CalendarEventDraft, to current: CalendarEventDraft) -> Bool {
         var a = initial, b = current
         a.recurrence = nil
         b.recurrence = nil
+        // The editor's chips are bare lower-case addresses; the cache's
+        // guests are as Google spells them.
+        a.guests = CalendarGuestChips.guests(chips: a.guests)
+        b.guests = CalendarGuestChips.guests(chips: b.guests)
         return a != b
     }
 
+    /// Midnight in `to` of the calendar day `date` falls on in `from`.
     static func sameDay(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
         var source = Calendar(identifier: .gregorian)
         source.timeZone = from
@@ -839,7 +843,16 @@ extension CalendarIntegration {
                                       notify: notify, setup: setup, destination: destination,
                                       window: window, zone: zone)
         }
-        let body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        if repeatChanged, !draft.isAllDay, body["start"] == nil {
+            // Google needs a series' zone on its start: an event written
+            // with a bare offset gets the draft's (its own, else its
+            // calendar's) with its times unchanged.
+            body["start"] = CalendarEventBody.time(draft.start, allDay: false, eventZone: draft.timeZone,
+                                                   displayZone: zone, clearing: false)
+            body["end"] = CalendarEventBody.time(draft.end, allDay: false, eventZone: draft.timeZone,
+                                                 displayZone: zone, clearing: false)
+        }
         var current = etag
         var patched = false
         if !body.isEmpty || guests {
@@ -851,9 +864,12 @@ extension CalendarIntegration {
                 patched = true
                 current = written.etag ?? etag
                 if repeatChanged {
-                    // Now a series: its events come from a read of the account.
+                    // Now a series: its events come from a read of the
+                    // account, after the move when there is one.
                     await dropCached(event, started: setup.started, window: window, zone: zone)
-                    await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+                    if destination == nil {
+                        await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+                    }
                 } else {
                     await cache(written, accountId: event.accountId, calendar: source, zone: zone,
                                 window: window, started: setup.started, replacing: event)
@@ -873,8 +889,12 @@ extension CalendarIntegration {
                                                            etag: current, destination: destination.calendarId,
                                                            sendUpdates: .none)
             await dropCached(event, started: setup.started, window: window, zone: zone)
-            await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
-                        window: window, started: setup.started)
+            if repeatChanged {
+                await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+            } else {
+                await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
+                            window: window, started: setup.started)
+            }
             // A Meet link asked for with the move: read again where it went.
             followPendingMeet(written, accountId: event.accountId, calendar: destination, client: setup.client,
                               started: setup.started, series: false, window: window, zone: zone)
@@ -1165,6 +1185,13 @@ extension CalendarIntegration {
                 // A series stays one here: "Does not repeat" is not offered.
                 guard !lines.isEmpty else { return .refused(Self.notAllowedMessage) }
                 body["recurrence"] = lines
+                if body["start"] == nil, let start = current.start?.dateTime, let end = current.end?.dateTime,
+                   current.start?.timeZone == nil {
+                    // Google needs a series' zone on its start: the
+                    // master's own times, in the event's zone.
+                    body["start"] = ["dateTime": start, "timeZone": old.timeZone]
+                    body["end"] = ["dateTime": end, "timeZone": old.timeZone]
+                }
             }
             master = current
             if !body.isEmpty || guests {
@@ -1182,6 +1209,8 @@ extension CalendarIntegration {
                                                               sendUpdates: .none)
                 } catch let error where patched {
                     let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone)
+                    // The patch reached every event: read them again.
+                    await panelRefresh(accountId: event.accountId, window: window, zone: zone)
                     return Self.savedNotMoved(to: destination, failure)
                 }
                 // Its events leave this calendar at once, kept out of the

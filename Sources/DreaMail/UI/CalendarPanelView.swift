@@ -180,6 +180,8 @@ struct CalendarPanelView: View {
     private struct MessageEventKey: Hashable {
         var request: UUID?
         var revision: Int
+        /// An editor with changes holds the request until it closes.
+        var editing: Bool
     }
 
     private struct PollKey: Hashable {
@@ -280,11 +282,13 @@ struct CalendarPanelView: View {
             Self.trace($selectionTrail, "popover \(opened ?? "closed")")
         }
         .onChange(of: quick == nil) { integration.panelPopoverOpen = popoverOpen }
-        // The editor in the panel owns Esc too (it closes the editor).
-        .onChange(of: inline == nil) { integration.panelPopoverOpen = popoverOpen }
+        // The editor in the panel owns Esc while the focus is in it.
+        .onChange(of: inline == nil) { integration.panelEditorFrame = inline == nil ? nil : panelFrame }
+        .onChange(of: panelFrame) { if inline != nil { integration.panelEditorFrame = panelFrame } }
         // "Create event" from a message (§11): the full editor, prefilled.
         .task(id: MessageEventKey(request: integration.panelCreateRequest?.id,
-                                  revision: integration.panelRevision)) { await takeMessageEvent() }
+                                  revision: integration.panelRevision,
+                                  editing: inline != nil || sheet != nil)) { await takeMessageEvent() }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
@@ -294,7 +298,10 @@ struct CalendarPanelView: View {
             editor(item, binding: Binding(get: { sheet?.draft ?? item.draft },
                                           set: { sheet?.draft = $0 }))
         }
-        .onDisappear { integration.panelPopoverOpen = false }
+        .onDisappear {
+            integration.panelPopoverOpen = false
+            integration.panelEditorFrame = nil
+        }
         .alert(pendingPrompt?.title ?? "",
                isPresented: $promptShown, presenting: pendingPrompt) { prompt in
             if prompt.asksSend {
@@ -452,9 +459,9 @@ struct CalendarPanelView: View {
         }
     }
 
-    /// A popover or the editor in the panel is up: the mailbox lets Esc
-    /// through to it (`MailStore.calendarPanelOwnsKey`).
-    private var popoverOpen: Bool { opened != nil || quick != nil || inline != nil }
+    /// A popover is up: the mailbox lets Esc through to it
+    /// (`MailStore.calendarPanelOwnsKey`).
+    private var popoverOpen: Bool { opened != nil || quick != nil }
 
     /// Gmail's guest prompt where guests would hear of the write, then the
     /// write. An answer never asks: Google tells the organizer, as the
@@ -569,6 +576,7 @@ struct CalendarPanelView: View {
     static let takeLimit: TimeInterval = 120
 
     static let noWritableMessage = "None of the calendars here can take new events."
+    static let finishEditingMessage = "Save or close the event you're editing to create the new one."
 
     /// The "+" button: the next full hour today, 9:00 on another day.
     private func createFromButton() {
@@ -602,6 +610,12 @@ struct CalendarPanelView: View {
     /// banner says why.
     private func takeMessageEvent() async {
         guard let request = integration.panelCreateRequest else { return }
+        // Never over an editor with changes (the panel's is not modal):
+        // the request waits until it closes, as Gmail keeps a draft.
+        if let open = inline ?? sheet, CalendarEventDraft.hasUnsavedChanges(from: open.initial, to: open.draft) {
+            writeMessage = Self.finishEditingMessage
+            return
+        }
         let now = Date()
         // Its age counts until the panel first sees it (it could not open);
         // once seen, it waits for a first refresh at most `takeLimit`.

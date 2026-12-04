@@ -124,6 +124,12 @@ final class CalendarRecurrenceTextTests: XCTestCase {
         picked.repeats = .weekly
         picked.repeatEdited = true
         XCTAssertTrue(CalendarEventDraft.hasUnsavedChanges(from: draft, to: picked))
+        var cached = draft
+        cached.guests = ["Kim.Doe@Example.com"]
+        var chips = cached
+        chips.guests = ["kim.doe@example.com"]
+        XCTAssertFalse(CalendarEventDraft.hasUnsavedChanges(from: cached, to: chips),
+                       "Google's spelling of a guest is no change of the user's")
         var moved = draft
         moved.calendarId = "side@example.com"
         XCTAssertTrue(CalendarEventDraft.hasUnsavedChanges(from: draft, to: moved))
