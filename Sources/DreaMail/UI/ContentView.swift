@@ -2054,10 +2054,11 @@ struct Sidebar: View {
                 return
             }
             // The current folder clicked again: back to the top, as Gmail
-            // (`goTo`). Only a real click: macOS 27 also writes back the
-            // selection the list already has.
+            // (`goTo`). Only a real click on the sidebar: macOS 27 also
+            // writes back the selection the list already has, during clicks
+            // elsewhere too.
             if new == store.highlightedView {
-                if type == .leftMouseDown || type == .leftMouseUp { store.goTo(new) }
+                if SidebarSelectionBand.isSidebarClick(NSApp.currentEvent) { store.goTo(new) }
                 return
             }
             store.selectedView = new

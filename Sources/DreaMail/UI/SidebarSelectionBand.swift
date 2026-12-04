@@ -12,6 +12,20 @@ import SwiftUI
 struct SidebarSelectionBand: NSViewRepresentable {
     let accent: MailAccent
 
+    /// The sidebar list's table, once found (one main window).
+    @MainActor static weak var sidebarTable: NSTableView?
+
+    /// A mouse click inside the sidebar list: a click on its current row
+    /// reaches the selection binding only as the same value written back,
+    /// which macOS 27 also does on its own while another click is handled
+    /// (showing the reading pane, for one).
+    @MainActor static func isSidebarClick(_ event: NSEvent?) -> Bool {
+        guard let event, event.type == .leftMouseDown || event.type == .leftMouseUp,
+              let table = sidebarTable, event.window === table.window else { return false }
+        let point = table.convert(event.locationInWindow, from: nil)
+        return table.visibleRect.contains(point)
+    }
+
     func makeNSView(context: Context) -> BandView {
         let view = BandView()
         view.accent = accent
@@ -88,6 +102,7 @@ struct SidebarSelectionBand: NSViewRepresentable {
             guard let table = found else { return }
             detach()
             self.table = table
+            SidebarSelectionBand.sidebarTable = table
             let center = NotificationCenter.default
             func watch(_ name: Notification.Name, _ object: AnyObject) {
                 observers.append(center.addObserver(forName: name, object: object, queue: .main) {
