@@ -55,3 +55,19 @@ extension XCUIElement {
         exists || waitForExistence(timeout: timeout)
     }
 }
+
+extension XCUIApplication {
+    /// A point over the thread list, taken from a row now on screen. A wheel
+    /// scroll goes to this point, never to a row: a row scrolled out of view
+    /// has a zero frame and no hit point.
+    func threadListPoint() -> XCUICoordinate? {
+        let window = windows.firstMatch
+        let rows = descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'"))
+        guard let row = rows.allElementsBoundByIndex.first(where: {
+            $0.frame.height > 0 && window.frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY))
+        }) else { return nil }
+        return window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: row.frame.midX - window.frame.minX, dy: row.frame.midY - window.frame.minY))
+    }
+}

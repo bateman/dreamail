@@ -5,6 +5,11 @@ import XCTest
 /// (`DREAMAIL_DEMO_OLDER=1`, `DemoSeed.olderPage`), dated 120 days ago and
 /// older; no network.
 final class OlderMailOnScrollUITests: XCTestCase {
+    /// A fixed point over the thread list, taken at launch while the first
+    /// row is on screen. The wheel goes here, never to a row: a row scrolled
+    /// out of view has a zero frame and no hit point.
+    private var listPoint: XCUICoordinate!
+
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
@@ -23,6 +28,15 @@ final class OlderMailOnScrollUITests: XCTestCase {
         addTeardownBlock { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        let window = app.windows.firstMatch
+        let anyRow = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
+        XCTAssertTrue(anyRow.appears(timeout: 10))
+        XCTAssertTrue(UITestWait.until(5) { anyRow.isHittable }, "the first row is on screen")
+        let rowFrame = anyRow.frame
+        listPoint = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: rowFrame.midX - window.frame.minX,
+                                 dy: rowFrame.midY - window.frame.minY + 40))
         return app
     }
 
@@ -33,12 +47,9 @@ final class OlderMailOnScrollUITests: XCTestCase {
 
     /// Scrolls the thread list down until `element` exists.
     private func scroll(_ app: XCUIApplication, until element: XCUIElement) -> Bool {
-        let anyRow = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
-        guard anyRow.appears(timeout: 10) else { return false }
-        return UITestWait.until(60) {
+        UITestWait.until(60) {
             if element.exists { return true }
-            anyRow.scroll(byDeltaX: 0, deltaY: -2_000)
+            listPoint.scroll(byDeltaX: 0, deltaY: -2_000)
             return element.exists
         }
     }
@@ -78,20 +89,13 @@ final class OlderMailOnScrollUITests: XCTestCase {
     func testClickOnCurrentFolderScrollsBackToTheTop() {
         let app = launch()
         let window = app.windows.firstMatch
-        let anyRow = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
-        XCTAssertTrue(anyRow.appears(timeout: 10))
-        let rowFrame = anyRow.frame
-        // Scroll over the list, at a fixed point: rows leave the screen.
-        let listPoint = window.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: rowFrame.midX - window.frame.minX,
-                                 dy: rowFrame.midY - window.frame.minY + 40))
+        let listX = listPoint.screenPoint.x
         XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
                       "the older pages did not load")
         // The thread list's bar: vertical, right of the rows' middle.
         func listBar() -> XCUIElement? {
             window.scrollBars.allElementsBoundByIndex
-                .filter { $0.frame.height > $0.frame.width && $0.frame.minX > rowFrame.midX }
+                .filter { $0.frame.height > $0.frame.width && $0.frame.minX > listX }
                 .max { $0.frame.height < $1.frame.height }
         }
         func position() -> Double? {
