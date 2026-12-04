@@ -231,9 +231,10 @@ jobs:
     # Each shard restores the unit-test job's build cache (read-only, below)
     # and runs about half of the suite's measured time. The limit is
     # headroom for slow runners; a shard regularly over fifteen minutes
-    # wants another shard, not a higher limit. The test step stops at 24,
+    # wants another shard, not a higher limit. The test step stops at 32
+    # (loaded runners ran the same tests 40% slower on 4 December 2026),
     # leaving time to upload the failure diagnostics.
-    timeout-minutes: 30
+    timeout-minutes: 38
     # Separate job so a UI hang or desktop hijack cannot hide unit-test results.
     env:
       # The image's default is 27.1; 27.2 is what the owner builds with. The
@@ -292,7 +293,7 @@ jobs:
       - name: Run UI smoke test
         # Under the job's limit: a hung test fails this step, not the
         # whole job, so the failure diagnostics below still run.
-        timeout-minutes: 24
+        timeout-minutes: 32
         env:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
@@ -310,6 +311,11 @@ jobs:
           UI_SHARD: ${{ matrix.shard }}
           UI_SHARDS: ${{ strategy.job-total }}
         run: python3 .github/scripts/ui-shards.py check "$RUNNER_TEMP/ui-tests.log" "$UI_SHARD" "$UI_SHARDS"
+
+      # The scheme turns XCTest's automatic screen recording off; it wedged
+      # testmanagerd and hung every later test. Fails if a recording ran.
+      - name: Check that XCTest recorded no screen
+        run: bash .github/scripts/check-no-screen-recording.sh "$RUNNER_TEMP/ui-tests.xcresult"
 
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
@@ -393,6 +399,11 @@ jobs:
       - name: Check that every Calendar UI class ran
         run: python3 .github/scripts/ui-shards.py check-calendar "$RUNNER_TEMP/ui-tests.log"
 
+      # The scheme turns XCTest's automatic screen recording off; it wedged
+      # testmanagerd and hung every later test. Fails if a recording ran.
+      - name: Check that XCTest recorded no screen
+        run: bash .github/scripts/check-no-screen-recording.sh "$RUNNER_TEMP/ui-tests.xcresult"
+
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
 
@@ -463,6 +474,11 @@ jobs:
 
       - name: Check that every Chat UI class ran
         run: python3 .github/scripts/ui-shards.py check-chat "$RUNNER_TEMP/ui-tests.log"
+
+      # The scheme turns XCTest's automatic screen recording off; it wedged
+      # testmanagerd and hung every later test. Fails if a recording ran.
+      - name: Check that XCTest recorded no screen
+        run: bash .github/scripts/check-no-screen-recording.sh "$RUNNER_TEMP/ui-tests.xcresult"
 
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
