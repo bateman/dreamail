@@ -84,10 +84,15 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertTrue(ui.contains(#"sidebarHidden ? "Show Sidebar" : "Hide Sidebar""#))
         XCTAssertTrue(ui.contains(#"systemImage: "sidebar.left""#))
         XCTAssertTrue(ui.contains("withAnimation { sidebarHidden.toggle() }"))
+        // On the sidebar column (Apple's documented place) and on each split.
         let splits = ui.components(separatedBy: "NavigationSplitView(columnVisibility:").count - 1
+        let columns = ui.components(separatedBy: "{\n                sidebarColumn\n").count - 1
         let removed = ui.components(separatedBy: ".toolbar(removing: .sidebarToggle)").count - 1
         XCTAssertEqual(splits, 3)
-        XCTAssertEqual(removed, splits, "every split view must drop the system toggle")
+        XCTAssertEqual(columns, splits, "every split view must use the sidebar column")
+        XCTAssertTrue(ui.contains("max: 400)\n            .toolbar(removing: .sidebarToggle)"),
+                      "the sidebar column must drop the system toggle")
+        XCTAssertEqual(removed, splits + 1, "every split view must drop the system toggle")
     }
 
     /// Compose's split Send button shows its real shortcut; the arrow beside

@@ -413,8 +413,8 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
-            // Our own sidebar toggle: the system one (removed on each split
-            // view, `mailboxLayout`) has a fixed tooltip without ⌃⌘S.
+            // Our own sidebar toggle: the system one (removed on the sidebar
+            // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
             if layoutMode != .threadFocus {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
@@ -807,29 +807,39 @@ struct ContentView: View {
         AccessibilityNotification.Announcement(text).post()
     }
 
+    /// The split view's sidebar column. The system sidebar toggle is removed
+    /// HERE, on the sidebar column, as Apple documents for `.sidebarToggle`:
+    /// with the modifier only on the `NavigationSplitView`, the system button
+    /// ("Hide Sidebar", no ⌃⌘S) still showed in the toolbar next
+    /// to ours (owner's report). Ours is `sidebarToggleButton`. Each split
+    /// view keeps the modifier too, for the collapsed sidebar
+    /// (SidebarToggleUITests counts the buttons in every layout).
+    private var sidebarColumn: some View {
+        Sidebar()
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+            .toolbar(removing: .sidebarToggle)
+    }
+
     @ViewBuilder
     private func mailboxLayout(_ mode: MailLayoutMode) -> some View {
         switch mode {
         case .list:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } detail: {
                 calendarColumn(listColumnWithSearch)
             }
             .toolbar(removing: .sidebarToggle)
         case .compactDetail:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } detail: {
                 calendarColumn(detailPane(compact: true))
             }
             .toolbar(removing: .sidebarToggle)
         case .threePane:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .doubleColumn)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } content: {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)

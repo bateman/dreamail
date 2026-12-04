@@ -320,6 +320,28 @@ jobs:
       - name: Check that no UI test skipped unexpectedly
         run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
 
+      # The toolbar pictures SidebarToggleUITests keeps (one sidebar button
+      # in every layout), for review, also when the job passes. Only the
+      # shard that ran the class has them. Fictional demo data; seven days.
+      - name: Export the sidebar toolbar screenshots
+        if: success()
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/sidebar-toolbar"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" \
+            --output-path "$RUNNER_TEMP/sidebar-toolbar" \
+            --test-id "SidebarToggleUITests/testOneSidebarButtonWithShortcutInEveryLayout()" \
+            || echo "no sidebar toolbar screenshots in this shard"
+
+      - name: Upload the sidebar toolbar screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidebar-toolbar-screenshots-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/sidebar-toolbar
+          retention-days: 7
+          if-no-files-found: ignore
+
       # Only on failure, for seven days: the result bundle (logs,
       # screenshots, the hang or crash XCTest saw) and DreaMail's own crash,
       # hang and spin reports. The suite runs the fictional demo inbox only
