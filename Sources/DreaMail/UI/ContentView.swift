@@ -416,7 +416,10 @@ struct ContentView: View {
             // Our own sidebar toggle: the system one (removed on each split
             // view, `mailboxLayout`) has a fixed tooltip without ⌃⌘S.
             if layoutMode != .threadFocus {
+                // No shared capsule: it painted over the rail's top band
+                // (TopBandSeamUITests).
                 ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                    .pmHideSharedBackground()
             }
             // List only (no reading-pane column): the list column's toolbar
             // shows them instead, after the search field (`paneButtons`).
