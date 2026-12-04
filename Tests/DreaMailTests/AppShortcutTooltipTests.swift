@@ -90,8 +90,9 @@ final class AppShortcutTooltipTests: XCTestCase {
         let removed = ui.components(separatedBy: ".toolbar(removing: .sidebarToggle)").count - 1
         XCTAssertEqual(splits, 3)
         XCTAssertEqual(columns, splits, "every split view must use the sidebar column")
-        XCTAssertTrue(ui.contains("max: 400)\n            .toolbar(removing: .sidebarToggle)"),
-                      "the sidebar column must drop the system toggle")
+        XCTAssertTrue(ui.contains("Sidebar()\n            .toolbar(removing: .sidebarToggle)\n"
+                                  + "            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)"),
+                      "the sidebar column drops the system toggle, the column width outermost")
         XCTAssertEqual(removed, splits + 1, "every split view must drop the system toggle")
     }
 

@@ -814,10 +814,14 @@ struct ContentView: View {
     /// to ours (owner's report). Ours is `sidebarToggleButton`. Each split
     /// view keeps the modifier too, for the collapsed sidebar
     /// (SidebarToggleUITests counts the buttons in every layout).
+    /// The column width stays the outermost modifier, as before: with the
+    /// toolbar modifier outside it the sidebar opened at its minimum width,
+    /// not the ideal, and the 1|2 divider could not move left
+    /// (ChatPanelUITests, train 3).
     private var sidebarColumn: some View {
         Sidebar()
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
             .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
     }
 
     @ViewBuilder
