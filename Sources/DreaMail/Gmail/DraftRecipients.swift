@@ -9,7 +9,9 @@ import Foundation
 /// (DEC-130), so `AddressHeader.line` leaves them out of those headers and
 /// they travel in a header of their own, put back when the draft is read.
 /// Each entry is `field:text`, the text percent-encoded (ASCII only, no
-/// spaces), the entries separated by folding white space.
+/// spaces), the entries separated by folding white space. To and Cc only:
+/// the draft could still be sent from Gmail, header included, and a Bcc
+/// entry must never reach the other recipients.
 enum DraftRecipients {
     static let headerName = "X-DreaMail-Invalid-Recipients"
 
@@ -18,16 +20,16 @@ enum DraftRecipients {
     static let maxEntries = 50
     static let maxEncodedEntry = 600
 
-    private static let fields = ["To", "Cc", "Bcc"]
+    private static let fields = ["To", "Cc"]
     private static let unreserved = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     /// The header line for the invalid entries of the lists, folded; nil
     /// when there are none (always on a send: `RecipientCheck` refuses them
     /// first).
-    static func headerLine(to: String, cc: String, bcc: String) -> String? {
+    static func headerLine(to: String, cc: String) -> String? {
         var tokens: [String] = []
-        for (field, list) in zip(fields, [to, cc, bcc]) {
+        for (field, list) in zip(fields, [to, cc]) {
             for text in AddressHeader.invalid(list) {
                 guard let encoded = encode(text) else { continue }
                 tokens.append("\(field.lowercased()):\(encoded)")
@@ -49,12 +51,11 @@ enum DraftRecipients {
         return lines.joined(separator: "\r\n")
     }
 
-    /// The draft's To, Cc and Bcc with the kept entries added back after the
+    /// The draft's To and Cc with the kept entries added back after the
     /// valid ones. Only entries that are still not addresses come back, so
     /// the header can never add a recipient a message would be sent to.
-    static func restore(to: String, cc: String, bcc: String,
-                        header: String) -> (to: String, cc: String, bcc: String) {
-        var lists = [to, cc, bcc]
+    static func restore(to: String, cc: String, header: String) -> (to: String, cc: String) {
+        var lists = [to, cc]
         var seen = Set(lists.flatMap(AddressHeader.entries).map(\.text))
         let tokens = header.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
         for token in tokens.prefix(maxEntries) {
@@ -74,7 +75,7 @@ enum DraftRecipients {
             lists[index] = lists[index].trimmingCharacters(in: .whitespaces).isEmpty
                 ? entries[0].text : lists[index] + ", " + entries[0].text
         }
-        return (lists[0], lists[1], lists[2])
+        return (lists[0], lists[1])
     }
 
     /// Percent-encoded, clipped to whole characters under the cap.

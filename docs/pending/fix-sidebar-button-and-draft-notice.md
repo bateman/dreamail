@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/sidebar-button-and-draft-notice` | — | Unito (bozze; livello standard; review ponytail e audit di sicurezza): nella barra c'è un solo pulsante sidebar, il nostro, con il tooltip "Hide Sidebar (⌃⌘S)" / "Show Sidebar (⌃⌘S)"; il pulsante di sistema di `NavigationSplitView` è tolto sulla colonna della sidebar, dove Apple lo documenta, oltre che sullo split view. UI test che conta i pulsanti e legge il tooltip nei tre layout, sidebar visibile e nascosta. Bozze con un destinatario non valido, come Gmail: nessun avviso al salvataggio, all'autosave o al caricamento dall'Outbox; la voce viaggia nell'header `X-DreaMail-Invalid-Recipients` e torna nella bozza riletta, così il chip rosso resta anche dopo un riavvio; l'invio la rifiuta come prima (C-149). |
+| — | `fix/sidebar-button-and-draft-notice` | — | Unito (bozze; livello standard; review ponytail e audit di sicurezza): nella barra c'è un solo pulsante sidebar, il nostro, con il tooltip "Hide Sidebar (⌃⌘S)" / "Show Sidebar (⌃⌘S)"; il pulsante di sistema di `NavigationSplitView` è tolto sulla colonna della sidebar, dove Apple lo documenta, oltre che sullo split view. UI test che conta i pulsanti e legge il tooltip nei tre layout, sidebar visibile e nascosta. Bozze con un destinatario non valido, come Gmail: nessun avviso al salvataggio, all'autosave o al caricamento dall'Outbox; la voce viaggia nell'header `X-DreaMail-Invalid-Recipients` e torna nella bozza riletta, così il chip rosso resta anche dopo un riavvio (To e Cc; una voce di Bcc no, perché una bozza inviata da Gmail porterebbe l'header ai destinatari); l'invio la rifiuta come prima (C-149). |
 
 ## docs/piano-sviluppo.md: Prove
 
