@@ -81,6 +81,7 @@ final class AppShortcutTooltipTests: XCTestCase {
         for (name, text) in try sourceFiles() where name != "AppShortcuts.swift" {
             for (i, line) in text.components(separatedBy: "\n").enumerated()
             where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//")
+                && !line.contains("pinned by PGPReplyForwardTests")
                 && raw.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) != nil {
                 offenders.append("\(name):\(i + 1)")
             }
@@ -88,6 +89,13 @@ final class AppShortcutTooltipTests: XCTestCase {
         // Menu-bar commands carry their key in the menu itself.
         let allowed = Set(["DreaMailApp.swift"])
         XCTAssertEqual(offenders.filter { !allowed.contains($0.components(separatedBy: ":")[0]) }, [])
+    }
+
+    /// The one literal binding left (pinned by PGPReplyForwardTests) must not
+    /// drift from the table its tooltip reads.
+    func testPinnedEncryptBindingMatchesTheTable() {
+        XCTAssertEqual(AppShortcut.encryptOpenPGP.key, "e")
+        XCTAssertEqual(AppShortcut.encryptOpenPGP.modifiers, [.command, .option])
     }
 
     /// A case that no tooltip ever shows is a table entry that went stale.

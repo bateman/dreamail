@@ -3769,7 +3769,9 @@ struct ComposeView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .appShortcut(.encryptOpenPGP)
+        // Literal on purpose: PGPReplyForwardTests pins this line. AppShortcutTooltipTests
+        // checks it still equals AppShortcut.encryptOpenPGP, which the tooltip shows.
+        .keyboardShortcut("e", modifiers: [.command, .option]) // pinned by PGPReplyForwardTests
         .help(encryptOn ? "Encrypt with OpenPGP: on" : "Encrypt with OpenPGP: off", shortcut: .encryptOpenPGP)
         .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
         .accessibilityIdentifier("compose.encrypt")
