@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-141** Scorciatoia sidebar (branch `fix/sidebar-toggle-shortcut`): ⌃⌘S nasconde e mostra la sidebar da lista, conversazione e campo di ricerca; il menu View mostra "Hide Sidebar ⌃⌘S" o "Show Sidebar ⌃⌘S" secondo lo stato; "?" elenca la scorciatoia. Il tooltip del pulsante nativo della barra è del sistema e non mostra il tasto: verificare.
+- ☐ **C-142** Scorciatoia sidebar (branch `fix/sidebar-toggle-shortcut`): ⌃⌘S nasconde e mostra la sidebar da lista, conversazione e campo di ricerca; il menu View mostra "Hide Sidebar ⌃⌘S" o "Show Sidebar ⌃⌘S" secondo lo stato; "?" elenca la scorciatoia. Il tooltip del pulsante nativo della barra è del sistema e non mostra il tasto: verificare.
 
 ## CHANGELOG.md: Unreleased
 
