@@ -42,13 +42,47 @@ struct SplitDividerHolder: NSViewRepresentable {
         deinit {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             restoreWork?.cancel()
+            #if DEBUG
+            if let lagMonitor { NSEvent.removeMonitor(lagMonitor) }
+            #endif
         }
+
+        #if DEBUG
+        /// UI-test build under `DREAMAIL_UI_TEST` only: how late the last
+        /// mouse down and up in the split's window reached the app, as the
+        /// split view's accessibility title. A drag whose mouse down arrives
+        /// after the gesture's hold and move is lost (runs 47333173705,
+        /// 47335145544); the divider tests print this when a drag does not
+        /// move. Nothing is written to disk or to the log.
+        private var lagMonitor: Any?
+        private static let measuresInputLag = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+            && UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier)
+
+        private func measureInputLag(_ split: NSSplitView?) {
+            if let lagMonitor { NSEvent.removeMonitor(lagMonitor) }
+            lagMonitor = nil
+            guard Self.measuresInputLag, let split else { return }
+            var down = "-"
+            lagMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
+                [weak split] event in
+                guard let split, event.window === split.window else { return event }
+                let lag = Int(((ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000).rounded())
+                if event.type == .leftMouseDown { down = "\(lag)" }
+                let up = event.type == .leftMouseUp ? "\(lag)" : "-"
+                split.setAccessibilityTitle("input lag: mouse down \(down) ms, mouse up \(up) ms")
+                return event
+            }
+        }
+        #endif
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             restore()
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
+            #if DEBUG
+            measureInputLag(window == nil ? nil : splitView())
+            #endif
             guard window != nil, let split = splitView() else { return }
             observer = NotificationCenter.default.addObserver(
                 forName: NSSplitView.willResizeSubviewsNotification, object: split, queue: .main

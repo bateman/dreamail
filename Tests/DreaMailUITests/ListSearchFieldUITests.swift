@@ -378,7 +378,7 @@ final class ListSearchFieldUITests: XCTestCase {
             if step > 0 {
                 guard let divider = listPaneDivider(app, row: row) else { return XCTFail("step \(step): divider gone") }
                 let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                start.drag(to: start.withOffset(CGVector(dx: -80, dy: 0)), holding: 0.3)
+                start.drag(to: start.withOffset(CGVector(dx: -80, dy: 0)))
                 // The field follows the column a layout pass later.
                 RunLoop.current.run(until: Date().addingTimeInterval(0.6))
             }
@@ -440,7 +440,7 @@ final class ListSearchFieldUITests: XCTestCase {
         }
         let grip = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             .withOffset(CGVector(dx: x - before.minX, dy: 4))
-        grip.drag(to: grip.withOffset(CGVector(dx: dx, dy: dy)), holding: 0.3)
+        grip.drag(to: grip.withOffset(CGVector(dx: dx, dy: dy)))
         XCTAssertTrue(waitUntil(timeout: 5) { abs(window.frame.minX - before.minX) >= 200 },
                       "\(when): the window moved sideways by at least 200 pt (\(before) -> \(window.frame))")
         // The window does not follow the pointer all the way down: it lands
@@ -579,7 +579,7 @@ final class ListSearchFieldUITests: XCTestCase {
         // which leaves the pane about 90 pt (CI run 46244100921).
         if let divider = listPaneDivider(app, row: row) {
             let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.drag(to: start.withOffset(CGVector(dx: -200, dy: 0)), holding: 0.3)
+            start.drag(to: start.withOffset(CGVector(dx: -200, dy: 0)))
             RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         }
         assertFieldInsideTheListColumn(app, "three panes, nothing selected")
