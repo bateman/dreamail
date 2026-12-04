@@ -2937,7 +2937,7 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
 /// not taken off `MailLayout.modeWidth`) and never the sidebar: with three
 /// panes the width comes from the list and the conversation in proportion,
 /// by moving divider 1 only (`SplitColumns`); closing gives it back. Where
-/// they cannot give 260 pt above their minimums, or below a 900 pt window,
+/// they cannot give 340 pt above their minimums, or below a 900 pt window,
 /// the panel overlays the column and nothing is resized
 /// (`CalendarPanelLayout`, §8.2 of `docs/calendar-side-panel-analysis.md`).
 private extension ContentView {
@@ -3061,8 +3061,13 @@ private extension ContentView {
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }
-                calendarShown = CalendarPanelLayout.sidePanels(
+                let keep = CalendarPanelLayout.sidePanels(
                     opening: .askAI, calendar: calendarShown, askAI: true).calendar
+                guard calendarShown, !keep else { calendarShown = keep; return }
+                // The panel's editor with changes: asked first; kept, Ask AI
+                // does not open.
+                CalendarPanelCloseGuard.shared.close({ calendarShown = false },
+                                                     onKeep: { store.showAskAI = false })
             }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.

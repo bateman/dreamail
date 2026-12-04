@@ -471,9 +471,15 @@ enum CalendarPanelDemo {
                 parts.hour = clock.hour
                 parts.minute = clock.minute
                 let moved = calendar.date(from: parts) ?? start
-                next["start"] = ["dateTime": CalendarClient.rfc3339(moved)]
-                next["end"] = ["dateTime": CalendarClient.rfc3339(
-                    moved.addingTimeInterval(masterEnd.timeIntervalSince(masterStart)))]
+                // The master's zone, when it has one (a zone change, DEC-129).
+                let masterZone = (master["start"] as? [String: Any])?["timeZone"] as? String
+                func field(_ at: Date) -> [String: String] {
+                    var value = ["dateTime": CalendarClient.rfc3339(at)]
+                    value["timeZone"] = masterZone
+                    return value
+                }
+                next["start"] = field(moved)
+                next["end"] = field(moved.addingTimeInterval(masterEnd.timeIntervalSince(masterStart)))
             }
             let version = (master["etag"] as? String ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\""))
             next["etag"] = "\"s\(version)\""
