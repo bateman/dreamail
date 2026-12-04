@@ -3036,8 +3036,13 @@ private extension ContentView {
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }
-                calendarShown = CalendarPanelLayout.sidePanels(
+                let keep = CalendarPanelLayout.sidePanels(
                     opening: .askAI, calendar: calendarShown, askAI: true).calendar
+                guard calendarShown, !keep else { calendarShown = keep; return }
+                // The panel's editor with changes: asked first; kept, Ask AI
+                // does not open.
+                CalendarPanelCloseGuard.shared.close({ calendarShown = false },
+                                                     onKeep: { store.showAskAI = false })
             }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.

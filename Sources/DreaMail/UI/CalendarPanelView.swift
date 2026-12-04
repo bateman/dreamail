@@ -301,6 +301,23 @@ struct CalendarPanelView: View {
         .onDisappear {
             integration.panelPopoverOpen = false
             integration.panelEditorFrame = nil
+            closeGuard.editorHasChanges = false
+        }
+        // Closing the panel or the window over an editor with changes
+        // (`CalendarPanelCloseGuard`): Gmail's question, as Esc and x ask.
+        .onChange(of: editorHasChanges, initial: true) { closeGuard.editorHasChanges = editorHasChanges }
+        .background(CalendarWindowCloseHook())
+        .alert("Discard unsaved changes?", isPresented: Binding(
+            get: { closeGuard.pending != nil },
+            set: { if !$0 { closeGuard.keep() } })) {
+            Button("Cancel", role: .cancel) { closeGuard.keep() }
+                .accessibilityIdentifier("calendarDiscardKeep")
+            Button("Discard", role: .destructive) {
+                inline = nil
+                sheet = nil
+                closeGuard.discard()
+            }
+            .accessibilityIdentifier("calendarDiscardConfirm")
         }
         .alert(pendingPrompt?.title ?? "",
                isPresented: $promptShown, presenting: pendingPrompt) { prompt in
@@ -457,6 +474,14 @@ struct CalendarPanelView: View {
         case .panel: inline = editing
         case .sheet: sheet = editing
         }
+    }
+
+    private var closeGuard: CalendarPanelCloseGuard { .shared }
+
+    /// The editor, in the panel or expanded, differs from how it opened.
+    private var editorHasChanges: Bool {
+        guard let open = inline ?? sheet else { return false }
+        return CalendarEventDraft.hasUnsavedChanges(from: open.initial, to: open.draft)
     }
 
     /// A popover is up: the mailbox lets Esc through to it
@@ -1454,6 +1479,14 @@ struct CalendarPanelView: View {
         let integration = integration
         let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
+            // ⌘W over an editor with changes: the question first.
+            if event.type == .keyDown, event.keyCode == 13,
+               event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+               CalendarPanelCloseGuard.shared.editorHasChanges, let window = event.window,
+               !DialogKeyOwnership.owns(window) {
+                CalendarPanelCloseGuard.shared.close { window.performClose(nil) }
+                return nil
+            }
             guard event.type == .keyDown else {
                 guard let content = event.window?.contentView else { return event }
                 let inside = CalendarPanelKeys.isInside(event.locationInWindow,
@@ -1638,7 +1671,8 @@ struct CalendarPanelButton: View {
         // item would give all this for free, but this is a title-bar
         // accessory: a toolbar item broke the split dividers (#182).
         Button {
-            shown.toggle()
+            // Closing asks first when the panel's editor holds changes.
+            if shown { CalendarPanelCloseGuard.shared.close { shown = false } } else { shown = true }
         } label: {
             Image(systemName: "calendar")
                 .font(.system(size: 17, weight: .regular))
@@ -1715,4 +1749,53 @@ struct CalendarColumnLayout: Layout {
 /// label, the widths its last opening decided from. Never event data.
 enum UITestCalendarProbe {
     static let isOn = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+}
+
+/// The window's red close button asks first when the panel's editor holds
+/// changes (`CalendarPanelCloseGuard`); its own action runs otherwise, and
+/// is put back when the panel goes.
+struct CalendarWindowCloseHook: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { HookView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class HookView: NSView {
+        private weak var button: NSButton?
+        private weak var originalTarget: AnyObject?
+        private var originalAction: Selector?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            restore()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let close = window?.standardWindowButton(.closeButton) else { return }
+            button = close
+            originalTarget = close.target
+            originalAction = close.action
+            close.target = self
+            close.action = #selector(closeClicked(_:))
+        }
+
+        private func restore() {
+            guard let button else { return }
+            button.target = originalTarget
+            button.action = originalAction
+            self.button = nil
+        }
+
+        @objc private func closeClicked(_ sender: Any?) {
+            let target = originalTarget, action = originalAction, window = window
+            CalendarPanelCloseGuard.shared.close {
+                if let action {
+                    NSApp.sendAction(action, to: target, from: sender)
+                } else {
+                    window?.performClose(nil)
+                }
+            }
+        }
+    }
 }

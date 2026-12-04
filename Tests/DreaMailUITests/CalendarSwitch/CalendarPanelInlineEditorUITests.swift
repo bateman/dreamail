@@ -142,6 +142,43 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertTrue(dayIsBack(app))
     }
 
+    /// Closing the panel or the window over an editor with changes asks
+    /// the same question: the panel's button, ⌥⌘K and ⌘W.
+    func testClosingThePanelOrTheWindowAsksAfterAChange() {
+        let app = launch()
+        openPanel(app)
+        create(app)
+        type(app, into: "calendarEditorTitle", "Unsaved plan")
+        let toggle = app.buttons.matching(identifier: "calendarPanelButton").firstMatch
+        let discard = element(app, "calendarDiscardConfirm")
+        let keep = element(app, "calendarDiscardKeep")
+
+        toggle.click()
+        XCTAssertTrue(discard.appears(timeout: 5), "the panel's button asks first")
+        keep.click()
+        XCTAssertTrue(UITestWait.until(5) { !discard.exists })
+        XCTAssertTrue(element(app, "calendarPanel").exists, "kept: the panel stays")
+        XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Unsaved plan", "nothing lost")
+
+        app.typeKey("k", modifierFlags: [.command, .option])
+        XCTAssertTrue(discard.appears(timeout: 5), "⌥⌘K asks first")
+        keep.click()
+        XCTAssertTrue(UITestWait.until(5) { !discard.exists })
+
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(discard.appears(timeout: 5), "⌘W asks first")
+        keep.click()
+        XCTAssertTrue(UITestWait.until(5) { !discard.exists })
+        XCTAssertTrue(app.windows.firstMatch.exists, "kept: the window stays")
+        XCTAssertTrue(element(app, "calendarPanel").exists)
+
+        toggle.click()
+        XCTAssertTrue(discard.appears(timeout: 5))
+        discard.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "discarded: closed")
+        XCTAssertEqual(events(app, titled: "Unsaved plan").count, 0, "nothing saved")
+    }
+
     /// The panel's narrowest width holds the editor: every field inside it.
     func testThePanelIsWideEnoughForTheEditor() {
         let app = launch()
