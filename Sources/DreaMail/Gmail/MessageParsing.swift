@@ -1515,10 +1515,14 @@ enum MIMEBuilder {
     /// content's `Content-Type` comes next, from whoever builds the body.
     static func headerLines(_ envelope: Envelope) -> [String] {
         var lines: [String] = []
-        lines.append("From: \(clean(envelope.from))")
-        lines.append("To: \(clean(envelope.to))")
-        if !envelope.cc.isEmpty { lines.append("Cc: \(clean(envelope.cc))") }
-        if !envelope.bcc.isEmpty { lines.append("Bcc: \(clean(envelope.bcc))") }
+        // Address headers go through `AddressHeader`: Gmail refuses the
+        // whole message for one malformed mailbox ("Invalid To header"), so
+        // an entry that is not a mailbox is left out and names are quoted or
+        // encoded. A From that does not parse keeps its old, cleaned form.
+        lines.append(AddressHeader.fromLine(clean(envelope.from)) ?? "From: \(clean(envelope.from))")
+        if let to = AddressHeader.line("To", envelope.to) { lines.append(to) }
+        if let cc = AddressHeader.line("Cc", envelope.cc) { lines.append(cc) }
+        if let bcc = AddressHeader.line("Bcc", envelope.bcc) { lines.append(bcc) }
         lines.append("Subject: \(encodeHeader(clean(envelope.subject)))")
         if let messageId = envelope.messageId, !messageId.isEmpty {
             lines.append("Message-ID: \(clean(messageId))")

@@ -36,12 +36,14 @@ enum GmailSMTP {
         guard isPlainAddress(from) else { throw SMTPError.badAddress }
         var seen: Set<String> = []
         var recipients: [String] = []
+        // The parser that wrote the header reads it back (`AddressHeader`):
+        // a looser split could cut a quoted name with `\"` and a comma into
+        // extra recipients that no header shows.
         for field in ["to", "cc"] {
-            for entry in MessageParser.splitAddresses(headers[field] ?? "") {
-                let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                let address = MessageParser.emailAddress(trimmed).trimmingCharacters(in: .whitespaces)
-                guard isPlainAddress(address) else { throw SMTPError.badAddress }
+            for entry in AddressHeader.entries(headers[field] ?? "") {
+                guard let address = entry.mailbox?.address, isPlainAddress(address) else {
+                    throw SMTPError.badAddress
+                }
                 if seen.insert(address.lowercased()).inserted { recipients.append(address) }
             }
         }

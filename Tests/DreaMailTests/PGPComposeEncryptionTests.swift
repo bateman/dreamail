@@ -343,6 +343,10 @@ final class PGPComposeEncryptionTests: XCTestCase {
             cc: "bob@example.net, not-an-address, dave@bücher.example"),
             ["bob@example.net", "carol@example.net", "dave@xn--bcher-kva.example"])
         XCTAssertEqual(PGPComposeEncryption.addresses(of: Self.carol), ["carol@example.net"])
+        // `\"` inside a quoted name does not end it: one recipient, the one shown.
+        XCTAssertEqual(PGPComposeEncryption.recipientAddresses(
+            to: #""<a@example.com>\", hidden@example.net, \"y" <good@example.com>"#, cc: ""),
+            ["good@example.com"])
     }
 
     func testTheStatusLines() {
