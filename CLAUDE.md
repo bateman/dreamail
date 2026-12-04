@@ -58,7 +58,10 @@ of trains, and so do branches allowed to edit the shared documents
 "Shared docs".
 
 - A session pushes its branch once its tier's reviews are done and sends
-  the orchestrator the branch, its head and the pull request text.
+  the orchestrator the branch, its head and the pull request text. It
+  pushes only as `git push [-u] origin <branch>`, with nothing after the
+  branch name (e.g. `git push -u origin fix/xyz`): a hook approves that
+  form alone, and any other form asks for permission again.
 - When at least 2 branches wait, the orchestrator builds `ci/train-N` from
   `origin/main` by merging their heads, without rebasing, in the order it
   chooses: CI and test fixes first, and a branch built on another branch of
