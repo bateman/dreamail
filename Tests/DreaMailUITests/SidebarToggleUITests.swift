@@ -132,17 +132,44 @@ final class SidebarToggleUITests: XCTestCase {
         let ours = app.buttons["sidebarToggle"].firstMatch
         XCTAssertEqual(ours.label, label, state)
         let expected = "\(label) (⌃⌘S)"
-        let seen = helpTags(over: ours, in: app, waitingFor: expected)
+        let seen = helpTags(over: ours.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                            in: app, waitingFor: expected, record: state)
         XCTAssertTrue(seen.contains(expected), "\(state): tooltip \(expected), help tags seen \(seen)")
     }
 
-    /// The button's AX help, as macOS shows it: hovering opens the help tag.
-    /// Waits for the expected text: a tag from an earlier hover can still be
-    /// fading out. Returns every tag text seen, for the failure message.
-    private func helpTags(over button: XCUIElement, in app: XCUIApplication,
-                          waitingFor expected: String) -> [String] {
+    /// Control for the reading method: compose's "Schedule send" arrow, whose
+    /// tooltip the owner sees on the Mac (`.help("Schedule send")`), read the
+    /// same way as ours. If this one reads empty too, the method cannot read
+    /// a tooltip on these runners; if it reads the text and ours does not,
+    /// the fault is in the app.
+    func testScheduleSendTooltipIsReadable() {
+        let app = launch(["-readingPaneHidden", "NO"])
+        XCTAssertTrue(app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch.appears(timeout: 10))
+        app.typeKey("c", modifierFlags: [])
+        let to = app.textFields.matching(identifier: "addressField.To").firstMatch
+        XCTAssertTrue(to.appears(timeout: 5), "compose opened")
+        to.click()
+        // A recipient, so Send and its arrow are enabled.
+        to.typeText("ann@example.com,")
+        let send = app.buttons.matching(NSPredicate(format: "label == 'Send'")).firstMatch
+        XCTAssertTrue(send.appears(timeout: 5), "the Send button")
+        // The arrow has no identifier: it sits right after Send, 7 pt
+        // padding each side of a 9 pt chevron.
+        let arrow = send.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: 11, dy: 0))
+        let seen = helpTags(over: arrow, in: app, waitingFor: "Schedule send", record: "Schedule send (control)")
+        XCTAssertTrue(seen.contains("Schedule send"), "control tooltip, help tags seen \(seen)")
+    }
+
+    /// The tooltip under `point`, as macOS shows it: hovering opens the help
+    /// tag. Waits for the expected text: a tag from an earlier hover can still
+    /// be fading out. Returns every tag text seen; always records them, with
+    /// a screenshot of the window while the tag is up.
+    private func helpTags(over point: XCUICoordinate, in app: XCUIApplication,
+                          waitingFor expected: String, record name: String) -> [String] {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
-        button.hover()
+        point.hover()
         // One snapshot per poll: the tag is a short-lived window, and an
         // element bound by index can be gone by the time its label is read
         // ("No matches found for Descendants matching type HelpTag", train 3).
@@ -161,7 +188,15 @@ final class SidebarToggleUITests: XCTestCase {
             return found.isEmpty ? ["(empty tag, \(tag.children.count) children)"] : found
         }
         _ = UITestWait.until(5) { texts().contains(expected) }
-        return texts()
+        let seen = texts()
+        XCTContext.runActivity(named: "Tooltip, \(name): read \(seen)") { activity in
+            let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            shot.name = "tooltip, \(name)"
+            shot.lifetime = .keepAlways
+            activity.add(shot)
+        }
+        print("Tooltip, \(name): read \(seen)")
+        return seen
     }
 
     /// The window's top 60 pt at full width, kept in the result bundle (CI
