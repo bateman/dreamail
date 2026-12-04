@@ -59,17 +59,30 @@ final class SplitDividerProbeUITests: XCTestCase {
         XCTAssertNotEqual(after, before, accuracy: 5, "A: the first, quick drag moved the divider")
     }
 
-    func testB_QuickDragOfTheSidebarDividerAfterASlowDrag() {
+    /// Control: the same first drag of divider 0, slow, held before release.
+    func testC_SlowFirstDragOfTheSidebarDivider() {
         let app = launch()
-        var found = dividers(app)
+        let found = dividers(app)
         guard found.count == 2 else { return XCTFail("found \(found.count) dividers") }
-        slowDrag(found[1], by: -40)
-        found = dividers(app)
-        guard found.count == 2 else { return XCTFail("found \(found.count) dividers after the slow drag") }
         let before = found[0].frame.minX
-        quickDrag(found[0], by: -30)
+        slowDrag(found[0], by: -30)
         let after = dividers(app).first?.frame.minX ?? before
-        print("SplitDividerProbe B: \(before) -> \(after)")
-        XCTAssertNotEqual(after, before, accuracy: 5, "B: the quick drag after a slow one moved the divider")
+        print("SplitDividerProbe C: \(before) -> \(after)")
+        XCTAssertNotEqual(after, before, accuracy: 5, "C: the first, slow drag moved the divider")
+    }
+
+    /// The drag SplitDividerUITests makes (XCUICoordinate.drag(to:), 500 pt/s,
+    /// no hold), as the first drag of divider 0.
+    func testD_TestStyleFirstDragOfTheSidebarDivider() {
+        let app = launch()
+        let found = dividers(app)
+        guard found.count == 2 else { return XCTFail("found \(found.count) dividers") }
+        let before = found[0].frame.minX
+        let start = found[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.drag(to: start.withOffset(CGVector(dx: -30, dy: 0)))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let after = dividers(app).first?.frame.minX ?? before
+        print("SplitDividerProbe D: \(before) -> \(after)")
+        XCTAssertNotEqual(after, before, accuracy: 5, "D: the test-style first drag moved the divider")
     }
 }

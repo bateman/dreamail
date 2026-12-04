@@ -48,10 +48,10 @@ jobs:
       - name: Count passes and failures
         if: always()
         run: |
-          for t in testA_QuickFirstDragOfTheSidebarDivider testB_QuickDragOfTheSidebarDividerAfterASlowDrag; do
+          for t in testA_QuickFirstDragOfTheSidebarDivider testC_SlowFirstDragOfTheSidebarDivider testD_TestStyleFirstDragOfTheSidebarDivider; do
             echo "$t passed: $(grep -c "$t\]' passed" "$RUNNER_TEMP/probe.log") failed: $(grep -c "$t\]' failed" "$RUNNER_TEMP/probe.log")"
           done
-          grep "SplitDividerProbe [AB]:" "$RUNNER_TEMP/probe.log" | sort | uniq -c || true
+          grep "SplitDividerProbe [ACD]:" "$RUNNER_TEMP/probe.log" | sort | uniq -c || true
 
       - name: Upload the result bundle
         if: always()
