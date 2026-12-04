@@ -689,7 +689,9 @@ struct CalendarEventEditor: View {
                 HStack(spacing: 6) {
                     TextField("", value: Binding(
                         get: { reminder.count },
-                        set: { value in editReminders { $0[index] = reminder.with(count: value, unit: reminder.unit) } }),
+                        set: { value in editReminders { rows in
+                            if rows.indices.contains(index) { rows[index] = reminder.with(count: value, unit: reminder.unit) }
+                        } }),
                               format: .number)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 44)
@@ -697,7 +699,9 @@ struct CalendarEventEditor: View {
                         .accessibilityIdentifier("calendarEditorNotificationCount.\(index)")
                     Picker("Unit", selection: Binding(
                         get: { reminder.unit },
-                        set: { unit in editReminders { $0[index] = reminder.with(count: reminder.count, unit: unit) } })) {
+                        set: { unit in editReminders { rows in
+                            if rows.indices.contains(index) { rows[index] = reminder.with(count: reminder.count, unit: unit) }
+                        } })) {
                         ForEach(CalendarReminderUnit.allCases, id: \.self) { unit in
                             Text(reminder.count == 1 ? unit.singular : unit.plural).tag(unit)
                         }
@@ -709,7 +713,9 @@ struct CalendarEventEditor: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Button {
-                        editReminders { $0.remove(at: index) }
+                        // A row from the last render: the calendar's list may have
+                        // changed since.
+                        editReminders { rows in if rows.indices.contains(index) { rows.remove(at: index) } }
                     } label: {
                         Image(systemName: "xmark")
                     }
