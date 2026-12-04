@@ -73,7 +73,7 @@ final class SplitDividerUITests: XCTestCase {
         found = dividers(app)
         report("after 1|2 drag")
         XCTAssertEqual(found.count, 2)
-        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move")
+        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move (\(app.dividerInputLag))")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
                        "dragging 1|2 moved the reading pane (\(paneBefore) -> \(window.frame.maxX - found[1].frame.maxX))")
         // 2|3: the sidebar keeps its width.
@@ -83,7 +83,7 @@ final class SplitDividerUITests: XCTestCase {
         found = dividers(app)
         report("after 2|3 drag")
         XCTAssertEqual(found.count, 2)
-        XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move")
+        XCTAssertNotEqual(found[1].frame.minX, dividerBefore, accuracy: 5, "the 2|3 divider did not move (\(app.dividerInputLag))")
         XCTAssertEqual(anchor.frame.minX, sidebarBefore.minX, accuracy: 1, "dragging 2|3 moved the sidebar")
         XCTAssertEqual(anchor.frame.width, sidebarBefore.width, accuracy: 1, "dragging 2|3 resized the sidebar")
         // A window resize after the drags: the priorities are back, so the
