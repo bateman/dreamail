@@ -69,6 +69,15 @@ private enum EditFixture {
     }
 }
 
+/// How many times the stub was asked for one event again.
+private final class MeetReads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+
+    func next() -> Int { lock.withLock { reads += 1; return reads } }
+    var count: Int { lock.withLock { reads } }
+}
+
 /// What the stub answers writes with; the closures read it.
 private final class EditReplies: @unchecked Sendable {
     private let lock = NSLock()
@@ -290,6 +299,81 @@ final class CalendarPanelEditTests: XCTestCase {
         // "Don't send".
         _ = await create(h, d, send: .none)
         XCTAssertEqual(query(writes(h).last)["sendUpdates"], "none")
+    }
+
+    /// Google makes a Meet link after the insert ("pending"): the panel
+    /// reads the event again until Google has it, and the link is shown
+    /// without waiting for the next refresh.
+    func testAPendingMeetLinkIsReadAgainUntilGoogleHasIt() async throws {
+        let h = try await harness()
+        h.integration.meetFollowUpDelays = [0, 0, 0]
+        let reads = MeetReads()
+        let base = h.net.respond
+        h.net.respond = { request, index in
+            let query = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+                .queryItems?.first { $0.name == "fields" }?.value ?? ""
+            guard request.httpMethod == "GET", query.contains("hangoutLink"),
+                  let id = request.url?.lastPathComponent, id != "events" else { return base(request, index) }
+            let ready = reads.next() > 1
+            let conference = ready
+                ? #""hangoutLink":"https://meet.google.com/abc-defg-hij","conferenceData":{"entryPoints":[{"entryPointType":"video","uri":"https://meet.google.com/abc-defg-hij"}]}"#
+                : #""conferenceData":{"createRequest":{"status":{"statusCode":"pending"}}}"#
+            return (200, #"{"id":"\#(id)","etag":"\"etag-meet\"","status":"confirmed","summary":"Kick-off","#
+                + #""organizer":{"email":"a@example.com","self":true},"#
+                + #""start":{"dateTime":"\#(EditFixture.time(14))"},"end":{"dateTime":"\#(EditFixture.time(15))"},"#
+                + conference + "}", [:])
+        }
+        var d = draft()
+        d.title = "Kick-off"
+        d.addMeet = true
+        let result = await create(h, d)
+        XCTAssertTrue(result.saved)
+        XCTAssertNil(result.message)
+        XCTAssertEqual(try cached(h, d.newEventId).conferenceStatus, "pending", "Google's first answer")
+        var linked: String?
+        for _ in 0..<200 where linked == nil {
+            try await Task.sleep(for: .milliseconds(10))
+            linked = try record(h, d.newEventId)?.hangoutLink
+        }
+        XCTAssertEqual(linked, "https://meet.google.com/abc-defg-hij", "read again until the link is there")
+        XCTAssertNil(try cached(h, d.newEventId).conferenceStatus)
+        XCTAssertEqual(reads.count, 2, "no read once Google has the link")
+    }
+
+    /// A write of the panel's after the pending one wins over the re-read.
+    func testAMeetReReadNeverOverwritesALaterWrite() async throws {
+        let h = try await harness()
+        h.integration.meetFollowUpDelays = [0.05]
+        let reads = MeetReads()
+        let base = h.net.respond
+        var d = draft()
+        d.addMeet = true
+        let id = d.newEventId
+        _ = await create(h, d)
+        let first = try cached(h, id)
+        var renamed = CalendarEventDraft(first, zone: utc)
+        renamed.title = "Renamed"
+        // The rename's own answer has a new ETag: the re-read is older.
+        h.net.respond = { request, index in
+            if request.httpMethod == "PATCH" {
+                return (200, #"{"id":"\#(id)","etag":"\"etag-new\"","status":"confirmed","summary":"Renamed","#
+                    + #""organizer":{"email":"a@example.com","self":true},"#
+                    + #""start":{"dateTime":"\#(EditFixture.time(14))"},"end":{"dateTime":"\#(EditFixture.time(15))"}}"#,
+                    [:])
+            }
+            let query = request.url?.query ?? ""
+            if request.httpMethod == "GET", query.contains("hangoutLink"), request.url?.lastPathComponent != "events" {
+                _ = reads.next()
+                return (200, #"{"id":"\#(id)","etag":"\"etag-meet\"","status":"confirmed","summary":"Stale","#
+                    + #""start":{"dateTime":"\#(EditFixture.time(14))"},"end":{"dateTime":"\#(EditFixture.time(15))"}}"#,
+                    [:])
+            }
+            return base(request, index)
+        }
+        _ = await update(h, first, renamed)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(reads.count, 1, "the link was read again once")
+        XCTAssertEqual(try cached(h, id).title, "Renamed", "the later write stays")
     }
 
     func testARetriedCreateIsNeverADuplicate() async throws {

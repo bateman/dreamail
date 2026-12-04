@@ -29,6 +29,17 @@ struct TokenAddressField: View {
     /// Tokens whose chips carry a "can't read it" mark: an encrypted
     /// message they have no usable key for (DEC-097). Decided by the owner.
     var unreadable: Set<String> = []
+    /// Chips drawn as errors (red, with a mark): addresses the owner
+    /// cannot use, e.g. a calendar guest that is not an address.
+    var invalid: Set<String> = []
+    var placeholder = "Add recipients"
+    /// An SF Symbol in place of the label text (the calendar editor's
+    /// icon column); `label` still names the field for accessibility.
+    var icon: String? = nil
+    /// The text field's accessibility identifier; `addressField.<label>`
+    /// by default.
+    var fieldIdentifier: String? = nil
+    var suggestionWidth: CGFloat = 380
     var autoFocus = false
     /// Bumped by the owner to move keyboard focus here (Gmail ⌘⇧C / ⌘⇧B).
     var focusRequest = 0
@@ -51,10 +62,18 @@ struct TokenAddressField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 6) {
-                Text(label)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, alignment: .leading)
+                Group {
+                    if let icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 14))
+                            .accessibilityLabel(label)
+                    } else {
+                        Text(label)
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, alignment: icon == nil ? .leading : .center)
                 ScrollViewReader { scrollProxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 4) {
@@ -64,22 +83,24 @@ struct TokenAddressField: View {
                             ForEach(Array(tokens.enumerated()), id: \.element) { index, token in
                                 chip(token, at: index)
                             }
-                            TextField(tokens.isEmpty ? "Add recipients" : "", text: $draft)
+                            TextField(tokens.isEmpty ? placeholder : "", text: $draft)
                                 .id("addressDraft.\(label)")
-                                .accessibilityIdentifier("addressField.\(label)")
+                                .accessibilityIdentifier(fieldIdentifier ?? "addressField.\(label)")
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 13))
                                 .frame(minWidth: 160)
                                 .focused($focused)
-                                .onChange(of: draft) {
+                                .onChange(of: draft) { old, new in
                                     highlighted = 0
                                     // Typing into the draft exits chip selection
                                     // (Gmail: first character replaces selection).
                                     if keyboard.selection != nil { keyboard.selection = nil }
                                     // `,` or `;` ends a mailbox unless it is inside a
                                     // quoted name; a pasted column arrives with newlines.
+                                    // A pasted list becomes chips at once, as Gmail's.
                                     if TokenAddressEditing.shouldCommitOnSeparator(draft)
-                                        || draft.contains(where: \.isNewline) {
+                                        || draft.contains(where: \.isNewline)
+                                        || TokenAddressEditing.isPastedList(old: old, new: new) {
                                         commitDraft()
                                     }
                                     keepDraftVisible(using: scrollProxy)
@@ -190,7 +211,7 @@ struct TokenAddressField: View {
                         .onHover { if $0 { highlighted = idx } }
                     }
                 }
-                .frame(width: 380, alignment: .leading)
+                .frame(width: suggestionWidth, alignment: .leading)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
                 .shadow(radius: 10)
@@ -225,6 +246,12 @@ struct TokenAddressField: View {
                 beginEdit(token)
             } label: {
                 HStack(spacing: 3) {
+                    if invalid.contains(token) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                            .accessibilityLabel("Not a valid email address")
+                    }
                     if cannotRead(token) {
                         Image(systemName: "lock.slash")
                             .font(.system(size: 9, weight: .semibold))
@@ -241,7 +268,10 @@ struct TokenAddressField: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(cannotRead(token)
+            .accessibilityIdentifier("addressChip.\(label).\(token)")
+            .help(invalid.contains(token)
+                  ? "\(token) is not a valid email address — click to edit"
+                  : cannotRead(token)
                   ? "\(token) has no key to encrypt to — click to edit"
                   : token == displayName(token)
                   ? "Click to edit"
@@ -264,7 +294,7 @@ struct TokenAddressField: View {
             .help("Remove")
         }
         .background(
-            chipFill(isSelected: isSelected, isHovered: isHovered),
+            chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token)),
             in: Capsule()
         )
         .onHover { inside in
@@ -282,8 +312,9 @@ struct TokenAddressField: View {
 
     private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }
 
-    private func chipFill(isSelected: Bool, isHovered: Bool) -> Color {
+    private func chipFill(isSelected: Bool, isHovered: Bool, isInvalid: Bool = false) -> Color {
         if isSelected { return accent.fill }
+        if isInvalid { return Color.red.opacity(isHovered ? 0.28 : 0.18) }
         return Color.secondary.opacity(isHovered ? 0.22 : 0.14)
     }
 
