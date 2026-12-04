@@ -297,6 +297,9 @@ final class CalendarIntegration {
     /// A popover of the panel is up (an event's details, quick create):
     /// Escape closes it, never the mailbox's reading pane behind it.
     @ObservationIgnored var panelPopoverOpen = false
+    /// The panel's frame while its event editor is open (DEC-129): Escape
+    /// is the editor's only with the focus in it, else the mailbox's.
+    @ObservationIgnored var panelEditorFrame: CGRect?
     /// Sends `panelUndo` when its notice ends, panel on screen or not.
     @ObservationIgnored var panelUndoTimer: Task<Void, Never>?
     /// `undoWindow`; shorter in the tests.

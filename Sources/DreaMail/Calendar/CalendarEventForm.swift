@@ -129,6 +129,30 @@ enum CalendarRepeat: String, CaseIterable, Equatable, Sendable {
     }
 }
 
+/// The "Repeat" menu of an existing event (DEC-129): what it does now,
+/// then the presets. A series says its rule in words
+/// (`CalendarRecurrenceText`), "Custom…" when it cannot; a single event
+/// says "Does not repeat". A preset that writes the series' own rule is not
+/// listed twice, and "Does not repeat" is not offered for a series.
+enum CalendarRepeatMenu {
+    static let custom = "Custom…"
+
+    static func currentTitle(series: Bool, recurrence: [String]?, start: Date, zone: TimeZone) -> String {
+        guard series else { return CalendarRepeat.never.title(start: start, calendar: .current) }
+        return recurrence.flatMap { CalendarRecurrenceText.describe($0, start: start, zone: zone) } ?? custom
+    }
+
+    static func presets(series: Bool, recurrence: [String]?, start: Date, calendar: Calendar) -> [CalendarRepeat] {
+        let own = (recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
+        return CalendarRepeat.allCases.filter { option in
+            guard option != .never else { return false }
+            guard series, own.count == 1, let rule = option.rule(start: start, calendar: calendar) else { return true }
+            return rule.caseInsensitiveCompare(own[0].trimmingCharacters(in: .whitespacesAndNewlines))
+                != .orderedSame
+        }
+    }
+}
+
 // MARK: - Time menus
 
 enum CalendarTimeChoices {
@@ -236,6 +260,24 @@ enum CalendarZoneChoices {
     /// Built once: the menu would otherwise group ~600 names on every
     /// keystroke in the editor.
     static let all = regions(TimeZone.knownTimeZoneIdentifiers)
+
+    /// The "Event time zone" field's suggestions: zones whose name has the
+    /// typed text ("new york", "Rome"), those starting with it first.
+    static func matching(_ text: String, limit: Int = 8,
+                         in identifiers: [String] = TimeZone.knownTimeZoneIdentifiers) -> [String] {
+        let needle = text.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: " ", with: "_")
+        guard !needle.isEmpty else { return [] }
+        let hits = identifiers.filter { $0.lowercased().contains(needle) }
+        func starts(_ id: String) -> Bool {
+            id.lowercased().hasPrefix(needle) || id.lowercased().contains("/" + needle)
+        }
+        return Array((hits.filter(starts) + hits.filter { !starts($0) }).prefix(limit))
+    }
+
+    /// A zone Google takes: one of the system's identifiers.
+    static func isZone(_ text: String, in identifiers: [String] = TimeZone.knownTimeZoneIdentifiers) -> Bool {
+        identifiers.contains(text)
+    }
 
     static func regions(_ identifiers: [String]) -> [(String, [String])] {
         let grouped = Dictionary(grouping: identifiers.filter { $0.contains("/") }) {
