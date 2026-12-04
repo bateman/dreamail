@@ -201,10 +201,13 @@ struct GCalendarListEntry: Decodable, Equatable, Sendable {
     let colorId: String?
     /// Shown in Google Calendar's UI: the panel's default (DEC-112).
     let selected: Bool?
+    /// A new event's notifications on this calendar (DEC-131).
+    let defaultReminders: [GEventReminder]?
 
     init(id: String, summary: String?, timeZone: String?, primary: Bool?, accessRole: String?,
          summaryOverride: String? = nil, backgroundColor: String? = nil,
-         foregroundColor: String? = nil, colorId: String? = nil, selected: Bool? = nil) {
+         foregroundColor: String? = nil, colorId: String? = nil, selected: Bool? = nil,
+         defaultReminders: [GEventReminder]? = nil) {
         self.id = id
         self.summary = summary
         self.timeZone = timeZone
@@ -215,6 +218,7 @@ struct GCalendarListEntry: Decodable, Equatable, Sendable {
         self.foregroundColor = foregroundColor
         self.colorId = colorId
         self.selected = selected
+        self.defaultReminders = defaultReminders
     }
 }
 
@@ -319,6 +323,18 @@ struct GConferenceData: Decodable, Equatable, Sendable {
     }
 }
 
+/// An event's `reminders`: the calendar's (`useDefault`) or its own list.
+struct GEventReminders: Decodable, Equatable, Sendable {
+    let useDefault: Bool?
+    let overrides: [GEventReminder]?
+}
+
+/// One notification: "popup" or "email", `minutes` before the start.
+struct GEventReminder: Decodable, Equatable, Sendable {
+    let method: String?
+    let minutes: Int?
+}
+
 /// An event's `extendedProperties`; only the private ones are read.
 struct GExtendedProperties: Decodable, Equatable, Sendable {
     let privateValues: [String: String]?
@@ -366,6 +382,11 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     // lines, and the start an instance has in its series.
     let recurrence: [String]?
     let originalStartTime: GEventDateTime?
+    // Read by the editor's Busy / Free, visibility and notifications
+    // (DEC-131).
+    /// "default" | "public" | "private" | "confidential".
+    let visibility: String?
+    let reminders: GEventReminders?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
@@ -399,6 +420,8 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.locked = nil
         self.recurrence = nil
         self.originalStartTime = nil
+        self.visibility = nil
+        self.reminders = nil
     }
 
     /// Not the invitation Google delivered but a copy, for which Google
@@ -546,7 +569,9 @@ actor CalendarClient {
         + "attendees(email,displayName,self,organizer,resource,responseStatus),"
         // Whether Google answers the organizer for this event at all
         // (`GCalendarEvent.isImportedCopy`): the panel's RSVP (PR 4).
-        + "creator(self),extendedProperties(private)"
+        + "creator(self),extendedProperties(private),"
+        // The editor's Busy / Free, visibility and notifications (DEC-131).
+        + "transparency,visibility,reminders"
 
     /// colors.get: the palettes `colorId` refers to. Google accepts
     /// `calendar.calendarlist.readonly` or `calendar.events.freebusy` for it,
