@@ -5,7 +5,7 @@ extension Date {
     /// "Sep 25, 2025 at 3:49 PM" for older (or future-year) dates.
     var messageHeaderFormat: Date.FormatStyle {
         var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
-        if !Calendar.current.isDate(self, equalTo: .now, toGranularity: .year) {
+        if !Calendar.current.isDate(self, equalTo: AppClock.now, toGranularity: .year) {
             style = style.year()
         }
         return style.hour().minute()
@@ -13,11 +13,11 @@ extension Date {
 
     /// Compact list style: time today, "Sep 25" this year, "Sep 25, 2025" otherwise.
     var threadListFormat: Date.FormatStyle {
-        if Calendar.current.isDateInToday(self) {
+        if Calendar.current.isDate(self, inSameDayAs: AppClock.now) {
             return .dateTime.hour().minute()
         }
         var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
-        if !Calendar.current.isDate(self, equalTo: .now, toGranularity: .year) {
+        if !Calendar.current.isDate(self, equalTo: AppClock.now, toGranularity: .year) {
             style = style.year()
         }
         return style
