@@ -108,9 +108,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         XCTAssertTrue(remove.appears(timeout: 10), "the Inbox chip has an x")
         XCTAssertEqual(remove.label, "Remove label Inbox")
         remove.click()
-        // `.any`, not `app.buttons`: a role query recursed in SwiftUI's
-        // accessibility tree after the archive (as in TrashUndoUITests).
-        XCTAssertTrue(element(app, "undoToast.undo").appears(timeout: 5),
+        XCTAssertTrue(app.buttons["undoToast.undo"].appears(timeout: 5),
                       "the archive offers Undo, as Gmail's")
     }
 }

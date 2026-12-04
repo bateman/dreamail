@@ -306,6 +306,9 @@ final class CalendarIntegration {
     /// Bumped when the invitation card wrote the calendar (an answer, a
     /// copy's answer, an import): the panel reads its accounts again.
     var cardAnswerRevision = 0
+    /// "Create event" from a message (§11): the panel opens its full
+    /// editor with this prefill, then clears it. Memory only.
+    var panelCreateRequest: CalendarMessageEventRequest?
 
     let deps: Dependencies
     @ObservationIgnored private var tokenSources: [String: CalendarTokenSource] = [:]

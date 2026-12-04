@@ -33,6 +33,21 @@ extension MailStore {
             && !TextFocus.isEditing(event.window?.firstResponder)
     }
 
+    /// "Create event" in a message's More menu (§11): the prefill goes to
+    /// the panel, which opens (if closed) on its full editor. Nothing is
+    /// sent to Google before the user saves there.
+    func createCalendarEvent(from message: Message, readingEncrypted: Bool) {
+        guard CalendarFeatures.isEnabled else { return }
+        let integration = calendarPanelIntegration
+        guard integration.canCreateEvent(accountId: message.accountId) else { return }
+        integration.panelCreateRequest = CalendarMessageEvent.request(
+            subject: message.subject, bodyText: message.bodyText, from: message.fromHeader,
+            to: message.toHeader, cc: message.ccHeader, accountId: message.accountId,
+            ownAddresses: ownEmailAddresses, pgpMIME: message.isPGPMIME == true,
+            readingEncrypted: readingEncrypted || message.isEncrypted == true, now: Date())
+        UserDefaults.standard.set(true, forKey: CalendarPanelLayout.shownKey)
+    }
+
     /// The panel closed, or the app quits: a delete waiting out its
     /// "Event deleted · Undo" notice goes now, as Gmail's.
     @discardableResult

@@ -33,6 +33,7 @@ check_workflows = load("check-workflows")
 check_test_skips = load("check-test-skips")
 check_package_pins = load("check-package-pins")
 needs_build = load("needs-build")
+check_shared_docs = load("check-shared-docs")
 integrate_openpgp = load("integrate-openpgp")
 ui_shards = load("ui-shards")
 
@@ -216,6 +217,23 @@ class CheckWorkflowsTests(TempFiles):
                                        r"^      DEVELOPER_DIR: /Applications/Xcode_27\.2\.app/Contents/Developer$")
                 self.assertNotIn("continue-on-error", body)
 
+    def test_ci_result_needs_every_other_job(self):
+        # main's ruleset requires the single check "CI result": it must keep
+        # that name, wait for every other job of ci.yml, run even when one
+        # of them failed or was skipped, and accept only success or skipped.
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text().split("\njobs:\n", 1)[1]
+        # A header may carry a comment: `  lint: # note` is still a job.
+        jobs = {m["id"]: m["body"] for m in re.finditer(
+            r"^  (?P<id>[A-Za-z0-9_-]+):(?:[ \t]+#.*)?\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)", text, re.M)}
+        body = jobs.pop("ci-result")
+        self.assertIn("    name: CI result\n", body)
+        self.assertIn("    if: ${{ always() }}\n", body)
+        self.assertNotIn("strategy:", body)
+        needs = re.search(r"(?m)^    needs: \[(.*)\]$", body)
+        self.assertIsNotNone(needs, "needs must be a one-line list")
+        self.assertEqual(sorted(n.strip() for n in needs[1].split(",")), sorted(jobs))
+        self.assertIn('.result == "success" or .result == "skipped"', body)
+
     def test_main_reports_and_exits_nonzero(self):
         path = self.write("bad.yml", "on: [push]\njobs: {}\n")
         out = io.StringIO()
@@ -387,7 +405,10 @@ class CheckPackagePinsTests(TempFiles):
 
 class NeedsBuildTests(TempFiles):
     def test_docs_only_changes_skip_the_build(self):
-        for paths in (["docs/piano-sviluppo.md"], ["CHANGELOG.md", "CLAUDE.md"],
+        # The consolidation pull request (`make docs-collect`) is one of these.
+        consolidation = ["CHANGELOG.md", "docs/piano-sviluppo.md", "docs/registro-decisioni.md",
+                         "docs/pending/fix-a.md", "docs/pending/feature-b.md"]
+        for paths in (["docs/piano-sviluppo.md"], ["CHANGELOG.md", "CLAUDE.md"], consolidation,
                       ["reviews/r.md", ".claude/skills/x/SKILL.md", "docs/screenshots/a.png"]):
             with self.subTest(paths=paths):
                 self.assertFalse(needs_build.needs_build(paths))
@@ -398,7 +419,8 @@ class NeedsBuildTests(TempFiles):
         for paths in ([], ["README.md"], ["CONTRIBUTING.md"], ["SECURITY.md"],
                       ["scripts/README.md"], [".github/workflows/ci.yml"],
                       ["docs/a.md", "Sources/DreaMail/App/MailStore.swift"],
-                      ["docsx/a.md"], ["Tests/docs/a.md"], ["sub/CHANGELOG.md"]):
+                      ["docsx/a.md"], ["Tests/docs/a.md"], ["sub/CHANGELOG.md"],
+                      ["docs/pending/fix-a.md", "Sources/DreaMail/App/MailStore.swift"]):
             with self.subTest(paths=paths):
                 self.assertTrue(needs_build.needs_build(paths))
 
@@ -455,6 +477,83 @@ class NeedsBuildTests(TempFiles):
                           for m in pattern.finditer(text)]
         self.assertGreater(scanned, 0)
         self.assertEqual(offenders, [], "a test reads a path that needs-build.py skips")
+
+
+class CheckSharedDocsTests(TempFiles):
+    SHARED = ["CHANGELOG.md", "docs/piano-sviluppo.md", "docs/registro-decisioni.md"]
+
+    def test_feature_branch_may_not_edit_the_shared_documents(self):
+        for path in self.SHARED:
+            with self.subTest(path=path):
+                errors = check_shared_docs.violations([path, "Sources/a.swift"], "fix/a-b")
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f"{path}: edited directly", errors[0])
+                self.assertIn("docs/pending/fix-a-b.md", errors[0])
+
+    def test_own_fragment_and_other_files_pass(self):
+        self.assertEqual(check_shared_docs.violations(
+            ["docs/pending/fix-a-b.md", "docs/plans/x.md", "Sources/a.swift",
+             "docs/pending/README.md", "sub/CHANGELOG.md"], "fix/a-b"), [])
+
+    def test_another_branchs_fragment_fails(self):
+        errors = check_shared_docs.violations(["docs/pending/fix-other.md"], "fix/a-b")
+        self.assertEqual(errors, ["docs/pending/fix-other.md: not this branch's fragment "
+                                  "(docs/pending/fix-a-b.md)"])
+
+    def test_consolidation_branch_edits_everything(self):
+        paths = self.SHARED + ["docs/pending/fix-a.md", "docs/pending/feature-b.md"]
+        self.assertEqual(check_shared_docs.violations(paths, "docs/collect-2026-12-04"), [])
+        # The prefix, not a look-alike.
+        self.assertNotEqual(check_shared_docs.violations(paths, "docs/collector"), [])
+
+    def test_grandfathered_and_automated_branches(self):
+        branch = sorted(check_shared_docs.GRANDFATHERED)[0]
+        self.assertEqual(check_shared_docs.violations(self.SHARED, branch), [])
+        pin = "deps/dreamail-openpgp-v0.4.0"
+        self.assertEqual(check_shared_docs.violations(["CHANGELOG.md"], pin), [])
+        self.assertEqual(len(check_shared_docs.violations(self.SHARED, pin)), 2)
+
+    def test_control_characters_cannot_start_a_workflow_command(self):
+        errors = check_shared_docs.violations(
+            ["docs/pending/x\n::add-mask::y.md"], "fix/a")
+        self.assertEqual(len(errors), 1)
+        self.assertNotIn("\n", errors[0])
+
+    def git(self, *args: str):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "-c", "commit.gpgsign=false", *args],
+                       cwd=self._dir.name, check=True, capture_output=True)
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(HERE / "check-shared-docs.py"), *args],
+                              cwd=self._dir.name, capture_output=True, text=True)
+
+    def test_diff_in_a_repository(self):
+        self.git("init", "-q")
+        self.write("CHANGELOG.md", "# Changelog\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        self.write("CHANGELOG.md", "# Changelog\n\n- x\n")
+        self.git("commit", "-q", "-am", "edit")
+        failed = self.run_script("HEAD~1", "fix/a")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("::error::CHANGELOG.md: edited directly", failed.stdout)
+        self.assertEqual(self.run_script("HEAD~1", "docs/collect-1").returncode, 0)
+        # Not a pull request into main: nothing to check.
+        self.assertEqual(self.run_script("", "fix/a").returncode, 0)
+        # A base git cannot resolve fails closed.
+        self.assertNotEqual(self.run_script("no-such-commit", "fix/a").returncode, 0)
+
+    def test_workflow_runs_both_checks_on_linux(self):
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        job = re.search(r"^  shared-docs:\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)", text, re.M)
+        self.assertIsNotNone(job, "no shared-docs job in ci.yml")
+        body = job["body"]
+        self.assertIn("    runs-on: ubuntu-24.04\n", body)
+        self.assertNotIn("needs:", body)
+        self.assertIn("python3 scripts/collect_docs.py --check", body)
+        self.assertIn('check-shared-docs.py "$BASE" "$BRANCH"', body)
+        self.assertIn("BRANCH: ${{ github.head_ref }}", body)
 
 
 class UIShardsTests(TempFiles):
