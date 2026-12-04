@@ -59,6 +59,62 @@ enum DemoSeed {
     }
     static let vipSenders: Set<String> = ["dana@brightloop.io", "priya@example.edu"]
 
+    // MARK: - Older pages (DEC-124)
+
+    /// UI tests only (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_OLDER=1`): the
+    /// demo inbox has older conversations "on Gmail", past the window, served
+    /// a page at a time as the list scrolls to its end.
+    static var servesOlderPages: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["DREAMAIL_UI_TEST"] == "1" && env["DREAMAIL_DEMO_OLDER"] == "1"
+    }
+
+    /// Pages the fictional Gmail holds past the window.
+    static let olderPageCount = 2
+
+    /// Stores the page `pageToken` names ("1", "2", …; nil is the first) of
+    /// fictional inbox conversations dated 120 days ago and older, like
+    /// `SyncEngine.fetchOlderPage`, and returns the next token.
+    static func olderPage(_ db: DatabasePool, pageToken: String?,
+                          onChunk: (@Sendable (Set<String>) -> Void)?) async throws
+        -> SyncEngine.OlderPage {
+        let page = pageToken.flatMap(Int.init) ?? 0
+        guard page < olderPageCount else {
+            return SyncEngine.OlderPage(nextPageToken: nil, storedThreads: 0)
+        }
+        let messages = olderMessages(page: page)
+        let keys = try await db.write { database -> Set<String> in
+            _ = try SyncEngine.upsertPending(
+                database, items: messages.map { .init(message: $0, attachments: []) })
+            let keys = Set(messages.map(\.threadId))
+            try SyncEngine.deriveThreads(database, for: keys, accountId: account)
+            return keys
+        }
+        onChunk?(keys)
+        let next = page + 1 < olderPageCount ? String(page + 1) : nil
+        return SyncEngine.OlderPage(nextPageToken: next, storedThreads: keys.count)
+    }
+
+    /// One fictional older page: `OlderMail.pageSize` inbox conversations,
+    /// one a day, from 120 days ago back.
+    static func olderMessages(page: Int) -> [Message] {
+        (0..<OlderMail.pageSize).map { i in
+            let n = page * OlderMail.pageSize + i
+            let t = "older\(n)"
+            return Message(
+                id: "\(account):m_\(t)", accountId: account, gmailId: "m_\(t)",
+                threadId: "\(account):\(t)",
+                fromHeader: "Archive Example <archive@example.com>",
+                toHeader: "Alex Rivera <\(account)>", ccHeader: "",
+                subject: "Older example \(n + 1)",
+                date: Date().addingTimeInterval(-Double(120 + n) * 86_400),
+                snippet: "An older conversation loaded from Gmail.",
+                bodyText: "An older conversation loaded from Gmail.", bodyHTML: nil,
+                messageIdHeader: "<\(t)@example.com>", referencesHeader: "",
+                labelIds: "INBOX", isUnread: false, hasAttachment: false)
+        }
+    }
+
     static func canActivate(accountIDs: [String]) -> Bool {
         accountIDs.allSatisfy(owns)
     }

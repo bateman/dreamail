@@ -59,12 +59,10 @@ final class PriorityCandidatesTests: XCTestCase {
     private func fetchPage(
         _ db: Database,
         hide: Set<String>,
-        limit: Int,
-        inboundSort: Bool = false
+        limit: Int
     ) throws -> [MailThread] {
-        let key = ThreadListPaging.sortDateSQL(inboundSort: inboundSort)
-        return try listBase(hide: hide)
-            .order(sql: "\(key) DESC, id DESC")
+        try listBase(hide: hide)
+            .order(sql: ThreadListQuery.orderSQL)
             .limit(limit)
             .fetchAll(db)
     }
@@ -74,16 +72,14 @@ final class PriorityCandidatesTests: XCTestCase {
         mode: PrioritySplit.Mode,
         hide: Set<String> = [],
         newerThan: Date? = nil,
-        maxCount: Int = 0,
-        inboundSort: Bool = false
+        maxCount: Int = 0
     ) throws -> [MailThread] {
         let req = try XCTUnwrap(PriorityCandidates.request(
             listBase(hide: hide),
             mode: mode,
             hiddenCategories: hide,
             newerThan: newerThan,
-            maxCount: maxCount,
-            inboundSort: inboundSort))
+            maxCount: maxCount))
         return try req.fetchAll(db)
     }
 
@@ -235,7 +231,7 @@ final class PriorityCandidatesTests: XCTestCase {
             let hide: Set = ["CATEGORY_PROMOTIONS"]
             let req = try XCTUnwrap(PriorityCandidates.request(
                 base, mode: .starredImportant,
-                hiddenCategories: hide, maxCount: 10, inboundSort: false))
+                hiddenCategories: hide, maxCount: 10))
             let ids = try req.fetchAll(db).map(\.gmailThreadId)
             XCTAssertFalse(ids.contains("imp-promo"),
                            "unstarred IMPORTANT in hidden category excluded")
@@ -265,7 +261,7 @@ final class PriorityCandidatesTests: XCTestCase {
             let hide: Set = ["CATEGORY_UPDATES"]
             let req = try XCTUnwrap(PriorityCandidates.request(
                 base, mode: .starredImportant,
-                hiddenCategories: hide, maxCount: 10, inboundSort: false))
+                hiddenCategories: hide, maxCount: 10))
             let ids = try req.fetchAll(db).map(\.gmailThreadId)
             XCTAssertFalse(ids.contains("imp-upd"))
             XCTAssertTrue(ids.contains("star-upd"))
@@ -288,7 +284,7 @@ final class PriorityCandidatesTests: XCTestCase {
             makeThread(id: "c-old", lastDate: d(50), isStarred: true),
         ]
         let merged = PriorityCandidates.merge(
-            page: page, candidates: candidates, inboundSort: false)
+            page: page, candidates: candidates)
         XCTAssertEqual(merged.map(\.gmailThreadId),
                        ["p1", "c-new", "p2", "p3", "c-old"])
         // Page row identity preserved on conflict (same id).
@@ -306,7 +302,7 @@ final class PriorityCandidatesTests: XCTestCase {
             makeThread(id: "m", lastDate: day, isStarred: true),
         ]
         let merged = PriorityCandidates.merge(
-            page: page, candidates: candidates, inboundSort: false)
+            page: page, candidates: candidates)
         // Full ids are "a@x.com:…" — DESC id order among equal dates.
         let ids = merged.map(\.id)
         for i in 0..<(ids.count - 1) {
@@ -319,7 +315,7 @@ final class PriorityCandidatesTests: XCTestCase {
     func testMergeEmptyCandidatesIsIdentity() {
         let page = [makeThread(id: "p1", lastDate: Date())]
         XCTAssertEqual(
-            PriorityCandidates.merge(page: page, candidates: [], inboundSort: false)
+            PriorityCandidates.merge(page: page, candidates: [])
                 .map(\.id),
             page.map(\.id))
     }
@@ -338,9 +334,9 @@ final class PriorityCandidatesTests: XCTestCase {
             makeThread(id: "c-old", lastDate: d(50), isStarred: true),
         ]
         let merged = PriorityCandidates.merge(
-            page: page, candidates: candidates, inboundSort: false)
-        let pageCursor = ThreadListPaging.nextCursor(after: page, inboundSort: false)
-        let mergedCursor = ThreadListPaging.nextCursor(after: merged, inboundSort: false)
+            page: page, candidates: candidates)
+        let pageCursor = ThreadListPaging.nextCursor(after: page)
+        let mergedCursor = ThreadListPaging.nextCursor(after: merged)
         XCTAssertEqual(pageCursor?.id, page.last?.id)
         XCTAssertEqual(pageCursor?.sortDate, d(60))
         XCTAssertEqual(mergedCursor?.id, merged.last?.id)

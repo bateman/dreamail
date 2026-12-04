@@ -42,64 +42,50 @@ final class ThreadListPagingTests: XCTestCase {
             lastInboundDate: Date(timeIntervalSince1970: 500))
         let c = ThreadListPaging.nextCursor(after: [t])
         XCTAssertEqual(c?.id, "a:t1")
-        XCTAssertEqual(c?.sortDate, t.lastDate)
-        let inbound = ThreadListPaging.nextCursor(after: [t], inboundSort: true)
-        XCTAssertEqual(inbound?.sortDate, t.lastInboundDate)
+        XCTAssertEqual(c?.sortDate, t.lastDate, "cursor pages on the date the row shows")
         XCTAssertNil(ThreadListPaging.nextCursor(after: []))
     }
 
-    func testOlderThanSQLSwitchesKey() {
-        XCTAssertTrue(ThreadListPaging.olderThanSQL().contains("lastDate"))
-        XCTAssertFalse(ThreadListPaging.olderThanSQL().contains("COALESCE"))
-        XCTAssertTrue(ThreadListPaging.olderThanSQL(inboundSort: true)
-            .contains("COALESCE(lastInboundDate, lastDate)"))
+    /// DEC-124: the sort, the cursor and the row's date are one column.
+    func testSortCursorAndDisplayUseTheSameDate() {
+        XCTAssertEqual(ThreadListPaging.sortDateSQL, "lastDate")
+        XCTAssertEqual(ThreadListQuery.orderSQL, "lastDate DESC, id DESC")
+        XCTAssertEqual(ThreadListPaging.olderThanSQL,
+                       "(lastDate < ? OR (lastDate = ? AND id < ?))")
+        XCTAssertFalse(ThreadListPaging.olderThanSQL.contains("lastInboundDate"))
     }
 
-    func testActivityDatePrefersInboundWhenAsked() {
-        let t = MailThread(
-            id: "a:t1", accountId: "a", gmailThreadId: "t1",
-            subject: "s", snippet: "me: follow up", fromDisplay: "me",
-            lastDate: Date(timeIntervalSince1970: 2_000),
-            isUnread: false, isStarred: false, inInbox: true, inTrash: false,
-            labelIds: "INBOX SENT", snoozeUntil: nil, participants: "Jane .. me",
-            messageCount: 2, hasAttachment: false, reminderAt: nil,
-            lastInboundDate: Date(timeIntervalSince1970: 1_000))
-        XCTAssertEqual(ThreadListPaging.activityDate(of: t, inboundSort: false), t.lastDate)
-        XCTAssertEqual(ThreadListPaging.activityDate(of: t, inboundSort: true), t.lastInboundDate)
-    }
-
-    /// Headline contract: after you reply, the thread must not jump into the
-    /// "Today" date section in the default Group by Date view.
-    func testJustRepliedThreadStaysOutOfTodayWhenGroupingByInbound() {
+    /// Headline contract (DEC-124, as Gmail): after you reply, the
+    /// conversation moves to the date of your reply. The section it sits in,
+    /// its place in the list and the date on the row all follow `lastDate`.
+    func testOwnReplyBumpsThreadIntoTodayAndSortsByShownDate() throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!
         // "Now" = 2026-07-11 12:00 UTC.
         let now = Date(timeIntervalSince1970: 1_783_771_200)
         let fiveDaysAgo = now.addingTimeInterval(-5 * 86_400)
+        func thread(_ id: String, last: Date, inbound: Date?) -> MailThread {
+            MailThread(
+                id: id, accountId: "a", gmailThreadId: id,
+                subject: "s", snippet: "", fromDisplay: "me",
+                lastDate: last, isUnread: false, isStarred: false,
+                inInbox: true, inTrash: false, labelIds: "INBOX SENT",
+                snoozeUntil: nil, participants: "Sam .. me", messageCount: 2,
+                hasAttachment: false, reminderAt: nil, lastInboundDate: inbound)
+        }
+        // Their last mail is five days old; your reply is from now.
+        let justReplied = thread("a:t1", last: now, inbound: fiveDaysAgo)
+        // Received two days ago, no reply.
+        let received = thread("a:t2", last: now.addingTimeInterval(-2 * 86_400),
+                              inbound: now.addingTimeInterval(-2 * 86_400))
 
-        let justReplied = MailThread(
-            id: "a:t1", accountId: "a", gmailThreadId: "t1",
-            subject: "deal", snippet: "let's close?", fromDisplay: "me",
-            lastDate: now,  // your reply is newest
-            isUnread: false, isStarred: false, inInbox: true, inTrash: false,
-            labelIds: "INBOX SENT", snoozeUntil: nil, participants: "Yaniv .. me",
-            messageCount: 4, hasAttachment: false, reminderAt: nil,
-            lastInboundDate: fiveDaysAgo)  // their last mail still older
-
-        // Inbox-style: activity date is inbound → not Today.
-        let inboundGroups = ThreadDateSections.group(
-            [justReplied],
-            dateKey: { ThreadListPaging.activityDate(of: $0, inboundSort: true) },
-            now: now, calendar: cal)
-        XCTAssertEqual(inboundGroups.map(\.0), ["Last 7 days"])
-        XCTAssertFalse(inboundGroups.contains { $0.0 == "Today" })
-
-        // Non-inbox (e.g. Sent): still buckets by newest → Today is correct.
-        let sentGroups = ThreadDateSections.group(
-            [justReplied],
-            dateKey: { ThreadListPaging.activityDate(of: $0, inboundSort: false) },
-            now: now, calendar: cal)
-        XCTAssertEqual(sentGroups.map(\.0), ["Today"])
+        let sections = ThreadDateSections.group(
+            [justReplied, received], dateKey: { $0.lastDate }, now: now, calendar: cal)
+        XCTAssertEqual(sections.map(\.0), ["Today", "Last 7 days"])
+        XCTAssertTrue(PriorityCandidates.isInListOrder(justReplied, received),
+                      "the reply sorts the conversation above the newer received mail")
+        let cursor = try XCTUnwrap(ThreadListPaging.nextCursor(after: [justReplied]))
+        XCTAssertEqual(cursor.sortDate, justReplied.lastDate)
     }
 
     func testDateSectionsAcrossSpringForwardAndRollingCutoffs() throws {

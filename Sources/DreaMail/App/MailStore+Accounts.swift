@@ -160,6 +160,8 @@ extension MailStore {
         // awaited below with the engine's pass.
         let firstSync = firstSyncTasks.removeValue(forKey: id)?.task
         firstSync?.cancel()
+        // An older-mail page (DEC-124) runs outside the pass: stopped too.
+        let olderMailFetch = stopOlderMailFetch()
         // Taken now: the snooze release runs after the purge, with the
         // sign-in still in the Keychain until `removeOutsideDatabase`.
         let gmail = client(for: id)
@@ -188,6 +190,7 @@ extension MailStore {
         Task { @MainActor [weak self] in
             await engine?.cancelSync()
             await firstSync?.value
+            await olderMailFetch?.value
             // The database purge comes first because it is the step that can
             // fail. On failure nothing irreversible has happened yet: the
             // sign-in, notifications and attachment copies are still there,

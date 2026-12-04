@@ -1,8 +1,9 @@
 import Foundation
 
-/// Cursor for thread-list pages ordered by sort-date DESC, id DESC.
-/// `sortDate` is the value of the active sort key for that view
-/// (`lastDate` for most mailboxes; `inboxSortDate` for inbox-style views).
+/// Cursor for thread-list pages ordered by `lastDate DESC, id DESC`.
+/// `sortDate` is the thread's `lastDate`: the date the row shows, the date
+/// the list sorts on and the date this cursor pages on are one and the same
+/// (DEC-124, as Gmail: your own reply bumps the conversation).
 struct ThreadListCursor: Equatable, Hashable {
     var sortDate: Date
     var id: String
@@ -13,10 +14,8 @@ struct ThreadListCursor: Equatable, Hashable {
         set { sortDate = newValue }
     }
 
-    static func from(_ thread: MailThread, inboundSort: Bool = false) -> ThreadListCursor {
-        ThreadListCursor(
-            sortDate: inboundSort ? thread.inboxSortDate : thread.lastDate,
-            id: thread.id)
+    static func from(_ thread: MailThread) -> ThreadListCursor {
+        ThreadListCursor(sortDate: thread.lastDate, id: thread.id)
     }
 }
 
@@ -48,32 +47,21 @@ enum ThreadListPaging {
     static func probeLimit(pageSize: Int = pageSize) -> Int { pageSize + 1 }
 
     /// Cursor after the last row of the current window (nil if empty).
-    static func nextCursor(after threads: [MailThread], inboundSort: Bool = false)
-        -> ThreadListCursor? {
-        threads.last.map { ThreadListCursor.from($0, inboundSort: inboundSort) }
+    static func nextCursor(after threads: [MailThread]) -> ThreadListCursor? {
+        threads.last.map { ThreadListCursor.from($0) }
     }
 
-    /// SQL expression for the active sort key (usable in ORDER BY / WHERE).
-    static func sortDateSQL(inboundSort: Bool) -> String {
-        inboundSort ? "COALESCE(lastInboundDate, lastDate)" : "lastDate"
-    }
+    /// SQL expression for the sort key (usable in ORDER BY / WHERE). The same
+    /// column the row shows (`MailThread.lastDate`), in every view.
+    static let sortDateSQL = "lastDate"
 
     /// SQL predicate for rows strictly older than `cursor` under
-    /// `ORDER BY <sortDate> DESC, id DESC`.
-    static func olderThanSQL(inboundSort: Bool = false) -> String {
-        let key = sortDateSQL(inboundSort: inboundSort)
-        return "(\(key) < ? OR (\(key) = ? AND id < ?))"
-    }
-
-    /// Date used for list *activity* (SQL order + date-section buckets).
-    /// When `inboundSort` is true, own outbound does not advance the key.
-    static func activityDate(of thread: MailThread, inboundSort: Bool) -> Date {
-        inboundSort ? thread.inboxSortDate : thread.lastDate
-    }
+    /// `ORDER BY lastDate DESC, id DESC`.
+    static let olderThanSQL = "(\(sortDateSQL) < ? OR (\(sortDateSQL) = ? AND id < ?))"
 }
 
 /// Pure "Today / Yesterday / …" bucketing for the thread list date group.
-/// Kept free of SwiftUI so the "own reply must not re-hoist into Today"
+/// Kept free of SwiftUI so the "section, order and row date agree"
 /// contract is unit-testable.
 enum ThreadDateSections {
     static let order = ["Today", "Yesterday", "Last 7 days", "Last 30 days", "Older"]

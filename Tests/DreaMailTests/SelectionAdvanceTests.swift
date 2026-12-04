@@ -349,11 +349,12 @@ final class SelectionAdvanceTests: XCTestCase {
 
         XCTAssertEqual(
             ThreadListOptimistic.insertionIndex(
-                for: restored, in: [newest, oldest], inboundSort: false),
+                for: restored, in: [newest, oldest]),
             1)
     }
 
-    func testUndoInsertionUsesInboundDateForInboxViews() {
+    /// DEC-124: Undo puts a row back by the date it shows, in every view.
+    func testUndoInsertionUsesShownDateEvenWithOlderInbound() {
         let now = Date()
         let newest = fixtureThread(
             id: "new", date: now,
@@ -361,14 +362,9 @@ final class SelectionAdvanceTests: XCTestCase {
         let restored = fixtureThread(
             id: "restore", date: now.addingTimeInterval(100),
             inboundDate: now.addingTimeInterval(-20))
-        let oldest = fixtureThread(
-            id: "old", date: now.addingTimeInterval(200),
-            inboundDate: now.addingTimeInterval(-30))
-
         XCTAssertEqual(
-            ThreadListOptimistic.insertionIndex(
-                for: restored, in: [newest, oldest], inboundSort: true),
-            1)
+            ThreadListOptimistic.insertionIndex(for: restored, in: [newest]),
+            0, "your reply (lastDate) puts it on top")
     }
 
     /// Attachment recovery re-derives hasAttachment but only the in-memory

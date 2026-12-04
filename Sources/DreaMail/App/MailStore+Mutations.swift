@@ -653,9 +653,8 @@ extension MailStore {
                     threadAccountId: updated.accountId,
                     activeAccountId: activeAccountId,
                     committedSearchActive: hasSearch) else { return }
-                let inbound = Self.usesInboundSort(for: selectedView)
                 let insertion = ThreadListOptimistic.insertionIndex(
-                    for: updated, in: threads, inboundSort: inbound)
+                    for: updated, in: threads)
                 threads.insert(updated, at: insertion)
                 listWindowLimit = max(listWindowLimit, threads.count)
             }
