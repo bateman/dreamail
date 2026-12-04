@@ -102,9 +102,18 @@ final class OlderMailOnScrollUITests: XCTestCase {
         let inbox = app.descendants(matching: .any).matching(identifier: "sidebar.inbox").firstMatch
         guard inbox.appears(timeout: 5) else { return XCTFail("no sidebar Inbox row") }
         inbox.click()
-        XCTAssertTrue(UITestWait.until(10) { (position() ?? 1) < 0.02 },
-                      "the list is not back at the top after a click on the current folder "
-                      + "(bar \(String(describing: position())))")
+        if !UITestWait.until(10, { (position() ?? 1) < 0.02 }) {
+            // Who moved the list after the scroll to the top: the app's
+            // breadcrumbs (UI tests only), the scroll entries and their stacks.
+            let log = NSPasteboard(name: NSPasteboard.Name("io.github.bateman.dreamail.uitest.breadcrumbs"))
+                .string(forType: .string) ?? "(no breadcrumbs)"
+            let entries = log.components(separatedBy: "=== ").filter { $0.hasPrefix("list ") }
+            let first = entries.firstIndex { $0.hasPrefix("list scroll to top") } ?? 0
+            let tail = "\(entries.count) list entries\n=== "
+                + entries.dropFirst(first).prefix(5).joined(separator: "=== ")
+            XCTFail("the list is not back at the top after a click on the current folder "
+                    + "(bar \(String(describing: position()))). Breadcrumbs:\n\(tail.prefix(6_000))")
+        }
         XCTAssertTrue(scroll(app, until: row(app, "older\(OlderMailPage.size * 2 - 1)")),
                       "the loaded older pages are gone after going back to the top")
     }
