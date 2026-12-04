@@ -141,13 +141,6 @@ enum CalendarRepeatMenu {
     static let customTag = "custom.open"
     static let customRuleTag = "custom.rule"
 
-    /// The custom rule the draft holds, in words (DEC-132); nil without
-    /// one. `calendar`: the editor's, in the event's zone.
-    static func customTitle(_ draft: CalendarEventDraft, calendar: Calendar) -> String? {
-        guard let line = draft.repeatRule(calendar: calendar), draft.custom != nil else { return nil }
-        return CalendarRecurrenceText.describe([line], start: draft.start, zone: calendar.timeZone) ?? custom
-    }
-
     static func currentTitle(series: Bool, recurrence: [String]?, start: Date, zone: TimeZone) -> String {
         guard series else { return CalendarRepeat.never.title(start: start, calendar: .current) }
         return recurrence.flatMap { CalendarRecurrenceText.describe($0, start: start, zone: zone) } ?? custom

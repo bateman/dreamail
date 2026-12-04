@@ -625,6 +625,82 @@ enum CalendarEventBody {
     }
 }
 
+// MARK: - Custom recurrence and the draft (DEC-132)
+
+// The dialog's ties to the editor's draft, here with the draft: only the
+// panel's files name it (`CalendarPanelDataTests`).
+
+extension CalendarRepeatMenu {
+    /// The custom rule the draft holds, in words (DEC-132); nil without
+    /// one. `calendar`: the editor's, in the event's zone.
+    static func customTitle(_ draft: CalendarEventDraft, calendar: Calendar) -> String? {
+        guard let line = draft.repeatRule(calendar: calendar), draft.custom != nil else { return nil }
+        return CalendarRecurrenceText.describe([line], start: draft.start, zone: calendar.timeZone) ?? custom
+    }
+}
+
+extension CalendarCustomRecurrence {
+    /// What the dialog opens on, and whether that is a rule the draft
+    /// already has (Done without a change then changes nothing; on Gmail's
+    /// defaults Done sets them, as Gmail does).
+    struct Opened: Equatable, Sendable {
+        var value: CalendarCustomRecurrence
+        var fromRule: Bool
+    }
+
+    /// What the dialog opens on, for the editor's draft: the custom rule
+    /// already chosen; else the preset picked (a new event, or an existing
+    /// one whose menu changed); else an existing series' own rule; else
+    /// Gmail's defaults. On an existing series an end is never dropped
+    /// unseen: a value without one takes the series' UNTIL or COUNT, as a
+    /// preset keeps it. `zone` is the editor's (`CalendarEventEditor`).
+    static func prefill(_ draft: CalendarEventDraft, existing: Bool, zone: TimeZone) -> Opened {
+        let seriesRules = (draft.recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
+        if var custom = draft.custom {
+            // The start moved to a fifth weekday: the menu lists "last".
+            if custom.monthlyOn == .weekday, ordinal(of: Day(draft.start, in: zone)) == -1 {
+                custom.monthlyOn = .lastWeekday
+            }
+            return Opened(value: custom, fromRule: true)
+        }
+        let line: String?
+        if !existing || draft.repeatEdited {
+            line = draft.repeats.rule(start: draft.start, calendar: Day.calendar(zone))
+        } else {
+            let others = (draft.recurrence ?? []).filter {
+                !$0.uppercased().hasPrefix("RRULE:") && !$0.uppercased().hasPrefix("EXDATE")
+            }
+            line = seriesRules.count == 1 && others.isEmpty ? seriesRules[0] : nil
+        }
+        let read = line.flatMap { CalendarCustomRecurrence(rule: $0, start: draft.start, zone: zone) }
+        var value = read ?? CalendarCustomRecurrence(start: draft.start, zone: zone)
+        if existing, value.ends == .never, let end = seriesEnd(seriesRules, zone: zone) { value.ends = end }
+        return Opened(value: value, fromRule: read != nil)
+    }
+
+    /// The end of a series' first rule, in the dialog's terms; nil for
+    /// none, or one the dialog cannot hold.
+    static func seriesEnd(_ rules: [String], zone: TimeZone) -> Ends? {
+        guard let rule = rules.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first else { return nil }
+        if let raw = rule["UNTIL"] { return CalendarRecurrenceText.untilDay(raw, zone: zone).map { .on($0) } }
+        if let count = rule.count, counts.contains(count) { return .after(count) }
+        return nil
+    }
+
+    /// The draft after Done: the rule as chosen, unless it is a rule the
+    /// draft already had, unchanged. On an existing event it is a picked
+    /// rule (DEC-129: the whole series).
+    static func applying(_ chosen: CalendarCustomRecurrence, opened: Opened,
+                         to draft: CalendarEventDraft, existing: Bool) -> CalendarEventDraft {
+        guard !(opened.fromRule && chosen == opened.value) else { return draft }
+        var d = draft
+        d.custom = chosen
+        d.repeats = .never
+        if existing { d.repeatEdited = true }
+        return d
+    }
+}
+
 // MARK: - Drag (§10.6)
 
 /// Moving an event's body or its bottom edge on the grid, in 15-minute
