@@ -27,16 +27,7 @@ extension MailStore {
     func calendarPanelOwnsKey(_ event: NSEvent) -> Bool {
         guard CalendarFeatures.isEnabled else { return false }
         let calendar = calendarPanelIntegration
-        if event.keyCode == 53 {
-            let window = event.window.map { String(describing: type(of: $0)) } ?? "nil"
-            CalendarEscTrace.log("mailbox monitor: popoverOpen \(calendar.panelPopoverOpen) "
-                + "editorFrame \(String(describing: calendar.panelEditorFrame)) window \(window)")
-        }
         if event.keyCode == 53, calendar.panelPopoverOpen { return true }
-        // Esc in a popover's own window (the editor's "?" among them) is
-        // the popover's, whatever the flag says.
-        if event.keyCode == 53, calendar.panelEditorFrame != nil, let window = event.window,
-           String(describing: type(of: window)).contains("Popover") { return true }
         if event.keyCode == 53, let frame = calendar.panelEditorFrame,
            let view = event.window?.firstResponder as? NSView, let content = event.window?.contentView {
             let focus = view.convert(view.bounds, to: nil)

@@ -27,14 +27,9 @@ enum CalendarVisibility: String, CaseIterable, Equatable, Sendable {
         }
     }
 
-    /// The "?" next to the menu: Google's help on event visibility, in
-    /// short.
-    static let help = """
-        Default visibility: the event follows its calendar's sharing settings.
-        Public: anyone who can see the calendar sees the event's details.
-        Private: only people who can change events on the calendar see the details; \
-        everyone else sees the time as busy.
-        """
+    /// The "?" next to the menu: Google Calendar Help's "Change event &
+    /// task visibility on your calendar", in the user's own language.
+    static let helpURL = URL(string: "https://support.google.com/calendar/answer/34580")!
 }
 
 /// One notification: a popup ("Notification") or an e-mail, `minutes`
