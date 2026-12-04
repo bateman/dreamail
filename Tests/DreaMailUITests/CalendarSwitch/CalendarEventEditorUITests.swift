@@ -46,7 +46,8 @@ final class CalendarEventEditorUITests: XCTestCase {
         UITestWait.until(10) { self.events(app, titled: title).count == count }
     }
 
-    /// The panel with the demo day, then the full editor from "+".
+    /// The panel with the demo day, then the editor from "+", in the panel
+    /// in place of the day (DEC-129).
     private func openEditor(_ app: XCUIApplication) {
         app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
@@ -79,13 +80,18 @@ final class CalendarEventEditorUITests: XCTestCase {
         for (index, pair) in zip(frames, frames.dropFirst()).enumerated() {
             XCTAssertLessThan(pair.0.midY, pair.1.midY, "\(ids[index]) is above \(ids[index + 1])")
         }
-        // The start and end times are chips on the date's line.
+        // The panel is narrow: the start and end times are chips on the
+        // line under the date, as Gmail's side panel, start before end.
         for id in ["calendarEditorStart", "calendarEditorEnd"] {
             let time = element(app, id)
             XCTAssertTrue(time.exists, id)
-            XCTAssertEqual(time.frame.midY, frames[1].midY, accuracy: 6, "\(id) on the date's line")
-            XCTAssertGreaterThan(time.frame.minX, frames[1].maxX, "\(id) after the date")
+            XCTAssertGreaterThan(time.frame.minY, frames[1].maxY - 2, "\(id) under the date")
+            XCTAssertLessThan(time.frame.maxY, frames[2].minY + 2, "\(id) above All day")
         }
+        XCTAssertEqual(element(app, "calendarEditorStart").frame.minX, frames[1].minX, accuracy: 12,
+                       "the times start in the fields' column")
+        XCTAssertGreaterThan(element(app, "calendarEditorEnd").frame.minX,
+                             element(app, "calendarEditorStart").frame.maxX)
         XCTAssertTrue(element(app, "calendarEditorZone").exists, "the time zone link")
         // All the fields start at one column, right of the icons.
         let column = element(app, "calendarEditorLocation").frame.minX
@@ -270,7 +276,17 @@ final class CalendarEventEditorUITests: XCTestCase {
         endSelected.click()
         XCTAssertTrue(UITestWait.until(5) { !endSelected.exists }, "the list closed")
         XCTAssertEqual(minutes(fieldText(end)), (picked + length) % 1_440, "the same end")
+        discard(app)
+    }
+
+    /// Cancel on a changed draft: Gmail's "Discard unsaved changes?", then
+    /// the day again.
+    private func discard(_ app: XCUIApplication) {
         element(app, "calendarEditorCancel").click()
+        let confirm = element(app, "calendarDiscardConfirm")
+        XCTAssertTrue(confirm.appears(timeout: 5), "Discard unsaved changes?")
+        confirm.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEventEditor").exists }, "closed")
     }
 
     func testTimeChipsTakeTypedTimes() {
@@ -300,6 +316,6 @@ final class CalendarEventEditorUITests: XCTestCase {
         end.typeText("11:45")
         element(app, "calendarEditorTitle").click()
         XCTAssertTrue(UITestWait.until(5) { self.minutes(self.fieldText(end)) == 11 * 60 + 45 }, "11:45")
-        element(app, "calendarEditorCancel").click()
+        discard(app)
     }
 }

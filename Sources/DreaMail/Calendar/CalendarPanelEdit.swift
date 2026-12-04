@@ -59,9 +59,17 @@ struct CalendarEventDraft: Equatable, Sendable {
     var addMeet = false
     /// The event palette's key; nil is the calendar's colour.
     var colorId: String?
-    /// How a new event repeats ("Does not repeat" menu). An existing
-    /// event's rule is not read here: it stays `.never` and no rule is sent.
+    /// How a new event repeats ("Does not repeat" menu); for an existing
+    /// event, the rule chosen in its menu when `repeatEdited`.
     var repeats: CalendarRepeat = .never
+    /// An existing event's `recurrence` lines, its series' master's, read
+    /// when the editor opens (`panelSeriesRecurrence`); nil for a single
+    /// event or lines not read. Only the menu's words come from it: a
+    /// series' write reads the master again.
+    var recurrence: [String]?
+    /// The user picked a rule for an existing event (DEC-129): a single
+    /// event becomes a series, a series takes the rule ("All events").
+    var repeatEdited = false
     /// A timed event's zone: the event's own when editing, else the
     /// display zone (the Mac's, DEC-112).
     var timeZone: String
@@ -142,6 +150,19 @@ struct CalendarEventDraft: Equatable, Sendable {
         target.timeZone = to
         let parts = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
         return target.date(from: parts) ?? date
+    }
+
+    /// Something the user would lose on Cancel, Esc or close: anything but
+    /// the lines read for the "Repeat" menu meanwhile.
+    static func hasUnsavedChanges(from initial: CalendarEventDraft, to current: CalendarEventDraft) -> Bool {
+        var a = initial, b = current
+        a.recurrence = nil
+        b.recurrence = nil
+        // The editor's chips are bare lower-case addresses; the cache's
+        // guests are as Google spells them.
+        a.guests = CalendarGuestChips.guests(chips: a.guests)
+        b.guests = CalendarGuestChips.guests(chips: b.guests)
+        return a != b
     }
 
     /// Midnight in `to` of the calendar day `date` falls on in `from`.
@@ -239,9 +260,9 @@ struct CalendarPanelPermissions: Equatable, Sendable {
             p.editFields = true
             p.editGuests = true
             p.addMeet = true
-            // An instance cannot leave its series, nor a series be moved
-            // here as a whole.
-            p.move = event.recurringEventId == nil
+            // To another writable calendar: an instance takes its whole
+            // series along, as Google Calendar (DEC-129).
+            p.move = true
         } else if event.guestsCanModify {
             // As the organizer, except what only the organizer may set
             // (guest permissions, §5) and taking the event elsewhere.
@@ -431,6 +452,29 @@ enum CalendarEventBody {
     static func fieldsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
         timeChanged(from: old, to: new) || trimmed(old.title) != trimmed(new.title)
             || trimmed(old.location) != trimmed(new.location) || old.details != new.details
+            || repeatChanged(from: old, to: new)
+    }
+
+    /// A rule was picked in an existing event's "Repeat" menu.
+    static func repeatChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
+        new.repeatEdited && !old.repeatEdited
+    }
+
+    /// The `recurrence` an existing event takes from its menu: `current`'s
+    /// lines with its rule replaced by the one picked (EXDATE and RDATE
+    /// lines kept), the weekday the start's in the event's zone; empty for
+    /// "Does not repeat". The series' end (UNTIL or COUNT) is kept: a
+    /// finite series never becomes endless for its guests.
+    static func recurrence(_ d: CalendarEventDraft, current: [String], displayZone: TimeZone) -> [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = d.isAllDay ? displayZone : TimeZone(identifier: d.timeZone) ?? displayZone
+        guard var rule = d.repeats.rule(start: d.start, calendar: calendar).flatMap(CalendarRecurrenceSplit.Rule.init)
+        else { return [] }
+        if let old = current.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first {
+            rule["UNTIL"] = old["UNTIL"]
+            if old["UNTIL"] == nil { rule["COUNT"] = old["COUNT"] }
+        }
+        return current.filter { !$0.uppercased().hasPrefix("RRULE:") } + [rule.line]
     }
 
     static func guestsChanged(from old: CalendarEventDraft, to new: CalendarEventDraft) -> Bool {
@@ -457,6 +501,9 @@ enum CalendarEventBody {
         if old.details != new.details { body["description"] = description(new.details) }
         if old.colorId != new.colorId { body["colorId"] = new.colorId.map { $0 as Any } ?? NSNull() }
         if new.addMeet, !old.addMeet { body["conferenceData"] = meetRequest(requestId) }
+        if repeatChanged(from: old, to: new) {
+            body["recurrence"] = recurrence(new, current: new.recurrence ?? [], displayZone: displayZone)
+        }
         return body
     }
 
@@ -488,7 +535,9 @@ enum CalendarEventBody {
     static let seriesAllDayMessage = "A whole series can't switch between all-day and timed here. "
         + "Use Google Calendar."
     static let seriesDayMessage = "To move a whole series to another day, use Google Calendar."
-    static let seriesZoneMessage = "To change the time zone of a recurring event, use Google Calendar."
+    /// A calendar or a rule changes for the whole series only (DEC-129).
+    static let seriesMoveMessage = "A recurring event moves to another calendar with all its events."
+    static let seriesRepeatMessage = "How a recurring event repeats changes for all its events."
 
     /// What "All events" cannot do here: switch between all-day and timed,
     /// or move to another day (a weekly rule would need its weekday
@@ -499,6 +548,13 @@ enum CalendarEventBody {
                               zone: TimeZone) -> String? {
         if old.isAllDay != new.isAllDay { return seriesAllDayMessage }
         guard timeChanged(from: old, to: new) else { return nil }
+        if zoneChanged(from: old, to: new) {
+            // The clock is kept in the new zone: the day is compared on
+            // each zone's own wall clock, where the rule's weekday is.
+            let before = TimeZone(identifier: old.timeZone) ?? zone
+            let after = TimeZone(identifier: new.timeZone) ?? zone
+            return day(old.start, in: before) == day(new.start, in: after) ? nil : seriesDayMessage
+        }
         let eventZone = TimeZone(identifier: new.timeZone) ?? zone
         if new.isAllDay || day(old.start, in: zone) != day(new.start, in: zone)
             || day(old.start, in: eventZone) != day(new.start, in: eventZone) { return seriesDayMessage }
@@ -509,12 +565,14 @@ enum CalendarEventBody {
     /// `newStart`–`newEnd` on its own day: the master keeps its date and
     /// takes the instance's new time of day in the event's zone (wall
     /// clock, so a series across a DST change keeps its hour), and the new
-    /// length.
-    static func seriesTime(masterStart: Date, newStart: Date, newEnd: Date,
+    /// length. `masterZone`: the zone the master's date is read in, when
+    /// the series moves to `eventZone` (DEC-129); the same by default.
+    static func seriesTime(masterStart: Date, masterZone: TimeZone? = nil, newStart: Date, newEnd: Date,
                            eventZone: TimeZone) -> DateInterval {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = eventZone
-        var parts = calendar.dateComponents([.year, .month, .day], from: masterStart)
+        var parts = CalendarRecurrenceSplit.Day.calendar(masterZone ?? eventZone)
+            .dateComponents([.year, .month, .day], from: masterStart)
         let clock = calendar.dateComponents([.hour, .minute, .second], from: newStart)
         parts.hour = clock.hour
         parts.minute = clock.minute
@@ -742,8 +800,10 @@ extension CalendarIntegration {
             || (old.colorId != draft.colorId && !p.changeColor) || (moved && !p.move)
             || draft.accountId != event.accountId
         if refused { return .refused(p.note ?? Self.notAllowedMessage) }
-        if event.recurringEventId != nil, CalendarEventBody.zoneChanged(from: old, to: draft) {
-            return .refused(CalendarEventBody.seriesZoneMessage)
+        let repeatChanged = CalendarEventBody.repeatChanged(from: old, to: draft)
+        // A series changes calendar or rule as a whole (DEC-129).
+        if event.recurringEventId != nil, scope != .allEvents, moved || repeatChanged {
+            return .refused(moved ? CalendarEventBody.seriesMoveMessage : CalendarEventBody.seriesRepeatMessage)
         }
         // Never the cache's plain, shortened copy over Google's text.
         if (event.titleLossy && old.title != draft.title) || (event.locationLossy && old.location != draft.location)
@@ -780,9 +840,19 @@ extension CalendarIntegration {
         }
         if let seriesId = event.recurringEventId, scope == .allEvents {
             return await updateSeries(event, seriesId: seriesId, from: old, to: draft, guests: guests, meet: meet,
-                                      notify: notify, setup: setup, window: window, zone: zone)
+                                      notify: notify, setup: setup, destination: destination,
+                                      window: window, zone: zone)
         }
-        let body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
+        if repeatChanged, !draft.isAllDay, body["start"] == nil {
+            // Google needs a series' zone on its start: an event written
+            // with a bare offset gets the draft's (its own, else its
+            // calendar's) with its times unchanged.
+            body["start"] = CalendarEventBody.time(draft.start, allDay: false, eventZone: draft.timeZone,
+                                                   displayZone: zone, clearing: false)
+            body["end"] = CalendarEventBody.time(draft.end, allDay: false, eventZone: draft.timeZone,
+                                                 displayZone: zone, clearing: false)
+        }
         var current = etag
         var patched = false
         if !body.isEmpty || guests {
@@ -793,8 +863,17 @@ extension CalendarIntegration {
                     sendUpdates: notify, conference: meet)
                 patched = true
                 current = written.etag ?? etag
-                await cache(written, accountId: event.accountId, calendar: source, zone: zone,
-                            window: window, started: setup.started, replacing: event)
+                if repeatChanged {
+                    // Now a series: its events come from a read of the
+                    // account, after the move when there is one.
+                    await dropCached(event, started: setup.started, window: window, zone: zone)
+                    if destination == nil {
+                        await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+                    }
+                } else {
+                    await cache(written, accountId: event.accountId, calendar: source, zone: zone,
+                                window: window, started: setup.started, replacing: event)
+                }
                 if destination == nil {
                     followPendingMeet(written, accountId: event.accountId, calendar: source, client: setup.client,
                                       started: setup.started, series: false, window: window, zone: zone)
@@ -810,8 +889,12 @@ extension CalendarIntegration {
                                                            etag: current, destination: destination.calendarId,
                                                            sendUpdates: .none)
             await dropCached(event, started: setup.started, window: window, zone: zone)
-            await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
-                        window: window, started: setup.started)
+            if repeatChanged {
+                await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+            } else {
+                await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
+                            window: window, started: setup.started)
+            }
             // A Meet link asked for with the move: read again where it went.
             followPendingMeet(written, accountId: event.accountId, calendar: destination, client: setup.client,
                               started: setup.started, series: false, window: window, zone: zone)
@@ -820,10 +903,29 @@ extension CalendarIntegration {
             let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                              event: event)
             guard patched else { return failure }
-            // The changes went; only the move did not.
-            return CalendarPanelWriteResult(
-                saved: true, message: "Saved, but not moved to \(destination.name). " + (failure.message ?? ""))
+            return Self.savedNotMoved(to: destination, failure)
         }
+    }
+
+    /// The changes went; only the move did not.
+    static func savedNotMoved(to destination: CalendarPanelCalendarRecord,
+                              _ failure: CalendarPanelWriteResult) -> CalendarPanelWriteResult {
+        CalendarPanelWriteResult(saved: true,
+                                 message: "Saved, but not moved to \(destination.name). " + (failure.message ?? ""))
+    }
+
+    /// The `recurrence` lines of an instance's series, read from its master
+    /// (`events.get`, `calendar.events` as every panel read) when the editor
+    /// opens, for the "Repeat" menu's words (DEC-129). Nil offline, for a
+    /// single event, or when Google does not answer: the menu then says
+    /// "Custom…". Nothing is cached or logged.
+    func panelSeriesRecurrence(_ event: CalendarPanelEventRecord, offline: Bool) async -> [String]? {
+        guard deps.enabled, !offline, let seriesId = event.recurringEventId else { return nil }
+        if !loaded.contains(event.accountId) { await load(accountId: event.accountId) }
+        guard case .connected(let grant) = status(for: event.accountId), grant.canReadEvents,
+              !isPaused(event.accountId) else { return nil }
+        return try? await client(event.accountId, grant).event(calendarId: event.calendarId,
+                                                               eventId: seriesId).recurrence
     }
 
     /// Delete, or a guest's "remove from my calendar" (`sendUpdates=none`).
@@ -1038,47 +1140,90 @@ extension CalendarIntegration {
 
     /// "All events" on an instance: every field but the time goes to the
     /// series' master as the instance's diff; a new time of day and length
-    /// go on the master's own date (`CalendarEventBody.seriesTime`).
-    /// Nothing else of the series is sent (no `recurrence`, no instance), so
-    /// instances changed on their own keep their changes. Guests are merged
-    /// into the master's own list.
+    /// go on the master's own date (`CalendarEventBody.seriesTime`), in the
+    /// new zone when it changed (the clock kept, DEC-129). The rule is sent
+    /// only when the user picked one, built on the master's own lines;
+    /// nothing else of the series is sent (no instance), so instances
+    /// changed on their own keep their changes. Guests are merged into the
+    /// master's own list. `destination`: the series then moves there as a
+    /// whole (`events.move` of the master, under its ETag after the patch).
     private func updateSeries(_ event: CalendarPanelEventRecord, seriesId: String,
                               from old: CalendarEventDraft, to draft: CalendarEventDraft,
                               guests: Bool, meet: Bool, notify: CalendarClient.SendUpdates,
-                              setup: WriteSetup, window: DateInterval,
+                              setup: WriteSetup, destination: CalendarPanelCalendarRecord?, window: DateInterval,
                               zone: TimeZone) async -> CalendarPanelWriteResult {
         if let problem = CalendarEventBody.seriesProblem(from: old, to: draft, zone: zone) {
             return .refused(problem)
         }
         var body = CalendarEventBody.patch(from: old, to: draft, displayZone: zone, requestId: UUID().uuidString)
-        guard !body.isEmpty || guests else { return CalendarPanelWriteResult(saved: true, message: nil) }
-        let master: GCalendarEvent
+        guard !body.isEmpty || guests || destination != nil else {
+            return CalendarPanelWriteResult(saved: true, message: nil)
+        }
+        var master: GCalendarEvent
+        var patched = false
         do {
             let current = try await currentSeries(event, seriesId: seriesId, client: setup.client)
-            guard let masterETag = current.etag else { throw CalendarError.badResponse }
+            guard var masterETag = current.etag else { throw CalendarError.badResponse }
             if CalendarEventBody.timeChanged(from: old, to: draft) {
-                let zoneId = current.start?.timeZone ?? draft.timeZone
-                guard let eventZone = TimeZone(identifier: zoneId),
+                let masterZoneId = current.start?.timeZone ?? old.timeZone
+                let zoneId = CalendarEventBody.zoneChanged(from: old, to: draft) ? draft.timeZone : masterZoneId
+                guard let masterZone = TimeZone(identifier: masterZoneId),
+                      let eventZone = TimeZone(identifier: zoneId),
                       let first = CalendarSpan.from(start: current.start, end: current.end,
-                                                    calendarTimeZone: zoneId, fallback: zone),
+                                                    calendarTimeZone: masterZoneId, fallback: zone),
                       !first.isAllDay else { throw CalendarError.badResponse }
-                let span = CalendarEventBody.seriesTime(masterStart: first.start, newStart: draft.start,
-                                                        newEnd: draft.end, eventZone: eventZone)
+                let span = CalendarEventBody.seriesTime(masterStart: first.start, masterZone: masterZone,
+                                                        newStart: draft.start, newEnd: draft.end,
+                                                        eventZone: eventZone)
                 body["start"] = CalendarEventBody.time(span.start, allDay: false, eventZone: zoneId,
                                                        displayZone: zone, clearing: false)
                 body["end"] = CalendarEventBody.time(span.end, allDay: false, eventZone: zoneId,
                                                      displayZone: zone, clearing: false)
             }
-            master = try await setup.client.patchEvent(
-                calendarId: event.calendarId, eventId: seriesId, etag: masterETag, body: Self.json(body),
-                guests: guests ? (old: old.guests, new: draft.guests) : nil, sendUpdates: notify, conference: meet)
+            if CalendarEventBody.repeatChanged(from: old, to: draft) {
+                let lines = CalendarEventBody.recurrence(draft, current: current.recurrence ?? [], displayZone: zone)
+                // A series stays one here: "Does not repeat" is not offered.
+                guard !lines.isEmpty else { return .refused(Self.notAllowedMessage) }
+                body["recurrence"] = lines
+                if body["start"] == nil, let start = current.start?.dateTime, let end = current.end?.dateTime,
+                   current.start?.timeZone == nil {
+                    // Google needs a series' zone on its start: the
+                    // master's own times, in the event's zone.
+                    body["start"] = ["dateTime": start, "timeZone": old.timeZone]
+                    body["end"] = ["dateTime": end, "timeZone": old.timeZone]
+                }
+            }
+            master = current
+            if !body.isEmpty || guests {
+                master = try await setup.client.patchEvent(
+                    calendarId: event.calendarId, eventId: seriesId, etag: masterETag, body: Self.json(body),
+                    guests: guests ? (old: old.guests, new: draft.guests) : nil, sendUpdates: notify,
+                    conference: meet)
+                patched = true
+                masterETag = master.etag ?? masterETag
+            }
+            if let destination {
+                do {
+                    master = try await setup.client.moveEvent(calendarId: event.calendarId, eventId: seriesId,
+                                                              etag: masterETag, destination: destination.calendarId,
+                                                              sendUpdates: .none)
+                } catch let error where patched {
+                    let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone)
+                    // The patch reached every event: read them again.
+                    await panelRefresh(accountId: event.accountId, window: window, zone: zone)
+                    return Self.savedNotMoved(to: destination, failure)
+                }
+                // Its events leave this calendar at once, kept out of the
+                // next minutes' refreshes; the read below finds them there.
+                await dropSeries(event, seriesId: seriesId, started: setup.started, window: window, zone: zone)
+            }
         } catch {
             return await writeFailure(error, accountId: event.accountId, window: window, zone: zone)
         }
         // Every instance may have changed: the account is read again.
         await panelRefresh(accountId: event.accountId, window: window, zone: zone)
-        if let source = await panelCalendar(event.accountId, event.calendarId) {
-            followPendingMeet(master, accountId: event.accountId, calendar: source, client: setup.client,
+        if let calendar = await panelCalendar(event.accountId, destination?.calendarId ?? event.calendarId) {
+            followPendingMeet(master, accountId: event.accountId, calendar: calendar, client: setup.client,
                               started: setup.started, series: true, window: window, zone: zone)
         }
         return CalendarPanelWriteResult(saved: true, message: nil)

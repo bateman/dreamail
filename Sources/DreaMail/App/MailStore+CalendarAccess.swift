@@ -20,7 +20,7 @@ extension MailStore {
     }
 
     /// The mailbox's key monitor lets through Escape while a popover of the
-    /// panel is up (it closes the popover; the mailbox's Escape ladder would
+    /// panel is up, or the focus is in the panel's event editor (it closes the popover; the mailbox's Escape ladder would
     /// hide the reading pane behind it and rebuild the panel), and Return
     /// and Space while an event is selected (`CalendarPanelKeys`), outside
     /// text.
@@ -28,6 +28,12 @@ extension MailStore {
         guard CalendarFeatures.isEnabled else { return false }
         let calendar = calendarPanelIntegration
         if event.keyCode == 53, calendar.panelPopoverOpen { return true }
+        if event.keyCode == 53, let frame = calendar.panelEditorFrame,
+           let view = event.window?.firstResponder as? NSView, let content = event.window?.contentView {
+            let focus = view.convert(view.bounds, to: nil)
+            if CalendarPanelKeys.isInside(CGPoint(x: focus.midX, y: focus.midY),
+                                          contentHeight: content.bounds.height, panel: frame) { return true }
+        }
         return calendar.panelOwnsKeys
             && CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags)
             && !TextFocus.isEditing(event.window?.firstResponder)

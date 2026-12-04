@@ -2,12 +2,13 @@ import XCTest
 
 /// Where the Calendar panel's width comes from (DEC-111, §8.2): the list and
 /// the conversation in proportion, never the sidebar, never the layout mode;
-/// narrower when they cannot give it, overlay below 260 pt or a 900 pt
-/// window; given back in the current proportion on close.
+/// narrower when they cannot give it, overlay below 340 pt (the event
+/// editor's width, DEC-129) or a 900 pt window; given back in the current
+/// proportion on close.
 final class CalendarPanelLayoutTests: XCTestCase {
     private typealias Layout = CalendarPanelLayout
 
-    private func open(list: CGFloat, pane: CGFloat, stored: CGFloat = 300,
+    private func open(list: CGFloat, pane: CGFloat, stored: CGFloat = 340,
                       host: CGFloat = 1_400) -> Layout.Opening {
         Layout.opening(list: list, pane: pane, stored: stored,
                        listMin: Layout.listMinWidth, paneMin: Layout.paneMinWidth,
@@ -15,15 +16,28 @@ final class CalendarPanelLayoutTests: XCTestCase {
     }
 
     func testRangeAndDefault() {
-        XCTAssertEqual(Layout.minWidth, 260)
+        XCTAssertEqual(Layout.minWidth, 340, "the event editor fits without a cut field")
         XCTAssertEqual(Layout.maxWidth, 480)
-        XCTAssertEqual(Layout.defaultWidth, 300)
-        XCTAssertEqual(Layout.clampedWidth(300), 300)
-        XCTAssertEqual(Layout.clampedWidth(100), 260)
+        XCTAssertEqual(Layout.defaultWidth, 340)
+        XCTAssertEqual(Layout.clampedWidth(400), 400)
+        XCTAssertEqual(Layout.clampedWidth(300), 340, "a width stored before DEC-129 opens at the new minimum")
+        XCTAssertEqual(Layout.clampedWidth(100), 340)
         XCTAssertEqual(Layout.clampedWidth(2_000), 480)
-        XCTAssertEqual(Layout.clampedWidth(.nan), 300)
-        XCTAssertEqual(Layout.clampedWidth(0), 300)
-        XCTAssertEqual(Layout.clampedWidth(-50), 300)
+        XCTAssertEqual(Layout.clampedWidth(.nan), 340)
+        XCTAssertEqual(Layout.clampedWidth(0), 340)
+        XCTAssertEqual(Layout.clampedWidth(-50), 340)
+    }
+
+    func testPanelMinimumIsLoweredOnlyForUITests() {
+        XCTAssertEqual(Layout.resolvedMinWidth(environment: [:]), 340)
+        XCTAssertEqual(Layout.resolvedMinWidth(environment: ["DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"]), 340)
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"]), 260)
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "500"]), 340,
+                       "never above the editor's width")
+        XCTAssertEqual(Layout.resolvedMinWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "x"]), 340)
     }
 
     func testPaneMinimumIsLoweredOnlyForUITests() {
@@ -38,72 +52,81 @@ final class CalendarPanelLayoutTests: XCTestCase {
     }
 
     func testListAndPaneKeepTheirProportion() {
-        let opening = open(list: 700, pane: 800)
-        XCTAssertEqual(opening.placement, .pushed(width: 300))
-        XCTAssertEqual(opening.listGives, 140)
-        // 560 : 640 is 700 : 800.
+        let opening = open(list: 700, pane: 1_050)
+        XCTAssertEqual(opening.placement, .pushed(width: 340))
+        XCTAssertEqual(opening.listGives, 136)
+        // 564 : 846 is 700 : 1050.
         let list = 700 - opening.listGives
-        let pane = 800 - (300 - opening.listGives)
-        XCTAssertEqual(list / pane, 700 / 800, accuracy: 0.001)
+        let pane = 1_050 - (340 - opening.listGives)
+        XCTAssertEqual(list / pane, 700 / 1_050, accuracy: 0.001)
     }
 
     func testWidthsStayWholePoints() {
-        let opening = open(list: 613, pane: 777, stored: 311)
-        XCTAssertEqual(opening.placement, .pushed(width: 311))
+        let opening = open(list: 613, pane: 777, stored: 351)
+        XCTAssertEqual(opening.placement, .pushed(width: 351))
         XCTAssertEqual(opening.listGives, opening.listGives.rounded())
-        XCTAssertEqual(opening.listGives, 137) // 311 × 613 / 1390 = 137.2
+        XCTAssertEqual(opening.listGives, 155) // 351 × 613 / 1390 = 154.8
     }
 
     func testOpensAtTheWidestThatFitsWhenTheStoredWidthDoesNot() {
-        // Room: 80 from the list, 200 from the pane.
-        let opening = open(list: 500, pane: 560)
-        XCTAssertEqual(opening.placement, .pushed(width: 280))
+        // Room: 80 from the list, 280 from the pane; 400 pt stored.
+        let opening = open(list: 500, pane: 640, stored: 400)
+        XCTAssertEqual(opening.placement, .pushed(width: 360))
         // Both go to their minimum: neither gives more than it has.
         XCTAssertEqual(opening.listGives, 80)
         XCTAssertEqual(500 - opening.listGives, Layout.listMinWidth)
-        XCTAssertEqual(560 - (280 - opening.listGives), Layout.paneMinWidth)
+        XCTAssertEqual(640 - (360 - opening.listGives), Layout.paneMinWidth)
     }
 
     func testOneSideAtItsMinimumLeavesItToTheOther() {
         // The list has nothing to give: the pane gives all of it.
         let opening = open(list: 420, pane: 900)
-        XCTAssertEqual(opening.placement, .pushed(width: 300))
+        XCTAssertEqual(opening.placement, .pushed(width: 340))
         XCTAssertEqual(opening.listGives, 0)
         // The pane below its minimum (no minimum before the panel): the
         // list gives all of it.
         let other = open(list: 900, pane: 300)
-        XCTAssertEqual(other.placement, .pushed(width: 300))
-        XCTAssertEqual(other.listGives, 300)
+        XCTAssertEqual(other.placement, .pushed(width: 340))
+        XCTAssertEqual(other.listGives, 340)
     }
 
-    func testOverlaysWhenLessThan260PointsAreFree() {
+    func testOverlaysWhenLessThan340PointsAreFree() {
         let opening = open(list: 450, pane: 400)
-        XCTAssertEqual(opening.placement, .overlay(width: 300))
+        XCTAssertEqual(opening.placement, .overlay(width: 340))
         XCTAssertEqual(opening.listGives, 0, "an overlay resizes nothing")
-        // Exactly 260 still pushes.
-        XCTAssertEqual(open(list: 520, pane: 520).placement, .pushed(width: 260))
-        XCTAssertEqual(open(list: 520, pane: 519).placement, .overlay(width: 300))
+        // Exactly 340 still pushes.
+        XCTAssertEqual(open(list: 600, pane: 520).placement, .pushed(width: 340))
+        XCTAssertEqual(open(list: 600, pane: 519).placement, .overlay(width: 340))
     }
 
     func testOverlayNeverCoversTheWholeColumn() {
-        XCTAssertEqual(Layout.opening(list: 430, pane: 300, stored: 300,
+        XCTAssertEqual(Layout.opening(list: 430, pane: 300, stored: 340,
                                       listMin: 420, paneMin: 360,
                                       column: 300, hostWidth: 1_400).placement,
                        .overlay(width: 260))
         XCTAssertEqual(Layout.overlayWidth(480, column: 1_000), 480)
+        XCTAssertEqual(Layout.overlayWidth(480, column: 420), 380)
         XCTAssertEqual(Layout.overlayWidth(300, column: 20), 0)
+    }
+
+    /// The editor opens in the panel (DEC-129): over a conversation at its
+    /// 360 pt minimum the overlay keeps the editor's 340 pt, not 320.
+    func testOverlayKeepsTheEditorsWidthWhileTheColumnHasIt() {
+        XCTAssertEqual(Layout.overlayWidth(480, column: 360), 340)
+        XCTAssertEqual(Layout.overlayWidth(340, column: 340), 340)
+        XCTAssertEqual(Layout.overlayWidth(480, column: 339), 299, "a narrower column: 40 pt left, as before")
     }
 
     func testBelow900PointsAlwaysOverlays() {
         let opening = open(list: 1_000, pane: 1_000, host: 899)
-        XCTAssertEqual(opening.placement, .overlay(width: 300))
+        XCTAssertEqual(opening.placement, .overlay(width: 340))
         XCTAssertEqual(opening.listGives, 0)
-        XCTAssertEqual(open(list: 1_000, pane: 1_000, host: 900).placement, .pushed(width: 300))
+        XCTAssertEqual(open(list: 1_000, pane: 1_000, host: 900).placement, .pushed(width: 340))
     }
 
     func testStoredWidthIsClampedOnOpening() {
         XCTAssertEqual(open(list: 1_000, pane: 1_000, stored: 900).placement, .pushed(width: 480))
-        XCTAssertEqual(open(list: 1_000, pane: 1_000, stored: 10).placement, .pushed(width: 260))
+        XCTAssertEqual(open(list: 1_000, pane: 1_000, stored: 10).placement, .pushed(width: 340))
     }
 
     /// Only divider 1 moves: the sidebar's width is not an input and is not
@@ -146,19 +169,19 @@ final class CalendarPanelLayoutTests: XCTestCase {
 
     func testSingleColumnTakesTheWidthFromItself() {
         // List only: the list column, down to the list's minimum.
-        let list = Layout.opening(list: 900, pane: 0, stored: 300, listMin: Layout.listMinWidth,
+        let list = Layout.opening(list: 900, pane: 0, stored: 340, listMin: Layout.listMinWidth,
                                   paneMin: 0, column: 900, hostWidth: 1_200)
-        XCTAssertEqual(list.placement, .pushed(width: 300))
-        let narrow = Layout.opening(list: 700, pane: 0, stored: 300, listMin: Layout.listMinWidth,
-                                    paneMin: 0, column: 700, hostWidth: 1_000)
-        XCTAssertEqual(narrow.placement, .pushed(width: 280))
-        let overlay = Layout.opening(list: 600, pane: 0, stored: 300, listMin: Layout.listMinWidth,
-                                     paneMin: 0, column: 600, hostWidth: 1_000)
-        XCTAssertEqual(overlay.placement, .overlay(width: 300))
+        XCTAssertEqual(list.placement, .pushed(width: 340))
+        let narrow = Layout.opening(list: 780, pane: 0, stored: 400, listMin: Layout.listMinWidth,
+                                    paneMin: 0, column: 780, hostWidth: 1_000)
+        XCTAssertEqual(narrow.placement, .pushed(width: 360))
+        let overlay = Layout.opening(list: 700, pane: 0, stored: 340, listMin: Layout.listMinWidth,
+                                     paneMin: 0, column: 700, hostWidth: 1_000)
+        XCTAssertEqual(overlay.placement, .overlay(width: 340))
         // Split compose: its column has no room to give.
-        let compose = Layout.opening(list: 1_000, pane: 0, stored: 300, listMin: .infinity,
+        let compose = Layout.opening(list: 1_000, pane: 0, stored: 340, listMin: .infinity,
                                      paneMin: 0, column: 1_000, hostWidth: 1_400)
-        XCTAssertEqual(compose.placement, .overlay(width: 300))
+        XCTAssertEqual(compose.placement, .overlay(width: 340))
     }
 
     /// Ask AI and Calendar: one side panel at a time, whichever opened last.
@@ -186,17 +209,17 @@ final class CalendarPanelLayoutTests: XCTestCase {
 
     func testDraggingTheEdge() {
         // Leading edge: dragging left widens.
-        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -50, column: 1_000,
-                                           contentMin: 360, pushed: true), 350)
-        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: 100, column: 1_000,
-                                           contentMin: 360, pushed: true), 260)
-        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -500, column: 1_000,
+        XCTAssertEqual(Layout.draggedWidth(start: 340, translation: -50, column: 1_000,
+                                           contentMin: 360, pushed: true), 390)
+        XCTAssertEqual(Layout.draggedWidth(start: 340, translation: 100, column: 1_000,
+                                           contentMin: 360, pushed: true), 340, "never below the editor's width")
+        XCTAssertEqual(Layout.draggedWidth(start: 340, translation: -500, column: 1_000,
                                            contentMin: 360, pushed: false), 480)
         // An overlay never covers the whole column.
-        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -200, column: 420,
+        XCTAssertEqual(Layout.draggedWidth(start: 340, translation: -200, column: 420,
                                            contentMin: 360, pushed: false), 380)
         // Pushed, the conversation keeps its minimum.
-        XCTAssertEqual(Layout.draggedWidth(start: 300, translation: -100, column: 700,
-                                           contentMin: 360, pushed: true), 340)
+        XCTAssertEqual(Layout.draggedWidth(start: 340, translation: -100, column: 760,
+                                           contentMin: 360, pushed: true), 400)
     }
 }
