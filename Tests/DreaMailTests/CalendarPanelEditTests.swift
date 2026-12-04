@@ -636,7 +636,7 @@ final class CalendarPanelEditTests: XCTestCase {
         var d = CalendarEventDraft(rich, zone: utc)
         d.details = "Agenda: bold, edited"
         let refused = await update(h, rich, d)
-        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyRemindersMessage))
+        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyTextMessage))
         XCTAssertTrue(writes(h).isEmpty)
         d = CalendarEventDraft(rich, zone: utc)
         d.location = "Room 2"
@@ -1254,7 +1254,7 @@ extension CalendarPanelEditTests {
         var d = CalendarEventDraft(solo, zone: utc)
         d.reminders = .edited([CalendarReminder.added])
         let refused = await update(h, solo, d)
-        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyTextMessage))
+        XCTAssertEqual(refused, .refused(CalendarReminders.lossyMessage))
         XCTAssertTrue(writes(h).isEmpty, "Google's list is never replaced")
 
         // The other fields still save.
