@@ -51,29 +51,6 @@ struct ListScrollToTop: NSViewRepresentable {
             UITestBreadcrumbs.record("list scroll to top from y \(clip.bounds.origin.y) to \(top.y)")
             clip.scroll(to: top)
             scroll.reflectScrolledClipView(clip)
-            traceMoves(of: clip)
-        }
-
-        /// UI tests only: who moves the list in the next seconds (CI saw it
-        /// land at 64% after the scroll to the top).
-        private var moveObserver: NSObjectProtocol?
-        private func traceMoves(of clip: NSClipView) {
-            guard ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1" else { return }
-            if let moveObserver { NotificationCenter.default.removeObserver(moveObserver) }
-            clip.postsBoundsChangedNotifications = true
-            moveObserver = NotificationCenter.default.addObserver(
-                forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
-            ) { [weak clip] _ in
-                MainActor.assumeIsolated {
-                    guard let clip else { return }
-                    UITestBreadcrumbs.record("list moved to y \(clip.bounds.origin.y)")
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                guard let self, let observer = self.moveObserver else { return }
-                NotificationCenter.default.removeObserver(observer)
-                self.moveObserver = nil
-            }
         }
     }
 }
