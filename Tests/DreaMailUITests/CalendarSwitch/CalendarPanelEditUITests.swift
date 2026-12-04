@@ -9,7 +9,7 @@ import XCTest
 ///   no guest prompt.
 /// - With a guest: Gmail's prompt on create ("Don't send") and on delete
 ///   ("Send").
-/// - Quick create from a click on an empty slot, then "More options".
+/// - A click on an empty slot: the editor in the panel (DEC-132), then ↗.
 /// - Read-only calendar, recurring event and an invitation: edit refused,
 ///   with the reason in the popover.
 /// - A click selects, a double click or Return opens the popover, a right
@@ -244,7 +244,7 @@ final class CalendarPanelEditUITests: XCTestCase {
 
     /// Another day opens at 8:00. 12:00–13:00 is empty in the demo and in
     /// the middle of the visible hours, away from the scroll view's edges.
-    func testQuickCreateFromAnEmptySlot() {
+    func testAClickOnAnEmptySlotOpensTheEditorInThePanel() {
         let app = launch()
         open(app)
         element(app, "calendarPanelNext").click()
@@ -254,12 +254,17 @@ final class CalendarPanelEditUITests: XCTestCase {
         let slot = grid.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: 120, dy: 12.25 * 48))
         slot.click()
-        XCTAssertTrue(element(app, "calendarQuickCreate").appears(timeout: 5),
-                      "quick create (click handled: \(element(app, "calendarNewEventBlock").exists), "
-                      + "write message: \(element(app, "calendarPanelWriteMessage").exists))")
+        XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5),
+                      "the editor in the panel (write message: "
+                      + "\(element(app, "calendarPanelWriteMessage").exists))")
+        XCTAssertEqual(app.popovers.count, 0, "no popover")
+        XCTAssertFalse(element(app, "calendarPanelGrid").exists, "in place of the day")
         type(app, into: "calendarEditorTitle", "Quick one")
-        element(app, "calendarEditorMoreOptions").click()
-        XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "More options: the full editor")
+        // Gmail's "More options": ↗, the large editor with what was typed.
+        element(app, "calendarEditorExpand").click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanelEditor").exists },
+                      "the panel's editor went to the large one")
+        XCTAssertTrue(element(app, "calendarEventEditor").appears(timeout: 5), "the large editor")
         let title = element(app, "calendarEditorTitle")
         XCTAssertEqual(text(title), "Quick one", "what was typed goes along")
         type(app, into: "calendarEditorLocation", "Room 3")
