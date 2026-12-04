@@ -892,6 +892,42 @@ and a switch between all-day and timed (Google Calendar would change
 the rule). An instance or series is never moved to another calendar.
 The §8.3 keys are still not built.
 
+As built (PR 6): "Create event" sits in the message's More menu after
+"Filter messages like this" (`MessageActions.createEvent`), only with
+`DREAMAIL_CALENDAR` on and Calendar connected for the message's account
+with a grant that writes events (read from the database once per account
+when a message header shows). The item builds the prefill
+(`CalendarMessageEvent`) and opens the panel if closed; the panel opens
+its full editor (PR 3), with nothing sent before "Save", then the PR 3
+create path with its guest prompt and `sendUpdates`. Title: the subject
+without any run of `Re:`, `Fwd:`, `Fw:` (any case), on one line, within
+the title's 500 characters. Description: the message's stored text
+(`bodyText`, which is the HTML as text when there is no text part),
+cleaned with `CalendarInvite.textSafe` (control, bidi and invisible
+characters removed, line breaks kept) and capped at 8,000 characters
+with "…"; the create escapes `& < >` as `importBody` does. Guests: the
+addresses of From, To and Cc, lower-cased, each once, without the
+user's own (accounts, send-as aliases, and the calendar's account);
+Bcc is never read; group syntax and non-addresses are dropped; no
+guest cap beyond the editor's own (more than 100 guests: Save refused
+with the editor's message). Time: the next full hour from now, today
+or after midnight, 60 minutes, as the "+" button; the panel turns to
+that day. Calendar: the message account's primary, else its first
+writable calendar; none, or offline: the panel's banner says why and
+no editor opens. Encrypted: an armored OpenPGP message in the stored
+text, a PGP/MIME message with no stored text, or the OpenPGP check's
+verdict (encrypted, decrypted or not) give an empty description and
+the editor's note "The message is encrypted: its text is not copied to
+Google Calendar."; the decrypted text is never read; a signed message
+copies its text. The request lives in memory and is dropped if the
+panel has not seen it within 30 s. A panel without the account's
+calendars cached (never opened before) keeps the request until its
+first refresh ends, then opens the editor (2 minutes at most); "no
+writable calendar" is said only once that refresh found none. The
+encrypted rule also takes the structure recorded at sync
+(`Message.isEncrypted`), and the title drops invisible characters too.
+Nothing logs (DEC-113).
+
 Changed from the expected shape: PR 1 of the request is split into 1 and 2
 (network-free shell first, lowest-risk review of the layout, which is the
 riskiest part for C-100); recurrence "this and following" is split from
@@ -934,8 +970,14 @@ Next free after C-117 on `origin/main` and every remote branch (checked
 - **C-124** RSVP from the panel: the organizer gets one notification; the
   invitation card in the message shows the same answer; RSVP to one
   instance of a series.
-- **C-125** "Create event" from a message: title, description, guests (no
-  Bcc), encrypted message leaves the description empty.
+- **C-125** "Create event" from a message: the item in More only with
+  Calendar connected with write access; the panel opens on the full
+  editor, nothing in Google before Save; title without `Re:`/`Fwd:`,
+  description as plain text (8,000 characters at most), next full hour,
+  the account's primary; guests From + To + Cc without own addresses,
+  never Bcc; the guest prompt on Save; an encrypted message leaves the
+  description empty with its note, a signed one copies its text;
+  offline says so. Steps in `docs/piano-sviluppo.md`.
 - **C-126** VoiceOver: navigate events, hear time, calendar and response;
   create via the custom action; move an event by 15 minutes.
 - **C-127** Click model and writes against refreshes: click selects,

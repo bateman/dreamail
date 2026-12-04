@@ -127,6 +127,22 @@ struct PGPIndicator: Sendable, Equatable {
     let render: PGPRenderPolicy
 }
 
+extension PGPIndicator.Reason {
+    /// The check found encryption, decrypted or not: Calendar's "Create
+    /// event" then copies no text from the message (its caller,
+    /// `MessageCard`, passes this verdict on; Calendar code never reads it).
+    var isEncryption: Bool {
+        switch self {
+        case .encrypted, .encryptedAndSigned, .partlyEncrypted, .decryptionUnavailable,
+             .passphraseRequired, .decryptionFailed, .notIntegrityProtected:
+            return true
+        case .none, .signed, .partlySigned, .signerIsNotSender, .unknownKey, .badSignature,
+             .keyNotValid, .unsupported, .notChecked:
+            return false
+        }
+    }
+}
+
 enum PGPSecurityRules {
     /// The indicator for a message. Pure: the same input always gives the
     /// same answer, and only engine results can raise it above `.none`.

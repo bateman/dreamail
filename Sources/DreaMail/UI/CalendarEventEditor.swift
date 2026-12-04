@@ -21,6 +21,8 @@ struct CalendarEventEditor: View {
     /// The event already has a video link: no "Add Google Meet".
     let hasVideo: Bool
     let busy: Bool
+    /// A line under the description (the full editor only).
+    var notice: String? = nil
     let onSave: () -> Void
     let onCancel: () -> Void
     let onMoreOptions: (() -> Void)?
@@ -221,6 +223,11 @@ struct CalendarEventEditor: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary.opacity(0.3)))
                 .disabled(!permissions.editFields || original?.detailsLossy == true)
                 .accessibilityIdentifier("calendarEditorDescription")
+            if let notice {
+                Text(notice).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("calendarEditorNotice")
+            }
         }
         if !palette.isEmpty {
             Picker("Colour", selection: $draft.colorId) {
