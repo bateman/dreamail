@@ -896,9 +896,15 @@ The §8.3 keys are still not built.
 
 As built (PR 5): "This and following events" for edit, delete and drag,
 between "This event" and "All events" in the series dialog (Google
-Calendar's label), with a line under the choices: "“This and following
-events” makes them a new series: guests are invited to it again, and
-changes made to single events after this one are not kept." It is
+Calendar's label), with a line under the choices (DEC-126): for an edit
+"“This and following events” makes them a new series: guests are
+invited to it again.", plus, when later events of the series were
+changed on their own (moved, or their own title, place, description or
+colour), "N later events were changed on their own: their changes won't
+be kept." (Google web keeps them "in many cases", Google Developers blog,
+December 2013; rebuilding them through the API would take a write and a
+notice per event); for a delete "“This and following events” ends the
+series before this event." It is
 offered only where the user may split: an edit with `editFields`, a
 delete that is not a guest's "remove from my calendar"; never for an
 RSVP (an answer is the instance's or the series'). Before the dialog

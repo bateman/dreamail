@@ -736,7 +736,8 @@ actor CalendarClient {
             "timeMin": Self.rfc3339(interval.start),
             "timeMax": Self.rfc3339(interval.end),
             "showDeleted": showDeleted ? "true" : "false",
-            "fields": "nextPageToken,items(id,etag,status,start,originalStartTime)",
+            "fields": "nextPageToken,items(id,etag,status,start,originalStartTime,summary,location,"
+                + "description,colorId)",
         ], maxPages: Self.panelMaxPages, truncate: true, instancesOf: seriesId)
     }
 

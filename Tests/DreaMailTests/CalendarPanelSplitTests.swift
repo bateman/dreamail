@@ -375,10 +375,16 @@ final class CalendarPanelSplitTests: XCTestCase {
         let h = try await harness()
         let first = try cached(h, "f_20261201")
         let later = try cached(h, SplitFixture.instanceId)
-        let offeredFirst = await h.integration.panelOffersFollowing(first, offline: false)
-        let offeredLater = await h.integration.panelOffersFollowing(later, offline: false)
-        XCTAssertFalse(offeredFirst, "as Google Calendar: only from the second event")
-        XCTAssertTrue(offeredLater)
+        let offeredFirst = await h.integration.panelFollowingOffer(first, offline: false)
+        let offeredLater = await h.integration.panelFollowingOffer(later, offline: false)
+        XCTAssertFalse(offeredFirst.offered, "as Google Calendar: only from the second event")
+        XCTAssertEqual(offeredLater, CalendarFollowingOffer(offered: true, changedAfter: 0))
+        h.state.leftover = true
+        let warned = await h.integration.panelFollowingOffer(later, offline: false)
+        XCTAssertEqual(warned.changedAfter, 1, "the event moved on 22 December: the dialog warns (DEC-126)")
+        let offline = await h.integration.panelFollowingOffer(later, offline: true)
+        XCTAssertEqual(offline, CalendarFollowingOffer(offered: true), "offered, count unknown")
+        h.state.leftover = false
         var d = CalendarEventDraft(first, zone: utc)
         d.title = "Renamed"
         let before = h.net.requests.count

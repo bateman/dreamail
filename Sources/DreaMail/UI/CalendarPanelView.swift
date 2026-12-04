@@ -79,6 +79,9 @@ struct CalendarPanelView: View {
     /// PR 5: "This and following events" is in the dialog (an edit or a
     /// delete the user may split, not on the series' first event).
     @State private var followingOffered = false
+    /// Events after this one changed on their own (DEC-126): the dialog
+    /// warns that the split does not keep their changes.
+    @State private var followingChanged: Int?
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
@@ -305,9 +308,9 @@ struct CalendarPanelView: View {
                 .accessibilityIdentifier("calendarScopeAll")
             Button("Cancel", role: .cancel) { scopeChoice = nil }
                 .accessibilityIdentifier("calendarScopeCancel")
-        } message: { _ in
+        } message: { write in
             if followingOffered {
-                Text(Self.followingNote)
+                Text(Self.followingNote(write, changed: followingChanged))
             }
         }
         // However the dialog went away: on with the choice, else back.
@@ -332,8 +335,22 @@ struct CalendarPanelView: View {
         }
     }
 
-    static let followingNote = "“This and following events” makes them a new series: "
-        + "guests are invited to it again, and changes made to single events after this one are not kept."
+    /// Under the series' choices when "This and following events" is one
+    /// (DEC-126): what the split does, and, for an edit, a warning when
+    /// events after this one have changes of their own it will not keep.
+    static func followingNote(_ write: PendingWrite, changed: Int?) -> String {
+        guard case .update = write.kind else {
+            return "“This and following events” ends the series before this event."
+        }
+        var note = "“This and following events” makes them a new series: guests are invited to it again."
+        switch changed {
+        case 0?: break
+        case 1?: note += " 1 later event was changed on its own: its changes won't be kept."
+        case let n?: note += " \(n) later events were changed on their own: their changes won't be kept."
+        case nil: note += " Changes made to single later events may not be kept."
+        }
+        return note
+    }
 
     /// A write on an instance of a series asks which events first; others
     /// go on to the guest prompt. An edit or delete the user may split asks
@@ -347,6 +364,7 @@ struct CalendarPanelView: View {
         opened = nil
         scopeChoice = nil
         followingOffered = false
+        followingChanged = nil
         let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
         let splittable: Bool
         switch write.kind {
@@ -361,7 +379,9 @@ struct CalendarPanelView: View {
         }
         let isOffline = offline
         Task {
-            followingOffered = await integration.panelOffersFollowing(record, offline: isOffline)
+            let offer = await integration.panelFollowingOffer(record, offline: isOffline)
+            followingOffered = offer.offered
+            followingChanged = offer.changedAfter
             scopeQuestion = write
             scopeShown = true
         }

@@ -48,21 +48,44 @@ extension CalendarIntegration {
         var split: CalendarRecurrenceSplit.Split
     }
 
-    /// "This and following events" is offered: an instance of a series
-    /// that is not its first event, as Google Calendar ([V] §4). Reads the
-    /// instance and the master; offline, or when they cannot be read, it is
-    /// offered and Save says why it cannot go.
-    func panelOffersFollowing(_ event: CalendarPanelEventRecord, offline: Bool) async -> Bool {
-        guard let seriesId = event.recurringEventId else { return false }
-        guard !offline, deps.enabled, case .connected(let grant) = status(for: event.accountId) else { return true }
+    /// Whether "This and following events" is offered: an instance of a
+    /// series that is not its first event, as Google Calendar ([V] §4);
+    /// and how many events after it were changed on their own, whose
+    /// changes the split does not keep (DEC-126: the dialog says so before
+    /// anything is written). Reads the instance, the master and the
+    /// series' instances; offline, or when they cannot be read, it is
+    /// offered without a count and Save says why it cannot go.
+    func panelFollowingOffer(_ event: CalendarPanelEventRecord, offline: Bool) async -> CalendarFollowingOffer {
+        guard let seriesId = event.recurringEventId else { return CalendarFollowingOffer(offered: false) }
+        let unknown = CalendarFollowingOffer(offered: true)
+        guard !offline, deps.enabled, case .connected(let grant) = status(for: event.accountId) else { return unknown }
         let api = client(event.accountId, grant)
         guard let instance = try? await api.event(calendarId: event.calendarId, eventId: event.eventId),
               let master = try? await api.event(calendarId: event.calendarId, eventId: seriesId),
-              let original = instance.originalStartTime, let first = master.start else { return true }
+              let original = instance.originalStartTime, let first = master.start else { return unknown }
         let calendarZone = await panelCalendarZone(event)
         let zone = Self.seriesZone(master, calendarZone: calendarZone)
-        guard let a = Self.splitDay(original, zone: zone), let b = Self.splitDay(first, zone: zone) else { return true }
-        return a > b
+        guard let day = Self.splitDay(original, zone: zone), let firstDay = Self.splitDay(first, zone: zone),
+              let from = Self.splitInstant(original, zone: zone) else { return unknown }
+        guard day > firstDay else { return CalendarFollowingOffer(offered: false) }
+        let span = DateInterval(start: from.addingTimeInterval(-Self.splitLookBack), duration: Self.splitHorizon)
+        guard let page = try? await api.seriesInstances(calendarId: event.calendarId, seriesId: seriesId,
+                                                         in: span, showDeleted: false) else { return unknown }
+        let changed = page.events.filter { other in
+            guard other.status != "cancelled", let at = other.originalStartTime,
+                  let otherDay = Self.splitDay(at, zone: zone), otherDay > day else { return false }
+            return Self.changedOnItsOwn(other, master: master, zone: zone)
+        }
+        return CalendarFollowingOffer(offered: true, changedAfter: changed.count)
+    }
+
+    /// An instance that is not as its series makes it: moved, or with its
+    /// own title, place, description or colour.
+    static func changedOnItsOwn(_ instance: GCalendarEvent, master: GCalendarEvent, zone: TimeZone) -> Bool {
+        if let original = instance.originalStartTime, let start = instance.start,
+           splitInstant(original, zone: zone) != splitInstant(start, zone: zone) { return true }
+        return instance.summary != master.summary || instance.location != master.location
+            || instance.description != master.description || instance.colorId != master.colorId
     }
 
     // MARK: Edit
@@ -338,6 +361,18 @@ extension CalendarIntegration {
             try CalendarPanelCalendarRecord.fetchOne($0, key: ["accountId": event.accountId,
                                                                "calendarId": event.calendarId])?.timeZone
         }
+    }
+}
+
+/// What the series dialog offers (`panelFollowingOffer`).
+struct CalendarFollowingOffer: Equatable, Sendable {
+    var offered: Bool
+    /// Events after this one changed on their own; nil when unknown.
+    var changedAfter: Int?
+
+    init(offered: Bool, changedAfter: Int? = nil) {
+        self.offered = offered
+        self.changedAfter = changedAfter
     }
 }
 
