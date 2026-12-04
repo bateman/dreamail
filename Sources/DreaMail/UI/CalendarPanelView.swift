@@ -895,7 +895,7 @@ struct CalendarPanelView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .accessibilityIdentifier("calendarPanelClose")
-            .help("Hide Calendar (⌥⌘K)")
+            .help("Hide Calendar", shortcut: .calendar)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -1542,7 +1542,7 @@ struct CalendarPanelButton: View {
         .accessibilityValue(shown ? "on" : "off")
         .accessibilityAddTraits(shown ? .isSelected : [])
         .accessibilityIdentifier("calendarPanelButton")
-        .help(shown ? "Hide Calendar (⌥⌘K)" : "Show Calendar (⌥⌘K)")
+        .help(shown ? "Hide Calendar" : "Show Calendar", shortcut: .calendar)
     }
 }
 

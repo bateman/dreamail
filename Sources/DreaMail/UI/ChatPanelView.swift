@@ -23,7 +23,7 @@ struct ChatRailButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Chat (⌥⌘J)")
+        .help("Chat", shortcut: .chat)
         .accessibilityLabel("Chat")
         .accessibilityValue(badge.accessibilityValue)
         .accessibilityAddTraits(shown ? .isSelected : [])

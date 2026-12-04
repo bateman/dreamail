@@ -1263,8 +1263,8 @@ struct ComposeView: View {
                 // Esc ladder lives in ContentView via ComposeEsc (works while
                 // NSText has focus). Shortcut is a backup when focus is elsewhere.
                 .keyboardShortcut(isSplit ? .cancelAction : nil)
-                .help(isSplit ? "Exit side by side (esc or ⇧⌘↩)"
-                              : "View side by side with the conversation (⇧⌘↩)")
+                .help(isSplit ? "Exit side by side (esc or \(AppShortcut.sideBySide.glyphs))"
+                              : "View side by side with the conversation (\(AppShortcut.sideBySide.glyphs))")
                 .accessibilityLabel(isSplit ? "Exit side by side" : "View side by side")
             }
             if isInline {
@@ -1775,7 +1775,7 @@ struct ComposeView: View {
                         .buttonStyle(.plain)
                         // Same as Send: never wrap/compress when "Draft saved" appears.
                         .fixedSize()
-                        .keyboardShortcut("/", modifiers: .command)
+                        .appShortcut(.snippets)
                         .help(ComposeToolbarItem.snippets.help)
                         .accessibilityLabel(ComposeToolbarItem.snippets.title)
                     } else {
@@ -1786,7 +1786,7 @@ struct ComposeView: View {
                         } label: { EmptyView() }
                         .frame(width: 0, height: 0)
                         .accessibilityHidden(true)
-                        .keyboardShortcut("/", modifiers: .command)
+                        .appShortcut(.snippets) // hidden: no tooltip
                     }
 
                     // Instructions and the generated preview stay out of the
@@ -1883,8 +1883,8 @@ struct ComposeView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .keyboardShortcut("s", modifiers: [.command, .option])
-                        .help(signOn ? "Sign with OpenPGP: on (⌥⌘S)" : "Sign with OpenPGP: off (⌥⌘S)")
+                        .appShortcut(.signOpenPGP)
+                        .help(signOn ? "Sign with OpenPGP: on" : "Sign with OpenPGP: off", shortcut: .signOpenPGP)
                         .accessibilityLabel(signOn ? "Sign: on" : "Sign: off")
                         .accessibilityIdentifier("compose.sign")
                     }
@@ -1932,8 +1932,8 @@ struct ComposeView: View {
                         .disabled(didFinish)
                         // Never compress to "Se…" when the footer gets crowded.
                         .fixedSize()
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help("Send (10s undo window)")
+                        .appShortcut(.commandReturn)
+                        .help("Send — 10s undo window", shortcut: .commandReturn)
 
                         // Opens the same natural-language picker as snooze —
                         // presets plus "type a date" — instead of a menu.
@@ -3769,8 +3769,10 @@ struct ComposeView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("e", modifiers: [.command, .option])
-        .help(encryptOn ? "Encrypt with OpenPGP: on (⌥⌘E)" : "Encrypt with OpenPGP: off (⌥⌘E)")
+        // Literal on purpose: PGPReplyForwardTests pins this line. AppShortcutTooltipTests
+        // checks it still equals AppShortcut.encryptOpenPGP, which the tooltip shows.
+        .keyboardShortcut("e", modifiers: [.command, .option]) // pinned by PGPReplyForwardTests
+        .help(encryptOn ? "Encrypt with OpenPGP: on" : "Encrypt with OpenPGP: off", shortcut: .encryptOpenPGP)
         .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
         .accessibilityIdentifier("compose.encrypt")
         .confirmationDialog(PGPReplyQuote.encryptOffTitle(forward: request.forward),
