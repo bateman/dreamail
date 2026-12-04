@@ -147,6 +147,77 @@ enum CalendarTimeChoices {
         (1...96).map { start.addingTimeInterval(TimeInterval($0) * step) }
     }
 
+    /// The Mac's clock: 24 hours when its time format has no day period.
+    static var macUses24Hour: Bool {
+        !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? "").contains("a")
+    }
+
+    /// "08:00" on a 24-hour Mac (zero in front, as Gmail), "8:00 AM" on a
+    /// 12-hour one, in the event's zone.
+    static func clock(_ date: Date, calendar: Calendar, use24Hour: Bool) -> String {
+        if use24Hour {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = calendar.timeZone
+            f.dateFormat = "HH:mm"
+            return f.string(from: date)
+        }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
+    }
+
+    /// The row a list opens on: the selected time, else the last row not
+    /// after it, else the first. Nil for an empty list.
+    static func scrollIndex(selected: Date, in rows: [Date]) -> Int? {
+        if let exact = rows.firstIndex(of: selected) { return exact }
+        return rows.isEmpty ? nil : (rows.lastIndex { $0 <= selected } ?? 0)
+    }
+
+    /// A typed time on `day`: "9", "910", "9:10", "9.10", "21:30", "9pm",
+    /// "9:10 am". A bare number is a 24-hour clock; "am"/"pm" (or "a"/"p")
+    /// makes it a 12-hour one. Nil when it is not a time.
+    static func parse(_ text: String, on day: Date, calendar: Calendar) -> Date? {
+        var body = text.lowercased().filter { !$0.isWhitespace }
+        var period: Character?
+        if body.hasSuffix("am") || body.hasSuffix("pm") { body.removeLast() }
+        if let last = body.last, last == "a" || last == "p" { period = last; body.removeLast() }
+        let parts = body.split(separator: ":", omittingEmptySubsequences: false).flatMap {
+            $0.split(separator: ".", omittingEmptySubsequences: false)
+        }
+        guard body.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ":" || $0 == ".") }) else { return nil }
+        let hm: (Int, Int)
+        switch parts.count {
+        case 1:
+            let digits = String(parts[0])
+            guard (1...4).contains(digits.count), let n = Int(digits) else { return nil }
+            hm = digits.count <= 2 ? (n, 0) : (n / 100, n % 100)
+        case 2:
+            guard (1...2).contains(parts[0].count), parts[1].count == 2,
+                  let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+            hm = (h, m)
+        default:
+            return nil
+        }
+        var hour = hm.0
+        let minute = hm.1
+        guard minute < 60 else { return nil }
+        if let period {
+            guard (1...12).contains(hour) else { return nil }
+            hour = hour % 12 + (period == "p" ? 12 : 0)
+        }
+        guard hour < 24 else { return nil }
+        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)
+    }
+
+    /// A typed end time: on the end's day, or the next one when that would
+    /// not be after the start (as Gmail's list, which runs past midnight).
+    static func parseEnd(_ text: String, start: Date, end: Date, calendar: Calendar) -> Date? {
+        guard let same = parse(text, on: end, calendar: calendar) else { return nil }
+        if same > start { return same }
+        return calendar.date(byAdding: .day, value: 1, to: same)
+    }
+
     /// "(15 mins)", "(1 hr)", "(1.5 hrs)", as Google Calendar's end list.
     static func length(from start: Date, to end: Date) -> String {
         let minutes = Int((end.timeIntervalSince(start) / 60).rounded())
