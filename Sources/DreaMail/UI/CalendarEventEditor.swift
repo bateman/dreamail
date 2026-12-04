@@ -69,6 +69,13 @@ struct CalendarEventEditor: View {
     @State private var confirmDiscard = false
     /// "Event time zone" is up (a series).
     @State private var zoneDialog = false
+    /// The visibility "?" is open: Esc closes it, not the editor. The
+    /// popover is in the editor's view tree, so its Esc reaches the
+    /// editor's exit command too.
+    @State private var visibilityHelp = false
+    /// When the popover closed itself on that same Esc, before the exit
+    /// command came: that Esc was the help's too.
+    @State private var visibilityHelpClosedAt: Date?
 
     private enum DateField: String, Identifiable {
         case start, end
@@ -127,7 +134,15 @@ struct CalendarEventEditor: View {
         // A container: its identifier must not replace the fields' own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
-        .onExitCommand { if layout == .panel { requestCancel() } }
+        .onExitCommand {
+            let justClosed = visibilityHelpClosedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
+            if visibilityHelp || justClosed {
+                visibilityHelp = false
+            } else if layout == .panel {
+                requestCancel()
+            }
+        }
+        .onChange(of: visibilityHelp) { if !visibilityHelp { visibilityHelpClosedAt = Date() } }
         .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
@@ -781,7 +796,7 @@ struct CalendarEventEditor: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier("calendarEditorVisibility")
-                VisibilityHelp()
+                VisibilityHelp(shown: $visibilityHelp)
             }
         }
         .font(.system(size: 13))
@@ -912,7 +927,7 @@ struct CalendarZoneDialog: View {
 
 /// The "?" next to the visibility menu: Google's help in a popover.
 private struct VisibilityHelp: View {
-    @State private var shown = false
+    @Binding var shown: Bool
 
     var body: some View {
         Button { shown.toggle() } label: {
