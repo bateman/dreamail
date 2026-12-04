@@ -54,8 +54,10 @@ final class ReadingPaneAutolinkUITests: XCTestCase {
         row.click()
     }
 
+    /// A WebKit link exposes its text as the title; its label is empty.
     private func link(containing text: String, in app: XCUIApplication) -> XCUIElement {
-        app.webViews.links.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        app.webViews.links.matching(
+            NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", text, text)).firstMatch
     }
 
     func testBareAddressesInHTMLBodyAreLinks() {
