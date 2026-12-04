@@ -12,21 +12,33 @@ import SwiftUI
 struct SidebarSelectionBand: NSViewRepresentable {
     let accent: MailAccent
 
+    /// A click on the row that was already selected (the current folder).
+    /// It changes no selection, so SwiftUI reports nothing: the row's tap
+    /// gesture does not fire reliably in a List on macOS 27, and the
+    /// selection binding is also written back during clicks elsewhere.
+    var onReselect: () -> Void = {}
+
     func makeNSView(context: Context) -> BandView {
         let view = BandView()
         view.accent = accent
+        view.onReselect = onReselect
         return view
     }
 
     func updateNSView(_ view: BandView, context: Context) {
         view.accent = accent
+        view.onReselect = onReselect
         view.refresh()
     }
 
     final class BandView: NSView {
         var accent = MailAccent.default
+        var onReselect: () -> Void = {}
         private weak var table: NSTableView?
         private var observers: [NSObjectProtocol] = []
+        private var clickMonitor: Any?
+        /// The row under the mouse down, when it was already the selected one.
+        private var pressedSelectedRow: Int?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -40,6 +52,33 @@ struct SidebarSelectionBand: NSViewRepresentable {
             super.viewDidMoveToWindow()
             detach()
             refresh()
+            if window == nil {
+                if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+                clickMonitor = nil
+            } else if clickMonitor == nil {
+                clickMonitor = NSEvent.addLocalMonitorForEvents(
+                    matching: [.leftMouseDown, .leftMouseUp]
+                ) { [weak self] event in
+                    MainActor.assumeIsolated { self?.track(event) }
+                    return event
+                }
+            }
+        }
+
+        /// A press and release on the row that was selected before the press.
+        private func track(_ event: NSEvent) {
+            guard let table, event.window === table.window else { return }
+            let point = table.convert(event.locationInWindow, from: nil)
+            let row = table.visibleRect.contains(point) ? table.row(at: point) : -1
+            if event.type == .leftMouseDown {
+                if row >= 0 { UITestBreadcrumbs.record("sidebar press row \(row), selected \(table.selectedRow)") }
+                pressedSelectedRow = row >= 0 && row == table.selectedRow ? row : nil
+                return
+            }
+            defer { pressedSelectedRow = nil }
+            guard let pressed = pressedSelectedRow, row == pressed else { return }
+            UITestBreadcrumbs.record("sidebar reselect row \(row)")
+            onReselect()
         }
 
         override func layout() {
@@ -47,7 +86,10 @@ struct SidebarSelectionBand: NSViewRepresentable {
             refresh()
         }
 
-        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+        deinit {
+            observers.forEach(NotificationCenter.default.removeObserver)
+            if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        }
 
         func refresh() {
             if table?.window == nil { attach() }

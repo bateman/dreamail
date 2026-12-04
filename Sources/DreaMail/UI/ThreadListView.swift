@@ -111,6 +111,13 @@ struct ThreadListView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+        } else if store.isLoadingMore {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text("Loading older messages…")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
         } else {
             let title = emptyViewTitle
             ContentUnavailableView(
@@ -118,6 +125,9 @@ struct ThreadListView: View {
                 systemImage: title.1,
                 description: Text(title.2)
             )
+            // Nothing cached here (a label whose mail is all older than the
+            // window): ask Gmail, as at the end of a list (DEC-124).
+            .onAppear { if store.hasMoreThreads { store.loadMoreThreads() } }
         }
     }
 
@@ -337,14 +347,9 @@ struct ThreadListView: View {
     }
 
     private func groupedByDate(_ threads: [MailThread]) -> [(String, [MailThread])] {
-        // Bucket by the same activity date the list is ordered on. Inbox-style
-        // views use lastInboundDate so replying does not re-hoist a thread
-        // into the "Today" section (SQL inbound sort alone only orders
-        // *within* buckets).
-        let inbound = MailStore.usesInboundSort(for: store.selectedView)
-        return ThreadDateSections.group(threads) {
-            ThreadListPaging.activityDate(of: $0, inboundSort: inbound)
-        }
+        // Bucket by the date the list is ordered on and the row shows
+        // (`lastDate`): as Gmail, your own reply bumps the conversation.
+        ThreadDateSections.group(threads) { $0.lastDate }
     }
 
     private func partition(_ threads: [MailThread], _ yes: String, _ no: String,
@@ -458,6 +463,8 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A click on the current folder: back to the first row, as Gmail.
+            .background(ListScrollToTop(token: store.listScrollToTopToken))
             // A thread restored after an account switch: bring its row into view.
             .onChange(of: store.scrollToThreadId) {
                 guard let id = store.scrollToThreadId else { return }
@@ -882,7 +889,18 @@ private struct ThreadListSections: View, Equatable {
                 .padding(.top, Self.sectionGap * fontScale - Self.systemHeaderTopInset)
             }
         }
-        if store.hasMoreThreads || store.isLoadingMore {
+        if store.olderMailOffline {
+            // DEC-124: no network for older mail. No automatic retry; the
+            // footer comes back once a sync succeeds.
+            Section {
+                Text("Offline")
+                    .font(.system(size: 12 * fontScale))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("threadListOlderFooter.offline")
+            }
+        } else if store.hasMoreThreads || store.isLoadingMore {
             Section {
                 Button {
                     store.loadMoreThreads()
@@ -891,7 +909,7 @@ private struct ThreadListSections: View, Equatable {
                         Spacer()
                         if store.isLoadingMore {
                             ProgressView().controlSize(.small)
-                            Text("Loading older…")
+                            Text("Loading older messages…")
                                 .font(.system(size: 12 * fontScale))
                                 .foregroundStyle(.secondary)
                         } else {
@@ -905,7 +923,9 @@ private struct ThreadListSections: View, Equatable {
                 }
                 .buttonStyle(.plain)
                 .disabled(store.isLoadingMore)
-                // Near-end auto-load so deep scroll feels continuous.
+                .accessibilityIdentifier("threadListOlderFooter")
+                // Near-end auto-load so deep scroll feels continuous: the
+                // cache first, then Gmail (DEC-124).
                 .onAppear { store.loadMoreThreads() }
             }
         }

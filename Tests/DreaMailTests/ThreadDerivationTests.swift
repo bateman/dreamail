@@ -522,17 +522,17 @@ final class ThreadDerivationTests: XCTestCase {
         XCTAssertEqual(SyncEngine.trashDraftFlags(messages: []).inDrafts, false)
     }
 
-    // MARK: - lastInboundDate (own reply does not bump inbox position)
+    // MARK: - lastDate (the list's one date) vs lastInboundDate
 
-    func testOwnSentReplyLeavesLastDateNewestButHoldsInbound() throws {
-        // lastDate = your send (Sent/row timestamp); lastInboundDate stays on
-        // their mail so inbox COALESCE sort doesn't jump the thread.
+    /// DEC-124, as Gmail: your reply is the conversation's date, so it bumps
+    /// the thread in the Inbox. `lastInboundDate` stays on their mail for
+    /// "remind if no reply" and snooze wake only.
+    func testOwnSentReplyBumpsLastDateAndHoldsInbound() throws {
         let myReply = msg(id: "m2", from: account, daysAgo: 0, labels: "SENT")
         let theirs = msg(id: "m1", from: "Jane Doe <jane@y.com>", daysAgo: 2, labels: "INBOX")
         let t = try XCTUnwrap(derive([myReply, theirs]))
         XCTAssertEqual(t.lastDate, myReply.date)
         XCTAssertEqual(t.lastInboundDate, theirs.date)
-        XCTAssertEqual(t.inboxSortDate, theirs.date)
         XCTAssertEqual(t.snippet, "snippet-m2")
         XCTAssertEqual(t.fromDisplay, MessageParser.displayName(fromHeader: account))
     }
@@ -561,7 +561,6 @@ final class ThreadDerivationTests: XCTestCase {
         let t = try XCTUnwrap(derive([newer, older]))
         XCTAssertEqual(t.lastDate, newer.date)
         XCTAssertNil(t.lastInboundDate)
-        XCTAssertEqual(t.inboxSortDate, newer.date, "COALESCE falls back to lastDate")
     }
 
     func testLastInboundDateHelperSkipsOwnOutbound() {

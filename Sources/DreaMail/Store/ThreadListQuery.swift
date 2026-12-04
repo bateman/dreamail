@@ -85,10 +85,8 @@ enum ThreadListQuery {
                           && Column("inSocial") == true)
     }
 
-    /// `ORDER BY <sort key> DESC, id DESC` — the one ordering every paged
-    /// list uses, so the cursor predicate (`ThreadListPaging.olderThanSQL`)
-    /// and the index column order agree.
-    static func orderSQL(inboundSort: Bool) -> String {
-        "\(ThreadListPaging.sortDateSQL(inboundSort: inboundSort)) DESC, id DESC"
-    }
+    /// `ORDER BY lastDate DESC, id DESC` — the one ordering every paged
+    /// list uses, so the cursor predicate (`ThreadListPaging.olderThanSQL`),
+    /// the index column order and the date the row shows agree.
+    static let orderSQL = "\(ThreadListPaging.sortDateSQL) DESC, id DESC"
 }

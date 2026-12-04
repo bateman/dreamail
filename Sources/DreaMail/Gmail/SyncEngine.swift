@@ -184,7 +184,6 @@ actor SyncEngine {
         // Also runs while an earlier listing of this window stopped at the
         // per-pass cap: cached ids are skipped, so each pass continues the
         // download until the listing reaches its last page.
-        let windowChanged = UserDefaults.standard.integer(forKey: windowKey) != syncWindowDays
         let listedWindow = UserDefaults.standard.object(
             forKey: WindowBackfill.listedKey(accountId: accountId)) as? Int
         if !windowListedThisPass,
@@ -195,7 +194,9 @@ actor SyncEngine {
             let batch = try await fetchAll(
                 query: windowQuery, limit: windowLimit, countsCachedIds: false,
                 progress: progress)
-            if windowChanged && syncWindowDays != 0 {
+            if WindowBackfill.prunesLocalMail(
+                storedWindow: UserDefaults.standard.integer(forKey: windowKey),
+                days: syncWindowDays) {
                 progress?("Removing local mail outside the window…")
                 try await pruneLocalMail(keepingDays: syncWindowDays)
             }
@@ -1150,6 +1151,100 @@ actor SyncEngine {
         return ServerSearchResult(
             change: drainContentChange(),
             threadIds: batch.matchedThreadIds)
+    }
+
+    /// One page of older conversations from Gmail (DEC-124).
+    struct OlderPage: Sendable {
+        /// Gmail's token for the next page; nil when Gmail has no more.
+        var nextPageToken: String?
+        /// Conversations downloaded and stored by this page.
+        var storedThreads: Int
+    }
+
+    /// Lists one page of conversations for a view (`threads.list`, at most
+    /// `OlderMail.pageSize`) and downloads the ones not cached, whole, with
+    /// `threads.get`. They are stored and derived like synced mail, chunk by
+    /// chunk; `onChunk` hears each chunk's thread keys as it commits.
+    ///
+    /// Nothing is listed for an account that keeps no mail on this Mac. A
+    /// conversation Gmail no longer has (404) is skipped; any other failure
+    /// throws after what landed is stored, so the caller can show "Offline"
+    /// and retry later from the same page token.
+    func fetchOlderPage(query: String?, labelIds: [String], pageToken: String?,
+                        onChunk: (@Sendable (Set<String>) -> Void)? = nil) async throws
+        -> OlderPage {
+        let window = syncWindowDays
+        guard window != Self.windowNothing else {
+            return OlderPage(nextPageToken: nil, storedThreads: 0)
+        }
+        let list = try await client.listThreads(
+            query: query, labelIds: labelIds, pageToken: pageToken,
+            maxResults: OlderMail.pageSize)
+        let listed = (list.threads ?? []).map(\.id)
+        let cached = try await db.read { [accountId] db in
+            try Self.cachedGmailThreadIds(db, accountId: accountId, gmailThreadIds: listed)
+        }
+        let toFetch = OlderMail.threadsToFetch(listed: listed, cached: cached)
+        var stored = 0
+        for range in OlderMail.chunks(toFetch.count) {
+            let ids = Array(toFetch[range])
+            // One chunk at once; the client's quota pacing spaces the calls.
+            let gmail = client
+            let results = await withTaskGroup(of: Result<GThread, Error>.self) { group in
+                for id in ids {
+                    group.addTask {
+                        do { return .success(try await gmail.getThread(id: id)) }
+                        catch { return .failure(error) }
+                    }
+                }
+                var out: [Result<GThread, Error>] = []
+                for await result in group { out.append(result) }
+                return out
+            }
+            var threads: [GThread] = []
+            var failure: Error?
+            for result in results {
+                switch result {
+                case .success(let thread): threads.append(thread)
+                // Gone from Gmail since the listing: nothing to show.
+                case .failure(GmailError.http(404, _)): continue
+                case .failure(let error): failure = failure ?? error
+                }
+            }
+            let messages = threads.flatMap { $0.messages ?? [] }
+            var items: [PendingUpsert] = []
+            for range in Self.parseSliceRanges(count: messages.count) {
+                let parsed = await MessageParser.parseConcurrently(
+                    Array(messages[range]), accountId: accountId)
+                items += parsed.map { PendingUpsert(message: $0.0, attachments: $0.1) }
+            }
+            // The window changed while this page downloaded (to "Nothing",
+            // or narrower): its prune may already have run, so nothing more
+            // of this page is stored and the list stops asking.
+            guard syncWindowDays == window else {
+                return OlderPage(nextPageToken: nil, storedThreads: stored)
+            }
+            var keys = Set<String>()
+            try await flushUpserts(&items, into: &keys, derivingThreads: true)
+            stored += threads.count
+            if !keys.isEmpty { onChunk?(keys) }
+            if let failure { throw failure }
+        }
+        return OlderPage(nextPageToken: list.nextPageToken, storedThreads: stored)
+    }
+
+    /// Gmail thread ids among `gmailThreadIds` this account already caches.
+    static func cachedGmailThreadIds(_ db: Database, accountId: String,
+                                     gmailThreadIds: [String]) throws -> Set<String> {
+        var out = Set<String>()
+        for chunk in sqlChunks(gmailThreadIds) {
+            let keys = chunk.map { "\(accountId):\($0)" }
+            let found = try String.fetchAll(db, sql: """
+                SELECT gmailThreadId FROM thread WHERE id IN (\(placeholders(keys.count)))
+                """, arguments: StatementArguments(keys))
+            out.formUnion(found)
+        }
+        return out
     }
 
     /// Downloads messages matching `query` that aren't already cached.
