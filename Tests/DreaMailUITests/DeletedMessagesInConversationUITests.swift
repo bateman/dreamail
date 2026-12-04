@@ -56,10 +56,12 @@ final class DeletedMessagesInConversationUITests: XCTestCase {
         let row = element(rowId, in: app)
         let anchor = element("threadRow.\(account):t1", in: app)
         XCTAssertTrue(anchor.appears(timeout: 10))
+        guard let overList = app.threadListPoint() else {
+            XCTFail("no thread row on screen"); return row
+        }
         var tries = 0
         while !(row.exists && row.isHittable), tries < 15 {
-            let target = row.exists ? row : anchor
-            if target.exists { target.scroll(byDeltaX: 0, deltaY: -300) }
+            overList.scroll(byDeltaX: 0, deltaY: -300)
             tries += 1
         }
         XCTAssertTrue(row.exists && row.isHittable, "the t11 row is on screen")
