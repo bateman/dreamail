@@ -160,4 +160,32 @@ final class CalendarEventFormTests: XCTestCase {
         XCTAssertEqual(regions.map(\.0), ["America", "Europe"])
         XCTAssertEqual(regions.last?.1, ["Europe/Berlin", "Europe/Rome"])
     }
+
+    // MARK: Pasted meeting links
+
+    func testPastedMeetingLinksAreRecognisedOnTheirOwnDomainsOnly() {
+        let find = CalendarPastedMeeting.find
+        XCTAssertEqual(find("https://zoom.us/j/1234567890?pwd=demo", ""),
+                       .init(service: "Zoom", url: URL(string: "https://zoom.us/j/1234567890?pwd=demo")!))
+        XCTAssertEqual(find("Room 4 / https://example-org.zoom.us/j/555.", "")?.url.absoluteString,
+                       "https://example-org.zoom.us/j/555", "a subdomain; trailing punctuation dropped")
+        XCTAssertEqual(find("", "Agenda\nJoin: https://teams.microsoft.com/l/meetup-join/demo")?.service,
+                       "Microsoft Teams", "the description when the place has none")
+        XCTAssertEqual(find("", "https://meet.google.com/abc-defg-hij")?.service, "Google Meet")
+        XCTAssertEqual(find("", "https://demo.webex.com/meet/sample")?.service, "Webex")
+        XCTAssertEqual(find("https://zoom.us/j/1", "https://teams.microsoft.com/l/x")?.service, "Zoom",
+                       "the place first")
+        for bad in [
+            "http://zoom.us/j/1234567890",          // not https
+            "https://zoom.us.example.com/j/1",      // look-alike: zoom.us is a subdomain here
+            "https://notzoom.us/j/1",               // look-alike: another domain ending in zoom.us
+            "https://zoom.us@example.com/j/1",      // user part: opens example.com
+            "https://teams.microsoft.com.evil.example/x",
+            "https://example.com/zoom.us/j/1",      // the domain only in the path
+            "javascript:alert(1) zoom.us",
+            "ftp://meet.google.com/abc",
+        ] {
+            XCTAssertNil(find(bad, ""), bad)
+        }
+    }
 }

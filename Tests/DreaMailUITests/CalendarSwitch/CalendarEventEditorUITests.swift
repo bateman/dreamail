@@ -12,6 +12,7 @@ import AppKit
 ///   picked from the contacts, an invalid one flagged and blocking Save.
 /// - The right-click menu of an own event.
 /// - "Add Google Meet": the link once Google has made it.
+/// - A Zoom link pasted in the place: "Join with Zoom".
 final class CalendarEventEditorUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -176,6 +177,33 @@ final class CalendarEventEditorUITests: XCTestCase {
         // The demo, as Google, answers "pending" and has the link on the
         // next read: the panel reads it again without a refresh.
         XCTAssertTrue(element(app, "calendarPopoverJoin").appears(timeout: 20), "Join with Google Meet")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// A Zoom link pasted in the place: the editor previews its join
+    /// button, the event's details show "Join with Zoom". Invented link.
+    func testPastedZoomLinkGetsAJoinButton() {
+        let app = launch()
+        openEditor(app)
+        let title = element(app, "calendarEditorTitle")
+        title.click()
+        title.typeText("Zoom check")
+        let place = element(app, "calendarEditorLocation")
+        place.click()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("https://zoom.us/j/1234567890", forType: .string)
+        place.typeKey("v", modifierFlags: .command)
+        let preview = element(app, "calendarEditorLocationJoin")
+        XCTAssertTrue(preview.appears(timeout: 5), "the join preview under the place")
+        XCTAssertTrue(preview.label.contains("Join with Zoom"), preview.label)
+        save(app)
+        XCTAssertTrue(waitFor(app, "Zoom check", count: 1))
+        events(app, titled: "Zoom check").firstMatch.doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5))
+        let join = element(app, "calendarPopoverPastedJoin")
+        XCTAssertTrue(join.appears(timeout: 5), "Join with Zoom in the details")
+        XCTAssertTrue(join.label.contains("Join with Zoom"), join.label)
+        XCTAssertFalse(element(app, "calendarPopoverJoin").exists, "no Meet conference on it")
         app.typeKey(.escape, modifierFlags: [])
     }
 }

@@ -184,6 +184,18 @@ struct CalendarEventPopover: View {
             .help(join.absoluteString)
             .accessibilityIdentifier("calendarPopoverJoin")
         }
+        // A meeting link pasted in the place or description, when the event
+        // has no conference of its own.
+        if CalendarPanelLinks.meetJoin(hangoutLink: record.hangoutLink, entryPoints: points) == nil,
+           CalendarPanelLinks.otherVideo(entryPoints: points) == nil,
+           let pasted = CalendarPastedMeeting.find(location: record.location, details: record.details) {
+            Link(destination: pasted.url) {
+                Label("Join with \(pasted.service)", systemImage: "video")
+            }
+            .buttonStyle(.borderedProminent)
+            .help(pasted.url.absoluteString)
+            .accessibilityIdentifier("calendarPopoverPastedJoin")
+        }
         if let video = CalendarPanelLinks.otherVideo(entryPoints: points) {
             Label {
                 Link(video.absoluteString, destination: video)

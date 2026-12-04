@@ -77,11 +77,23 @@ struct CalendarEventEditor: View {
             row("video", "Video conferencing") { meet }
             Divider()
             row("mappin.and.ellipse", "Location") {
-                TextField("Add location", text: $draft.location)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .disabled(!permissions.editFields || original?.locationLossy == true)
-                    .accessibilityIdentifier("calendarEditorLocation")
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Add location", text: $draft.location)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .disabled(!permissions.editFields || original?.locationLossy == true)
+                        .accessibilityIdentifier("calendarEditorLocation")
+                    // A pasted Zoom, Teams, Meet or Webex link: its join
+                    // button, as the event's details will show it.
+                    if let pasted = CalendarPastedMeeting.find(location: draft.location, details: "") {
+                        Link(destination: pasted.url) {
+                            Label("Join with \(pasted.service)", systemImage: "video")
+                        }
+                        .font(.system(size: 12, weight: .medium))
+                        .help(pasted.url.absoluteString)
+                        .accessibilityIdentifier("calendarEditorLocationJoin")
+                    }
+                }
             }
             Divider()
             row("text.alignleft", "Description") { description }

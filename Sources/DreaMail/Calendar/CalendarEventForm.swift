@@ -169,3 +169,38 @@ enum CalendarZoneChoices {
         return grouped.keys.sorted().map { ($0, grouped[$0, default: []].sorted()) }
     }
 }
+
+// MARK: - Meeting link pasted in the place or description
+
+/// A Zoom, Teams, Meet or Webex link someone pasted into an event's place
+/// or description, joined from a "Join with …" button as Gmail does for a
+/// conference. Recognised with the invitation card's rules
+/// (`CalendarMeetingLink`): plain `https` only, on the service's own domain
+/// or a subdomain of it; a look-alike domain or any other link is no
+/// meeting. Nothing is fetched.
+enum CalendarPastedMeeting {
+    struct Join: Equatable {
+        let service: String
+        let url: URL
+    }
+
+    static let services: [(domain: String, name: String)] = [
+        ("zoom.us", "Zoom"), ("zoomgov.com", "Zoom"),
+        ("teams.microsoft.com", "Microsoft Teams"), ("teams.live.com", "Microsoft Teams"),
+        ("meet.google.com", "Google Meet"), ("webex.com", "Webex"),
+    ]
+
+    static func service(of link: String) -> String? {
+        guard let host = URLComponents(string: link)?.host?.lowercased() else { return nil }
+        return services.first { host == $0.domain || host.hasSuffix("." + $0.domain) }?.name
+    }
+
+    /// The first meeting link in the place, else in the description.
+    static func find(location: String, details: String) -> Join? {
+        let known: (String) -> Bool = { service(of: $0) != nil }
+        guard let link = CalendarMeetingLink.firstURL(in: location, where: known)
+                ?? CalendarMeetingLink.firstURL(in: details, where: known),
+              let url = URL(string: link), let name = service(of: link) else { return nil }
+        return Join(service: name, url: url)
+    }
+}
