@@ -14,12 +14,31 @@ enum UITestWait {
 }
 
 extension XCUICoordinate {
+    /// How long a drag holds the mouse down before it moves. A split view
+    /// handles the mouse down only when the app gets to it: if that is after
+    /// the hold and the move, the button is already up and nothing is
+    /// dragged. With 0.2 s, a mouse down that reached the app 0.3 s late lost
+    /// the drag 9 times in 10 (run 47333173705; 15 in 15 in run 47335145544),
+    /// as in the rare divider failures on CI; it normally arrives within
+    /// 40 ms. The app has no long-press action that a longer hold would start.
+    static let dragHold: TimeInterval = 1.0
+
     /// A mouse drag from here to `end`. On macOS 27
     /// `press(forDuration:thenDragTo:)` does not drag and
     /// `click(forDuration:thenDragTo:)` does (CONTRIBUTING.md). Every drag in
-    /// the suite goes through here.
-    func drag(to end: XCUICoordinate, holding seconds: TimeInterval = 0.2) {
+    /// the suite goes through here, with `dragHold`.
+    func drag(to end: XCUICoordinate, holding seconds: TimeInterval = XCUICoordinate.dragHold) {
         click(forDuration: seconds, thenDragTo: end)
+    }
+}
+
+extension XCUIApplication {
+    /// The app's measure of how late the last mouse down and up reached it
+    /// (UI-test build only), for a divider drag that did not move.
+    var dividerInputLag: String {
+        let split = descendants(matching: .splitGroup)
+            .matching(NSPredicate(format: "title BEGINSWITH %@", "input lag")).firstMatch
+        return split.exists ? split.title : "no input lag measured"
     }
 }
 

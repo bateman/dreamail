@@ -62,13 +62,6 @@ final class ChatPanelUITests: XCTestCase {
             .sorted { $0.frame.minX < $1.frame.minX }
     }
 
-    /// TEMP probe (test/fix-divider-drag-flake): the app's log of the split's
-    /// resizes and of the mouse down/up around a drag.
-    private func probe(_ app: XCUIApplication) -> String {
-        let probe = element(app, "splitDividerProbe")
-        return probe.exists ? (probe.value as? String ?? "no value") : "no probe"
-    }
-
     private func waitGone(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while element.exists, Date() < deadline {
@@ -246,8 +239,7 @@ final class ChatPanelUITests: XCTestCase {
         found = dividers(app)
         XCTAssertEqual(found.count, 2)
         guard found.count == 2 else { return }
-        print("SplitDividerProbe [chat 1|2]: \(probe(app))")
-        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move; probe: \(probe(app))")
+        XCTAssertNotEqual(found[0].frame.minX, firstBefore, accuracy: 5, "the 1|2 divider did not move (\(app.dividerInputLag))")
         XCTAssertEqual(window.frame.maxX - found[1].frame.maxX, paneBefore, accuracy: 1,
                        "dragging 1|2 moved the reading pane")
         XCTAssertTrue(panel(app).exists)

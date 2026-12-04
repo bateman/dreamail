@@ -80,7 +80,10 @@ Two behaviours of macOS 27 (Xcode 27.2) the suite allows for:
 
 - `XCUICoordinate.press(forDuration:thenDragTo:)` does not drag;
   `click(forDuration:thenDragTo:)` does. Every drag goes through
-  `XCUICoordinate.drag(to:)` (`UITestWait.swift`), which clicks.
+  `XCUICoordinate.drag(to:)` (`UITestWait.swift`), which clicks and holds
+  the mouse down 1 s (`dragHold`) before it moves: a split view handles the
+  mouse down only when the app gets to it, and a drag that is over by then
+  moves nothing.
 - AppKit keeps split-view widths and window frames (the `NSSplitView` autosave
   and the `NSWindow Frame` entries) from one UI-test launch to the next.
   `UITestLaunchDefaults` clears those two kinds of key too (the rest of
