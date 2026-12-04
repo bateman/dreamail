@@ -32,6 +32,9 @@ struct CalendarPanelCalendarRecord: Codable, FetchableRecord, PersistableRecord,
     var position: Int
     /// Last successful read of its window: the staleness note.
     var refreshedAt: Date?
+    // v87 (DEC-131).
+    /// A new event's notifications here: JSON `[CalendarReminder]`.
+    var defaultReminders: String? = nil
 
     var shown: Bool { userShown ?? googleSelected }
 
@@ -106,6 +109,16 @@ struct CalendarPanelEventRecord: Codable, FetchableRecord, PersistableRecord, Eq
     /// DreaMail's own import, one the user created, a private copy): the
     /// answer goes by the invitation's e-mail instead (DEC-100).
     var importedCopy: Bool = false
+    // v87, the editor's Busy / Free, visibility and notifications (DEC-131).
+    /// "transparent" (Free) or nil (Busy, Google's default).
+    var transparency: String? = nil
+    /// Google's `visibility`; nil for the default.
+    var visibility: String? = nil
+    /// JSON `CalendarReminders`; nil for the calendar's own.
+    var reminders: String? = nil
+    /// The event's notifications are not all ones the editor writes back
+    /// as they came (a method or time it does not know): left alone.
+    var remindersLossy: Bool = false
 
     var attendeeList: [CalendarPanelAttendee] {
         (try? JSONDecoder().decode([CalendarPanelAttendee].self, from: Data(attendees.utf8))) ?? []
@@ -283,6 +296,24 @@ enum CalendarPanelStore {
         try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
     }
 
+    /// Migration v87: the editor's Busy / Free, visibility and
+    /// notifications (DEC-131), and each calendar's default notifications.
+    /// Emptied as v81 did, so every row read again has them; the calendar
+    /// list fills its column at its next read.
+    static func addSettingsColumns(_ db: Database) throws {
+        try db.alter(table: CalendarPanelEventRecord.databaseTableName) { t in
+            t.add(column: "transparency", .text)
+            t.add(column: "visibility", .text)
+            t.add(column: "reminders", .text)
+            t.add(column: "remindersLossy", .boolean).notNull().defaults(to: false)
+        }
+        try db.alter(table: CalendarPanelCalendarRecord.databaseTableName) { t in
+            t.add(column: "defaultReminders", .text)
+        }
+        try db.execute(sql: "DELETE FROM calendarPanelEvent")
+        try db.execute(sql: "UPDATE calendarPanelCalendar SET refreshedAt = NULL")
+    }
+
     // MARK: Window
 
     /// Today −7 to +30 days in the display zone, whole days.
@@ -327,7 +358,8 @@ enum CalendarPanelStore {
                 colorHex: colours.background, textHex: colours.foreground,
                 accessRole: entry.accessRole, timeZone: entry.timeZone,
                 isPrimary: entry.primary ?? false, googleSelected: entry.selected ?? false,
-                userShown: old?.userShown, position: index, refreshedAt: old?.refreshedAt
+                userShown: old?.userShown, position: index, refreshedAt: old?.refreshedAt,
+                defaultReminders: CalendarReminders.cachedDefaults(entry.defaultReminders)
             ).save(db)
         }
     }
@@ -526,6 +558,7 @@ enum CalendarPanelStore {
         let title = CalendarInvite.displaySafe(event.summary ?? "", limit: maxLine)
         let location = CalendarInvite.displaySafe(event.location ?? "", limit: maxLine)
         let details = CalendarPanelText.plain(event.description ?? "")
+        let reminders = CalendarReminders(google: event.reminders)
         return CalendarPanelEventRecord(
             accountId: accountId, calendarId: calendar.calendarId, eventId: event.id,
             startAt: span.start, endAt: span.end, isAllDay: span.isAllDay,
@@ -556,7 +589,11 @@ enum CalendarPanelStore {
             // A description typed here comes back HTML-escaped: not lossy.
             detailsLossy: details != (event.description ?? "")
                 && CalendarEventBody.description(details) != (event.description ?? ""),
-            importedCopy: event.isImportedCopy)
+            importedCopy: event.isImportedCopy,
+            transparency: event.transparency == "transparent" ? "transparent" : nil,
+            visibility: event.visibility.flatMap { ["public", "private", "confidential"].contains($0) ? $0 : nil },
+            reminders: reminders?.cached,
+            remindersLossy: reminders == nil)
     }
 
     /// A busy period of a calendar whose events cannot be read.
