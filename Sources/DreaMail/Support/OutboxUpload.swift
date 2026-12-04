@@ -27,7 +27,6 @@ enum OutboxUpload {
     @MainActor
     static func run<Row>(_ rows: [Row],
                          isCancelled: () -> Bool = { false },
-                         isOffline: (Error) -> Bool = OfflinePolicy.shouldDefer,
                          needsReauthorization: (Error) -> Bool,
                          upload: (Row) async throws -> Bool) async -> Report<Row> {
         var report = Report<Row>()
@@ -36,7 +35,7 @@ enum OutboxUpload {
             do {
                 if try await upload(row) { report.uploaded.append(row) }
             } catch {
-                if isOffline(error) {
+                if OfflinePolicy.shouldDefer(error) {
                     report.stoppedBy = .offline
                     break
                 }
@@ -75,20 +74,23 @@ enum OutboxUpload {
 
     private static func clip(_ text: String) -> String {
         let flat = text.split(whereSeparator: { $0.isNewline || $0.isWhitespace }).joined(separator: " ")
-        return flat.count > 60 ? String(flat.prefix(59)) + "…" : flat
+        return flat.count > 80 ? String(flat.prefix(79)) + "…" : flat
     }
 
     /// Banner for a draft Gmail refused, once per draft per launch. Names
-    /// the draft and what to do, not the API error.
-    static func rejectionMessage(subject: String) -> String {
-        "Couldn't upload the offline draft \(draftName(subject: subject)) to Gmail. "
-            + "It's still in the Outbox: open it, check the recipients, and close it to save it again, or discard it."
+    /// the draft and what to do first; Gmail's reason, clipped, comes last
+    /// for whoever needs it.
+    static func rejectionMessage(subject: String, reason: String? = nil) -> String {
+        let text = "Couldn't upload the offline draft \(draftName(subject: subject)) to Gmail. "
+            + "It's still in the Outbox: open it, check it, and close it to save it again, or discard it."
+        guard let reason = reason.map(clip), !reason.isEmpty else { return text }
+        return text + " (\(reason))"
     }
 
     /// Banner when several drafts were refused in one run.
     static func rejectionMessage(count: Int) -> String {
         "Couldn't upload \(count) offline drafts to Gmail. "
-            + "They're still in the Outbox: open each one, check the recipients, and close it to save it again, or discard it."
+            + "They're still in the Outbox: open each one, check it, and close it to save it again, or discard it."
     }
 
     /// Notice for a draft saved to Gmail without the entries that are not

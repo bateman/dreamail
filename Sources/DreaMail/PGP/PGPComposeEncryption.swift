@@ -139,9 +139,11 @@ enum PGPComposeEncryption {
     /// source, so nobody it is addressed to is left out of the encryption.
     static func recipientAddresses(to: String, cc: String) -> [String] {
         var seen: Set<String> = []
-        return (MessageParser.splitAddresses(to) + MessageParser.splitAddresses(cc))
-            .map { PGPIdentityTable.normalized(MessageParser.emailAddress($0)) }
-            .filter { $0.contains("@") && seen.insert($0).inserted }
+        // `AddressHeader` reads the lists as the header writes them, so a
+        // quoted name with `\"` and a comma is one recipient here too.
+        return (AddressHeader.entries(to) + AddressHeader.entries(cc))
+            .compactMap { $0.mailbox.map { PGPIdentityTable.normalized($0.address) } }
+            .filter { seen.insert($0).inserted }
     }
 
     /// The addresses in a key's user IDs, normalized.

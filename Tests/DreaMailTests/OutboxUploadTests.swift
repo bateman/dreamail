@@ -76,6 +76,9 @@ final class OutboxUploadTests: XCTestCase {
         XCTAssertFalse(text.contains("400"))
         XCTAssertFalse(text.contains("invalidArgument"))
         XCTAssertTrue(OutboxUpload.rejectionMessage(subject: " ").contains("(no subject)"))
+        // Gmail's reason, when there is one, comes after the advice.
+        let withReason = OutboxUpload.rejectionMessage(subject: "Hi", reason: "Message too large")
+        XCTAssertTrue(withReason.hasSuffix("discard it. (Message too large)"), withReason)
         XCTAssertTrue(OutboxUpload.rejectionMessage(count: 3).contains("3 offline drafts"))
     }
 

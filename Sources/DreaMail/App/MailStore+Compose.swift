@@ -1240,13 +1240,14 @@ extension MailStore {
         case nil: break
         }
         // Reported once per draft and edit: the next flush retries it quietly.
-        let fresh = report.rejected.map(\.row).filter { row in
-            guard let id = row.id else { return true }
-            return reportedOutboxRejections[id] != row.updatedAt
+        let fresh = report.rejected.filter { entry in
+            guard let id = entry.row.id else { return true }
+            return reportedOutboxRejections[id] != entry.row.updatedAt
         }
-        for row in fresh { if let id = row.id { reportedOutboxRejections[id] = row.updatedAt } }
+        for entry in fresh { if let id = entry.row.id { reportedOutboxRejections[id] = entry.row.updatedAt } }
         if fresh.count == 1 {
-            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].subject)
+            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].row.subject,
+                                                      reason: fresh[0].error.localizedDescription)
         } else if fresh.count > 1 {
             lastError = OutboxUpload.rejectionMessage(count: fresh.count)
         }
@@ -1255,15 +1256,15 @@ extension MailStore {
         }
         // Entries that are not addresses went to Gmail without them. The
         // banner stays and names them: nothing else holds them any more.
-        let dropped = report.uploaded.flatMap {
-            AddressHeader.invalid($0.toHeader, $0.ccHeader, $0.bccHeader)
+        let trimmed = report.uploaded.compactMap { row -> (subject: String, dropped: [String])? in
+            let dropped = AddressHeader.invalid(row.toHeader, row.ccHeader, row.bccHeader)
+            return dropped.isEmpty ? nil : (row.subject, dropped)
         }
-        if !dropped.isEmpty, fresh.isEmpty {
-            let trimmed = report.uploaded.filter {
-                !AddressHeader.invalid($0.toHeader, $0.ccHeader, $0.bccHeader).isEmpty
-            }
+        if !trimmed.isEmpty, fresh.isEmpty {
             lastError = OutboxUpload.savedWithoutMessage(
-                dropped: dropped, subject: trimmed.first?.subject, several: trimmed.count > 1)
+                dropped: trimmed.flatMap(\.dropped),
+                subject: trimmed.count == 1 ? trimmed[0].subject : nil,
+                several: trimmed.count > 1)
         } else if !report.uploaded.isEmpty {
             let count = report.uploaded.count
             showNotice(count == 1 ? "Offline draft uploaded to Drafts"

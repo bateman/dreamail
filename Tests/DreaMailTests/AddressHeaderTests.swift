@@ -91,6 +91,13 @@ final class AddressHeaderTests: XCTestCase {
                        "From: \"Rossi, Mario\" <mario@example.com>")
     }
 
+    /// `\"` inside a quoted name does not end it: one mailbox, not three.
+    func testEscapedQuoteInNameKeepsOneMailbox() {
+        let list = #""<a@example.com>\", hidden@example.net, \"y" <good@example.com>"#
+        XCTAssertEqual(AddressHeader.entries(list).compactMap(\.mailbox).map(\.address),
+                       ["good@example.com"])
+    }
+
     /// A name with an unterminated quote does not swallow the entries after it.
     func testUnterminatedQuoteDoesNotSwallowTheList() {
         XCTAssertEqual(to("\"Mario <mario@example.com>, anna@example.com"),
