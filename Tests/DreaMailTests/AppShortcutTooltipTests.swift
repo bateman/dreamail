@@ -1,6 +1,5 @@
 import XCTest
 import SwiftUI
-@testable import DreaMail
 
 /// Every control bound to a shortcut shows it in its tooltip, and the text
 /// comes from the shortcut tables (`AppShortcut`, `KeyBindings`), never from
