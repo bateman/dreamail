@@ -66,6 +66,8 @@ struct CalendarPanelView: View {
     /// The panel editor's x and ↗, passed down to the editor.
     @State private var inlineCloseTick = 0
     @State private var inlineExpandTick = 0
+    /// The editor's own popover (the visibility "?") is open.
+    @State private var editorPopover = false
     @State private var pendingPrompt: CalendarGuestPrompt?
     @State private var pendingWrite: PendingWrite?
     /// The guest prompt is up; `promptAnswer` is its button's choice, read
@@ -490,7 +492,9 @@ struct CalendarPanelView: View {
 
     /// A popover is up: the mailbox lets Esc through to it
     /// (`MailStore.calendarPanelOwnsKey`).
-    private var popoverOpen: Bool { opened != nil }
+    /// The event's popover or a popover of the editor (its visibility
+    /// "?"): Esc is theirs, not the mailbox's.
+    private var popoverOpen: Bool { opened != nil || editorPopover }
 
     /// Gmail's guest prompt where guests would hear of the write, then the
     /// write. An answer never asks: Google tells the organizer, as the
@@ -876,7 +880,11 @@ struct CalendarPanelView: View {
                 sheet = large
             },
             closeTick: item.layout == .panel ? inlineCloseTick : 0,
-            expandTick: item.layout == .panel ? inlineExpandTick : 0)
+            expandTick: item.layout == .panel ? inlineExpandTick : 0,
+            onPopover: { shown in
+                editorPopover = shown
+                integration.panelPopoverOpen = opened != nil || shown
+            })
     }
 
     private func sendPendingDelete() {
