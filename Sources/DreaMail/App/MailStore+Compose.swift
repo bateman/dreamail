@@ -658,6 +658,9 @@ extension MailStore {
               messageId: String? = nil,
               signatureStyle: ComposeSignatureStyle? = nil,
               rawMessage: Data? = nil) async throws {
+        // As Gmail: an entry that is not an address stops the send before
+        // anything leaves the Mac (the header would drop it otherwise).
+        if let invalid = RecipientCheck.firstInvalid(to: to, cc: cc, bcc: bcc) { throw invalid }
         // For a forward, `message` is the forwarded original: it supplies the
         // HTML body below, but must not thread the send into its conversation.
         let threadParent = forward ? nil : message
@@ -947,7 +950,14 @@ extension MailStore {
                                             removeLocal: swapped == nil)
             }
             if !silent {
-                showNotice("Draft saved — find it in Drafts")
+                // Gmail would refuse the whole draft for an entry that is
+                // not an address, so it went without it: say which.
+                let dropped = AddressHeader.invalid(to, cc, bcc)
+                if dropped.isEmpty {
+                    showNotice("Draft saved — find it in Drafts")
+                } else {
+                    lastError = OutboxUpload.savedWithoutMessage(dropped: dropped, subject: nil)
+                }
             }
             if shouldSync {
                 // Not awaited: a save must not wait behind a queued sync pass.
@@ -1201,43 +1211,63 @@ extension MailStore {
             if !localDrafts.isEmpty { reloadLocalDrafts() }
             return
         }
-        var uploadedAccounts: Set<String> = []
-        var uploadedCount = 0
-        for local in rows where local.id != composingLocalDraftId {
-            guard !isShuttingDown else { break }
+        // One refused draft never holds up the others (DEC-129): only a lost
+        // connection or a sign-in to renew stops the run.
+        var lastTried: LocalDraft?
+        let report = await OutboxUpload.run(
+            rows.filter { $0.id != composingLocalDraftId },
+            isCancelled: { isShuttingDown },
+            needsReauthorization: AccountLifecycle.isReauthRequired
+        ) { local in
+            lastTried = local
             let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
             let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
-            do {
-                guard try await saveDraft(
-                    from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
-                    cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
-                    body: local.body, replyTo: replyTo, forward: local.forward,
-                    attachments: local.attachments, replacing: draft, silent: true,
-                    syncAfter: false,
-                    signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
-                else { continue }
-                isOffline = false
-                uploadedAccounts.insert(local.accountId)
-                uploadedCount += 1
-                deleteLocalDraft(local, silent: true)
-            } catch {
-                if OfflinePolicy.shouldDefer(error) {
-                    isOffline = true
-                    break
-                }
-                if AccountLifecycle.isReauthRequired(error) {
-                    requireReauthorization(for: local.accountId)
-                    break
-                }
-                lastError = "Couldn't upload an offline draft: \(error.localizedDescription)"
-            }
+            guard try await saveDraft(
+                from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
+                cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
+                body: local.body, replyTo: replyTo, forward: local.forward,
+                attachments: local.attachments, replacing: draft, silent: true,
+                syncAfter: false,
+                signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
+            else { return false }
+            isOffline = false
+            deleteLocalDraft(local, silent: true)
+            return true
         }
-        for account in uploadedAccounts {
+        switch report.stoppedBy {
+        case .offline: isOffline = true
+        case .reauthorization: if let lastTried { requireReauthorization(for: lastTried.accountId) }
+        case nil: break
+        }
+        // Reported once per draft and edit: the next flush retries it quietly.
+        let fresh = report.rejected.map(\.row).filter { row in
+            guard let id = row.id else { return true }
+            return reportedOutboxRejections[id] != row.updatedAt
+        }
+        for row in fresh { if let id = row.id { reportedOutboxRejections[id] = row.updatedAt } }
+        if fresh.count == 1 {
+            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].subject)
+        } else if fresh.count > 1 {
+            lastError = OutboxUpload.rejectionMessage(count: fresh.count)
+        }
+        for account in Set(report.uploaded.map(\.accountId)) {
             await syncDraftMailbox(account)
         }
-        if uploadedCount > 0 {
-            showNotice(uploadedCount == 1 ? "Offline draft uploaded to Drafts"
-                                          : "\(uploadedCount) offline drafts uploaded to Drafts")
+        // Entries that are not addresses went to Gmail without them. The
+        // banner stays and names them: nothing else holds them any more.
+        let dropped = report.uploaded.flatMap {
+            AddressHeader.invalid($0.toHeader, $0.ccHeader, $0.bccHeader)
+        }
+        if !dropped.isEmpty, fresh.isEmpty {
+            let trimmed = report.uploaded.filter {
+                !AddressHeader.invalid($0.toHeader, $0.ccHeader, $0.bccHeader).isEmpty
+            }
+            lastError = OutboxUpload.savedWithoutMessage(
+                dropped: dropped, subject: trimmed.first?.subject, several: trimmed.count > 1)
+        } else if !report.uploaded.isEmpty {
+            let count = report.uploaded.count
+            showNotice(count == 1 ? "Offline draft uploaded to Drafts"
+                                  : "\(count) offline drafts uploaded to Drafts")
         }
     }
 

@@ -1443,6 +1443,7 @@ struct ComposeView: View {
 
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
                               unreadable: unreadableRecipients,
+                              invalid: Self.invalidChips(toTokens),
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
                               // has recipients — the body keeps focus there.
@@ -1473,11 +1474,13 @@ struct ComposeView: View {
             if showCc || !ccTokens.isEmpty {
                 TokenAddressField(label: "Cc", tokens: $ccTokens, draft: $ccDraft,
                                   unreadable: unreadableRecipients,
+                                  invalid: Self.invalidChips(ccTokens),
                                   focusRequest: ccFocusRequest)
                     .zIndex(2)
             }
             if showBcc || !bccTokens.isEmpty {
                 TokenAddressField(label: "Bcc", tokens: $bccTokens, draft: $bccDraft,
+                                  invalid: Self.invalidChips(bccTokens),
                                   focusRequest: bccFocusRequest)
                     .zIndex(1)
             }
@@ -1683,8 +1686,9 @@ struct ComposeView: View {
             }
 
             if let error {
-                Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                Text(error).font(.caption).foregroundStyle(.red).lineLimit(3)
                     .padding(.bottom, 4)
+                    .accessibilityIdentifier("composeError")
             }
 
             if showAIInstructions || proposalPhase.proposal != nil {
@@ -3591,6 +3595,14 @@ struct ComposeView: View {
         }
         toDraft = ""; ccDraft = ""; bccDraft = ""
         guard !toTokens.isEmpty || !bccTokens.isEmpty else { return nil }
+        // As Gmail: an entry that is not an address keeps the message here,
+        // its chip red, with Gmail's message (DEC-129).
+        if let invalid = RecipientCheck.firstInvalid(
+            to: toTokens.joined(separator: ", "), cc: ccTokens.joined(separator: ", "),
+            bcc: bccTokens.joined(separator: ", ")) {
+            error = invalid.errorDescription
+            return nil
+        }
 
         error = nil
         do {
@@ -3615,6 +3627,12 @@ struct ComposeView: View {
             self.error = error.localizedDescription
             return nil
         }
+    }
+
+    /// The chips drawn as errors: not an email address (Gmail's red chip).
+    /// The draft is saved without them; Send refuses them.
+    static func invalidChips(_ tokens: [String]) -> Set<String> {
+        Set(tokens.filter { !AddressHeader.isValidMailbox($0) })
     }
 
     private func send() {
