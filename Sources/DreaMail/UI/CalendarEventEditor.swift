@@ -662,16 +662,29 @@ struct CalendarEventEditor: View {
 
     // MARK: Notifications, Busy / Free, visibility (DEC-131)
 
-    /// The draft's calendar's own notifications, for an event that uses them.
-    private var calendarReminders: [CalendarReminder] {
+    /// The draft's calendar's own notifications, for an event that uses
+    /// them; nil when not known.
+    private var calendarReminders: [CalendarReminder]? {
         CalendarReminders.defaults(fromCache: calendars.first {
             $0.accountId == draft.accountId && $0.calendarId == draft.calendarId
         }?.defaultReminders)
     }
 
-    private var reminderRows: [CalendarReminder] { draft.reminders.shown(defaults: calendarReminders) }
+    /// What the rows cannot show: notifications Google has that are not
+    /// written back here as they came, or the calendar's own not known.
+    /// Editing would replace a list the user never saw, so the rows stay
+    /// shut with a line saying why.
+    private var remindersHidden: String? {
+        if original?.remindersLossy == true { return CalendarIntegration.lossyRemindersMessage }
+        if draft.reminders.useDefault, calendarReminders == nil { return "The calendar's default notifications" }
+        return nil
+    }
 
-    private var remindersEditable: Bool { permissions.editFields && original?.remindersLossy != true }
+    private var reminderRows: [CalendarReminder] {
+        draft.reminders.useDefault ? calendarReminders ?? [] : draft.reminders.overrides
+    }
+
+    private var remindersEditable: Bool { permissions.editFields && remindersHidden == nil }
 
     /// Any change to the rows makes the list the event's own, starting from
     /// what is shown (the calendar's, when the event used them).
@@ -685,6 +698,21 @@ struct CalendarEventEditor: View {
     /// its x; "Add notification" below, up to five.
     private var notificationRows: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let remindersHidden {
+                Text(remindersHidden)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("calendarEditorNotificationsFixed")
+            } else {
+                editableReminderRows
+            }
+        }
+        .font(.system(size: 13))
+        .disabled(!remindersEditable)
+    }
+
+    @ViewBuilder
+    private var editableReminderRows: some View {
             ForEach(Array(reminderRows.enumerated()), id: \.offset) { index, reminder in
                 HStack(spacing: 6) {
                     TextField("", value: Binding(
@@ -732,9 +760,6 @@ struct CalendarEventEditor: View {
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("calendarEditorAddNotification")
             }
-        }
-        .font(.system(size: 13))
-        .disabled(!remindersEditable)
     }
 
     /// "Busy" and "Default visibility" with its "?", as Google's editor.

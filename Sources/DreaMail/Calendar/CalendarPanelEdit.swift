@@ -725,6 +725,7 @@ extension CalendarIntegration {
     static let unconfirmedMessage = "Couldn't confirm the change. Check Google Calendar."
     static let meetFailedMessage = "The event was saved without a Google Meet link."
     static let notAllowedMessage = "This change isn't allowed for this event."
+    static let lossyRemindersMessage = "Notifications can only be changed in Google Calendar."
     static let lossyTextMessage = "This text has formatting or length DreaMail can't keep. "
         + "Change it in Google Calendar."
 
@@ -829,9 +830,12 @@ extension CalendarIntegration {
         }
         // Never the cache's plain, shortened copy over Google's text.
         if (event.titleLossy && old.title != draft.title) || (event.locationLossy && old.location != draft.location)
-            || (event.detailsLossy && old.details != draft.details)
-            || (event.remindersLossy && old.reminders != draft.reminders) {
+            || (event.detailsLossy && old.details != draft.details) {
             return .refused(Self.lossyTextMessage)
+        }
+        // Nor a list in place of notifications not read as Google has them.
+        if event.remindersLossy, old.reminders != draft.reminders {
+            return .refused(Self.lossyRemindersMessage)
         }
         var destination: CalendarPanelCalendarRecord?
         if moved {

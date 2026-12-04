@@ -636,7 +636,7 @@ final class CalendarPanelEditTests: XCTestCase {
         var d = CalendarEventDraft(rich, zone: utc)
         d.details = "Agenda: bold, edited"
         let refused = await update(h, rich, d)
-        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyTextMessage))
+        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyRemindersMessage))
         XCTAssertTrue(writes(h).isEmpty)
         d = CalendarEventDraft(rich, zone: utc)
         d.location = "Room 2"
@@ -1243,6 +1243,27 @@ extension CalendarPanelEditTests {
         XCTAssertTrue(writes(h).isEmpty)
     }
 
+    func testNotificationsTheEditorCannotWriteBackAreLeftAlone() async throws {
+        let h = try await harness()
+        // As the cache keeps an event whose list has a method DreaMail does
+        // not know (`CalendarPanelStore.record`).
+        try await h.db.write { db in
+            try db.execute(sql: "UPDATE calendarPanelEvent SET remindersLossy = 1 WHERE eventId = 'solo'")
+        }
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.reminders = .edited([CalendarReminder.added])
+        let refused = await update(h, solo, d)
+        XCTAssertEqual(refused, .refused(CalendarIntegration.lossyTextMessage))
+        XCTAssertTrue(writes(h).isEmpty, "Google's list is never replaced")
+
+        // The other fields still save.
+        d = CalendarEventDraft(solo, zone: utc)
+        d.busy = false
+        _ = await update(h, solo, d)
+        XCTAssertEqual(body(writes(h).last) as NSDictionary, ["transparency": "transparent"])
+    }
+
     func testACalendarsDefaultNotificationsAreKept() async throws {
         let h = try await harness()
         let calendars = try h.db.read { try CalendarPanelCalendarRecord.fetchAll($0) }
@@ -1250,7 +1271,8 @@ extension CalendarPanelEditTests {
         XCTAssertEqual(CalendarReminders.defaults(fromCache: me.defaultReminders),
                        [CalendarReminder(method: "popup", minutes: 10)])
         let work = try XCTUnwrap(calendars.first { $0.calendarId == "work@example.com" })
-        XCTAssertEqual(CalendarReminders.defaults(fromCache: work.defaultReminders), [])
+        XCTAssertNil(CalendarReminders.defaults(fromCache: work.defaultReminders),
+                     "Google sent none: not known, never shown as none")
 
         // A new event with the calendar's own: nothing sent for them.
         _ = await create(h, draft())

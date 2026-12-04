@@ -76,7 +76,7 @@ final class CalendarEventSettingsTests: XCTestCase {
             "useDefault": false,
             "overrides": [["method": "popup", "minutes": 10], ["method": "email", "minutes": 60]],
         ])
-        XCTAssertEqual(CalendarReminders.edited([]).body as NSDictionary, ["useDefault": false, "overrides": []],
+        XCTAssertEqual(CalendarReminders.edited([]).body as NSDictionary, ["useDefault": false, "overrides": [] as [Any]],
                        "every row removed: no notification")
     }
 
@@ -112,7 +112,9 @@ final class CalendarEventSettingsTests: XCTestCase {
         XCTAssertEqual(CalendarReminders.defaults(fromCache: CalendarReminders.cachedDefaults(defaults)),
                        [CalendarReminder(method: "popup", minutes: 30), CalendarReminder(method: "email", minutes: 1_440)],
                        "only the readable ones")
-        XCTAssertEqual(CalendarReminders.defaults(fromCache: nil), [])
+        XCTAssertNil(CalendarReminders.defaults(fromCache: nil), "not known: never shown as none")
+        XCTAssertNil(CalendarReminders.cachedDefaults(nil), "Google sent none")
+        XCTAssertEqual(CalendarReminders.defaults(fromCache: CalendarReminders.cachedDefaults([])), [])
     }
 
     func testVisibilityAsGooglesEditorShowsIt() {

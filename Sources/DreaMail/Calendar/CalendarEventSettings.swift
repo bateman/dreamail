@@ -166,13 +166,17 @@ struct CalendarReminders: Codable, Equatable, Sendable {
     }
 
     /// A calendar's `defaultReminders` as the cache keeps them (JSON), at
-    /// most five readable ones.
+    /// most five readable ones; nil when Google sent none (not known).
     static func cachedDefaults(_ google: [GEventReminder]?) -> String? {
-        let read = (google ?? []).compactMap(CalendarReminder.init(google:)).prefix(CalendarReminder.maxCount)
+        guard let google else { return nil }
+        let read = google.compactMap(CalendarReminder.init(google:)).prefix(CalendarReminder.maxCount)
         return (try? JSONEncoder().encode(Array(read))).flatMap { String(data: $0, encoding: .utf8) }
     }
 
-    static func defaults(fromCache text: String?) -> [CalendarReminder] {
-        text.flatMap { try? JSONDecoder().decode([CalendarReminder].self, from: Data($0.utf8)) } ?? []
+    /// Nil when the calendar's own are not known (the list not read yet,
+    /// or no calendar list grant): the editor then does not show them as
+    /// none.
+    static func defaults(fromCache text: String?) -> [CalendarReminder]? {
+        text.flatMap { try? JSONDecoder().decode([CalendarReminder].self, from: Data($0.utf8)) }
     }
 }

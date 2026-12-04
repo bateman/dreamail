@@ -558,6 +558,7 @@ enum CalendarPanelStore {
         let title = CalendarInvite.displaySafe(event.summary ?? "", limit: maxLine)
         let location = CalendarInvite.displaySafe(event.location ?? "", limit: maxLine)
         let details = CalendarPanelText.plain(event.description ?? "")
+        let reminders = CalendarReminders(google: event.reminders)
         return CalendarPanelEventRecord(
             accountId: accountId, calendarId: calendar.calendarId, eventId: event.id,
             startAt: span.start, endAt: span.end, isAllDay: span.isAllDay,
@@ -591,8 +592,8 @@ enum CalendarPanelStore {
             importedCopy: event.isImportedCopy,
             transparency: event.transparency == "transparent" ? "transparent" : nil,
             visibility: event.visibility.flatMap { ["public", "private", "confidential"].contains($0) ? $0 : nil },
-            reminders: CalendarReminders(google: event.reminders)?.cached,
-            remindersLossy: CalendarReminders(google: event.reminders) == nil)
+            reminders: reminders?.cached,
+            remindersLossy: reminders == nil)
     }
 
     /// A busy period of a calendar whose events cannot be read.
