@@ -48,6 +48,29 @@ the only one allowed to edit the shared documents; that pull request
 changes only docs, so CI skips the macOS jobs. `make docs-check` validates
 the fragments and the uniqueness of C-ids, DECs and versions.
 
+## Process: CI trains
+
+Reviewed pull requests share one CI run, so the macOS runners do not
+saturate. Simple pull requests stay out of trains.
+
+- When at least 2 pull requests have their tier's reviews done and wait for
+  CI, the orchestrator builds `ci/train-N` from `origin/main` by merging
+  their heads, without rebasing, in the order it chooses: CI and test fixes
+  first.
+- Before the push it runs `make docs-check` on the train. On a duplicate
+  id, the session of the most recent pull request renumbers its own.
+- It opens a draft pull request "Train: #a #b …" into `main`, never merged,
+  stops pushes from the sessions involved and cancels their pull requests'
+  running CI.
+- Green train: each pull request is squash-merged at the head the train
+  carried, in train order. Then the train is closed and its branch deleted.
+  The CI run on `main` after the merges must still be green.
+- Red train: the culprit (the pull request whose files or tests the failure
+  involves) leaves the train, its session fixes it, and `ci/train-N+1` is
+  built without it. One re-run per job, as always.
+- CI recognises a train by its branch name: "Shared docs" accepts every
+  fragment on it, and still rejects edits of the shared documents.
+
 ## Product default: do as Gmail does
 
 When a request leaves a choice open and an assumption is needed (behaviour,

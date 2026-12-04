@@ -15,7 +15,9 @@ It fails when the diff BASE..HEAD
     one of GRANDFATHERED, the branches open when fragments came in (the
     Integrate dreamail-openpgp workflow's branch may change CHANGELOG.md);
   * changes a fragment other than BRANCH's own, unless BRANCH is a
-    consolidation branch: two pull requests never share a fragment.
+    consolidation branch or a CI train (`ci/train-N`, CLAUDE.md): a train
+    merges several reviewed pull requests, each with its own fragment.
+    Two pull requests never share a fragment.
 An empty BASE (not a pull request into main) checks nothing.
 
 Standard library only.
@@ -23,12 +25,16 @@ Standard library only.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 
 SHARED = ("CHANGELOG.md", "docs/piano-sviluppo.md", "docs/registro-decisioni.md")
 PENDING = "docs/pending/"
 COLLECT_PREFIX = "docs/collect-"
+# A CI train: one draft pull request, never merged, that runs CI once for
+# several reviewed pull requests (CLAUDE.md, "Process: CI trains").
+TRAIN = re.compile(r"ci/train-[1-9][0-9]*")
 # The Integrate dreamail-openpgp workflow writes its CHANGELOG.md entry itself.
 AUTOMATED_PREFIX = "deps/dreamail-openpgp-v"
 # Open when the fragments came in (3 December 2026); they merge as they are.
@@ -68,7 +74,7 @@ def violations(paths: list[str], branch: str) -> list[str]:
             errors.append(f"{shown(path)}: edited directly; write the entry to "
                           f"{shown(own)} instead (docs/pending/README.md)")
         elif (path.startswith(PENDING) and path != f"{PENDING}README.md"
-              and path != own):
+              and path != own and not TRAIN.fullmatch(branch)):
             errors.append(f"{shown(path)}: not this branch's fragment ({shown(own)})")
     return errors
 

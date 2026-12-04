@@ -506,6 +506,19 @@ class CheckSharedDocsTests(TempFiles):
         # The prefix, not a look-alike.
         self.assertNotEqual(check_shared_docs.violations(paths, "docs/collector"), [])
 
+    def test_train_carries_every_fragment_but_not_the_shared_documents(self):
+        fragments = ["docs/pending/fix-a.md", "docs/pending/feature-b.md"]
+        self.assertEqual(check_shared_docs.violations(
+            fragments + ["Sources/a.swift"], "ci/train-12"), [])
+        errors = check_shared_docs.violations(self.SHARED + fragments, "ci/train-3")
+        self.assertEqual(len(errors), 3)
+        self.assertTrue(all("edited directly" in e for e in errors))
+        # The exact name, not a look-alike.
+        for branch in ("ci/train-", "ci/train-0", "ci/train-1x", "x/ci/train-1",
+                       "ci/train-1\n", "ci/trainer"):
+            with self.subTest(branch=branch):
+                self.assertEqual(len(check_shared_docs.violations(fragments, branch)), 2)
+
     def test_grandfathered_and_automated_branches(self):
         branch = sorted(check_shared_docs.GRANDFATHERED)[0]
         self.assertEqual(check_shared_docs.violations(self.SHARED, branch), [])
