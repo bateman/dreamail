@@ -126,7 +126,7 @@ final class HTMLAutolinkHandler: NSObject, WKScriptMessageHandlerWithReply {
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame else {
-            replyHandler([], nil)
+            replyHandler(nil, nil)
             return
         }
         replyHandler(HTMLAutolink.reply(for: message.body), nil)

@@ -99,7 +99,9 @@ final class HTMLAutolinkTests: XCTestCase {
             + String(repeating: "a.", count: 20_000) + "@"
             + String(repeating: "(", count: 20_000)
         let start = Date()
-        _ = HTMLAutolink.links(inTexts: [hostile, String(repeating: "https://a.com/(", count: 5_000)])
+        // Each on its own, so both are scanned (one budget per text).
+        _ = PlainTextLinks.links(in: hostile)
+        _ = PlainTextLinks.links(in: String(repeating: "https://a.com/(", count: 5_000) + ")")
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
     }
 
