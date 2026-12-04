@@ -248,7 +248,7 @@ final class ChatShell {
     /// The 1 s dwell before an opened conversation is marked read.
     @ObservationIgnored private var markReadTask: Task<Void, Never>?
 
-    init(demo: Bool, integration: ChatIntegration? = nil, now: Date = Date()) {
+    init(demo: Bool, integration: ChatIntegration? = nil, now: Date = AppClock.now) {
         self.integration = demo ? nil : integration
         if demo {
             demoSpaces = ChatDemo.spaces(now: now)

@@ -2739,10 +2739,11 @@ struct MessageCard: View {
     }
 
     /// The name line's date, redrawn every minute so "(12 hours ago)"
-    /// stays true.
+    /// stays true. UI tests use the pinned clock, so the text (and its
+    /// width) does not depend on the hour of the run.
     private var headerDate: some View {
         TimelineView(.everyMinute) { context in
-            Text(dateText(now: context.date))
+            Text(dateText(now: AppClock.pinned ?? context.date))
                 .font(.system(size: metrics.dateFontSize).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

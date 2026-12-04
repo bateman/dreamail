@@ -337,7 +337,7 @@ enum DemoSeed {
     }()
 
     private static func date(_ hoursAgo: Double) -> Date {
-        Date().addingTimeInterval(-hoursAgo * 3600)
+        AppClock.now.addingTimeInterval(-hoursAgo * 3600)
     }
 
     private static let aiCategories: [String: String] = [

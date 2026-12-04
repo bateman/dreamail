@@ -83,7 +83,7 @@ enum ThreadDateSections {
     /// (caller usually already sorted by the same activity date DESC).
     static func group(_ threads: [MailThread],
                       dateKey: (MailThread) -> Date,
-                      now: Date = Date(),
+                      now: Date = AppClock.now,
                       calendar: Calendar = .current) -> [(String, [MailThread])] {
         guard !threads.isEmpty else { return [] }
         let today = calendar.dateInterval(of: .day, for: now)
