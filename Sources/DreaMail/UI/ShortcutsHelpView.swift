@@ -23,6 +23,7 @@ struct ShortcutsHelpView: View {
             ("⌘↑ / ⌘↓", "First / last conversation (also Home / End)"),
             ("Space / ⇧Space", "Page the conversation down / up (Space opens it when closed)"),
             ("← / →", "Hide / show sidebar"),
+            (AppShortcut.sidebar.glyphs, "Hide / show sidebar (View menu)"),
             ("Return", "Open conversation"),
             ("⇧I", "Mark as read"),
             ("⇧U", "Mark as unread"),
