@@ -31,8 +31,9 @@ doubt between two tiers, it uses the stricter one and says which it chose.
 | Standard | Everything else. | Opus, medium effort | `ponytail-review` in `full` mode and the security audit, in parallel. | Regular pull request, merged on green CI. |
 
 - `ponytail-review` runs in `full` mode, no longer `ultra`.
-- A Simple change is still checked after the merge: the full CI run on `main`
-  must be green, and a red run is fixed at once.
+- A Simple change is still checked after the merge: the next push run on
+  `main` that finishes must be green (a later push cancels an earlier run),
+  and a red run is fixed at once.
 
 ## Process: shared documents through fragments
 
@@ -81,7 +82,9 @@ of trains, and so do branches allowed to edit the shared documents
   merge finishes and it judges them all. It must be green.
 - Red train: the culprit (the branch whose files or tests the failure
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
-  built without it. One re-run per job, as always.
+  built without it. One re-run per job, as always. On `main`, CI is run
+  again as a manual run, never as a re-run of an old push run: that would
+  cancel the push run of the newest commit.
 - CI recognises a train by its branch name: "Shared docs" accepts every
   fragment on it, and still rejects edits of the shared documents.
 
