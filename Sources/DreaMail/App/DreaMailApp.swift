@@ -305,7 +305,12 @@ struct DreaMailApp: App {
                 // ⌥⌘K, as a menu command: it works wherever the focus is.
                 if CalendarFeatures.isEnabled {
                     Button(calendarPanelShown ? "Hide Calendar" : "Show Calendar") {
-                        calendarPanelShown.toggle()
+                        // Closing asks first when the panel's editor holds changes.
+                        if calendarPanelShown {
+                            CalendarPanelCloseGuard.shared.close { calendarPanelShown = false }
+                        } else {
+                            calendarPanelShown = true
+                        }
                     }
                     .appShortcut(.calendar)
                     Divider()
