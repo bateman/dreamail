@@ -56,13 +56,19 @@ final class OlderMailOnScrollUITests: XCTestCase {
             .matching(identifier: "threadListOlderFooter").firstMatch
         XCTAssertTrue(UITestWait.until(10) { !footer.exists },
                       "the footer stays after Gmail has nothing older")
-        // Each conversation once. The last reload can move the list: bring
-        // the last row back first.
-        XCTAssertTrue(scroll(app, until: row(app, last)))
-        let rows = app.descendants(matching: .any)
-            .matching(identifier: "threadRow.you@example.com:\(last)").allElementsBoundByIndex
-        let outer = rows.filter { r in !rows.contains { $0.frame != r.frame && $0.frame.contains(r.frame) } }
-        XCTAssertEqual(Set(outer.map { "\($0.frame)" }).count, 1)
+        // Each conversation once: one row (its outermost element) for the
+        // last one. The last reload can move the list and drop the row from
+        // the tree for a moment: bring it back and count again; a duplicate
+        // still counts two.
+        var count = 0
+        XCTAssertTrue(UITestWait.until(20) {
+            let rows = app.descendants(matching: .any)
+                .matching(identifier: "threadRow.you@example.com:\(last)").allElementsBoundByIndex
+            let outer = rows.filter { r in !rows.contains { $0.frame != r.frame && $0.frame.contains(r.frame) } }
+            count = Set(outer.map { "\($0.frame)" }).count
+            if count == 0 { _ = self.scroll(app, until: self.row(app, last)) }
+            return count == 1
+        }, "\(last) shown \(count) times")
     }
 
     /// As Gmail web: a click on the current folder brings the list back to
