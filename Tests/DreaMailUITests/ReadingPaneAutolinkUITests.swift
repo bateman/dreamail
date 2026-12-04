@@ -30,17 +30,24 @@ final class ReadingPaneAutolinkUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// t14 is the oldest Inbox conversation: scroll the list down to it, open it.
+    /// t14 is the oldest Inbox conversation, below the list's first screen.
+    /// The wheel goes to a fixed point over the list (where t1 sits at
+    /// launch), never to a row: a row scrolled out of view, or not yet laid
+    /// out, has no hit point.
     private func openT14(_ app: XCUIApplication) {
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
         let anchor = element("threadRow.\(account):t1", in: app)
         XCTAssertTrue(anchor.appears(timeout: 10))
+        XCTAssertTrue(UITestWait.until(5) { anchor.isHittable }, "the t1 row is on screen")
+        let window = app.windows.firstMatch
+        let frame = anchor.frame
+        let overList = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY))
         let row = element("threadRow.\(account):t14", in: app)
         var tries = 0
-        while !(row.exists && row.isHittable), tries < 25 {
-            let target = row.exists ? row : anchor
-            if target.exists { target.scroll(byDeltaX: 0, deltaY: -300) }
+        while !(row.exists && row.isHittable), tries < 30 {
+            overList.scroll(byDeltaX: 0, deltaY: -300)
             tries += 1
         }
         XCTAssertTrue(row.exists && row.isHittable, "the t14 row is on screen")
