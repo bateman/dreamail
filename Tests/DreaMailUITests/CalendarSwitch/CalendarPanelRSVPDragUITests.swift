@@ -10,8 +10,9 @@ import XCTest
 ///   calendar; dimmed with the reason on another calendar.
 /// - Drag an event's body (move) and its bottom edge (resize), in
 ///   15-minute steps; a guest's event does not move.
-/// - A recurring event asks "This event" or "All events" (no "This and
-///   following" yet), for a drag and for an edit.
+/// - A recurring event asks "This event", "This and following events"
+///   (PR 5; not on the series' first event) or "All events", for a drag,
+///   an edit and a delete; "This and following" splits the series.
 final class CalendarPanelRSVPDragUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -160,7 +161,7 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         let this = app.buttons["This event"].firstMatch
         XCTAssertTrue(this.appears(timeout: 5), "the series question")
         XCTAssertTrue(app.buttons["All events"].firstMatch.exists)
-        XCTAssertFalse(app.buttons["This and following events"].exists, "PR 5")
+        XCTAssertTrue(app.buttons["This and following events"].exists, "PR 5: not the series' first event")
         this.click()
         XCTAssertTrue(UITestWait.until(10) { abs(self.top(app, "Daily stand-up") - (before + 48)) <= 3 },
                       "this instance moved an hour later")
@@ -188,5 +189,59 @@ final class CalendarPanelRSVPDragUITests: XCTestCase {
         element(app, "calendarPanelPrevious").click()
         XCTAssertTrue(waitFor(app, "Daily stand-up", count: 1),
                       "the instance moved on its own keeps its own changes")
+    }
+
+    /// "This and following events" on the demo's stand-up (first two weeks
+    /// ago): an edit from tomorrow makes a new series and leaves today's
+    /// event as it was; a delete from the day after ends the new series
+    /// there, once its "Undo" notice has gone.
+    func testThisAndFollowingSplitsTheSeriesForEditAndDelete() {
+        let app = launch()
+        openOnTheNextDay(app)
+        popover(app, for: "Daily stand-up")
+        element(app, "calendarPopoverEdit").click()
+        let title = element(app, "calendarEditorTitle")
+        XCTAssertTrue(title.appears(timeout: 5))
+        title.click()
+        title.typeKey("a", modifierFlags: .command)
+        title.typeText("New stand-up")
+        let save = element(app, "calendarEditorSave")
+        XCTAssertTrue(UITestWait.until(5) { save.isEnabled })
+        save.click()
+        let following = app.buttons["This and following events"].firstMatch
+        XCTAssertTrue(following.appears(timeout: 10), "offered: not the series' first event")
+        following.click()
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 1), "renamed from here")
+        XCTAssertTrue(waitFor(app, "Daily stand-up", count: 0), "the old series ends before it")
+        element(app, "calendarPanelNext").click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1))
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 1), "and on the following days")
+        element(app, "calendarPanelPrevious").click()
+        element(app, "calendarPanelPrevious").click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1))
+        XCTAssertTrue(waitFor(app, "Daily stand-up", count: 1), "today: the original series, unchanged")
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 0))
+
+        // The day after tomorrow: the new series' second event.
+        element(app, "calendarPanelNext").click()
+        element(app, "calendarPanelNext").click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1))
+        popover(app, for: "New stand-up")
+        element(app, "calendarPopoverDelete").click()
+        let deleteFollowing = app.buttons["This and following events"].firstMatch
+        XCTAssertTrue(deleteFollowing.appears(timeout: 10), "the same choice on delete")
+        deleteFollowing.click()
+        XCTAssertTrue(element(app, "calendarPanelUndoNotice").appears(timeout: 5), "Event deleted · Undo")
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 0), "hidden while the notice is up")
+        XCTAssertTrue(UITestWait.until(20) { !self.element(app, "calendarPanelUndoNotice").exists },
+                      "the notice ends and the delete goes")
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 0), "gone from here")
+        element(app, "calendarPanelNext").click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1))
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 0), "and after")
+        element(app, "calendarPanelPrevious").click()
+        element(app, "calendarPanelPrevious").click()
+        XCTAssertTrue(waitFor(app, "Design review", count: 1))
+        XCTAssertTrue(waitFor(app, "New stand-up", count: 1), "the day before: kept")
     }
 }

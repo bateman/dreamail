@@ -5,7 +5,8 @@ import GRDB
 // The side panel's writes (PR 3 of `docs/calendar-side-panel-analysis.md`,
 // §10.3 and §10.4): create, edit, move and delete single events, behind
 // `DREAMAIL_CALENDAR`. PR 4 (§10.5, §10.6, §13): RSVP, drag, and recurring
-// events for "This event" or "All events" ("This and following" is PR 5).
+// events for "This event" or "All events". PR 5: "This and following
+// events" (`CalendarPanelSplit.swift`).
 //
 // - An RSVP takes the invitation card's own calendar path
 //   (`CalendarClient.respond`, DEC-100): Google tells the organizer once;
@@ -25,11 +26,14 @@ import GRDB
 /// so the views need not name the client (only the Calendar folder does).
 typealias CalendarSendUpdates = CalendarClient.SendUpdates
 
-/// Which events of a series a write touches (§10.5). "This and following"
-/// needs a split of the series, with no API operation for it: PR 5.
+/// Which events of a series a write touches (§10.5).
 enum CalendarRecurrenceScope: Equatable, Sendable {
     /// The instance only: its own id (`events.patch`/`delete` of it).
     case thisEvent
+    /// The instance and those after it: the series is split, with no API
+    /// operation for it (PR 5, `CalendarRecurrenceSplit`). Edit and delete
+    /// only; never offered on a series' first event.
+    case thisAndFollowing
     /// The series: its master (`recurringEventId`), under the master's
     /// own ETag. Instances changed on their own keep their changes.
     case allEvents
@@ -734,6 +738,16 @@ extension CalendarIntegration {
         let notify: CalendarClient.SendUpdates =
             CalendarGuestPrompt.forUpdate(from: old, to: draft, hadHiddenGuests: event.guestsHidden
                                               || event.attendeesOmitted) == nil ? .none : sendUpdates
+        if let seriesId = event.recurringEventId, scope == .thisAndFollowing {
+            // The split rewrites the series: the organizer's (or a guest's
+            // who may change it) to make.
+            guard let source = sourceCalendar, p.editFields else {
+                return .refused(p.note ?? Self.notAllowedMessage)
+            }
+            return await updateFollowing(event, seriesId: seriesId, from: old, to: draft, guests: guests,
+                                         meet: meet, notify: notify, setup: setup, calendar: source,
+                                         window: window, zone: zone)
+        }
         if let seriesId = event.recurringEventId, scope == .allEvents {
             return await updateSeries(event, seriesId: seriesId, from: old, to: draft, guests: guests, meet: meet,
                                       notify: notify, setup: setup, window: window, zone: zone)
@@ -802,6 +816,12 @@ extension CalendarIntegration {
         }
         let notify: CalendarClient.SendUpdates =
             CalendarGuestPrompt.forDelete(event, permissions: p) == .cancel ? sendUpdates : .none
+        if let seriesId = event.recurringEventId, scope == .thisAndFollowing {
+            // A guest's own copy is not theirs to split.
+            guard !p.deleteRemovesOwnCopyOnly else { return .refused(Self.notAllowedMessage) }
+            return await deleteFollowing(event, seriesId: seriesId, notify: notify, setup: setup,
+                                         calendar: calendar, begun: begun, window: window, zone: zone)
+        }
         let series = scope == .allEvents ? event.recurringEventId : nil
         do {
             if let series {
@@ -919,6 +939,8 @@ extension CalendarIntegration {
         let p = CalendarPanelPermissions.of(event, calendar: calendar, canWrite: setup.grant.canWriteEvents,
                                             offline: offline)
         guard p.respond else { return .refused(p.respondNote ?? Self.notAllowedMessage) }
+        // An answer is the instance's or the series': no split (§10.5).
+        guard scope != .thisAndFollowing else { return .refused(Self.notAllowedMessage) }
         let series = scope == .allEvents ? event.recurringEventId : nil
         do {
             try await setup.client.respond(calendarId: event.calendarId, eventId: series ?? event.eventId,
@@ -1102,7 +1124,7 @@ extension CalendarIntegration {
     /// account; a timeout, a lost connection or a server error may have
     /// reached Google, so the account is read again and the panel says it
     /// could not confirm. Nothing is retried.
-    private func writeFailure(_ error: Error, accountId: String, window: DateInterval, zone: TimeZone,
+    func writeFailure(_ error: Error, accountId: String, window: DateInterval, zone: TimeZone,
                               event: CalendarPanelEventRecord? = nil) async -> CalendarPanelWriteResult {
         switch error as? CalendarError {
         case .http(412, _)?:

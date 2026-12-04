@@ -362,6 +362,10 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
     let guestsCanModify: Bool?
     /// Summary, description, location, start, end and recurrence are fixed.
     let locked: Bool?
+    // Read by "This and following events" (PR 5, §10.5): the master's
+    // lines, and the start an instance has in its series.
+    let recurrence: [String]?
+    let originalStartTime: GEventDateTime?
 
     init(id: String, status: String? = "confirmed", summary: String? = nil,
          iCalUID: String? = nil, recurringEventId: String? = nil,
@@ -393,6 +397,8 @@ struct GCalendarEvent: Decodable, Equatable, Sendable {
         self.etag = nil
         self.guestsCanModify = nil
         self.locked = nil
+        self.recurrence = nil
+        self.originalStartTime = nil
     }
 
     /// Not the invitation Google delivered but a copy, for which Google
@@ -534,7 +540,8 @@ actor CalendarClient {
     static let eventFields = "id,etag,status,summary,description,location,"
         + "colorId,eventType,htmlLink,hangoutLink,"
         + "conferenceData(createRequest(status),entryPoints(entryPointType,uri,label)),"
-        + "start,end,recurringEventId,guestsCanSeeOtherGuests,guestsCanModify,locked,privateCopy,"
+        + "start,end,recurringEventId,originalStartTime,recurrence,"
+        + "guestsCanSeeOtherGuests,guestsCanModify,locked,privateCopy,"
         + "attendeesOmitted,organizer(email,self),"
         + "attendees(email,displayName,self,organizer,resource,responseStatus),"
         // Whether Google answers the organizer for this event at all
@@ -554,16 +561,17 @@ actor CalendarClient {
     /// `truncate`: at `maxPages`, return what was read (`truncated`) rather
     /// than fail.
     private func pagedEvents(calendarId: String, query base: [String: String],
-                             maxPages: Int = CalendarClient.maxPages,
-                             truncate: Bool = false) async throws -> CalendarEventPage {
+                             maxPages: Int = CalendarClient.maxPages, truncate: Bool = false,
+                             instancesOf seriesId: String? = nil) async throws -> CalendarEventPage {
         var result = CalendarEventPage(events: [])
         var pageToken: String?
+        let path = seriesId.map { Self.eventPath(calendarId, $0) + "/instances" }
+            ?? "/calendars/\(Self.pathSegment(calendarId))/events"
         for _ in 0..<maxPages {
             var query = base
             query["maxResults"] = String(Self.pageSize)
             query["pageToken"] = pageToken
-            let page: GEventList = try await get(
-                "/calendars/\(Self.pathSegment(calendarId))/events", query: query)
+            let page: GEventList = try await get(path, query: query)
             result.events += page.items ?? []
             result.calendarTimeZone = result.calendarTimeZone ?? page.timeZone
             guard let next = page.nextPageToken, !next.isEmpty else { return result }
@@ -706,6 +714,30 @@ actor CalendarClient {
     func event(calendarId: String, eventId: String) async throws -> GCalendarEvent {
         try require(.events)
         return try await get(Self.eventPath(calendarId, eventId), query: ["fields": Self.eventFields])
+    }
+
+    /// events.get of the whole resource, as Google has it: the instance a
+    /// "This and following" split copies into its new series (its
+    /// description as HTML, reminders, guest settings, conference).
+    /// Bytes, so no dictionary crosses out of this actor; never logged.
+    func rawEvent(calendarId: String, eventId: String) async throws -> Data {
+        try require(.events)
+        return try await send("GET", Self.eventPath(calendarId, eventId))
+    }
+
+    /// events.instances of a series between two times, cancelled ones
+    /// included when `showDeleted`: the deleted events and the changed
+    /// ones a split has to carry or clear (§10.5). At most `maxPages` pages:
+    /// past them the list is cut (`truncated`), never failed.
+    func seriesInstances(calendarId: String, seriesId: String, in interval: DateInterval,
+                         showDeleted: Bool) async throws -> CalendarEventPage {
+        try require(.events)
+        return try await pagedEvents(calendarId: calendarId, query: [
+            "timeMin": Self.rfc3339(interval.start),
+            "timeMax": Self.rfc3339(interval.end),
+            "showDeleted": showDeleted ? "true" : "false",
+            "fields": "nextPageToken,items(id,etag,status,start,originalStartTime)",
+        ], maxPages: Self.panelMaxPages, truncate: true, instancesOf: seriesId)
     }
 
     private static func eventPath(_ calendarId: String, _ eventId: String) -> String {

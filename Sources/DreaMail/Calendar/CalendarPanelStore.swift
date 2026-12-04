@@ -153,7 +153,8 @@ struct CalendarPanelLocalWrite: Sendable {
 }
 
 /// A delete sent from the panel and not yet answered: its event (a whole
-/// series' instances for "All events") stays hidden meanwhile.
+/// series' instances for "All events", those from it on for "This and
+/// following") stays hidden meanwhile.
 struct CalendarPanelPendingDelete: Identifiable, Sendable {
     let id = UUID()
     let record: CalendarPanelEventRecord
@@ -165,8 +166,10 @@ struct CalendarPanelPendingDelete: Identifiable, Sendable {
     func hides(_ event: CalendarPanelEventRecord) -> Bool {
         guard event.accountId == record.accountId, event.calendarId == record.calendarId else { return false }
         if event.eventId == record.eventId { return true }
-        guard scope == .allEvents, let series = record.recurringEventId else { return false }
-        return event.recurringEventId == series
+        guard scope != .thisEvent, let series = record.recurringEventId,
+              event.recurringEventId == series else { return false }
+        // "This and following": the instances from this one on.
+        return scope == .allEvents || event.startAt >= record.startAt
     }
 }
 
