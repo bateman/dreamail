@@ -3,7 +3,7 @@ import SwiftUI
 /// A label chip in the reading pane's header, as Gmail web draws it: two
 /// zones. The name searches for every conversation with the label (tooltip
 /// "Search for all messages with label …"); the "x" on the right removes
-/// it, and only its own segment darkens under the pointer. Each zone is a
+/// it; each segment darkens on its own under the pointer. Each zone is a
 /// button of its own, so keyboard focus and VoiceOver reach both ("Search
 /// label X", "Remove label X").
 ///
@@ -18,6 +18,7 @@ struct SplitLabelChip: View {
     let search: (() -> Void)?
     let remove: () -> Void
     @State private var hoveringRemove = false
+    @State private var hoveringName = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.mailAccent) private var accent
 
@@ -44,6 +45,7 @@ struct SplitLabelChip: View {
             }
             .buttonStyle(.plain)
             .onHover { hoveringRemove = $0 }
+            .pmPointingHandCursor()
             .help(removeHelp)
             .accessibilityLabel("Remove label \(name)")
             .accessibilityIdentifier(identifier.map { "labelChip.remove.\($0)" } ?? "")
@@ -67,9 +69,14 @@ struct SplitLabelChip: View {
             .frame(minHeight: height)
         if let search {
             Button(action: search) {
-                text.contentShape(Rectangle())
+                text
+                    // Same darkening as the x, on the name's own segment.
+                    .background(hoveringName ? Color.primary.opacity(0.14) : .clear)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hoveringName = $0 }
+            .pmPointingHandCursor()
             .help(LabelChipSearch.help(name: name))
             .accessibilityLabel("Search label \(name)")
             .accessibilityIdentifier(identifier.map { "labelChip.search.\($0)" } ?? "")
