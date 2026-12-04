@@ -226,10 +226,10 @@ final class CalendarPanelUITests: XCTestCase {
     private func launchThreePanes() -> XCUIApplication? {
         let app = launch(env: ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"],
                          args: ["-readingPaneHidden", "NO", "-sidebarHidden", "NO",
-                                "-calendarPanelWidth", "260"])
+                                "-calendarPanelWidth", "340"])
         XCTAssertTrue(element(app, "composeButton").appears(timeout: 10), "the sidebar is open")
         guard let before = columns(app, "launch") else { return nil }
-        // 72 % list: 260 pt then come 72 % from the list without taking it
+        // 72 % list: 340 pt then come 72 % from the list without taking it
         // below its 420 pt minimum (list + pane is about 900 pt on CI).
         let total = before.list + before.pane
         drag(dividers(app)[1], by: (0.72 * total - before.list).rounded())
@@ -368,7 +368,7 @@ final class CalendarPanelUITests: XCTestCase {
         guard let first = launchThreePanes() else { return }
         quitAndWait(first)
         let env = ["DREAMAIL_CALENDAR_PANE_MIN_WIDTH": "20"]
-        let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "260"]
+        let args = ["-readingPaneHidden", "NO", "-sidebarHidden", "NO", "-calendarPanelWidth", "340"]
         // Whatever the split view keeps across launches, with no panel.
         let second = launch(env: env, args: args, keepDefaults: true)
         XCTAssertTrue(element(second, "composeButton").appears(timeout: 10), "the sidebar is open")
@@ -462,7 +462,7 @@ final class CalendarPanelUITests: XCTestCase {
         toggle(again, open: false)
     }
 
-    /// When the list and the pane cannot give 260 pt above their minimums
+    /// When the list and the pane cannot give 340 pt above their minimums
     /// (forced: a 2,000 pt conversation minimum), the panel overlays and
     /// nothing is resized, opening or closing.
     func testOverlayWhenTheColumnsCannotGiveTheWidth() {

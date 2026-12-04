@@ -7,9 +7,12 @@ import AppKit
 /// border, then one row per field with a grey icon in a fixed column and
 /// dividers between rows: time (date and time chips, all day, time zone,
 /// repeat), guests as chips, Google Meet, place, description, calendar
-/// and colour; the blue Save at the bottom right. "More options" (quick
-/// create) opens the same form in a sheet. Fields the permission table
-/// refuses are dimmed. Saving is the panel's (`CalendarPanelView`): this
+/// and colour; the blue Save at the bottom right. It opens in the panel in
+/// place of the day (`Layout.panel`, DEC-129), with close and expand at the
+/// top; expand moves it, as typed, to a sheet; "More options" (quick
+/// create) opens it in the panel. Cancel, Esc and close ask before
+/// dropping changes, as Gmail's "Discard unsaved changes?". Fields the
+/// permission table refuses are dimmed. Saving is the panel's (`CalendarPanelView`): this
 /// view only edits the draft. The description is plain text: DreaMail does
 /// not write HTML descriptions (one with formatting is read-only here).
 /// Nothing logs (DEC-113).
@@ -17,7 +20,9 @@ struct CalendarEventEditor: View {
     @Binding var draft: CalendarEventDraft
     /// Nil for a new event.
     let original: CalendarPanelEventRecord?
-    let full: Bool
+    /// The draft as the editor opened: Cancel asks only when it changed.
+    let initial: CalendarEventDraft
+    let layout: Layout
     /// Calendars the event can go to, grouped by account in the picker.
     let calendars: [CalendarPanelCalendarRecord]
     /// The event palette of the draft's account: key and `#rrggbb`.
@@ -36,6 +41,16 @@ struct CalendarEventEditor: View {
     let onSave: (CalendarEventDraft) -> Void
     let onCancel: () -> Void
     let onMoreOptions: ((CalendarEventDraft) -> Void)?
+    /// The panel's ↗: the same draft, as typed, in the large editor.
+    var onExpand: ((CalendarEventDraft) -> Void)? = nil
+
+    /// Where the editor is: the quick-create popover, the Calendar panel
+    /// in place of the day, or the large editor in a sheet.
+    enum Layout { case quick, panel, sheet }
+
+    /// The panel's narrowest width (`CalendarPanelLayout.minWidth`) less
+    /// the padding and the icon column: what the guests' suggestions get.
+    static let panelSuggestionWidth: CGFloat = 260
 
     /// Google Calendar's names for the event palette's keys.
     static let colourNames = ["1": "Lavender", "2": "Sage", "3": "Grape", "4": "Flamingo", "5": "Banana",
@@ -46,6 +61,10 @@ struct CalendarEventEditor: View {
     @State private var guestInput = ""
     @State private var datePicked: DateField?
     @FocusState private var titleFocused: Bool
+    /// "Discard unsaved changes?" is up.
+    @State private var confirmDiscard = false
+    /// "Event time zone" is up (a series).
+    @State private var zoneDialog = false
 
     private enum DateField: String, Identifiable {
         case start, end
@@ -59,7 +78,15 @@ struct CalendarEventEditor: View {
         if !draft.isAllDay { c.timeZone = zone }
         return c
     }
-    private var width: CGFloat { full ? 460 : 380 }
+    private var full: Bool { layout != .quick }
+    /// Fixed in the popover and the sheet; the panel's width in the panel.
+    private var width: CGFloat? {
+        switch layout {
+        case .quick: return 380
+        case .sheet: return 460
+        case .panel: return nil
+        }
+    }
     /// The fixed icon column, as `TokenAddressField`'s label column.
     private static let iconColumn: CGFloat = 30
 
@@ -74,6 +101,7 @@ struct CalendarEventEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if layout == .panel { panelHeader }
             title
                 .padding(.bottom, 8)
             Divider()
@@ -110,9 +138,51 @@ struct CalendarEventEditor: View {
         }
         .padding(16)
         .frame(width: width, alignment: .leading)
+        .frame(maxWidth: layout == .panel ? CGFloat.infinity : nil, alignment: .leading)
         // A container: its identifier must not replace the fields' own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(full ? "calendarEventEditor" : "calendarQuickCreate")
+        .onExitCommand { if layout == .panel { requestCancel() } }
+        .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("calendarDiscardKeep")
+            Button("Discard", role: .destructive) { onCancel() }
+                .accessibilityIdentifier("calendarDiscardConfirm")
+        }
+    }
+
+    /// Cancel, Esc and close: at once when nothing changed, else after
+    /// Gmail's question.
+    private func requestCancel() {
+        if CalendarEventDraft.hasUnsavedChanges(from: initial, to: committed) {
+            confirmDiscard = true
+        } else {
+            onCancel()
+        }
+    }
+
+    /// The panel's editor: expand (↗) and close (x) at the top right.
+    private var panelHeader: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            if let onExpand {
+                Button { onExpand(committed) } label: {
+                    Label("Expand", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Open in a larger editor")
+                .accessibilityIdentifier("calendarEditorExpand")
+            }
+            Button(action: requestCancel) {
+                Label("Close", systemImage: "xmark")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .help("Close")
+            .accessibilityIdentifier("calendarEditorClose")
+        }
+        .padding(.bottom, 4)
     }
 
     /// One field: its grey icon in the fixed column, then the field.
@@ -155,16 +225,20 @@ struct CalendarEventEditor: View {
 
     private var times: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
+            if layout == .panel, !draft.isAllDay {
+                // The panel is narrow: the date on its own line, as
+                // Gmail's side panel.
                 dateChip(.start)
-                if draft.isAllDay {
-                    Text("–").foregroundStyle(.secondary)
-                    dateChip(.end)
-                } else {
-                    startMenu
-                    Text("–").foregroundStyle(.secondary)
-                    endMenu
-                    if !calendar.isDate(draft.start, inSameDayAs: draft.end) { dateChip(.end) }
+                HStack(spacing: 4) { timeChips }
+            } else {
+                HStack(spacing: 4) {
+                    dateChip(.start)
+                    if draft.isAllDay {
+                        Text("–").foregroundStyle(.secondary)
+                        dateChip(.end)
+                    } else {
+                        timeChips
+                    }
                 }
             }
             HStack(spacing: 12) {
@@ -177,6 +251,14 @@ struct CalendarEventEditor: View {
         }
         .font(.system(size: 13))
         .disabled(!permissions.editFields)
+    }
+
+    @ViewBuilder
+    private var timeChips: some View {
+        startMenu
+        Text("–").foregroundStyle(.secondary)
+        endMenu
+        if !calendar.isDate(draft.start, inSameDayAs: draft.end) { dateChip(.end) }
     }
 
     private func chip<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
@@ -293,10 +375,43 @@ struct CalendarEventEditor: View {
 
     private var zone: TimeZone { TimeZone(identifier: draft.timeZone) ?? Calendar.current.timeZone }
 
+    /// A series, or an event about to be one: its zone is chosen in Google
+    /// Calendar's "Event time zone" dialog, one for start and end.
+    private var seriesZone: Bool {
+        if original?.recurringEventId != nil { return true }
+        return (original == nil || draft.repeatEdited) && draft.repeats != .never
+    }
+
+    private var zoneLabel: some View {
+        Text("(\(CalendarDayLayout.zoneLabel(zone, at: draft.start))) \(zone.identifier)")
+            .font(.system(size: 12))
+            .foregroundStyle(Color.accentColor)
+    }
+
     /// "(GMT+01) Europe/Rome", a link to the zones: as Google Calendar,
     /// the times keep their clock (10:00 stays 10:00) in the zone chosen.
-    /// A recurring event's zone is changed in Google Calendar.
+    /// A series' opens the "Event time zone" dialog (DEC-129).
+    @ViewBuilder
     private var zoneLink: some View {
+        if seriesZone {
+            Button { zoneDialog = true } label: { zoneLabel }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Time zone")
+                .accessibilityLabel("Time zone: \(zone.identifier)")
+                .accessibilityIdentifier("calendarEditorZone")
+                .sheet(isPresented: $zoneDialog) {
+                    CalendarZoneDialog(text: draft.timeZone, current: Calendar.current.timeZone.identifier) { id in
+                        zoneDialog = false
+                        if let id, id != draft.timeZone { draft = draft.movingZone(to: id) }
+                    }
+                }
+        } else {
+            zoneMenu
+        }
+    }
+
+    private var zoneMenu: some View {
         Menu {
             let mac = Calendar.current.timeZone.identifier
             Button("Mac's time zone (\(mac))") { draft = draft.movingZone(to: mac) }
@@ -309,36 +424,47 @@ struct CalendarEventEditor: View {
                 }
             }
         } label: {
-            Text("(\(CalendarDayLayout.zoneLabel(zone, at: draft.start))) \(zone.identifier)")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.accentColor)
+            zoneLabel
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(original?.recurringEventId != nil)
-        .help(original?.recurringEventId != nil ? CalendarEventBody.seriesZoneMessage : "Time zone")
+        .help("Time zone")
         .accessibilityLabel("Time zone: \(zone.identifier)")
         .accessibilityIdentifier("calendarEditorZone")
     }
 
-    /// Google's "Does not repeat" menu. A new event only; an existing one
-    /// shows what it is ("Custom…" for a series: its rule is not read
-    /// here) and is changed in Google Calendar.
+    /// Google's "Does not repeat" menu. An existing event's first entry is
+    /// what it does now, its series' rule in words (`CalendarRepeatMenu`);
+    /// picking a preset changes the whole series (DEC-129).
     @ViewBuilder
     private var repeatMenu: some View {
         if let original {
             let series = original.recurringEventId != nil
-            Picker("Repeat", selection: .constant(series)) {
-                Text("Does not repeat").tag(false)
-                Text("Custom…").tag(true)
+            Picker("Repeat", selection: Binding<String>(
+                get: { draft.repeatEdited ? draft.repeats.rawValue : Self.currentRepeat },
+                set: { tag in
+                    if let picked = CalendarRepeat(rawValue: tag) {
+                        draft.repeats = picked
+                        draft.repeatEdited = true
+                    } else {
+                        draft.repeats = .never
+                        draft.repeatEdited = false
+                    }
+                })) {
+                Text(CalendarRepeatMenu.currentTitle(series: series, recurrence: draft.recurrence,
+                                                     start: draft.start, zone: calendar.timeZone))
+                    .tag(Self.currentRepeat)
+                ForEach(CalendarRepeatMenu.presets(series: series, recurrence: draft.recurrence,
+                                                   start: draft.start, calendar: calendar), id: \.self) { option in
+                    Text(option.title(start: draft.start, calendar: calendar)).tag(option.rawValue)
+                }
             }
             .labelsHidden()
-            .fixedSize()
-            .disabled(true)
-            .help(series ? "To change how this event repeats, use Google Calendar."
-                  : "To make this event repeat, use Google Calendar.")
+            .modifier(RepeatWidth(panel: layout == .panel))
+            .disabled(!permissions.editFields)
+            .help(series ? "A new rule applies to all events of the series." : "Repeat")
             .accessibilityIdentifier("calendarEditorRepeat")
         } else {
             Picker("Repeat", selection: $draft.repeats) {
@@ -347,8 +473,25 @@ struct CalendarEventEditor: View {
                 }
             }
             .labelsHidden()
-            .fixedSize()
+            .modifier(RepeatWidth(panel: layout == .panel))
             .accessibilityIdentifier("calendarEditorRepeat")
+        }
+    }
+
+    /// The menu's tag for "as it is now"; the presets' are their raw values.
+    private static let currentRepeat = "current"
+
+    /// The panel's menu takes the row's width and cuts a long rule short;
+    /// elsewhere it is as wide as its title.
+    private struct RepeatWidth: ViewModifier {
+        let panel: Bool
+        @ViewBuilder
+        func body(content: Content) -> some View {
+            if panel {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                content.fixedSize()
+            }
         }
     }
 
@@ -364,7 +507,7 @@ struct CalendarEventEditor: View {
             placeholder: "Add guests",
             icon: "person.2",
             fieldIdentifier: "calendarEditorGuests",
-            suggestionWidth: width - 70)
+            suggestionWidth: width.map { $0 - 70 } ?? Self.panelSuggestionWidth)
             .disabled(!permissions.editGuests)
             .help("Email addresses: Return, comma or Tab makes each a guest")
     }
@@ -425,7 +568,7 @@ struct CalendarEventEditor: View {
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
                 .padding(4)
-                .frame(height: full ? 110 : 60)
+                .frame(height: layout == .sheet ? 110 : layout == .panel ? 80 : 60)
                 .overlay(alignment: .topLeading) {
                     if draft.details.isEmpty {
                         Text("Add description")
@@ -457,32 +600,38 @@ struct CalendarEventEditor: View {
 
     private var calendarRow: some View {
         let accounts = calendars.reduce(into: [String]()) { if !$0.contains($1.accountId) { $0.append($1.accountId) } }
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(CalendarPanelView.color(calendarColour))
-                .frame(width: 10, height: 10)
-                .accessibilityHidden(true)
-            Picker("Calendar", selection: Binding(
-                get: { "\(draft.accountId)\n\(draft.calendarId)" },
-                set: { key in
-                    let parts = key.components(separatedBy: "\n")
-                    guard parts.count == 2 else { return }
-                    if parts[0] != draft.accountId { draft.colorId = nil }
-                    draft.accountId = parts[0]
-                    draft.calendarId = parts[1]
-                })) {
-                ForEach(accounts, id: \.self) { account in
-                    Section(account) {
-                        ForEach(calendars.filter { $0.accountId == account }, id: \.calendarId) { entry in
-                            Text(entry.name).tag("\(entry.accountId)\n\(entry.calendarId)")
+        // The panel is narrow: the colour under the calendar.
+        let stack = layout == .panel ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return stack {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(CalendarPanelView.color(calendarColour))
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+                Picker("Calendar", selection: Binding(
+                    get: { "\(draft.accountId)\n\(draft.calendarId)" },
+                    set: { key in
+                        let parts = key.components(separatedBy: "\n")
+                        guard parts.count == 2 else { return }
+                        if parts[0] != draft.accountId { draft.colorId = nil }
+                        draft.accountId = parts[0]
+                        draft.calendarId = parts[1]
+                    })) {
+                    ForEach(accounts, id: \.self) { account in
+                        Section(account) {
+                            ForEach(calendars.filter { $0.accountId == account }, id: \.calendarId) { entry in
+                                Text(entry.name).tag("\(entry.accountId)\n\(entry.calendarId)")
+                            }
                         }
                     }
                 }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(original != nil && !permissions.move)
+                .help(original?.recurringEventId != nil ? CalendarEventBody.seriesMoveMessage : "Calendar")
+                .accessibilityIdentifier("calendarEditorCalendar")
             }
-            .labelsHidden()
-            .fixedSize()
-            .disabled(original != nil && !permissions.move)
-            .accessibilityIdentifier("calendarEditorCalendar")
             if full, !palette.isEmpty {
                 Picker("Colour", selection: $draft.colorId) {
                     Text("Calendar colour").tag(String?.none)
@@ -536,7 +685,7 @@ struct CalendarEventEditor: View {
                     .accessibilityIdentifier("calendarEditorMoreOptions")
             }
             Spacer()
-            Button("Cancel", role: .cancel, action: onCancel)
+            Button("Cancel", role: .cancel, action: requestCancel)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("calendarEditorCancel")
             Button("Save") { onSave(committed) }
@@ -565,5 +714,64 @@ extension CalendarEventEditor {
         }
         image.isTemplate = false
         return image
+    }
+}
+
+/// Google Calendar's "Event time zone" dialog for a series (DEC-129): one
+/// zone for start and end, typed with suggestions, "Use current time zone"
+/// (the Mac's), OK and Cancel. The editor then keeps the clock time in the
+/// zone chosen, as its time zone link does.
+struct CalendarZoneDialog: View {
+    @State var text: String
+    /// The Mac's zone.
+    let current: String
+    /// The zone chosen, or nil for Cancel.
+    let onDone: (String?) -> Void
+
+    private var valid: Bool { CalendarZoneChoices.isZone(text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Event time zone")
+                .font(.headline)
+            Text("A repeated event has to start and end in the same time zone")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("calendarZoneDialogNote")
+            TextField("Time zone", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("calendarZoneDialogField")
+                .onSubmit { if valid { onDone(text) } }
+            let suggestions = valid ? [] : CalendarZoneChoices.matching(text, limit: 6)
+            if !suggestions.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(suggestions, id: \.self) { id in
+                        Button(id) { text = id }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("calendarZoneDialogSuggestion.\(id)")
+                    }
+                }
+                .font(.system(size: 12))
+            }
+            HStack {
+                Button("Use current time zone") { text = current }
+                    .buttonStyle(.borderless)
+                    .help(current)
+                    .accessibilityIdentifier("calendarZoneDialogCurrent")
+                Spacer()
+                Button("Cancel", role: .cancel) { onDone(nil) }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("calendarZoneDialogCancel")
+                Button("OK") { onDone(text) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!valid)
+                    .accessibilityIdentifier("calendarZoneDialogOK")
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("calendarZoneDialog")
     }
 }

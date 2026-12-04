@@ -9,18 +9,21 @@ import Foundation
 /// the sidebar: with three panes its width comes from the list and the
 /// reading pane in proportion, by moving the list | pane divider only, and
 /// goes back to them on close. When they cannot give it above their
-/// minimums the panel opens at the widest that fits, 260 pt at least, else
+/// minimums the panel opens at the widest that fits, 340 pt at least, else
 /// it overlays the column's trailing side and nothing is resized.
 enum CalendarPanelLayout {
-    static let minWidth: CGFloat = 260
+    /// The event editor opens in the panel (DEC-129): 340 pt holds its
+    /// rows without cutting a field (icon column, the date on its own
+    /// line, the time chips, Cancel and Save). Wider by dragging.
+    static let minWidth: CGFloat = 340
     static let maxWidth: CGFloat = 480
-    static let defaultWidth: CGFloat = 300
+    static let defaultWidth: CGFloat = 340
     /// The list column's minimum (`ContentView.mailboxLayout`).
     static let listMinWidth: CGFloat = 420
     /// The narrowest conversation the panel leaves beside it. UI tests only
     /// (`DREAMAIL_UI_TEST=1`) may lower it with
     /// `DREAMAIL_CALENDAR_PANE_MIN_WIDTH`: on the 1,024 pt CI screen the list
-    /// and the pane cannot give 260 pt above 420 + 360, and the panel would
+    /// and the pane cannot give 340 pt above 420 + 360, and the panel would
     /// always overlay.
     static let paneMinWidth: CGFloat = resolvedPaneMinWidth(
         environment: ProcessInfo.processInfo.environment)
@@ -148,9 +151,12 @@ enum CalendarPanelLayout {
     }
 
     /// An overlaid panel's width: the stored one, or the column less 40 pt
-    /// when that is smaller.
+    /// when that is smaller, but never below `minWidth` while the column
+    /// has it (the editor must fit, DEC-129: a 360 pt conversation gets a
+    /// 340 pt panel over it, not 320).
     static func overlayWidth(_ wanted: CGFloat, column: CGFloat) -> CGFloat {
-        max(0, min(wanted, column - overlayInset))
+        let room = column >= minWidth ? max(column - overlayInset, minWidth) : column - overlayInset
+        return max(0, min(wanted, room))
     }
 
     /// The width while the panel's own edge is dragged: within the panel's

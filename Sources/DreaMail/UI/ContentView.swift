@@ -2912,7 +2912,7 @@ struct ToolbarSeparatorHider: NSViewRepresentable {
 /// not taken off `MailLayout.modeWidth`) and never the sidebar: with three
 /// panes the width comes from the list and the conversation in proportion,
 /// by moving divider 1 only (`SplitColumns`); closing gives it back. Where
-/// they cannot give 260 pt above their minimums, or below a 900 pt window,
+/// they cannot give 340 pt above their minimums, or below a 900 pt window,
 /// the panel overlays the column and nothing is resized
 /// (`CalendarPanelLayout`, §8.2 of `docs/calendar-side-panel-analysis.md`).
 private extension ContentView {

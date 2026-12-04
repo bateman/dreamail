@@ -429,7 +429,7 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
         let p = CalendarPanelPermissions.of(instance, calendar: try calendarRecord(h, account), canWrite: true,
                                             offline: false)
         XCTAssertTrue(p.editFields && p.delete && p.changeColor, "recurring events can be changed (PR 4)")
-        XCTAssertFalse(p.move, "an instance never leaves its series")
+        XCTAssertTrue(p.move, "an instance moves with its whole series (DEC-129)")
         var d = CalendarEventDraft(instance, zone: utc)
         d.title = "Just this once"
         let result = await update(h, instance, d, scope: .thisEvent)
@@ -585,6 +585,117 @@ final class CalendarPanelRSVPDragTests: XCTestCase {
                        DateComponents(year: 2026, month: 3, day: 2, hour: 10, minute: 15),
                        "winter master, summer instance: 10:15 on the wall clock")
         XCTAssertEqual(span.duration, 45 * 60)
+    }
+
+    // MARK: - Calendar, zone and rule of a series (DEC-129)
+
+    func testAllEventsMovesTheWholeSeriesUnderTheMastersETag() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        var d = CalendarEventDraft(instance, zone: utc)
+        d.calendarId = "work@example.com"
+        let result = await update(h, instance, d, scope: .allEvents)
+        XCTAssertEqual(result, saved)
+        XCTAssertEqual(writes(h).count, 1, "nothing else changed: no patch")
+        let move = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(move.httpMethod, "POST")
+        XCTAssertTrue(move.url?.path.hasSuffix("/calendars/a@example.com/events/s/move") ?? false,
+                      "the series' master, not the instance")
+        XCTAssertEqual(query(move)["destination"], "work@example.com")
+        XCTAssertEqual(query(move)["sendUpdates"], "none", "a move tells nobody")
+        XCTAssertEqual(move.value(forHTTPHeaderField: "If-Match"), "\"etag-s\"")
+        XCTAssertNil(move.httpBody, "events.move has no body")
+        let account = self.account
+        let left = try await h.db.read {
+            try CalendarPanelEventRecord.filter(Column("calendarId") == account)
+                .filter(Column("recurringEventId") == "s").fetchCount($0)
+        }
+        XCTAssertEqual(left, 0, "its events left the calendar, and an older list does not bring them back")
+    }
+
+    func testAChangeAndAMoveOfASeriesPatchThenMoveUnderTheNewETag() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        var d = CalendarEventDraft(instance, zone: utc)
+        d.calendarId = "work@example.com"
+        d.title = "Weekly, moved"
+        let result = await update(h, instance, d, scope: .allEvents, send: .none)
+        XCTAssertEqual(result, saved)
+        let last = writes(h).suffix(2)
+        XCTAssertEqual(last.map(\.httpMethod), ["PATCH", "POST"])
+        XCTAssertTrue(last.first?.url?.path.hasSuffix("/events/s") ?? false)
+        XCTAssertEqual(body(last.first) as NSDictionary, ["summary": "Weekly, moved"] as NSDictionary)
+        XCTAssertTrue(last.last?.url?.path.hasSuffix("/events/s/move") ?? false)
+        XCTAssertEqual(last.last?.value(forHTTPHeaderField: "If-Match"), "\"etag-written\"",
+                       "the move goes under the patch's ETag")
+    }
+
+    func testThisEventNeverMovesOrChangesTheRuleOfASeries() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        var moved = CalendarEventDraft(instance, zone: utc)
+        moved.calendarId = "work@example.com"
+        let r1 = await update(h, instance, moved, scope: .thisEvent)
+        XCTAssertEqual(r1, .refused(CalendarEventBody.seriesMoveMessage))
+        var ruled = CalendarEventDraft(instance, zone: utc)
+        ruled.repeats = .daily
+        ruled.repeatEdited = true
+        let r2 = await update(h, instance, ruled, scope: .thisEvent)
+        XCTAssertEqual(r2, .refused(CalendarEventBody.seriesRepeatMessage))
+        let r3 = await update(h, instance, ruled, scope: .thisAndFollowing)
+        XCTAssertEqual(r3, .refused(CalendarEventBody.seriesRepeatMessage))
+        var holiday = CalendarEventDraft(instance, zone: utc)
+        holiday.calendarId = "holidays@example.com"
+        let r4 = await update(h, instance, holiday, scope: .allEvents)
+        XCTAssertEqual(r4, .refused(CalendarPanelPermissions.readOnlyNote), "never to a read-only calendar")
+        XCTAssertTrue(writes(h).isEmpty, "refused before any request")
+    }
+
+    func testAllEventsWritesThePickedRuleOverTheMastersLines() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        var d = CalendarEventDraft(instance, zone: utc)
+        // Tuesday 1 December 2026, 13:00 in Rome: the first Tuesday.
+        d.repeats = .monthly
+        d.repeatEdited = true
+        let result = await update(h, instance, d, scope: .allEvents)
+        XCTAssertEqual(result, saved)
+        let patch = try XCTUnwrap(writes(h).last)
+        XCTAssertTrue(patch.url?.path.hasSuffix("/events/s") ?? false, "the series' master")
+        XCTAssertEqual(patch.value(forHTTPHeaderField: "If-Match"), "\"etag-s\"")
+        XCTAssertEqual(body(patch) as NSDictionary, ["recurrence": ["RRULE:FREQ=MONTHLY;BYDAY=1TU"]] as NSDictionary,
+                       "the rule alone: no time, no instance")
+    }
+
+    func testAllEventsTakesANewZoneKeepingTheClock() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        XCTAssertEqual(instance.timeZone, "Europe/Rome")
+        // 13:00 in Rome becomes 13:00 in New York.
+        let d = CalendarEventDraft(instance, zone: utc).movingZone(to: "America/New_York")
+        let result = await update(h, instance, d, scope: .allEvents, send: .none)
+        XCTAssertEqual(result, saved)
+        let b = body(try XCTUnwrap(writes(h).last))
+        let start = try XCTUnwrap(b["start"] as? [String: Any])
+        let end = try XCTUnwrap(b["end"] as? [String: Any])
+        XCTAssertEqual(start["timeZone"] as? String, "America/New_York", "one zone for start and end")
+        XCTAssertEqual(end["timeZone"] as? String, "America/New_York")
+        XCTAssertEqual(start["dateTime"] as? String, "2026-10-20T17:00:00Z",
+                       "the master's own date, 13:00 in New York (summer time)")
+        XCTAssertEqual(end["dateTime"] as? String, "2026-10-20T18:00:00Z")
+        XCTAssertNil(b["recurrence"])
+    }
+
+    func testTheSeriesRuleIsReadForTheMenu() async throws {
+        let h = try await harness()
+        let instance = try cached(h, "series_1")
+        let lines = await h.integration.panelSeriesRecurrence(instance, offline: false)
+        XCTAssertEqual(lines, ["RRULE:FREQ=WEEKLY"])
+        let offline = await h.integration.panelSeriesRecurrence(instance, offline: true)
+        XCTAssertNil(offline, "nothing is read offline")
+        let single = await h.integration.panelSeriesRecurrence(try cached(h, "solo"), offline: false)
+        XCTAssertNil(single, "a single event has no series")
+        XCTAssertTrue(writes(h).isEmpty, "a read only")
     }
 
     // MARK: - Drag (§10.6)

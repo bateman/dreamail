@@ -604,6 +604,24 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertEqual(last.last?.value(forHTTPHeaderField: "If-Match"), "\"etag-written\"")
     }
 
+    /// A single event made a series from its "Repeat" menu (DEC-129):
+    /// the rule alone, in its zone's weekday, under the ETag.
+    func testASingleEventTakesARule() async throws {
+        let h = try await harness()
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.repeats = .weekly
+        d.repeatEdited = true
+        let result = await update(h, solo, d, send: .none)
+        XCTAssertTrue(result.saved)
+        let patch = try XCTUnwrap(writes(h).last)
+        XCTAssertEqual(patch.httpMethod, "PATCH")
+        XCTAssertTrue(patch.url?.path.hasSuffix("/events/solo") ?? false)
+        XCTAssertEqual(patch.value(forHTTPHeaderField: "If-Match"), "\"etag-solo\"")
+        XCTAssertEqual(body(patch) as NSDictionary, ["recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=TU"]] as NSDictionary,
+                       "Tuesday 1 December, 11:00 in Rome")
+    }
+
     func testFormattedTextIsNeverSentBackPlain() async throws {
         let h = try await harness()
         let rich = try cached(h, "rich")
@@ -731,20 +749,29 @@ final class CalendarPanelEditTests: XCTestCase {
     }
 
     /// PR 4 opened recurring events ("This event" / "All events",
-    /// `CalendarPanelRSVPDragTests`); only moving to another calendar stays
-    /// closed for them.
-    func testRecurringEventsAreEditableButNeverMoved() async throws {
+    /// `CalendarPanelRSVPDragTests`); DEC-129 lets the organizer move one
+    /// to another calendar, but only with its whole series: "This event"
+    /// alone is refused before any request.
+    func testARecurringEventMovesOnlyWithItsSeries() async throws {
         let h = try await harness()
         let series = try cached(h, "series")
         let p = h.integration.panelPermissions(series, calendars: await h.integration.panelCalendars(
             accountIds: [account]), offline: false)
         XCTAssertTrue(p.editFields && p.delete)
-        XCTAssertFalse(p.move)
+        XCTAssertTrue(p.move, "the organizer moves the series")
         var d = CalendarEventDraft(series, zone: utc)
         d.calendarId = "work@example.com"
         let r9 = await update(h, series, d)
-        XCTAssertEqual(r9, .refused(CalendarIntegration.notAllowedMessage))
+        XCTAssertEqual(r9, .refused(CalendarEventBody.seriesMoveMessage))
+        let following = await h.integration.panelUpdate(series, to: d, scope: .thisAndFollowing, sendUpdates: .all,
+                                                        offline: false, window: window, zone: utc)
+        XCTAssertEqual(following, .refused(CalendarEventBody.seriesMoveMessage))
         XCTAssertTrue(writes(h).isEmpty)
+        // A guest's copy never moves, series or not.
+        let invited = try cached(h, "invited")
+        let guest = h.integration.panelPermissions(invited, calendars: await h.integration.panelCalendars(
+            accountIds: [account]), offline: false)
+        XCTAssertFalse(guest.move, "only the organizer moves an event")
     }
 
     func testNoWriteOffline() async throws {
