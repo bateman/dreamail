@@ -588,16 +588,6 @@ struct ComposeView: View {
         let fingerprint = contentFingerprint
         if fingerprint == lastSavedFingerprint && lastSaveMatchesEncryption {
             draftStatus = localDraft != nil ? .savedOffline : .saved
-            // Closing after a silent autosave that left out entries that are
-            // not addresses: say which, as a save on close would (DEC-130).
-            if !silent, localDraft == nil, liveDraft != nil {
-                let dropped = AddressHeader.invalid(toTokens.joined(separator: ", "),
-                                                    ccTokens.joined(separator: ", "),
-                                                    bccTokens.joined(separator: ", "))
-                if !dropped.isEmpty {
-                    store.lastError = OutboxUpload.savedWithoutMessage(dropped: dropped, subject: nil)
-                }
-            }
             // Already on the server — still sync on dismiss so Drafts/thread UI
             // pick up a silent autosave that never called sync().
             if syncAfter, didSilentSave || liveDraft != nil {
@@ -2221,13 +2211,10 @@ struct ComposeView: View {
             } else {
                 ensureFromSelection()
             }
-            toTokens = MessageParser.splitAddresses(draft.toHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
-            ccTokens = MessageParser.splitAddresses(draft.ccHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
+            toTokens = DraftRecipients.chips(draft.toHeader)
+            ccTokens = DraftRecipients.chips(draft.ccHeader)
             if !ccTokens.isEmpty { showCc = true }
-            bccTokens = MessageParser.splitAddresses(draft.bccHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
+            bccTokens = DraftRecipients.chips(draft.bccHeader)
             if !bccTokens.isEmpty { showBcc = true }
             subject = draft.subject
             setBody(draft.bodyText, caretUTF16: 0)

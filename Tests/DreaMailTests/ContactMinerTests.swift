@@ -459,5 +459,13 @@ final class ContactMinerTests: XCTestCase {
             Set(ContactMiner.ranked(from: mergeTime)),
             Set(ContactMiner.ranked(from: rankTime, excluding: ["me@x.com"])))
     }
-}
 
+    /// A draft's half-typed entries (kept as red chips) are not contacts.
+    func testDraftInvalidEntriesAreNotMined() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, to: "dana@example.com, mario@, @example.com", labels: "DRAFT")],
+            into: &weights, excluding: [])
+        XCTAssertEqual(Set(weights.keys), ["dana@example.com"])
+    }
+}

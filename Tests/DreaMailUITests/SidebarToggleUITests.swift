@@ -45,4 +45,132 @@ final class SidebarToggleUITests: XCTestCase {
         app.typeKey("s", modifierFlags: [.control, .command])
         XCTAssertTrue(gone(starred), "⌃⌘S must hide the sidebar")
     }
+
+    /// Exactly one sidebar button in the toolbar, ours, in every layout and
+    /// with the sidebar shown or hidden: the system toggle of
+    /// `NavigationSplitView` (tooltip "Hide Sidebar", without ⌃⌘S) stayed
+    /// beside ours (owner's report). Hovering it opens a help tag.
+    /// The tag's text is not checked here: on the CI runners XCUITest sees
+    /// the tag appear but reads no text in it, even for compose's "Schedule
+    /// send" arrow, whose tooltip the owner sees on the Mac (control read,
+    /// run 47425192250, job 145363853059: `(empty tag, 0 children)` for it
+    /// and for all six cases here). The text is checked on the source
+    /// (AppShortcutTooltipTests) and by hand (C-150).
+    /// A screenshot of the toolbar is kept for each layout and state, and
+    /// one of the window with the tag up.
+    func testOneSidebarButtonWithShortcutInEveryLayout() {
+        // List: the reading pane hidden.
+        XCTContext.runActivity(named: "List") { _ in
+            let app = launch(["-readingPaneHidden", "YES"])
+            checkBothStates(app, layout: "list")
+        }
+        // Three panes: the CI screen (1024 pt) is narrower than the default
+        // threshold, lowered for this launch.
+        XCTContext.runActivity(named: "Three panes") { _ in
+            let app = launch(["-readingPaneHidden", "NO"], env: ["DREAMAIL_THREE_PANE_MIN_WIDTH": "600"])
+            checkBothStates(app, layout: "three panes")
+        }
+        // Compact: reading pane on, window under the threshold, a
+        // conversation open in place of the list.
+        XCTContext.runActivity(named: "Compact conversation") { _ in
+            let app = launch(["-readingPaneHidden", "NO"], env: ["DREAMAIL_THREE_PANE_MIN_WIDTH": "5000"])
+            let row = app.descendants(matching: .any)
+                .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+            if !app.buttons["compactBackButton"].exists {
+                XCTAssertTrue(row.appears(timeout: 10), "a conversation to open")
+                row.click()
+            }
+            XCTAssertTrue(app.buttons["compactBackButton"].appears(timeout: 5), "compact layout")
+            checkBothStates(app, layout: "compact")
+        }
+    }
+
+    private func launch(_ arguments: [String], env: [String: String] = [:]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        for (key, value) in env { app.launchEnvironment[key] = value }
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-accentColor", "",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane"] + arguments
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+        return app
+    }
+
+    /// The sidebar starts hidden: checks that state, shows it, checks again.
+    private func checkBothStates(_ app: XCUIApplication, layout: String) {
+        let ours = app.buttons["sidebarToggle"].firstMatch
+        XCTAssertTrue(ours.appears(timeout: 10), "\(layout): our sidebar button")
+        checkToolbar(app, layout: layout, label: "Show Sidebar")
+        ours.click()
+        XCTAssertTrue(UITestWait.until(5) { ours.label == "Hide Sidebar" }, "\(layout): the sidebar shows")
+        checkToolbar(app, layout: layout, label: "Hide Sidebar")
+        ours.click()
+        XCTAssertTrue(UITestWait.until(5) { ours.label == "Show Sidebar" }, "\(layout): the sidebar hides")
+    }
+
+    private func checkToolbar(_ app: XCUIApplication, layout: String, label: String) {
+        let window = app.windows.firstMatch
+        let state = "\(layout), \(label == "Show Sidebar" ? "sidebar hidden" : "sidebar shown")"
+        // Let the toolbar settle after the change, then keep its picture.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        attachToolbar(window, state)
+
+        // Any button in the title bar that toggles the sidebar: ours
+        // (`sidebarToggle`) or the system one, whatever its label or
+        // identifier on this macOS. Not the sidebar's rows or the collapsed
+        // sidebar's icon strip (`sidebar.…`, `sidebarStrip.…`), lower down.
+        let sidebarish = NSPredicate(format: """
+            (identifier CONTAINS[c] 'sidebar' OR label CONTAINS[c] 'sidebar' OR title CONTAINS[c] 'sidebar')
+            AND NOT (identifier BEGINSWITH 'sidebar.') AND NOT (identifier BEGINSWITH 'sidebarStrip.')
+            """)
+        let top = window.frame.minY + 60
+        let buttons = window.buttons.matching(sidebarish).allElementsBoundByIndex
+            .filter { $0.exists && !$0.frame.isEmpty && $0.frame.minY < top }
+        let found = buttons.map { "\($0.identifier)|\($0.label)" }
+        XCTAssertEqual(buttons.count, 1, "\(state): one sidebar button in the toolbar, found \(found)")
+
+        let ours = app.buttons["sidebarToggle"].firstMatch
+        XCTAssertEqual(ours.label, label, state)
+        XCTAssertTrue(helpTagAppears(over: ours, in: app, record: state), "\(state): no help tag on hover")
+    }
+
+    /// Hovers `button` and waits for a help tag; keeps a screenshot of the
+    /// window with the tag up.
+    private func helpTagAppears(over button: XCUIElement, in app: XCUIApplication,
+                                record name: String) -> Bool {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        button.hover()
+        let appeared = app.descendants(matching: .helpTag).firstMatch.appears(timeout: 5)
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "tooltip, \(name)"
+        shot.lifetime = .keepAlways
+        add(shot)
+        return appeared
+    }
+
+    /// The window's top 60 pt at full width, kept in the result bundle (CI
+    /// uploads it as `sidebar-toolbar-screenshots`).
+    private func attachToolbar(_ window: XCUIElement, _ state: String) {
+        let shot = window.screenshot()
+        var rect = CGRect(origin: .zero, size: shot.image.size)
+        let attachment: XCTAttachment
+        if let cg = shot.image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+           let crop = cg.cropping(to: CGRect(
+               x: 0, y: 0, width: CGFloat(cg.width),
+               height: min(60 * CGFloat(cg.width) / max(window.frame.width, 1), CGFloat(cg.height)))) {
+            attachment = XCTAttachment(image: NSImage(cgImage: crop, size: .zero))
+        } else {
+            attachment = XCTAttachment(screenshot: shot)
+        }
+        attachment.name = "toolbar, \(state)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }

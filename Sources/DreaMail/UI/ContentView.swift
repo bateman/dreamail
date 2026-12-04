@@ -413,8 +413,8 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
-            // Our own sidebar toggle: the system one (removed on each split
-            // view, `mailboxLayout`) has a fixed tooltip without ⌃⌘S.
+            // Our own sidebar toggle: the system one (removed on the sidebar
+            // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
             if layoutMode != .threadFocus {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
@@ -443,13 +443,25 @@ struct ContentView: View {
 
     /// Same writer and animation as ⌃⌘S (View menu) and ←/→. The shortcut is
     /// bound by the menu item only; a second binding here would be ambiguous.
+    ///
+    /// The size of the system toggle it replaces, and of `CalendarPanelButton`:
+    /// 44 x 52 pt. The toolbar adds 4 pt on each side of a plain button (CI:
+    /// a 44 pt label came out 52 pt wide), so the label is 36 pt wide. No
+    /// glass circle of its own: at rest the system toggle shows only its
+    /// symbol on the title bar's band (TopBandSeamUITests failed on a painted
+    /// circle). A default toolbar button with a `Label` came out 47 pt wide.
     private var sidebarToggleButton: some View {
         let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
         return Button {
             withAnimation { sidebarHidden.toggle() }
         } label: {
-            Label(label, systemImage: "sidebar.left")
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 17, weight: .regular))
+                .frame(width: 36, height: 36)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityIdentifier("sidebarToggle")
         .accessibilityLabel(label)
         .help(label, shortcut: .sidebar)
@@ -807,29 +819,43 @@ struct ContentView: View {
         AccessibilityNotification.Announcement(text).post()
     }
 
+    /// The split view's sidebar column. The system sidebar toggle is removed
+    /// HERE, on the sidebar column, as Apple documents for `.sidebarToggle`:
+    /// with the modifier only on the `NavigationSplitView`, the system button
+    /// ("Hide Sidebar", no ⌃⌘S) still showed in the toolbar next
+    /// to ours (owner's report). Ours is `sidebarToggleButton`. Each split
+    /// view keeps the modifier too, for the collapsed sidebar
+    /// (SidebarToggleUITests counts the buttons in every layout).
+    /// The column width stays the outermost modifier, as before: with the
+    /// toolbar modifier outside it the sidebar opened at its minimum width,
+    /// not the ideal, and the 1|2 divider could not move left
+    /// (ChatPanelUITests, train 3).
+    private var sidebarColumn: some View {
+        Sidebar()
+            .toolbar(removing: .sidebarToggle)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+    }
+
     @ViewBuilder
     private func mailboxLayout(_ mode: MailLayoutMode) -> some View {
         switch mode {
         case .list:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } detail: {
                 calendarColumn(listColumnWithSearch)
             }
             .toolbar(removing: .sidebarToggle)
         case .compactDetail:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } detail: {
                 calendarColumn(detailPane(compact: true))
             }
             .toolbar(removing: .sidebarToggle)
         case .threePane:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .doubleColumn)) {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                sidebarColumn
             } content: {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)
