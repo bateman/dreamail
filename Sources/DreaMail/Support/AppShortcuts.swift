@@ -21,6 +21,8 @@ enum AppShortcut: Equatable {
     case askAI
     case calendar
     case chat
+    /// ⌃⌘S: View ▸ Hide / Show Sidebar, as in Mail and Finder.
+    case sidebar
     case signOpenPGP
     case encryptOpenPGP
 
@@ -28,7 +30,7 @@ enum AppShortcut: Equatable {
     static let all: [AppShortcut] = [
         .settings, .account(1), .compose, .syncAll, .commandReturn,
         .focusConversation, .sideBySide, .copyLink, .snippets, .readingPane,
-        .askAI, .calendar, .chat, .signOpenPGP, .encryptOpenPGP,
+        .askAI, .calendar, .chat, .sidebar, .signOpenPGP, .encryptOpenPGP,
     ]
 
     var key: KeyEquivalent {
@@ -44,6 +46,7 @@ enum AppShortcut: Equatable {
         case .askAI: return "m"
         case .calendar: return "k"
         case .chat: return "j"
+        case .sidebar: return "s"
         case .signOpenPGP: return "s"
         case .encryptOpenPGP: return "e"
         }
@@ -53,6 +56,7 @@ enum AppShortcut: Equatable {
         switch self {
         case .sideBySide: return [.command, .shift]
         case .syncAll: return [.command, .shift]
+        case .sidebar: return [.control, .command]
         case .readingPane, .askAI, .calendar, .chat, .signOpenPGP, .encryptOpenPGP:
             return [.command, .option]
         default: return .command
