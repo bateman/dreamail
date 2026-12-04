@@ -218,43 +218,87 @@ final class CalendarCustomRecurrenceTests: XCTestCase {
 
     func testTheDialogOpensOnWhatTheMenuHas() {
         var d = draft()
-        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome), custom { _ in }, "Gmail's defaults")
+        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome),
+                       Custom.Opened(value: custom { _ in }, fromRule: false), "Gmail's defaults")
         d.repeats = .monthly
-        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome), custom {
+        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome), Custom.Opened(value: custom {
             $0.unit = .month
             $0.monthlyOn = .weekday
-        }, "the preset picked")
+        }, fromRule: true), "the preset picked")
         d.repeats = .weekdays
-        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome).weekdays, [1, 2, 3, 4, 5])
+        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome).value.weekdays, [1, 2, 3, 4, 5])
 
         var series = draft()
         series.recurrence = ["EXDATE;TZID=Europe/Rome:20261214T100000", "RRULE:FREQ=DAILY;INTERVAL=2;COUNT=8"]
-        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome), custom {
+        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome).value, custom {
             $0.unit = .day
             $0.interval = 2
             $0.ends = .after(8)
         }, "an existing series' own rule")
-        series.recurrence = ["RRULE:FREQ=DAILY", "RDATE:20261225T100000Z"]
-        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome), custom { _ in },
-                       "dates the dialog cannot hold: its defaults")
         series.custom = custom { $0.unit = .year }
-        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome), series.custom, "the rule made before")
+        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome).value, series.custom,
+                       "the rule made before")
+    }
+
+    /// A finite series never becomes endless unseen: a dialog that cannot
+    /// read the series' rule, or opens on a preset, shows its end.
+    func testASeriesEndIsKeptWhereTheRuleIsNotRead() {
+        var series = draft()
+        series.recurrence = ["RRULE:FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1;COUNT=10"]
+        let opened = Custom.prefill(series, existing: true, zone: rome)
+        XCTAssertFalse(opened.fromRule, "BYSETPOS: the defaults")
+        XCTAssertEqual(opened.value, custom { $0.ends = .after(10) }, "with the series' COUNT")
+        series.recurrence = ["RRULE:FREQ=DAILY;UNTIL=20261231T225959Z"]
+        series.repeatEdited = true
+        series.repeats = .weekly
+        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome).value.ends,
+                       .on(CalendarRecurrenceSplit.Day(year: 2026, month: 12, day: 31)), "a preset picked first")
+        series.recurrence = ["RRULE:FREQ=DAILY"]
+        XCTAssertEqual(Custom.prefill(series, existing: true, zone: rome).value.ends, .never, "an endless series")
+    }
+
+    /// The start moved to a fifth Monday: "the fourth" is no longer listed.
+    func testAFifthWeekdayOpensAsTheLast() {
+        var d = draft()
+        d.custom = custom {
+            $0.unit = .month
+            $0.monthlyOn = .weekday
+        }
+        d.start = date(2026, 11, 30)
+        XCTAssertEqual(Custom.prefill(d, existing: false, zone: rome).value.monthlyOn, .lastWeekday)
     }
 
     func testDoneChangesTheDraftOnlyAfterAChange() {
-        let d = draft()
-        let opened = Custom.prefill(d, existing: true, zone: rome)
-        XCTAssertEqual(Custom.applying(opened, opened: opened, to: d, existing: true), d, "Done without a change")
+        var series = draft()
+        series.recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+        let opened = Custom.prefill(series, existing: true, zone: rome)
+        XCTAssertTrue(opened.fromRule)
+        XCTAssertEqual(Custom.applying(opened.value, opened: opened, to: series, existing: true), series,
+                       "Done on the series' own rule, unchanged")
         let chosen = custom { $0.interval = 2 }
-        let applied = Custom.applying(chosen, opened: opened, to: d, existing: true)
+        let applied = Custom.applying(chosen, opened: opened, to: series, existing: true)
         XCTAssertEqual(applied.custom, chosen)
         XCTAssertTrue(applied.repeatEdited, "an existing event: the whole series (DEC-129)")
-        XCTAssertTrue(CalendarEventBody.repeatChanged(from: d, to: applied), "guests see it: Gmail's prompt")
+        XCTAssertTrue(CalendarEventBody.repeatChanged(from: series, to: applied), "guests see it: Gmail's prompt")
         var preset = draft()
         preset.repeats = .daily
         let fresh = Custom.applying(chosen, opened: opened, to: preset, existing: false)
         XCTAssertEqual(fresh.repeats, .never, "the custom rule replaces the preset")
         XCTAssertFalse(fresh.repeatEdited, "a new event has no series to change")
+    }
+
+    /// As Gmail: Done on the defaults of an event that does not repeat
+    /// makes it repeat weekly on the start's day.
+    func testDoneOnTheDefaultsSetsThem() {
+        for existing in [false, true] {
+            let d = draft()
+            let opened = Custom.prefill(d, existing: existing, zone: rome)
+            XCTAssertFalse(opened.fromRule)
+            let applied = Custom.applying(opened.value, opened: opened, to: d, existing: existing)
+            XCTAssertEqual(applied.custom, custom { _ in }, "existing: \(existing)")
+            XCTAssertEqual(CalendarRepeatMenu.customTitle(applied, calendar: romeCalendar), "Weekly on Monday")
+            XCTAssertEqual(applied.repeatEdited, existing)
+        }
     }
 
     func testANewEventIsInsertedWithTheCustomRule() {

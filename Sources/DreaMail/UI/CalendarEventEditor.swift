@@ -73,7 +73,7 @@ struct CalendarEventEditor: View {
     /// "Custom recurrence" is up, on this rule; the menu's identity, bumped
     /// when "Custom…" is picked.
     @State private var customDialog = false
-    @State private var customOpened: CalendarCustomRecurrence?
+    @State private var customOpened: CalendarCustomRecurrence.Opened?
     @State private var repeatMenuRevision = 0
 
     private enum DateField: String, Identifiable {
@@ -487,6 +487,12 @@ struct CalendarEventEditor: View {
     private func pickRepeat(_ tag: String) {
         switch tag {
         case CalendarRepeatMenu.customTag:
+            // A series' rule is read when the editor opens: until then the
+            // dialog would not know its end (DEC-132).
+            if original?.recurringEventId != nil, draft.recurrence == nil {
+                repeatMenuRevision += 1
+                return
+            }
             customOpened = CalendarCustomRecurrence.prefill(draft, existing: original != nil, zone: calendar.timeZone)
             repeatMenuRevision += 1
             customDialog = true
@@ -509,7 +515,7 @@ struct CalendarEventEditor: View {
     private var customDialogView: some View {
         let opened = customOpened
             ?? CalendarCustomRecurrence.prefill(draft, existing: original != nil, zone: calendar.timeZone)
-        CalendarRecurrenceDialog(value: opened, start: draft.start, zone: calendar.timeZone) { chosen in
+        CalendarRecurrenceDialog(value: opened.value, start: draft.start, zone: calendar.timeZone) { chosen in
             customDialog = false
             customOpened = nil
             guard let chosen else { return }

@@ -222,33 +222,59 @@ struct CalendarCustomRecurrence: Equatable, Sendable {
 
     // MARK: Editor
 
+    /// What the dialog opens on, and whether that is a rule the draft
+    /// already has (Done without a change then changes nothing; on Gmail's
+    /// defaults Done sets them, as Gmail does).
+    struct Opened: Equatable, Sendable {
+        var value: CalendarCustomRecurrence
+        var fromRule: Bool
+    }
+
     /// What the dialog opens on, for the editor's draft: the custom rule
     /// already chosen; else the preset picked (a new event, or an existing
     /// one whose menu changed); else an existing series' own rule; else
-    /// Gmail's defaults. `zone` is the editor's (`CalendarEventEditor`).
-    static func prefill(_ draft: CalendarEventDraft, existing: Bool, zone: TimeZone) -> CalendarCustomRecurrence {
-        if let custom = draft.custom { return custom }
+    /// Gmail's defaults. On an existing series an end is never dropped
+    /// unseen: a value without one takes the series' UNTIL or COUNT, as a
+    /// preset keeps it. `zone` is the editor's (`CalendarEventEditor`).
+    static func prefill(_ draft: CalendarEventDraft, existing: Bool, zone: TimeZone) -> Opened {
+        let seriesRules = (draft.recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
+        if var custom = draft.custom {
+            // The start moved to a fifth weekday: the menu lists "last".
+            if custom.monthlyOn == .weekday, ordinal(of: Day(draft.start, in: zone)) == -1 {
+                custom.monthlyOn = .lastWeekday
+            }
+            return Opened(value: custom, fromRule: true)
+        }
         let line: String?
         if !existing || draft.repeatEdited {
             line = draft.repeats.rule(start: draft.start, calendar: Day.calendar(zone))
         } else {
-            let lines = draft.recurrence ?? []
-            let rules = lines.filter { $0.uppercased().hasPrefix("RRULE:") }
-            let others = lines.filter {
+            let others = (draft.recurrence ?? []).filter {
                 !$0.uppercased().hasPrefix("RRULE:") && !$0.uppercased().hasPrefix("EXDATE")
             }
-            line = rules.count == 1 && others.isEmpty ? rules[0] : nil
+            line = seriesRules.count == 1 && others.isEmpty ? seriesRules[0] : nil
         }
-        return line.flatMap { CalendarCustomRecurrence(rule: $0, start: draft.start, zone: zone) }
-            ?? CalendarCustomRecurrence(start: draft.start, zone: zone)
+        let read = line.flatMap { CalendarCustomRecurrence(rule: $0, start: draft.start, zone: zone) }
+        var value = read ?? CalendarCustomRecurrence(start: draft.start, zone: zone)
+        if existing, value.ends == .never, let end = seriesEnd(seriesRules, zone: zone) { value.ends = end }
+        return Opened(value: value, fromRule: read != nil)
     }
 
-    /// The draft after Done: the rule as chosen, unless it is what the
-    /// dialog opened on (Done without a change changes nothing). On an
-    /// existing event it is a picked rule (DEC-129: the whole series).
-    static func applying(_ chosen: CalendarCustomRecurrence, opened: CalendarCustomRecurrence,
+    /// The end of a series' first rule, in the dialog's terms; nil for
+    /// none, or one the dialog cannot hold.
+    static func seriesEnd(_ rules: [String], zone: TimeZone) -> Ends? {
+        guard let rule = rules.lazy.compactMap(CalendarRecurrenceSplit.Rule.init).first else { return nil }
+        if let raw = rule["UNTIL"] { return CalendarRecurrenceText.untilDay(raw, zone: zone).map { .on($0) } }
+        if let count = rule.count, counts.contains(count) { return .after(count) }
+        return nil
+    }
+
+    /// The draft after Done: the rule as chosen, unless it is a rule the
+    /// draft already had, unchanged. On an existing event it is a picked
+    /// rule (DEC-129: the whole series).
+    static func applying(_ chosen: CalendarCustomRecurrence, opened: Opened,
                          to draft: CalendarEventDraft, existing: Bool) -> CalendarEventDraft {
-        guard chosen != opened else { return draft }
+        guard !(opened.fromRule && chosen == opened.value) else { return draft }
         var d = draft
         d.custom = chosen
         d.repeats = .never
