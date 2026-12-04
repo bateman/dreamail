@@ -147,12 +147,6 @@ final class SignatureMenuUITests: XCTestCase {
         XCTAssertTrue(settings.staticTexts["From Gmail."].appears(timeout: 10))
 
         // A signature copied from Gmail keeps its look when pasted.
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString("<meta charset='utf-8'><!--StartFragment--><div class=\"x\">"
-                             + "<div style=\"color:#1a73e8\"><b>Ada Example</b></div>"
-                             + "<div>Example Lab</div></div><!--EndFragment-->", forType: .html)
-        pasteboard.setString("Ada Example\nExample Lab", forType: .string)
         let new = settings.descendants(matching: .any)
             .matching(identifier: "settings.signatures.new").firstMatch
         XCTAssertTrue(new.appears(timeout: 5))
@@ -165,6 +159,20 @@ final class SignatureMenuUITests: XCTestCase {
         let editor = inner.exists ? inner : app.sheets.firstMatch.textViews.firstMatch
         XCTAssertTrue(editor.appears(timeout: 5))
         editor.click()
+        // ⌘V goes to the first responder: wait until the editor is it, then
+        // write the pasteboard, so nothing between the write and the paste
+        // can replace it.
+        XCTAssertTrue(UITestWait.until(5) {
+            (editor.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
+        }, "the signature editor has the keyboard focus before the paste")
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("""
+            <meta charset='utf-8'><!--StartFragment--><div class="x">\
+            <div style="color:#1a73e8"><b>Ada Example</b></div>\
+            <div>Example Lab</div></div><!--EndFragment-->
+            """, forType: .html)
+        pasteboard.setString("Ada Example\nExample Lab", forType: .string)
         app.typeKey("v", modifierFlags: .command)
         let look = app.descendants(matching: .any)
             .matching(identifier: "settings.signatures.look").firstMatch
