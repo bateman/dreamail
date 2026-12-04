@@ -259,6 +259,15 @@ final class GmailSMTPTests: XCTestCase {
         XCTAssertTrue(server.closed)
     }
 
+    /// A quoted name with an escaped quote and a comma is one mailbox, as
+    /// the header shows it: a quote-toggling split made it three RCPT TOs,
+    /// one of them a recipient no header named.
+    func testEscapedQuoteInANameAddsNoHiddenRecipient() throws {
+        let to = #"To: "<a@example.com>\", hidden@example.net, \"y" <good@example.com>"#
+        let raw = Data("From: a@example.com\r\n\(to)\r\n\r\nx".utf8)
+        XCTAssertEqual(try GmailSMTP.envelope(of: raw).recipients, ["good@example.com"])
+    }
+
     func testNoRecipientsAndBadAddressesAreRefused() {
         let none = Data("From: a@example.com\r\nTo: \r\n\r\nx".utf8)
         XCTAssertThrowsError(try GmailSMTP.envelope(of: none)) {
