@@ -107,10 +107,11 @@ final class OlderMailOnScrollUITests: XCTestCase {
             // breadcrumbs (UI tests only), the scroll entries and their stacks.
             let log = NSPasteboard(name: NSPasteboard.Name("io.github.bateman.dreamail.uitest.breadcrumbs"))
                 .string(forType: .string) ?? "(no breadcrumbs)"
-            let entries = log.components(separatedBy: "=== ").filter { $0.hasPrefix("list ") }
-            let first = entries.firstIndex { $0.hasPrefix("list scroll to top") } ?? 0
-            let tail = "\(entries.count) list entries\n=== "
-                + entries.dropFirst(first).prefix(5).joined(separator: "=== ")
+            let entries = log.components(separatedBy: "=== ")
+                .filter { $0.hasPrefix("list ") || $0.hasPrefix("sidebar press") || $0.hasPrefix("sidebar reselect") }
+            let first = entries.lastIndex { $0.hasPrefix("sidebar press") } ?? 0
+            let tail = "\(entries.count) entries\n=== "
+                + entries.dropFirst(first).prefix(6).joined(separator: "=== ")
             XCTFail("the list is not back at the top after a click on the current folder "
                     + "(bar \(String(describing: position()))). Breadcrumbs:\n\(tail.prefix(6_000))")
         }

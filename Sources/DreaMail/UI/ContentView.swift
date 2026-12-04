@@ -2053,14 +2053,6 @@ struct Sidebar: View {
                 store.goTo(new)
                 return
             }
-            // The current folder clicked again: back to the top, as Gmail
-            // (`goTo`). Only a real click on the sidebar: macOS 27 also
-            // writes back the selection the list already has, during clicks
-            // elsewhere too.
-            if new == store.highlightedView {
-                if SidebarSelectionBand.isSidebarClick(NSApp.currentEvent) { store.goTo(new) }
-                return
-            }
             store.selectedView = new
         })
     }
@@ -2236,7 +2228,10 @@ struct Sidebar: View {
                 Color.mailSidebar
                 // Into the column's safe-area margin like the colour above it
                 // (CI, macOS 26.7.2: the column starts at x 64, the list at 72).
-                SidebarSelectionBand(accent: accent)
+                // A click on the current row: back to the top, as Gmail.
+                SidebarSelectionBand(accent: accent, onReselect: {
+                    if let view = store.highlightedView { store.goTo(view) }
+                })
                     .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
