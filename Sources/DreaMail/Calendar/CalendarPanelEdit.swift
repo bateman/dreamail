@@ -742,9 +742,9 @@ extension CalendarIntegration {
             // The split rewrites the series and its guest list: the
             // organizer's alone (a guest would become the new series'
             // organizer), and only with the whole guest list in hand.
-            guard let source = sourceCalendar, p.editFields, event.organizerIsSelf,
-                  !event.attendeesOmitted, !event.guestsHidden else {
-                return .refused(p.note ?? Self.notAllowedMessage)
+            guard let source = sourceCalendar, p.editFields else { return .refused(p.note ?? Self.notAllowedMessage) }
+            guard event.organizerIsSelf, !event.attendeesOmitted, !event.guestsHidden else {
+                return .refused(Self.splitGuestMessage)
             }
             return await updateFollowing(event, seriesId: seriesId, from: old, to: draft, guests: guests,
                                          meet: meet, notify: notify, setup: setup, calendar: source,
@@ -1077,7 +1077,7 @@ extension CalendarIntegration {
         panelRevision += 1
     }
 
-    private func panelCalendar(_ accountId: String, _ calendarId: String) async -> CalendarPanelCalendarRecord? {
+    func panelCalendar(_ accountId: String, _ calendarId: String) async -> CalendarPanelCalendarRecord? {
         try? await deps.database().read {
             try CalendarPanelCalendarRecord.fetchOne($0, key: ["accountId": accountId, "calendarId": calendarId])
         }

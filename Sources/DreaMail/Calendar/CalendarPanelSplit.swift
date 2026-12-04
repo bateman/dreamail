@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 
 // "This and following events" (PR 5 of `docs/calendar-side-panel-analysis.md`,
 // §10.5), as Google Calendar web does it: the Calendar API has no
@@ -31,6 +30,8 @@ extension CalendarIntegration {
         + "Use Google Calendar."
     static let splitNotUndoneMessage = "The following events were saved as a new series, but the original "
         + "series could not be ended. Check Google Calendar."
+    static let meetNotKeptMessage = "Saved, but the new series has no video link. Add one in Google Calendar."
+    static let splitGuestMessage = "Only the organizer can change this and the following events."
     static let splitLeftoversMessage = "Saved. Some changed events after it are still in Google Calendar."
 
     /// How far ahead a split looks for deleted and changed instances (the
@@ -64,7 +65,7 @@ extension CalendarIntegration {
         guard let instance = try? await api.event(calendarId: event.calendarId, eventId: event.eventId),
               let master = try? await api.event(calendarId: event.calendarId, eventId: seriesId),
               let original = instance.originalStartTime, let first = master.start else { return unknown }
-        let calendarZone = await panelCalendarZone(event)
+        let calendarZone = await panelCalendar(event.accountId, event.calendarId)?.timeZone
         let zone = Self.seriesZone(master, calendarZone: calendarZone)
         guard let day = Self.splitDay(original, zone: zone), let firstDay = Self.splitDay(first, zone: zone),
               let from = Self.splitInstant(original, zone: zone) else { return unknown }
@@ -106,7 +107,9 @@ extension CalendarIntegration {
             context = try await splitContext(event, seriesId: seriesId, client: api, calendar: calendar,
                                              zone: zone)
             let excluded = try await cancelledDays(event, seriesId: seriesId, context: context, client: api)
-            plan = try CalendarRecurrenceSplit.plan(context.series, split: context.split,
+            var split = context.split
+            split.currentDay = Self.newStart(old, zone: zone).day
+            plan = try CalendarRecurrenceSplit.plan(context.series, split: split,
                                                     new: Self.newStart(draft, zone: zone), excluded: excluded)
         } catch let problem as CalendarRecurrenceSplit.Problem {
             return .refused(Self.message(for: problem))
@@ -133,7 +136,7 @@ extension CalendarIntegration {
                                          sendUpdates: notify, conference: false)
         } catch {
             switch await trimOutcome(error, calendarId: event.calendarId, seriesId: seriesId, lines: plan.old,
-                                     client: api) {
+                                     before: context.series.recurrence, client: api) {
             case .ended:
                 break
             case .unknown:
@@ -190,7 +193,7 @@ extension CalendarIntegration {
                                          sendUpdates: notify, conference: false)
         } catch {
             switch await trimOutcome(error, calendarId: event.calendarId, seriesId: seriesId, lines: plan.old,
-                                     client: api) {
+                                     before: context.series.recurrence, client: api) {
             case .ended: break
             case .unknown:
                 await panelRefresh(accountId: event.accountId, window: window, zone: zone)
@@ -274,7 +277,8 @@ extension CalendarIntegration {
                                                  conference: made.conference)
             } catch CalendarError.http(let code, _) where made.conference && (code == 400 || code == 403) {
                 body["conferenceData"] = nil
-                if meetAsked { message = Self.meetFailedMessage }
+                // A new link asked for, or the series' own, not kept.
+                message = meetAsked ? Self.meetFailedMessage : Self.meetNotKeptMessage
                 return try await api.insertEvent(calendarId: calendarId, body: Self.json(body), sendUpdates: notify,
                                                  conference: false)
             }
@@ -292,12 +296,15 @@ extension CalendarIntegration {
     enum TrimOutcome { case ended, notEnded, unknown }
 
     /// After a failed patch of the master: a refusal Google answered (4xx)
-    /// did not go; otherwise the master is read back.
+    /// did not go; otherwise the master is read back: the lines sent mean
+    /// ended, the lines read before mean unchanged, anything else (Google
+    /// may write them its own way) is unknown and nothing is undone.
     private func trimOutcome(_ error: Error, calendarId: String, seriesId: String, lines: [String],
-                             client api: CalendarClient) async -> TrimOutcome {
+                             before: [String], client api: CalendarClient) async -> TrimOutcome {
         guard Self.mayHaveGone(error) else { return .notEnded }
         guard let master = try? await api.event(calendarId: calendarId, eventId: seriesId) else { return .unknown }
-        return master.recurrence == lines ? .ended : .notEnded
+        if master.recurrence == lines { return .ended }
+        return master.recurrence == before ? .notEnded : .unknown
     }
 
     /// Events of the old series Google still lists from the split on, once
@@ -361,12 +368,6 @@ extension CalendarIntegration {
                      zone: own)
     }
 
-    private func panelCalendarZone(_ event: CalendarPanelEventRecord) async -> String? {
-        try? await deps.database().read {
-            try CalendarPanelCalendarRecord.fetchOne($0, key: ["accountId": event.accountId,
-                                                               "calendarId": event.calendarId])?.timeZone
-        }
-    }
 }
 
 /// What the series dialog offers (`panelFollowingOffer`).
@@ -402,8 +403,8 @@ extension CalendarEventBody {
         var changes = patch(from: old, to: new, displayZone: displayZone, requestId: requestId)
         changes["start"] = nil
         changes["end"] = nil
-        // A cleared colour is the calendar's: nothing to copy.
-        for (key, value) in changes where !(value is NSNull) { body[key] = value }
+        // A cleared colour is the calendar's: the instance's is not copied.
+        for (key, value) in changes { body[key] = value is NSNull ? nil : value }
         body["id"] = id
         body["start"] = time(new.start, allDay: new.isAllDay, eventZone: new.timeZone, displayZone: displayZone,
                              clearing: false)

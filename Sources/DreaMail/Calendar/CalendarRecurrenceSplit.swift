@@ -341,6 +341,10 @@ enum CalendarRecurrenceSplit {
         var originalStart: Date
         /// Its original day in the series' zone.
         var originalDay: Day
+        /// The day it is on now, if it was moved on its own: a new day is
+        /// measured from here (an unchanged day moves no rule). Nil: the
+        /// original day.
+        var currentDay: Day? = nil
     }
 
     /// The new series' first event, as the user saved it.
@@ -373,18 +377,28 @@ enum CalendarRecurrenceSplit {
         guard Rule.frequencies.contains(rule.freq), !rule.subDaily else { throw Problem.unsupported }
         let original = rule
 
+        // The old series ends before the instance, or before the new
+        // series' start if that is earlier: never the same days twice.
+        var cut = split.originalStart
+        var cutDay = split.originalDay
+        if let start {
+            let newInstant = start.day.date(at: start.clock ?? (0, 0, 0), in: start.clock == nil ? series.zone
+                                                                                    : start.zone)
+            if let newInstant, newInstant < cut { cut = newInstant }
+            cutDay = min(cutDay, Day(cut, in: series.zone), start.day)
+            guard cutDay > series.firstDay else { throw Problem.dayChange }
+        }
         rule["COUNT"] = nil
-        rule["UNTIL"] = series.isAllDay ? split.originalDay.adding(days: -1).description
-            : utc(split.originalStart.addingTimeInterval(-1))
+        rule["UNTIL"] = series.isAllDay ? cutDay.adding(days: -1).description : utc(cut.addingTimeInterval(-1))
         let old = [rule.line] + others
         guard let start else { return Plan(old: old, new: nil) }
 
-        let shift = start.day.ordinal - split.originalDay.ordinal
+        let shift = start.day.ordinal - (split.currentDay ?? split.originalDay).ordinal
         var next = try remap(original, shift: shift, to: start.day)
         if original["COUNT"] != nil {
             guard original.supported, let count = original.count,
                   let before = expand(original, start: series.firstDay, limit: count + 1,
-                                      while: { $0 < split.originalDay }) else { throw Problem.unsupported }
+                                      while: { $0 < cutDay }) else { throw Problem.unsupported }
             // The instance exists, so it is within COUNT.
             next["COUNT"] = String(max(count - before.count, 1))
         }

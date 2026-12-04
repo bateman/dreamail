@@ -185,6 +185,30 @@ final class CalendarRecurrenceSplitTests: XCTestCase {
                        ["RRULE:FREQ=DAILY;INTERVAL=2"])
     }
 
+    /// Moved before its own day: the old series ends before the new start,
+    /// so no day is in both series.
+    func testAnEarlierNewStartEndsTheOldSeriesThere() throws {
+        let s = series(["RRULE:FREQ=DAILY;COUNT=10"], first: "20261125")
+        let plan = try Split.plan(s, split: split("20261201"), new: timed("20261129"))
+        XCTAssertEqual(plan.old, ["RRULE:FREQ=DAILY;UNTIL=20261129T075959Z"], "ends before 29 November")
+        XCTAssertEqual(plan.new, ["RRULE:FREQ=DAILY;COUNT=6"], "25–28 November stay with the old series")
+        XCTAssertThrowsError(try Split.plan(s, split: split("20261201"), new: timed("20261125"))) {
+            XCTAssertEqual($0 as? Split.Problem, .dayChange, "the old series would be empty")
+        }
+    }
+
+    /// An event moved on its own (Monday to Tuesday) and renamed: its day
+    /// did not change in this edit, so the rule keeps its weekday.
+    func testAnEventMovedOnItsOwnKeepsTheRule() throws {
+        let s = series(["RRULE:FREQ=WEEKLY;BYDAY=MO"], first: "20261005")
+        var moved = split("20261207")
+        moved.currentDay = day("20261208")
+        let plan = try Split.plan(s, split: moved, new: timed("20261208"))
+        XCTAssertEqual(plan.new, ["RRULE:FREQ=WEEKLY;BYDAY=MO"])
+        XCTAssertEqual(try Split.plan(s, split: moved, new: timed("20261209")).new, ["RRULE:FREQ=WEEKLY;BYDAY=TU"],
+                       "one more day in this edit: Monday becomes Tuesday")
+    }
+
     // MARK: Exceptions
 
     /// The series' own EXDATEs after the split, and its deleted instances

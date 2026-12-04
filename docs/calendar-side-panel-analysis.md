@@ -922,8 +922,9 @@ events for any daily or longer rule); the new series starts at the
 edited instance with the same rule, `COUNT` recounted (`COUNT` less the
 rule's events before the split, EXDATE not subtracted, RFC 5545), a
 former `UNTIL` carried to the end of the same last day in the new
-series' form (DATE or UTC), all-day ↔ timed allowed. A new day moves
-the rule with it: every `BYDAY` weekday of a weekly rule, the
+series' form (DATE or UTC), all-day ↔ timed allowed. A new day (measured from the day the
+instance is on now, so renaming an event moved on its own moves no
+rule) moves the rule with it: every `BYDAY` weekday of a weekly rule, the
 `BYMONTHDAY` or the `nBYDAY` (`-1` kept as last) of a monthly one;
 anything else (several month days, a yearly date, `BYMONTH`) is refused
 with "use Google Calendar". Rules are expanded (to recount `COUNT`)
@@ -947,10 +948,15 @@ HTML, with reminders, visibility, guest settings and the Meet link;
 then the master and its ETag); then `events.insert` of the new series
 (client-made id, the guest prompt's `sendUpdates`, guests' answers
 reset, the user's own kept), then `events.patch` of the master's
-`recurrence` alone under its ETag. If the patch is refused, the new
+`recurrence` alone under its ETag; a new start earlier than the
+instance's own ends the old series before that start instead (refused
+if the old series would be left empty), so no day is in both. A Meet
+link Google refuses to copy is dropped and the panel says so. If the patch is refused, the new
 series is deleted again (same `sendUpdates`) and the panel says why
 (412: changed elsewhere); if its outcome is unknown (timeout, 5xx), the
-master is read back: ended counts as saved, unchanged is undone; a
+master is read back: the lines sent count as saved, the lines read
+before as unchanged (undone), anything else as unknown (nothing undone,
+"Couldn't confirm the change"); a
 failed undo says "The following events were saved as a new series, but
 the original series could not be ended. Check Google Calendar." Last,
 events Google still lists under the old series from the split on

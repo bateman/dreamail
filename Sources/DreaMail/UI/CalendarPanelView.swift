@@ -82,6 +82,8 @@ struct CalendarPanelView: View {
     /// Events after this one changed on their own (DEC-126): the dialog
     /// warns that the split does not keep their changes.
     @State private var followingChanged: Int?
+    /// Google is being asked what the dialog offers: another write waits.
+    @State private var askingScope = false
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
@@ -361,6 +363,10 @@ struct CalendarPanelView: View {
             proceed(write)
             return
         }
+        guard !askingScope else {
+            cancelScope(write)
+            return
+        }
         opened = nil
         scopeChoice = nil
         followingOffered = false
@@ -368,7 +374,8 @@ struct CalendarPanelView: View {
         let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
         let splittable: Bool
         switch write.kind {
-        case .update: splittable = p.editFields && record.organizerIsSelf && !record.attendeesOmitted
+        case .update:
+            splittable = p.editFields && record.organizerIsSelf && !record.attendeesOmitted && !record.guestsHidden
         case .delete: splittable = p.delete && !p.deleteRemovesOwnCopyOnly
         case .create, .respond: splittable = false
         }
@@ -378,8 +385,10 @@ struct CalendarPanelView: View {
             return
         }
         let isOffline = offline
+        askingScope = true
         Task {
             let offer = await integration.panelFollowingOffer(record, offline: isOffline)
+            askingScope = false
             followingOffered = offer.offered
             followingChanged = offer.changedAfter
             scopeQuestion = write

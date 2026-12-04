@@ -88,6 +88,12 @@ private final class SplitState: @unchecked Sendable {
         get { lock.withLock { _patchStatus } }
         set { lock.withLock { _patchStatus = newValue } }
     }
+    /// Google stores the rule's parts in another order.
+    private var _reorders = false
+    var reorders: Bool {
+        get { lock.withLock { _reorders } }
+        set { lock.withLock { _reorders = newValue } }
+    }
     var appliedBeforeFailing: Bool {
         get { lock.withLock { _appliedBeforeFailing } }
         set { lock.withLock { _appliedBeforeFailing = newValue } }
@@ -165,7 +171,10 @@ final class CalendarPanelSplitTests: XCTestCase {
                 return (200, String(decoding: data, as: UTF8.self), [:])
             case ("PATCH", "s"):
                 if state.appliedBeforeFailing {
-                    state.recurrence = body?["recurrence"] as? [String] ?? state.recurrence
+                    let lines = body?["recurrence"] as? [String] ?? state.recurrence
+                    state.recurrence = state.reorders ? lines.map {
+                        "RRULE:" + $0.dropFirst(6).split(separator: ";").reversed().joined(separator: ";")
+                    } : lines
                 }
                 guard state.patchStatus == 200 else {
                     return (state.patchStatus, #"{"error":{"errors":[{"reason":"conditionNotMet"}]}}"#, [:])
@@ -301,6 +310,17 @@ final class CalendarPanelSplitTests: XCTestCase {
         XCTAssertEqual(r2, saved)
         XCTAssertFalse(writes(h2).contains { $0.httpMethod == "DELETE" }, "Google ended the rule: nothing undone")
         XCTAssertEqual(h2.state.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261201T115959Z"])
+
+        // Ended, but written Google's own way: neither the lines sent nor
+        // those before. Unknown: nothing is undone, the panel says so.
+        let h3 = try await harness()
+        let instance3 = try cached(h3, SplitFixture.instanceId)
+        h3.state.patchStatus = 503
+        h3.state.appliedBeforeFailing = true
+        h3.state.reorders = true
+        let r3 = await update(h3, instance3, edited(instance3))
+        XCTAssertEqual(r3, .refused(CalendarIntegration.unconfirmedMessage))
+        XCTAssertFalse(writes(h3).contains { $0.httpMethod == "DELETE" }, "the new series is never deleted on a guess")
     }
 
     func testARefusedInsertWritesNothingElse() async throws {
