@@ -1,5 +1,4 @@
 import XCTest
-@testable import DreaMail
 
 /// "This and following events" (PR 5, §10.5): the pure RRULE split. The old
 /// series ends before the chosen instance (`UNTIL`: UTC for a timed series,
