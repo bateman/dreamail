@@ -140,7 +140,7 @@ final class CalendarEventFormTests: XCTestCase {
         XCTAssertEqual(CalendarTimeChoices.length(from: start, to: start.addingTimeInterval(2 * 3_600)), "(2 hrs)")
     }
 
-    func testAZoneChangeIsSavedAndRefusedOnASeriesPath() {
+    func testAZoneChangeKeepsTheClockTimeAsGoogleCalendar() {
         let old = CalendarEventDraft(accountId: "you@example.com", calendarId: "you@example.com",
                                      start: date("2026-12-04T09:00:00Z"), end: date("2026-12-04T10:00:00Z"),
                                      timeZone: "Europe/Rome")
@@ -156,6 +156,13 @@ final class CalendarEventFormTests: XCTestCase {
         var allDayNew = allDay
         allDayNew.timeZone = "America/New_York"
         XCTAssertFalse(CalendarEventBody.zoneChanged(from: allDay, to: allDayNew), "an all-day event has no zone")
+        // As Google Calendar: 10:00 Rome becomes 10:00 New York, same day.
+        let moved = CalendarZoneChoices.moving(old, to: "America/New_York")
+        XCTAssertEqual(moved.timeZone, "America/New_York")
+        XCTAssertEqual(moved.start, date("2026-12-04T14:00:00Z"), "09:00Z is 10:00 in Rome; 10:00 in New York")
+        XCTAssertEqual(moved.end, date("2026-12-04T15:00:00Z"), "the length is kept")
+        let allDayMoved = CalendarZoneChoices.moving(allDay, to: "America/New_York")
+        XCTAssertEqual(allDayMoved.start, allDay.start, "an all-day event keeps its days")
         let regions = CalendarZoneChoices.regions(["Europe/Rome", "America/New_York", "Europe/Berlin", "UTC"])
         XCTAssertEqual(regions.map(\.0), ["America", "Europe"])
         XCTAssertEqual(regions.last?.1, ["Europe/Berlin", "Europe/Rome"])
@@ -175,6 +182,9 @@ final class CalendarEventFormTests: XCTestCase {
         XCTAssertEqual(find("", "https://demo.webex.com/meet/sample")?.service, "Webex")
         XCTAssertEqual(find("https://zoom.us/j/1", "https://teams.microsoft.com/l/x")?.service, "Zoom",
                        "the place first")
+        XCTAssertEqual(find("https://whereby.com/demo-room", "")?.service, "Whereby",
+                       "every service the invitation card knows")
+        XCTAssertNil(find("https://maps.example.com/place?q=room", ""), "a link that is no meeting")
         for bad in [
             "http://zoom.us/j/1234567890",          // not https
             "https://zoom.us.example.com/j/1",      // look-alike: zoom.us is a subdomain here

@@ -162,7 +162,11 @@ enum CalendarTimeChoices {
 enum CalendarZoneChoices {
     /// The zones by region ("Europe" → ["Europe/Rome", …]), for the time
     /// zone link's menu: Google's list is a long one too.
-    static func regions(_ identifiers: [String] = TimeZone.knownTimeZoneIdentifiers) -> [(String, [String])] {
+    /// Built once: the menu would otherwise group ~600 names on every
+    /// keystroke in the editor.
+    static let all = regions(TimeZone.knownTimeZoneIdentifiers)
+
+    static func regions(_ identifiers: [String]) -> [(String, [String])] {
         let grouped = Dictionary(grouping: identifiers.filter { $0.contains("/") }) {
             String($0.prefix { $0 != "/" })
         }
@@ -170,9 +174,37 @@ enum CalendarZoneChoices {
     }
 }
 
+extension CalendarZoneChoices {
+    /// A timed event moved to another zone as Google Calendar does: its
+    /// start and end keep their clock time and date, now in `id`. An
+    /// all-day event only takes the zone (it has no time).
+    static func moving(_ draft: CalendarEventDraft, to id: String,
+                       fallback: TimeZone = .current) -> CalendarEventDraft {
+        var moved = draft
+        moved.timeZone = id
+        guard !draft.isAllDay, let target = TimeZone(identifier: id) else { return moved }
+        let source = TimeZone(identifier: draft.timeZone) ?? fallback
+        moved.start = CalendarEventDraft.sameClock(draft.start, from: source, to: target)
+        moved.end = CalendarEventDraft.sameClock(draft.end, from: source, to: target)
+        return moved
+    }
+}
+
+extension CalendarEventDraft {
+    /// The same date and clock time as `date` in `from`, read in `to`.
+    static func sameClock(_ date: Date, from: TimeZone, to: TimeZone) -> Date {
+        var source = Calendar(identifier: .gregorian)
+        source.timeZone = from
+        var target = Calendar(identifier: .gregorian)
+        target.timeZone = to
+        let parts = source.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        return target.date(from: parts) ?? date
+    }
+}
+
 // MARK: - Meeting link pasted in the place or description
 
-/// A Zoom, Teams, Meet or Webex link someone pasted into an event's place
+/// A Zoom, Teams, Meet, Webex (or other known conferencing) link someone pasted into an event's place
 /// or description, joined from a "Join with …" button as Gmail does for a
 /// conference. Recognised with the invitation card's rules
 /// (`CalendarMeetingLink`): plain `https` only, on the service's own domain
@@ -184,22 +216,28 @@ enum CalendarPastedMeeting {
         let url: URL
     }
 
-    static let services: [(domain: String, name: String)] = [
-        ("zoom.us", "Zoom"), ("zoomgov.com", "Zoom"),
-        ("teams.microsoft.com", "Microsoft Teams"), ("teams.live.com", "Microsoft Teams"),
-        ("meet.google.com", "Google Meet"), ("webex.com", "Webex"),
+    /// Names for the services `CalendarMeetingLink.conferencingDomains`
+    /// recognises; another one is named by its domain.
+    static let names = [
+        "zoom.us": "Zoom", "zoomgov.com": "Zoom", "teams.microsoft.com": "Microsoft Teams",
+        "teams.live.com": "Microsoft Teams", "meet.google.com": "Google Meet", "webex.com": "Webex",
+        "gotomeeting.com": "GoTo Meeting", "meet.goto.com": "GoTo Meeting", "whereby.com": "Whereby",
+        "meet.jit.si": "Jitsi Meet", "chime.aws": "Amazon Chime", "bluejeans.com": "BlueJeans",
     ]
 
+    /// The service's name for a conferencing link; nil for any other link.
     static func service(of link: String) -> String? {
-        guard let host = URLComponents(string: link)?.host?.lowercased() else { return nil }
-        return services.first { host == $0.domain || host.hasSuffix("." + $0.domain) }?.name
+        guard let host = URLComponents(string: link)?.host?.lowercased(),
+              let domain = CalendarMeetingLink.conferencingDomains.first(where: {
+                  host == $0 || host.hasSuffix("." + $0)
+              }) else { return nil }
+        return names[domain] ?? domain
     }
 
     /// The first meeting link in the place, else in the description.
     static func find(location: String, details: String) -> Join? {
-        let known: (String) -> Bool = { service(of: $0) != nil }
-        guard let link = CalendarMeetingLink.firstURL(in: location, where: known)
-                ?? CalendarMeetingLink.firstURL(in: details, where: known),
+        guard let link = CalendarMeetingLink.firstURL(in: location, where: CalendarMeetingLink.isConferencing)
+                ?? CalendarMeetingLink.firstURL(in: details, where: CalendarMeetingLink.isConferencing),
               let url = URL(string: link), let name = service(of: link) else { return nil }
         return Join(service: name, url: url)
     }

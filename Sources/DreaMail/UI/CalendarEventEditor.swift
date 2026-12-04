@@ -52,7 +52,13 @@ struct CalendarEventEditor: View {
         var id: String { rawValue }
     }
 
-    private var calendar: Calendar { Calendar.current }
+    /// A timed event's days and times are shown and picked in its own zone,
+    /// as Google Calendar's editor; an all-day event's in the Mac's.
+    private var calendar: Calendar {
+        var c = Calendar.current
+        if !draft.isAllDay { c.timeZone = zone }
+        return c
+    }
     private var width: CGFloat { full ? 460 : 380 }
     /// The fixed icon column, as `TokenAddressField`'s label column.
     private static let iconColumn: CGFloat = 30
@@ -186,7 +192,7 @@ struct CalendarEventEditor: View {
     private func dateChip(_ field: DateField) -> some View {
         let date = field == .start ? draft.start : (draft.isAllDay ? lastDay : draft.end)
         return Button { datePicked = field } label: {
-            chip { Text(date.formatted(.dateTime.weekday(.wide).month(.wide).day())) }
+            chip { Text(date.formatted(dayStyle)) }
         }
         .buttonStyle(.plain)
         .help(field == .start ? "Start date" : "End date")
@@ -222,7 +228,17 @@ struct CalendarEventEditor: View {
         }
     }
 
-    private func clock(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+    private var dayStyle: Date.FormatStyle {
+        var style = Date.FormatStyle.dateTime.weekday(.wide).month(.wide).day()
+        style.timeZone = calendar.timeZone
+        return style
+    }
+
+    private func clock(_ date: Date) -> String {
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = calendar.timeZone
+        return date.formatted(style)
+    }
 
     private var startMenu: some View {
         Menu {
@@ -265,12 +281,22 @@ struct CalendarEventEditor: View {
 
     private var allDayBinding: Binding<Bool> {
         Binding(get: { draft.isAllDay }, set: { allDay in
-            let day = calendar.startOfDay(for: draft.start)
+            let mac = Calendar.current
             if allDay {
+                // The day as shown (the event's zone), as a midnight on the Mac.
+                var parts = calendar.dateComponents([.year, .month, .day], from: draft.start)
+                parts.timeZone = mac.timeZone
+                let day = mac.date(from: parts) ?? mac.startOfDay(for: draft.start)
                 draft.start = day
-                draft.end = calendar.date(byAdding: .day, value: 1, to: day) ?? draft.end
+                draft.end = mac.date(byAdding: .day, value: 1, to: day) ?? draft.end
             } else {
-                draft.start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+                // 9:00 of that day in the event's zone.
+                var timed = mac
+                timed.timeZone = zone
+                var parts = mac.dateComponents([.year, .month, .day], from: draft.start)
+                parts.hour = 9
+                parts.timeZone = zone
+                draft.start = timed.date(from: parts) ?? draft.start
                 draft.end = draft.start.addingTimeInterval(CalendarPanelNewEvent.defaultLength)
             }
             draft.isAllDay = allDay
@@ -279,19 +305,21 @@ struct CalendarEventEditor: View {
 
     // MARK: Time zone and repeat
 
-    private var zone: TimeZone { TimeZone(identifier: draft.timeZone) ?? calendar.timeZone }
+    private var zone: TimeZone { TimeZone(identifier: draft.timeZone) ?? Calendar.current.timeZone }
 
-    /// "(GMT+01) Europe/Rome", a link to the zones: the times stay the
-    /// same instants and are saved in the zone chosen. A recurring event's
-    /// zone is changed in Google Calendar.
+    /// "(GMT+01) Europe/Rome", a link to the zones: as Google Calendar,
+    /// the times keep their clock (10:00 stays 10:00) in the zone chosen.
+    /// A recurring event's zone is changed in Google Calendar.
     private var zoneLink: some View {
         Menu {
-            let mac = calendar.timeZone.identifier
-            Button("Mac's time zone (\(mac))") { draft.timeZone = mac }
+            let mac = Calendar.current.timeZone.identifier
+            Button("Mac's time zone (\(mac))") { draft = CalendarZoneChoices.moving(draft, to: mac) }
             Divider()
-            ForEach(CalendarZoneChoices.regions(), id: \.0) { entry in
+            ForEach(CalendarZoneChoices.all, id: \.0) { entry in
                 Menu(entry.0) {
-                    ForEach(entry.1, id: \.self) { id in Button(id) { draft.timeZone = id } }
+                    ForEach(entry.1, id: \.self) { id in
+                        Button(id) { draft = CalendarZoneChoices.moving(draft, to: id) }
+                    }
                 }
             }
         } label: {
@@ -307,13 +335,6 @@ struct CalendarEventEditor: View {
         .help(original?.recurringEventId != nil ? CalendarEventBody.seriesZoneMessage : "Time zone")
         .accessibilityLabel("Time zone: \(zone.identifier)")
         .accessibilityIdentifier("calendarEditorZone")
-    }
-
-    /// Where the new event's rule is expanded (`CalendarEventBody.insert`).
-    private var ruleCalendar: Calendar {
-        var c = calendar
-        if !draft.isAllDay { c.timeZone = zone }
-        return c
     }
 
     /// Google's "Does not repeat" menu. A new event only; an existing one
@@ -336,7 +357,7 @@ struct CalendarEventEditor: View {
         } else {
             Picker("Repeat", selection: $draft.repeats) {
                 ForEach(CalendarRepeat.allCases, id: \.self) { option in
-                    Text(option.title(start: draft.start, calendar: ruleCalendar)).tag(option)
+                    Text(option.title(start: draft.start, calendar: calendar)).tag(option)
                 }
             }
             .labelsHidden()

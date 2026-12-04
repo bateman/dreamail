@@ -343,7 +343,8 @@ final class CalendarPanelEditTests: XCTestCase {
     /// A write of the panel's after the pending one wins over the re-read.
     func testAMeetReReadNeverOverwritesALaterWrite() async throws {
         let h = try await harness()
-        h.integration.meetFollowUpDelays = [0.05]
+        // Long enough for the rename to be cached before the re-read lands.
+        h.integration.meetFollowUpDelays = [0.3]
         let reads = MeetReads()
         let base = h.net.respond
         var d = draft()
@@ -371,7 +372,10 @@ final class CalendarPanelEditTests: XCTestCase {
             return base(request, index)
         }
         _ = await update(h, first, renamed)
-        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(try cached(h, id).etag, "\"etag-new\"", "the rename is cached before the re-read")
+        XCTAssertEqual(reads.count, 0)
+        for _ in 0..<200 where reads.count == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(reads.count, 1, "the link was read again once")
         XCTAssertEqual(try cached(h, id).title, "Renamed", "the later write stays")
     }
@@ -878,10 +882,6 @@ final class CalendarPanelEditTests: XCTestCase {
     }
 
     func testGuestAddresses() {
-        XCTAssertEqual(CalendarEventBody.addresses("A@Example.com, b@example.com;\nZoe Doe <z@example.com> a@example.com"),
-                       ["a@example.com", "b@example.com", "z@example.com"], "a name before <address> is dropped")
-        XCTAssertEqual(CalendarEventBody.addresses("A@Example.com, b@example.com; <z@example.com>, a@example.com"),
-                       ["a@example.com", "b@example.com", "z@example.com"])
         XCTAssertTrue(CalendarEventBody.isAddress("g@example.com"))
         for bad in ["g", "g@", "@example.com", "g@example", "g @example.com", "g@example.com>", "g@.com"] {
             XCTAssertFalse(CalendarEventBody.isAddress(bad), bad)

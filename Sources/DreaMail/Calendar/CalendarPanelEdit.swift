@@ -328,27 +328,6 @@ enum CalendarEventBody {
         return nil
     }
 
-    /// Guests typed as text: separated by commas, semicolons or spaces;
-    /// "Name <a@example.com>" keeps the address. Lower-cased, each once.
-    static func addresses(_ text: String) -> [String] {
-        var seen = Set<String>()
-        var out: [String] = []
-        for part in text.components(separatedBy: CharacterSet(charactersIn: ",;\n")) {
-            let tokens: [String]
-            if let open = part.lastIndex(of: "<") {
-                // "Name <address>": the address only.
-                tokens = [String(part[part.index(after: open)...].prefix { $0 != ">" })]
-            } else {
-                tokens = part.components(separatedBy: .whitespaces)
-            }
-            for token in tokens {
-                let address = token.trimmingCharacters(in: .whitespaces).lowercased()
-                if !address.isEmpty, seen.insert(address).inserted { out.append(address) }
-            }
-        }
-        return out
-    }
-
     /// One `@`, a dotted domain, no space, control or angle bracket.
     static func isAddress(_ s: String) -> Bool {
         let parts = s.split(separator: "@", omittingEmptySubsequences: false)
@@ -793,8 +772,10 @@ extension CalendarIntegration {
                 current = written.etag ?? etag
                 await cache(written, accountId: event.accountId, calendar: source, zone: zone,
                             window: window, started: setup.started, replacing: event)
-                followPendingMeet(written, accountId: event.accountId, calendar: source, client: setup.client,
-                                  started: setup.started, series: false, window: window, zone: zone)
+                if destination == nil {
+                    followPendingMeet(written, accountId: event.accountId, calendar: source, client: setup.client,
+                                      started: setup.started, series: false, window: window, zone: zone)
+                }
             } catch {
                 return await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
                                           event: event)
@@ -808,6 +789,9 @@ extension CalendarIntegration {
             await dropCached(event, started: setup.started, window: window, zone: zone)
             await cache(written, accountId: event.accountId, calendar: destination, zone: zone,
                         window: window, started: setup.started)
+            // A Meet link asked for with the move: read again where it went.
+            followPendingMeet(written, accountId: event.accountId, calendar: destination, client: setup.client,
+                              started: setup.started, series: false, window: window, zone: zone)
             return CalendarPanelWriteResult(saved: true, message: nil)
         } catch {
             let failure = await writeFailure(error, accountId: event.accountId, window: window, zone: zone,
