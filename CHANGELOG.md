@@ -27,6 +27,11 @@ minor versions may still change behavior.
   chip is now shown too; its x archives, with Undo, as `e` does. Keyboard and VoiceOver reach the
   two parts separately. Search also understands `in:inbox`,
   `is:important` and `category:` typed by hand.
+- **VoiceOver no longer crashes DreaMail on the "VIA" row.** A message
+  that reached you as Bcc, through a list or a forward shows a "VIA" row in
+  the reading pane. Reading that row with VoiceOver (or any accessibility
+  tool) could make DreaMail quit. VoiceOver now reads the row as
+  "Delivered to …", and its text can still be selected.
 
 - **Settings stays above the mail window.** While DreaMail is active, the
   Settings window stays in front of the mail window even after a click on
