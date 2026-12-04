@@ -147,9 +147,18 @@ final class SidebarToggleUITests: XCTestCase {
         // element bound by index can be gone by the time its label is read
         // ("No matches found for Descendants matching type HelpTag", train 3).
         // `snapshot()` throws instead of failing the test.
+        // The tag's own label, title and value came back empty in every
+        // layout, though AppKit shows no tag for an empty tooltip: the text is
+        // read from the whole snapshot, the tag and its children (a help
+        // tag's text is a static text inside it).
         func texts() -> [String] {
             guard let tag = try? app.descendants(matching: .helpTag).firstMatch.snapshot() else { return [] }
-            return [[tag.label, tag.title, tag.value as? String ?? ""].first { !$0.isEmpty } ?? ""]
+            func strings(_ s: XCUIElementSnapshot) -> [String] {
+                [s.label, s.title, s.value as? String ?? ""].filter { !$0.isEmpty }
+                    + s.children.flatMap(strings)
+            }
+            let found = strings(tag)
+            return found.isEmpty ? ["(empty tag, \(tag.children.count) children)"] : found
         }
         _ = UITestWait.until(5) { texts().contains(expected) }
         return texts()
