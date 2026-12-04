@@ -92,6 +92,13 @@ struct SplitDividerHolder: NSViewRepresentable {
             }
         }
 
+        /// A 1 pt frame at the window's bottom-left corner: covering the list column,
+        /// the probe took XCUITest's hit points from the views under it.
+        override func accessibilityFrame() -> NSRect {
+            guard probing, let window else { return super.accessibilityFrame() }
+            return NSRect(origin: window.frame.origin, size: NSSize(width: 1, height: 1))
+        }
+
         private func stopProbe() {
             for item in probeObservers { NotificationCenter.default.removeObserver(item) }
             probeObservers = []

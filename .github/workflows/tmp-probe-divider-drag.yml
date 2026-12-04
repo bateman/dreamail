@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tmp-probe-divider-drag
+  cancel-in-progress: true
+
 jobs:
   probe:
     name: Probe divider drag (${{ matrix.name }})
