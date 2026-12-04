@@ -138,19 +138,18 @@ struct CalendarEventEditor: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarEventEditor")
         .onExitCommand {
-            let justClosed = visibilityHelpClosedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
-            if visibilityHelp || justClosed {
-                visibilityHelp = false
+            CalendarEscTrace.log("editor onExitCommand help \(visibilityHelp) justClosed \(helpJustClosed)")
+            if visibilityHelp || helpJustClosed {
+                setVisibilityHelp(false)
             } else if layout == .panel {
-                requestCancel()
+                requestCancel("onExitCommand")
             }
         }
-        .onChange(of: visibilityHelp) {
-            if !visibilityHelp { visibilityHelpClosedAt = Date() }
-            onPopover(visibilityHelp)
+        .onDisappear {
+            CalendarEscTrace.log("editor disappeared help \(visibilityHelp)")
+            if visibilityHelp { onPopover(false) }
         }
-        .onDisappear { if visibilityHelp { onPopover(false) } }
-        .onChange(of: closeTick) { requestCancel() }
+        .onChange(of: closeTick) { requestCancel("close button") }
         .onChange(of: expandTick) { onExpand?(committed) }
         .sheet(isPresented: $customDialog) { customDialogView }
         .alert("Discard unsaved changes?", isPresented: $confirmDiscard) {
@@ -202,9 +201,35 @@ struct CalendarEventEditor: View {
         }
     }
 
+    /// The "?" popover's state, told to the panel in the same call that
+    /// changes it: the mailbox's key monitor reads `panelPopoverOpen` for
+    /// the very Esc that closes the popover, before any `onChange` runs.
+    private func setVisibilityHelp(_ shown: Bool) {
+        CalendarEscTrace.log("editor help \(visibilityHelp) -> \(shown)")
+        if !shown, visibilityHelp { visibilityHelpClosedAt = Date() }
+        visibilityHelp = shown
+        onPopover(shown)
+    }
+
+    private var visibilityHelpBinding: Binding<Bool> {
+        Binding(get: { visibilityHelp }, set: { setVisibilityHelp($0) })
+    }
+
+    /// The Esc that closed the "?" popover can reach the editor after it.
+    private var helpJustClosed: Bool {
+        visibilityHelpClosedAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
+    }
+
     /// Cancel, Esc and close: at once when nothing changed, else after
     /// Gmail's question.
-    private func requestCancel() {
+    private func requestCancel(_ source: String) {
+        CalendarEscTrace.log("editor requestCancel from \(source) help \(visibilityHelp) justClosed \(helpJustClosed)")
+        // Esc in the "?" popover closes only the popover, whichever path
+        // it took to get here (Cancel's key equivalent, the exit command).
+        if source != "close button", visibilityHelp || helpJustClosed {
+            setVisibilityHelp(false)
+            return
+        }
         if CalendarEventDraft.hasUnsavedChanges(from: initial, to: committed) {
             confirmDiscard = true
         } else {
@@ -843,7 +868,7 @@ struct CalendarEventEditor: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier("calendarEditorVisibility")
-                VisibilityHelp(shown: $visibilityHelp)
+                VisibilityHelp(shown: visibilityHelpBinding)
             }
         }
         .font(.system(size: 13))
@@ -876,13 +901,16 @@ struct CalendarEventEditor: View {
     private var buttons: some View {
         HStack {
             Spacer()
-            Button("Cancel", role: .cancel, action: requestCancel)
-                .keyboardShortcut(.cancelAction)
+            Button("Cancel", role: .cancel) { requestCancel("Cancel button") }
+                // Not Esc while the "?" popover is up: AppKit offers a key
+                // equivalent the popover does not take to the main window
+                // too, and Esc would press Cancel behind the popover.
+                .keyboardShortcut(visibilityHelp ? nil : .cancelAction)
                 .accessibilityIdentifier("calendarEditorCancel")
             Button("Save") { onSave(committed) }
                 .buttonStyle(.borderedProminent)
                 .tint(.blue)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(visibilityHelp ? nil : .defaultAction)
                 .disabled(busy || problem != nil || !permissions.canEdit && original != nil)
                 .accessibilityIdentifier("calendarEditorSave")
         }

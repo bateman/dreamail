@@ -834,6 +834,8 @@ struct CalendarPanelView: View {
         .padding(.vertical, 8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarPanelEditor")
+        .onAppear { CalendarEscTrace.log("panel editor appeared") }
+        .onDisappear { CalendarEscTrace.log("panel editor disappeared") }
     }
 
     @ViewBuilder
@@ -868,6 +870,7 @@ struct CalendarPanelView: View {
                 save(saved)
             },
             onCancel: {
+                CalendarEscTrace.log("panel onCancel closes the editor")
                 sheet = nil
                 inline = nil
             },
@@ -882,6 +885,7 @@ struct CalendarPanelView: View {
             closeTick: item.layout == .panel ? inlineCloseTick : 0,
             expandTick: item.layout == .panel ? inlineExpandTick : 0,
             onPopover: { shown in
+                CalendarEscTrace.log("panel editor popover \(shown)")
                 editorPopover = shown
                 integration.panelPopoverOpen = opened != nil || shown
             })
