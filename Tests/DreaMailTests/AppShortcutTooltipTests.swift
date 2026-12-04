@@ -80,7 +80,7 @@ final class AppShortcutTooltipTests: XCTestCase {
     func testSidebarToggleButtonShowsItsShortcut() throws {
         XCTAssertEqual(AppShortcut.sidebar.glyphs, "⌃⌘S")
         let ui = try sourceFiles().first { $0.name == "ContentView.swift" }!.text
-        XCTAssertTrue(ui.contains(".help(label, shortcut: .sidebar)"))
+        XCTAssertTrue(ui.contains(#".overlay(AppKitToolTip(text: "\(label) (\(AppShortcut.sidebar.glyphs))"))"#))
         XCTAssertTrue(ui.contains(#"sidebarHidden ? "Show Sidebar" : "Hide Sidebar""#))
         XCTAssertTrue(ui.contains(#"Image(systemName: "sidebar.left")"#))
         XCTAssertTrue(ui.contains(".frame(width: 36, height: 36)"), "44 pt wide in the toolbar, as the Calendar button")

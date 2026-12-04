@@ -464,7 +464,10 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("sidebarToggle")
         .accessibilityLabel(label)
-        .help(label, shortcut: .sidebar)
+        // An AppKit tooltip, not `.help`: on this toolbar button `.help`
+        // showed an empty help tag in every layout (SidebarToggleUITests:
+        // "empty tag, 0 children"; no tooltip on the owner's Mac either).
+        .overlay(AppKitToolTip(text: "\(label) (\(AppShortcut.sidebar.glyphs))"))
     }
 
     /// The window's pane toggle, focus button and Ask AI. With a reading pane
@@ -2900,6 +2903,21 @@ struct AccountLabelsEditor: View {
 /// divider (CI) and visibly off it on the owner's Mac. The column's own
 /// divider already marks the split below the toolbar. Re-applied when the
 /// toolbar adds items and when the window resizes.
+/// A tooltip on an AppKit view laid over a SwiftUI view, for where `.help`
+/// does not show one (the toolbar's sidebar button). Clicks go through: the
+/// view is never hit, and AppKit shows tooltips from the rects it tracks,
+/// not from hit-testing.
+struct AppKitToolTip: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> ToolTipView { ToolTipView() }
+    func updateNSView(_ view: ToolTipView, context: Context) { view.toolTip = text }
+
+    final class ToolTipView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 struct ToolbarSeparatorHider: NSViewRepresentable {
     func makeNSView(context: Context) -> HiderView { HiderView() }
     func updateNSView(_ view: HiderView, context: Context) { view.hideSoon() }
