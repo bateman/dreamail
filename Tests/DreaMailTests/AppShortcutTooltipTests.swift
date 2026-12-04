@@ -75,6 +75,21 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(missing, [], "controls bound to a shortcut without a tooltip showing it")
     }
 
+    /// The sidebar button is ours: its tooltip names ⌃⌘S, its label follows
+    /// the state, and every split view drops the system toggle.
+    func testSidebarToggleButtonShowsItsShortcut() throws {
+        XCTAssertEqual(AppShortcut.sidebar.glyphs, "⌃⌘S")
+        let ui = try sourceFiles().first { $0.name == "ContentView.swift" }!.text
+        XCTAssertTrue(ui.contains(".help(label, shortcut: .sidebar)"))
+        XCTAssertTrue(ui.contains(#"sidebarHidden ? "Show Sidebar" : "Hide Sidebar""#))
+        XCTAssertTrue(ui.contains(#"systemImage: "sidebar.left""#))
+        XCTAssertTrue(ui.contains("withAnimation { sidebarHidden.toggle() }"))
+        let splits = ui.components(separatedBy: "NavigationSplitView(columnVisibility:").count - 1
+        let removed = ui.components(separatedBy: ".toolbar(removing: .sidebarToggle)").count - 1
+        XCTAssertEqual(splits, 3)
+        XCTAssertEqual(removed, splits, "every split view must drop the system toggle")
+    }
+
     /// Any raw SwiftUI key binding outside the allowed ones bypasses the table.
     func testNoHandWrittenKeyboardShortcutLiteralsRemain() throws {
         let raw = try NSRegularExpression(pattern: #"\.keyboardShortcut\(\s*(\"|\.return|\.escape)"#)

@@ -413,6 +413,11 @@ struct ContentView: View {
             store.autoSelectTopThread()
         }
         .toolbar {
+            // Our own sidebar toggle: the system one (removed on each split
+            // view, `mailboxLayout`) has a fixed tooltip without ⌃⌘S.
+            if layoutMode != .threadFocus {
+                ToolbarItem(placement: .navigation) { sidebarToggleButton }
+            }
             // List only (no reading-pane column): the list column's toolbar
             // shows them instead, after the search field (`paneButtons`).
             // This root toolbar is never left empty: with no item in it, the
@@ -431,6 +436,20 @@ struct ContentView: View {
                 ToolbarItemGroup { paneButtons }
             }
         }
+    }
+
+    /// Same writer and animation as ⌃⌘S (View menu) and ←/→. The shortcut is
+    /// bound by the menu item only; a second binding here would be ambiguous.
+    private var sidebarToggleButton: some View {
+        let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
+        return Button {
+            withAnimation { sidebarHidden.toggle() }
+        } label: {
+            Label(label, systemImage: "sidebar.left")
+        }
+        .accessibilityIdentifier("sidebarToggle")
+        .accessibilityLabel(label)
+        .help(label, shortcut: .sidebar)
     }
 
     /// The window's pane toggle, focus button and Ask AI. With a reading pane
@@ -795,6 +814,7 @@ struct ContentView: View {
             } detail: {
                 calendarColumn(listColumnWithSearch)
             }
+            .toolbar(removing: .sidebarToggle)
         case .compactDetail:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .detailOnly)) {
                 Sidebar()
@@ -802,6 +822,7 @@ struct ContentView: View {
             } detail: {
                 calendarColumn(detailPane(compact: true))
             }
+            .toolbar(removing: .sidebarToggle)
         case .threePane:
             NavigationSplitView(columnVisibility: splitVisibility(whenHidden: .doubleColumn)) {
                 Sidebar()
@@ -844,6 +865,7 @@ struct ContentView: View {
                         ToolbarSpacer(.flexible)
                     }
             }
+            .toolbar(removing: .sidebarToggle)
         case .threadFocus:
             // Full-app conversation: no sidebar / list chrome.
             calendarColumn(detailPane(compact: false))
