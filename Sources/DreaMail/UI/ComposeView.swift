@@ -392,6 +392,15 @@ struct ComposeView: View {
     }
 
     /// Focuses the body editor. Setting the FocusState synchronously in
+    /// A draft's recipients as chips: a mailbox as its address, an entry
+    /// that is not one as typed, so it comes back red (as Gmail keeps it)
+    /// instead of being lost at the next save (`DraftRecipients`).
+    static func draftChips(_ header: String) -> [String] {
+        AddressHeader.entries(header).map { entry in
+            entry.mailbox == nil ? entry.text : MessageParser.emailAddress(entry.text)
+        }
+    }
+
     /// onAppear fires before the TextEditor is ready and gets dropped —
     /// same trick as AddressField's autoFocus, delayed a beat.
     ///
@@ -2211,13 +2220,10 @@ struct ComposeView: View {
             } else {
                 ensureFromSelection()
             }
-            toTokens = MessageParser.splitAddresses(draft.toHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
-            ccTokens = MessageParser.splitAddresses(draft.ccHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
+            toTokens = Self.draftChips(draft.toHeader)
+            ccTokens = Self.draftChips(draft.ccHeader)
             if !ccTokens.isEmpty { showCc = true }
-            bccTokens = MessageParser.splitAddresses(draft.bccHeader)
-                .map { MessageParser.emailAddress($0) }.filter { $0.contains("@") }
+            bccTokens = Self.draftChips(draft.bccHeader)
             if !bccTokens.isEmpty { showBcc = true }
             subject = draft.subject
             setBody(draft.bodyText, caretUTF16: 0)

@@ -72,4 +72,10 @@ final class DraftRecipientsTests: XCTestCase {
     func testNotRestoredOutsideDrafts() throws {
         XCTAssertEqual(try roundTrip(to: "mario@, b@example.com", labels: ["INBOX"]).toHeader, "b@example.com")
     }
+
+    /// Compose reopens the draft with them as chips, as typed.
+    func testReopenedDraftShowsThemAsChips() {
+        XCTAssertEqual(ComposeView.draftChips("Bo <b@example.com>, mario@, \"Rossi, Mário\" <m@>, Mario Rossi"),
+                       ["b@example.com", "mario@", "\"Rossi, Mário\" <m@>", "Mario Rossi"])
+    }
 }

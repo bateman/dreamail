@@ -131,17 +131,25 @@ final class SidebarToggleUITests: XCTestCase {
 
         let ours = app.buttons["sidebarToggle"].firstMatch
         XCTAssertEqual(ours.label, label, state)
-        XCTAssertEqual(helpText(of: ours, in: app), "\(label) (⌃⌘S)", "\(state): tooltip")
+        let expected = "\(label) (⌃⌘S)"
+        let seen = helpTags(over: ours, in: app, waitingFor: expected)
+        XCTAssertTrue(seen.contains(expected), "\(state): tooltip \(expected), help tags seen \(seen)")
     }
 
     /// The button's AX help, as macOS shows it: hovering opens the help tag.
-    private func helpText(of button: XCUIElement, in app: XCUIApplication) -> String {
+    /// Waits for the expected text: a tag from an earlier hover can still be
+    /// fading out. Returns every tag text seen, for the failure message.
+    private func helpTags(over button: XCUIElement, in app: XCUIApplication,
+                          waitingFor expected: String) -> [String] {
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
         button.hover()
-        let tag = app.descendants(matching: .helpTag).firstMatch
-        guard tag.appears(timeout: 5) else { return "(no help tag)" }
-        let texts = [tag.label, tag.title, tag.value as? String ?? ""]
-        return texts.first { !$0.isEmpty } ?? "(empty help tag)"
+        func texts() -> [String] {
+            app.descendants(matching: .helpTag).allElementsBoundByIndex.compactMap { tag in
+                [tag.label, tag.title, tag.value as? String ?? ""].first { !$0.isEmpty }
+            }
+        }
+        _ = UITestWait.until(5) { texts().contains(expected) }
+        return texts()
     }
 
     /// The window's top 60 pt at full width, kept in the result bundle (CI
