@@ -3212,6 +3212,12 @@ final class AppDatabase: @unchecked Sendable {
                 ON thread(inSocial, inInbox, inTrash, inSpam, lastDate DESC, id DESC)
                 """)
         }
+        // v87: the Calendar panel editor's Busy / Free, visibility and
+        // notifications, and each calendar's default notifications (DEC-131).
+        // The cached events are read again.
+        m.registerMigration("v87") { db in
+            try CalendarPanelStore.addSettingsColumns(db)
+        }
         return m
     }
 }

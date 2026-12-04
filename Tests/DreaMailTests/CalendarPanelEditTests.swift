@@ -13,7 +13,7 @@ private enum EditFixture {
 
     static let calendarList = #"""
         {"items":[
-         {"id":"a@example.com","summary":"Me","primary":true,"accessRole":"owner","backgroundColor":"#039be5","selected":true},
+         {"id":"a@example.com","summary":"Me","primary":true,"accessRole":"owner","backgroundColor":"#039be5","selected":true,"defaultReminders":[{"method":"popup","minutes":10}]},
          {"id":"work@example.com","summary":"Work","accessRole":"owner","backgroundColor":"#33b679","selected":true},
          {"id":"holidays@example.com","summary":"Holidays","accessRole":"reader","backgroundColor":"#f4511e","selected":true}]}
         """#
@@ -1192,5 +1192,121 @@ extension CalendarPanelEditTests {
         // A request that may have reached Google is never "not deleted".
         XCTAssertEqual(CalendarIntegration.notDeletedMessage("X", reason: CalendarIntegration.unconfirmedMessage),
                        "Couldn't confirm that “X” was deleted. Check Google Calendar.")
+    }
+}
+
+/// Busy / Free, visibility and notifications (DEC-131): what a save sends,
+/// that guests are never asked about, who may change them, the calendar's
+/// default notifications, and migration v87.
+extension CalendarPanelEditTests {
+    func testSettingsAreSavedWithoutTellingGuests() async throws {
+        let h = try await harness()
+        let own = try cached(h, "own")
+        var d = CalendarEventDraft(own, zone: utc)
+        XCTAssertTrue(d.busy)
+        XCTAssertEqual(d.reminders, .calendarDefault)
+        d.busy = false
+        d.visibility = .private
+        d.reminders = .edited([CalendarReminder(method: "email", minutes: 60)])
+        XCTAssertNil(CalendarGuestPrompt.forUpdate(from: CalendarEventDraft(own, zone: utc), to: d),
+                     "no question, though the event has guests")
+        let result = await update(h, own, d, send: .all)
+        XCTAssertEqual(result, CalendarPanelWriteResult(saved: true, message: nil))
+        let patch = writes(h).last
+        XCTAssertEqual(patch?.httpMethod, "PATCH")
+        XCTAssertEqual(query(patch)["sendUpdates"], "none")
+        XCTAssertEqual(patch?.value(forHTTPHeaderField: "If-Match"), "\"etag-own\"")
+        XCTAssertEqual(body(patch) as NSDictionary, [
+            "transparency": "transparent", "visibility": "private",
+            "reminders": ["useDefault": false, "overrides": [["method": "email", "minutes": 60]]],
+        ])
+        // The written event is what the editor opens next.
+        let saved = CalendarEventDraft(try cached(h, "own"), zone: utc)
+        XCTAssertFalse(saved.busy)
+        XCTAssertEqual(saved.visibility, .private)
+        XCTAssertEqual(saved.reminders, d.reminders)
+    }
+
+    func testSettingsAreTheEditorsFieldsForPermissions() async throws {
+        let h = try await harness()
+        let invited = try cached(h, "invited")
+        var d = CalendarEventDraft(invited, zone: utc)
+        d.visibility = .public
+        let refused = await update(h, invited, d)
+        XCTAssertFalse(refused.saved)
+        XCTAssertTrue(writes(h).isEmpty, "a guest's copy is not changed here")
+
+        var tooMany = CalendarEventDraft(try cached(h, "solo"), zone: utc)
+        tooMany.reminders = .edited(Array(repeating: CalendarReminder.added, count: 6))
+        let problem = await update(h, try cached(h, "solo"), tooMany)
+        XCTAssertEqual(problem, .refused("An event can have at most 5 notifications."))
+        XCTAssertTrue(writes(h).isEmpty)
+    }
+
+    func testNotificationsTheEditorCannotWriteBackAreLeftAlone() async throws {
+        let h = try await harness()
+        // As the cache keeps an event whose list has a method DreaMail does
+        // not know (`CalendarPanelStore.record`).
+        try await h.db.write { db in
+            try db.execute(sql: "UPDATE calendarPanelEvent SET remindersLossy = 1 WHERE eventId = 'solo'")
+        }
+        let solo = try cached(h, "solo")
+        var d = CalendarEventDraft(solo, zone: utc)
+        d.reminders = .edited([CalendarReminder.added])
+        let refused = await update(h, solo, d)
+        XCTAssertEqual(refused, .refused(CalendarReminders.lossyMessage))
+        XCTAssertTrue(writes(h).isEmpty, "Google's list is never replaced")
+
+        // The other fields still save.
+        d = CalendarEventDraft(solo, zone: utc)
+        d.busy = false
+        _ = await update(h, solo, d)
+        XCTAssertEqual(body(writes(h).last) as NSDictionary, ["transparency": "transparent"])
+    }
+
+    func testACalendarsDefaultNotificationsAreKept() async throws {
+        let h = try await harness()
+        let calendars = try await h.db.read { try CalendarPanelCalendarRecord.fetchAll($0) }
+        let me = try XCTUnwrap(calendars.first { $0.calendarId == EditFixture.account })
+        XCTAssertEqual(CalendarReminders.defaults(fromCache: me.defaultReminders),
+                       [CalendarReminder(method: "popup", minutes: 10)])
+        let work = try XCTUnwrap(calendars.first { $0.calendarId == "work@example.com" })
+        XCTAssertNil(CalendarReminders.defaults(fromCache: work.defaultReminders),
+                     "Google sent none: not known, never shown as none")
+
+        // A new event with the calendar's own: nothing sent for them.
+        _ = await create(h, draft())
+        XCTAssertNil(body(writes(h).last)["reminders"])
+    }
+
+    func testMigrationV87AddsTheSettingsColumnsAndEmptiesTheCache() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v86")
+        let account = self.account
+        try q.write { db in
+            try Account(id: account, displayName: account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insertIntoEarlierSchema(db)
+            try CalendarStore.saveGrant(db, accountId: account, scopes: CalendarScope.events, at: Date())
+            try db.execute(sql: """
+                INSERT INTO calendarPanelCalendar (accountId, calendarId, name, colorHex, refreshedAt)
+                VALUES (?, ?, 'Me', '#039be5', ?)
+                """, arguments: [account, account, Date()])
+            try db.execute(sql: """
+                INSERT INTO calendarPanelEvent (accountId, calendarId, eventId, startAt, endAt, isAllDay, title,
+                    location, details, organizerIsSelf, attendees, attendeesOmitted, guestsHidden, colorHex,
+                    entryPoints, busyOnly)
+                VALUES (?, ?, 'e', ?, ?, 0, 'T', '', '', 1, '[]', 0, 0, '#039be5', '[]', 0)
+                """, arguments: [account, account, Date(), Date()])
+        }
+        try AppDatabase.migrator.migrate(q)
+        try q.read { db in
+            let columns = Set(try db.columns(in: "calendarPanelEvent").map(\.name))
+            XCTAssertTrue(columns.isSuperset(of: ["transparency", "visibility", "reminders", "remindersLossy"]))
+            XCTAssertTrue(Set(try db.columns(in: "calendarPanelCalendar").map(\.name)).contains("defaultReminders"))
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelEvent"), 0,
+                           "read again with their settings at the next refresh")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM calendarPanelCalendar"), 1)
+            XCTAssertNil(try Date.fetchOne(db, sql: "SELECT refreshedAt FROM calendarPanelCalendar"))
+        }
     }
 }
