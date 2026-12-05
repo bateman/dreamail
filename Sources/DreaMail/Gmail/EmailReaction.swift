@@ -249,7 +249,7 @@ enum EmailReaction {
     }
 
     /// Whether the user may react to `message`, by Google's limits plus
-    /// DreaMail's own (DEC-133: never on OpenPGP mail). `accountId` is the
+    /// DreaMail's own (DEC-133: never on encrypted or signed mail). `accountId` is the
     /// mailbox's own address, `ownAddresses` it and its send-as aliases.
     /// The user's own messages skip the checks about the user as a
     /// recipient (Bcc, alias, Reply-To).
