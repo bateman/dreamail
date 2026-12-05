@@ -239,15 +239,20 @@ final class ChatAttachmentsTests: XCTestCase {
         XCTAssertEqual(try h.db.read { try String.fetchAll($0, sql: "SELECT ref FROM googleChatImage") }, [second.ref])
     }
 
-    func testCachedImageIsServedWithoutARequestAndABadOneIsNotKept() async throws {
+    func testCachedImageIsServedWithoutARequestAndABadOneIsNotAskedAgain() async throws {
         let h = try Harness()
         let (message, image) = try seedImageMessage(h)
         let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/OLD")
         h.net.respond = { _, _ in (200, "not an image", [:]) }
         let none = await h.chat.image(key, message: message, attachment: image)
         XCTAssertNil(none, "bytes that are no image are refused")
-        XCTAssertEqual(try h.count("googleChatImage"), 0)
         XCTAssertEqual(h.net.requests.last?.url?.path, "/v1/media/spaces/OLD/attachments/I")
+        let rows = try await h.db.read { try ChatImageRecord.fetchAll($0) }
+        XCTAssertEqual(rows.map(\.data), [Data()], "a refusal marker")
+        let afterRefusal = h.net.requests.count
+        let again = await h.chat.image(key, message: message, attachment: image)
+        XCTAssertNil(again)
+        XCTAssertEqual(h.net.requests.count, afterRefusal, "never downloaded again")
         try await h.db.write { db in
             try ChatStore.saveImage(db, accountId: Self.account, message: message, ref: image.ref,
                                     mimeType: "image/png", data: Data([7]), at: Self.clock)
@@ -271,9 +276,60 @@ final class ChatAttachmentsTests: XCTestCase {
         let none = await h.chat.image(key, message: message, attachment: image)
         XCTAssertNil(none)
         XCTAssertTrue(h.chat.isPaused(Self.account), "the existing backoff")
+        XCTAssertEqual(try h.count("googleChatImage"), 0, "a rate limit is no refusal: asked again later")
         let before = h.net.requests.count
         _ = await h.chat.image(key, message: message, attachment: image)
         XCTAssertEqual(h.net.requests.count, before, "nothing asked while paused")
+    }
+
+    func testDownloadsStartSpacedOut() async throws {
+        let h = try Harness()
+        let (message, image) = try seedImageMessage(h)
+        h.net.respond = { _, _ in (500, "{}", [:]) }
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/OLD")
+        let started = Date()
+        _ = await h.chat.image(key, message: message, attachment: image)
+        _ = await h.chat.image(key, message: message, attachment: image)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), ChatIntegration.mediaSpacing)
+    }
+
+    // MARK: - Redirects and copy names
+
+    func testTheTokenNeverFollowsARedirectOffChat() async throws {
+        XCTAssertTrue(ChatRedirectGuard.allows(URL(string: "https://chat.googleapis.com/v1/media/x?alt=media")))
+        for bad in ["https://evil.example.com/x", "http://chat.googleapis.com/x", "https://chat.googleapis.com:8443/x",
+                    "https://u@chat.googleapis.com/x", "https://chat.googleapis.com.evil.example/x"] {
+            XCTAssertFalse(ChatRedirectGuard.allows(URL(string: bad)), bad)
+        }
+        // The delegate URLSession asks: a redirect off the host gets nil.
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: URL(string: "https://chat.googleapis.com/v1/media/x")!)
+        let response = HTTPURLResponse(url: task.originalRequest!.url!, statusCode: 302, httpVersion: nil,
+                                       headerFields: nil)!
+        var off = URLRequest(url: URL(string: "https://evil.example.com/x")!)
+        off.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        let followed = await withCheckedContinuation { done in
+            ChatRedirectGuard.shared.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                                newRequest: off) { done.resume(returning: $0) }
+        }
+        XCTAssertNil(followed)
+        let on = URLRequest(url: URL(string: "https://chat.googleapis.com/v1/media/y")!)
+        let kept = await withCheckedContinuation { done in
+            ChatRedirectGuard.shared.urlSession(session, task: task, willPerformHTTPRedirection: response,
+                                                newRequest: on) { done.resume(returning: $0) }
+        }
+        XCTAssertEqual(kept?.url, on.url)
+        session.invalidateAndCancel()
+    }
+
+    func testAnImageCopyIsNamedByItsCheckedType() throws {
+        let png = try XCTUnwrap(ChatDemo.media(ChatDemo.mediaPrefix + "lake"))
+        let html = ChatAttachment(kind: .image, name: "page.html", contentType: "image/png", ref: "r")
+        XCTAssertEqual(ChatAttachments.imageCopyName(html), "image.png", "never the sender's name")
+        XCTAssertEqual(try ChatAttachments.checkedImage(png, for: html), png)
+        XCTAssertThrowsError(try ChatAttachments.checkedImage(Data("<html>".utf8), for: html))
+        let jpeg = ChatAttachment(kind: .image, name: "a.jpg", contentType: "image/jpeg", ref: "r")
+        XCTAssertThrowsError(try ChatAttachments.checkedImage(png, for: jpeg), "bytes of another type")
     }
 
     // MARK: - Files
@@ -335,6 +391,9 @@ final class ChatAttachmentsTests: XCTestCase {
         let copied = await shell.attachmentFile(ticket, of: tickets, in: id)
         let url = try XCTUnwrap(copied)
         XCTAssertTrue(try Data(contentsOf: url).starts(with: Data("%PDF".utf8)))
+        XCTAssertEqual(url.lastPathComponent, "tickets.pdf")
+        let photo = await shell.attachmentFile(photos.attachments[0], of: photos, in: id)
+        XCTAssertEqual(photo?.lastPathComponent, "image.png", "Quick Look's copy is named by its type")
         AttachmentCache.removeChat(accountId: ChatDemo.account)
         // A name that is not the demo's is refused by the fake.
         do {

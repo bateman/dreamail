@@ -93,10 +93,31 @@ struct ChatTransport: Sendable {
 
     /// Google's shared ephemeral session: no disk cache, no cookies.
     /// Private: the only way to it is `live`, behind the switch.
-    private static let session = ChatTransport { try await GoogleHTTP.session.data(for: $0) }
+    /// Every request carries the account's token: a redirect off Google
+    /// Chat's host is refused (`ChatRedirectGuard`), never followed.
+    private static let session = ChatTransport {
+        try await GoogleHTTP.session.data(for: $0, delegate: ChatRedirectGuard.shared)
+    }
 
     /// What the app uses: the session behind the build's switch.
     static let live = gated(enabled: ChatFeatures.isEnabled, session)
+}
+
+/// Follows a redirect only to https on `chat.googleapis.com`: URLSession
+/// would otherwise carry the `Authorization` header to the new host. A
+/// refused redirect returns the 3xx answer, which the client treats as a
+/// failure.
+final class ChatRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = ChatRedirectGuard()
+
+    static func allows(_ url: URL?) -> Bool {
+        url?.scheme == "https" && url?.host == ChatClient.host && url?.port == nil && url?.user == nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(Self.allows(request.url) ? request : nil)
+    }
 }
 
 // MARK: - Access tokens

@@ -579,7 +579,11 @@ private struct ChatPanelMessageRow: View {
                 .accessibilityLabel("Image, \(image.name)")
                 .accessibilityValue(shell.images[ChatShell.imageKey(message, image)] == nil ? "Loading" : "Shown")
                 .accessibilityIdentifier("chatPanel.image")
-                .task(id: image) { await shell.loadImage(image, of: message, in: spaceId) }
+                // The shown state in the id: an image the memory cap dropped
+                // loads again (from the cache) while its row is on screen.
+                .task(id: "\(image.ref)|\(shell.images[ChatShell.imageKey(message, image)] == nil)") {
+                    await shell.loadImage(image, of: message, in: spaceId)
+                }
             }
         }
         .padding(.top, 2)

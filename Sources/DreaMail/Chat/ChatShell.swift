@@ -743,12 +743,19 @@ extension ChatShell {
                 return try await integration.file(space.key, message: name, attachment: attachment)
             }
             guard let transport, attachment.kind != .gif else { throw ChatError.badResponse }
+            let image = attachment.kind == .image
+            guard let fileName = image ? ChatAttachments.imageCopyName(attachment) : attachment.name else {
+                throw ChatError.badResponse
+            }
             return try await AttachmentCache.copy(
-                named: attachment.name,
+                named: fileName,
                 in: AttachmentCache.chatDirectory(accountId: space.accountId, message: name, ref: attachment.ref),
                 mayStore: { true },
-                download: { try await Self.demoMedia(attachment.ref, maxBytes: ChatAttachments.maxFileBytes,
-                                                     transport: transport) })
+                download: {
+                    let data = try await Self.demoMedia(attachment.ref, maxBytes: ChatAttachments.maxFileBytes,
+                                                        transport: transport)
+                    return image ? try ChatAttachments.checkedImage(data, for: attachment) : data
+                })
         } catch {
             if !(error is CancellationError) {
                 showNotice((error as? ChatError) == .tooLarge ? ChatError.tooLarge.localizedDescription

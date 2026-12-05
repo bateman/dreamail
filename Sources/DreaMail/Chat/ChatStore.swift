@@ -206,17 +206,22 @@ enum ChatStore {
     /// Image bytes kept for Chat in all.
     static let imageBudgetBytes = 100 * 1_024 * 1_024
 
+    /// `mimeType` of a row with no bytes: an image that can never be shown
+    /// (too large, not an image), not downloaded again. It goes with its
+    /// message like the others.
+    static let refusedImage = ""
+
     static func image(_ db: Database, accountId: String, message: String, ref: String) throws -> ChatImageRecord? {
         try ChatImageRecord.fetchOne(db, key: ["accountId": accountId, "messageName": message, "ref": ref])
     }
 
-    /// Keeps an image of a message still cached, with `ref` among its
-    /// attachments; then the oldest images go past the budget. Nothing is
-    /// written otherwise: a message deleted while the download ran never
-    /// comes back.
+    /// Keeps an image (or its refusal) of a message still cached, with
+    /// `ref` among its attachments; then the oldest images go past the
+    /// budget. Nothing is written otherwise: a message deleted while the
+    /// download ran never comes back.
     static func saveImage(_ db: Database, accountId: String, message: String, ref: String,
                           mimeType: String, data: Data, at: Date, budget: Int = imageBudgetBytes) throws {
-        guard !data.isEmpty, data.count <= ChatAttachments.maxImageBytes,
+        guard data.isEmpty == (mimeType == refusedImage), data.count <= ChatAttachments.maxImageBytes,
               let row = try ChatMessageRecord.fetchOne(db, key: ["accountId": accountId, "name": message]),
               (row.attachments ?? []).contains(where: { $0.ref == ref && $0.isImage }) else { return }
         try ChatImageRecord(accountId: accountId, messageName: message, ref: ref, mimeType: mimeType,

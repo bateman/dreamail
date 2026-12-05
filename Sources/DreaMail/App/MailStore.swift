@@ -5899,9 +5899,6 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// `AttachmentCache.markQuarantined`.
-    static func markQuarantined(_ url: URL) { AttachmentCache.markQuarantined(url) }
-
     /// Save As… — the user picks the destination via the system save panel,
     /// which is the only place outside the sandbox the app can write.
     func saveAttachment(_ attachment: AttachmentRow, message: Message) {
@@ -5918,7 +5915,7 @@ struct ComposeRequest: Identifiable {
                     throw CocoaError(.fileWriteNoPermission)
                 }
                 try data.write(to: destination, options: .atomic)
-                Self.markQuarantined(destination)
+                AttachmentCache.markQuarantined(destination)
                 await MainActor.run {
                     NSWorkspace.shared.activateFileViewerSelecting([destination])
                 }
