@@ -80,6 +80,8 @@ struct ThreadDetailView: View {
     /// the banner, and the expand seed all read it).
     @State private var messageRoles = ThreadMessageRoles(messages: [])
     @State private var attachmentsByMessageId: [String: [AttachmentRow]] = [:]
+    /// Emoji reactions under each message, from the payload (DEC-133).
+    @State private var reactionsByMessageId: [String: [EmailReaction.Reaction]] = [:]
     /// Gmail's "N deleted messages in this conversation" line: its count
     /// and place, from the payload (no message of theirs is in it).
     @State private var deletedSummary: DeletedMessagesSummary?
@@ -211,6 +213,7 @@ struct ThreadDetailView: View {
         self.onReply = onReply
         guard let initialPayload else { return }
         _messages = State(initialValue: initialPayload.messages)
+        _reactionsByMessageId = State(initialValue: initialPayload.reactionsByMessageId)
         let initialRoles = ThreadMessageRoles(messages: initialPayload.messages,
                                              threadUnread: thread.isUnread)
         _messageRoles = State(initialValue: initialRoles)
@@ -657,6 +660,7 @@ struct ThreadDetailView: View {
         MessageCard(message: message,
                     isLast: message.id == scrollTargetId,
                     attachments: attachmentsByMessageId[message.id] ?? [],
+                    reactions: reactionsByMessageId[message.id] ?? [],
                     bodyPrep: bodyPrepByMessageId[message.id],
                     cidInlinedHTML: cidInlinedHTMLById[message.id],
                     cidPrep: cidPrepByMessageId[message.id],
@@ -1009,6 +1013,7 @@ struct ThreadDetailView: View {
             let merged = ThreadRefresh.merge(
                 current: messages, fresh: load.payload.messages)
             attachmentsByMessageId = load.payload.attachmentsByMessageId
+            reactionsByMessageId = load.payload.reactionsByMessageId
             applyDeletedSummary(load.payload.deletedSummary)
             // Keep prep for bodies we already hydrated that the fresh payload
             // may have as header-only; overlay with any newly computed prep.
@@ -1452,6 +1457,7 @@ struct ThreadDetailView: View {
         bodyLoadAttempted.formUnion(ThreadRefresh.initialBodyLoadSeedIds(in: loaded, threadUnread: thread.isUnread))
         messages = loaded
         attachmentsByMessageId = payload.attachmentsByMessageId
+        reactionsByMessageId = payload.reactionsByMessageId
         bodyPrepByMessageId = payload.bodyPrepByMessageId
         applyDeletedSummary(payload.deletedSummary)
         // `cid:` images this session already resolved: paint them in the
@@ -2098,6 +2104,8 @@ struct MessageCard: View {
     /// allowed and that has cacheable images does not paint its body, so it
     /// never loads live first and then again from the cache.
     let remoteCheck: RemoteImagePaneState.Check?
+    /// Emoji reactions to this message, synced (DEC-133).
+    let reactions: [EmailReaction.Reaction]
     /// Single-active reading pane vs multi-open side-by-side compose.
     let expandPolicy: MessageExpandPolicy
     @Binding var expandedMessageIds: Set<String>
@@ -2146,6 +2154,8 @@ struct MessageCard: View {
         }
     }
     @State private var menuSheet: MenuSheet?
+    /// The emoji picker of "Add reaction" is open.
+    @State private var reactionPickerShown = false
     // Full FROM/TO/CC rows ("Show more"); compact by default.
     @State private var recipientsExpanded = false
     /// Last height the HTML body reported for this card; nil until the
@@ -2238,6 +2248,7 @@ struct MessageCard: View {
 
     init(message: Message, isLast: Bool,
          attachments: [AttachmentRow] = [],
+         reactions: [EmailReaction.Reaction] = [],
          bodyPrep: MessageHTMLPrep? = nil,
          cidInlinedHTML: String? = nil,
          cidPrep: MessageHTMLPrep? = nil,
@@ -2262,6 +2273,7 @@ struct MessageCard: View {
         self.message = message
         self.isLast = isLast
         self.attachments = attachments
+        self.reactions = reactions
         self.bodyPrep = bodyPrep
         self.cidInlinedHTML = cidInlinedHTML
         self.cidPrep = cidPrep
@@ -2758,10 +2770,111 @@ struct MessageCard: View {
 
     private var isStarred: Bool { MessageActions.isStarred(message) }
 
-    /// Star (not on a draft), reply, reply all (when it differs from
-    /// reply, as in Gmail) and "More".
+    /// Star and Add reaction (not on a draft), reply, reply all (when it
+    /// differs from reply, as in Gmail) and "More".
     private var headerControlCount: Int {
-        (TrashedMessages.isDraft(message) ? 0 : 1) + 1 + (canReplyAll ? 1 : 0) + 1
+        (TrashedMessages.isDraft(message) ? 0 : 2) + 1 + (canReplyAll ? 1 : 0) + 1
+    }
+
+    // MARK: Emoji reactions (DEC-133)
+
+    /// The synced reactions plus the ones sent in this session.
+    private var shownReactions: [EmailReaction.Reaction] {
+        EmailReaction.merged(reactions, local: store.localReactions[message.id] ?? [])
+    }
+
+    /// Why this message takes no reaction, nil when it does.
+    private var reactionUnavailable: EmailReaction.Unavailable? {
+        EmailReaction.unavailable(
+            message, accountId: message.accountId, ownAddresses: store.ownEmailAddresses,
+            openPGP: pgpCandidate || pgpReading != nil,
+            ownReactionCount: EmailReaction.ownCount(shownReactions))
+    }
+
+    /// Sends `emoji`, unless the user already reacted with it.
+    private func react(_ emoji: String) {
+        reactionPickerShown = false
+        guard reactionUnavailable == nil else { return }
+        let chips = EmailReaction.chips(shownReactions)
+        guard !chips.contains(where: { $0.emoji == emoji && $0.includesOwn }) else { return }
+        store.addReaction(emoji, to: message)
+    }
+
+    /// Gmail's "Add reaction": a smiling face with a plus, between the star
+    /// and Reply. Disabled, with the reason as its tooltip, where Gmail
+    /// allows no reaction and on OpenPGP mail.
+    private var reactionButton: some View {
+        let unavailable = reactionUnavailable
+        return Button {
+            reactionPickerShown = true
+        } label: {
+            Image(systemName: "face.smiling")
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 7 * fontScale, weight: .bold))
+                        .padding(1)
+                        .background(Color(nsColor: .textBackgroundColor), in: Circle())
+                        .offset(x: 3 * fontScale, y: -3 * fontScale)
+                }
+                .frame(width: metrics.headerControlSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .disabled(unavailable != nil)
+        .help(unavailable?.help ?? "Add reaction")
+        .accessibilityLabel("Add reaction")
+        .accessibilityHint(unavailable?.help ?? "")
+        .accessibilityIdentifier("messageHeaderReaction")
+        .popover(isPresented: $reactionPickerShown, arrowEdge: .bottom) {
+            ReactionPicker(onPick: react)
+        }
+    }
+
+    /// The reactions at the bottom of the message, one chip per emoji with
+    /// its count; hovering names who reacted. A chip the user is not in adds
+    /// the same reaction, as in Gmail; a reaction is never taken back.
+    private var reactionChips: some View {
+        let chips = EmailReaction.chips(shownReactions)
+        let canReact = reactionUnavailable == nil
+        // At most `EmailReaction.maxChips` chips, packed as in Gmail.
+        return HStack(spacing: 6) {
+            ForEach(chips) { chip in
+                let names = reactorNames(chip)
+                Button {
+                    react(chip.emoji)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: chip.emoji)
+                        Text(verbatim: "\(chip.count)")
+                            .font(.system(size: 12 * fontScale).monospacedDigit())
+                            .foregroundStyle(chip.includesOwn ? Color.accentColor : Color.secondary)
+                    }
+                    .font(.system(size: 14 * fontScale))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(chip.includesOwn ? Color.accentColor.opacity(0.15)
+                                : Color.secondary.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().strokeBorder(chip.includesOwn ? Color.accentColor.opacity(0.6)
+                                                    : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .disabled(chip.includesOwn || !canReact)
+                .help(names)
+                .accessibilityLabel("\(chip.emoji) \(chip.count): \(names)")
+                .accessibilityIdentifier("messageReaction")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("messageReactions")
+    }
+
+    /// "You, Sarah Chen": who reacted with a chip's emoji, the user first;
+    /// past ten names, "and N others".
+    private func reactorNames(_ chip: EmailReaction.Chip) -> String {
+        let names = (chip.includesOwn ? ["You"] : [])
+            + chip.reactors.prefix(10).map { store.participantDisplayName(fromHeader: $0) }
+        let rest = chip.reactors.count - min(chip.reactors.count, 10)
+        return names.joined(separator: ", ") + (rest > 0 ? " and \(rest) others" : "")
     }
 
     /// After the open message's date, as in Gmail on the web: star, reply,
@@ -2782,6 +2895,7 @@ struct MessageCard: View {
                 .help(isStarred ? "Starred" : "Not starred")
                 .accessibilityLabel(isStarred ? "Unstar this message" : "Star this message")
                 .accessibilityIdentifier("messageHeaderStar")
+                reactionButton
             }
             Button {
                 store.openCompose(.init(replyTo: message))
@@ -2951,6 +3065,9 @@ struct MessageCard: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     expandedContent
+                    if !shownReactions.isEmpty {
+                        reactionChips
+                    }
                 }
                 .padding(.horizontal, metrics.bodyInset)
                 .padding(.bottom, metrics.verticalPadding)
@@ -3929,6 +4046,56 @@ private extension View {
             if !isFirst {
                 Divider()
             }
+        }
+    }
+}
+
+/// The emoji picker of "Add reaction" (DEC-133): Gmail's quick reactions,
+/// then "More emoji", which opens the system's emoji picker into a field
+/// that takes exactly one emoji.
+private struct ReactionPicker: View {
+    let onPick: (String) -> Void
+    @State private var typed = ""
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(MailStore.quickReactions, id: \.self) { emoji in
+                    Button {
+                        onPick(emoji)
+                    } label: {
+                        Text(verbatim: emoji)
+                            .font(.system(size: 22))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(emoji)
+                    .accessibilityIdentifier("reactionPicker.quick")
+                }
+            }
+            HStack(spacing: 6) {
+                TextField("Emoji", text: $typed)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 70)
+                    .focused($fieldFocused)
+                    .accessibilityIdentifier("reactionPicker.field")
+                Button("More emoji…") {
+                    fieldFocused = true
+                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                }
+                .accessibilityIdentifier("reactionPicker.more")
+            }
+        }
+        .padding(10)
+        .onChange(of: typed) { _, value in
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if EmailReaction.isSingleEmoji(trimmed) {
+                onPick(trimmed)
+            }
+            typed = ""
         }
     }
 }

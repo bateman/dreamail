@@ -2023,6 +2023,9 @@ actor SyncEngine {
                     // Same for the PGP/MIME structure: a metadata payload has
                     // no parts, so what the full read recorded stands.
                     msg.isPGPMIME = existing.isPGPMIME
+                    // Nor the reaction part.
+                    msg.reactionEmoji = existing.reactionEmoji
+                    msg.reactionTo = existing.reactionTo
                 }
                 msg.bodyText = ""
                 msg.bodyHTML = nil
@@ -2240,7 +2243,11 @@ actor SyncEngine {
         let trashDraft = trashDraftFlags(messages: every)
         // A live conversation is shown and counted without its trashed
         // messages (`TrashedMessages`); only the label union keeps them.
-        let messages = TrashedMessages.shown(every, threadInTrash: trashDraft.inTrash)
+        let live = TrashedMessages.shown(every, threadInTrash: trashDraft.inTrash)
+        // Emoji reactions are not messages of the conversation (DEC-133):
+        // they change neither its snippet, date, count, read state nor
+        // place; only the label union below keeps theirs.
+        let messages = EmailReaction.split(live).shown
         guard let newest = messages.first else { return nil }
         let unionLabels = Set(every.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         let allLabels = Set(messages.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
