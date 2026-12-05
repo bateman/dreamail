@@ -273,154 +273,155 @@ enum VerticalEllipsis {
 
 // MARK: "More" (⋮) menu
 
-/// One row of the "More" menu; no action is a divider.
-private struct MoreMenuRow {
-    var title = ""
-    var symbol = ""
-    var enabled = true
-    var tip: String? = nil
-    var action: (@MainActor () -> Void)? = nil
-    static let divider = MoreMenuRow()
-}
+/// The items of the "More" menu, as SwiftUI: shown by an `NSHostingMenu`
+/// popped up from the ⋮ button. A hand-built `NSMenu` with `NSMenuItem.image`
+/// drew no icons on the CI runner (train 16); SwiftUI `Label`s with
+/// `.titleAndIcon` do (train 14), as in the Calendar menus.
+private struct MoreMenuContent: View {
+    let store: MailStore
+    let thread: MailThread
+    let messages: [Message]
+    let model: ThreadToolbarModel
 
-/// A menu item that runs a closure.
-@MainActor
-private final class MoreMenuItem: NSMenuItem {
-    private let handler: @MainActor () -> Void
-
-    init(_ row: MoreMenuRow, handler: @escaping @MainActor () -> Void) {
-        self.handler = handler
-        super.init(title: row.title, action: #selector(fire), keyEquivalent: "")
-        target = self
-        isEnabled = row.enabled
-        toolTip = row.tip
-        // The accessibility identifier of a menu item defaults to its action
-        // ("menuAction:"), the same for every row: a UI test needs its own.
-        identifier = NSUserInterfaceItemIdentifier("toolbar.more.\(row.title)")
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        let symbol = NSImage(systemSymbolName: row.symbol, accessibilityDescription: row.title)
-        image = symbol?.withSymbolConfiguration(config) ?? symbol
+    var body: some View {
+        Group {
+            // Hide when only one non-draft message (drafts are excluded
+            // from the package — counting them would falsely enable this).
+            if ForwardComposer.forwardableMessages(messages).count > 1,
+               let last = ForwardComposer.newestSentMessage(in: messages) {
+                Button {
+                    store.openCompose(.init(
+                        replyTo: last, forward: true, forwardAll: true))
+                } label: {
+                    Label("Forward all", systemImage: "arrowshape.turn.up.forward")
+                }
+            }
+            Divider()
+            Button {
+                model.actions?.copyMarkdown()
+            } label: {
+                Label("Copy as Markdown", systemImage: "doc.on.clipboard")
+            }
+            Button {
+                model.actions?.saveMarkdown()
+            } label: {
+                Label("Save as Markdown…", systemImage: "square.and.arrow.down")
+            }
+            Button {
+                store.copyThreadLink(thread)
+            } label: {
+                Label("Copy Gmail link", systemImage: ThreadRowMenuItem.copyLink.symbol)
+            }
+            .help("Copy Gmail link", shortcut: .copyLink)
+            Divider()
+            Button {
+                store.setRead(thread, read: thread.isUnread)
+            } label: {
+                Label(thread.isUnread ? "Mark as read" : "Mark as unread",
+                      systemImage: (thread.isUnread
+                        ? ThreadRowMenuItem.markRead : .markUnread).symbol)
+            }
+            .disabled(store.isPartlyTrashedRow(thread))
+            Button {
+                store.mailboxOverlay = .snoozeThread(thread)
+            } label: {
+                Label("Snooze", systemImage: ThreadRowMenuItem.snooze.symbol)
+            }
+            .disabled(store.isPartlyTrashedRow(thread))
+            Button {
+                store.toggleMuteTargets(thread)
+            } label: {
+                Label(thread.isMuted ? "Unmute" : "Mute",
+                      systemImage: (thread.isMuted ? ThreadRowMenuItem.unmute : .mute).symbol)
+            }
+            .help("\(thread.isMuted ? "Unmute" : "Mute") (\(store.keyBindings.displayKey(for: .mute)))")
+            .disabled(store.isPartlyTrashedRow(thread))
+            Button {
+                store.setImportantTargets(!thread.isImportant, thread: thread)
+            } label: {
+                Label(thread.isImportant ? "Mark as not important" : "Mark as important",
+                      systemImage: thread.isImportant ? "flag.slash" : "flag")
+            }
+            .help(thread.isImportant
+                  ? "Mark as not important (\(store.keyBindings.displayKey(for: .markNotImportant)))"
+                  : "Mark as important (\(store.keyBindings.displayKey(for: .markImportant)))")
+                  .disabled(store.isPartlyTrashedRow(thread))
+            Button {
+                store.openMovePicker(thread: thread)
+            } label: {
+                Label("Move to…", systemImage: ThreadRowMenuItem.moveTo.symbol)
+            }
+            .help("Move to (\(store.keyBindings.displayKey(for: .moveTo)))")
+            Divider()
+            if thread.inSpam {
+                Button {
+                    store.markNotSpam(thread)
+                } label: {
+                    Label("Not spam", systemImage: SelectionBarAction.notSpamSymbol)
+                }
+                .help("Not spam (\(store.keyBindings.displayKey(for: .markSpam)))")
+                .disabled(store.isPartlyTrashedRow(thread))
+            } else {
+                Button {
+                    store.markSpam(thread)
+                } label: {
+                    Label("Report spam", systemImage: SelectionBarAction.reportSpamSymbol)
+                }
+                .help("Report spam (\(store.keyBindings.displayKey(for: .markSpam)))")
+                .disabled(store.isPartlyTrashedRow(thread))
+            }
+            // Report phishing deferred — public Gmail API has no
+            // phishing endpoint (other clients may soft-map to spam). See
+            // docs/plans/2026-07-11-report-phishing-deferred.md.
+            // Block is the local equivalent (From → Spam on sight).
+            let blockEmail = thread.fromEmail
+            if !blockEmail.isEmpty,
+               !store.accounts.contains(where: {
+                   $0.id.lowercased() == blockEmail.lowercased()
+               }) {
+                if store.isBlocked(blockEmail) {
+                    Button {
+                        store.unblockSender(blockEmail)
+                    } label: {
+                        Label("Unblock \(blockEmail)",
+                              systemImage: "person.crop.circle.badge.checkmark")
+                    }
+                } else {
+                    Button(role: .destructive) {
+                        model.actions?.confirmBlock(blockEmail, thread)
+                    } label: {
+                        Label("Block sender",
+                              systemImage: "person.crop.circle.badge.xmark")
+                    }
+                }
+            }
+            if !thread.inSpam,
+               let msg = ListUnsubscribe.preferredMessage(in: messages) {
+                Button {
+                    model.actions?.unsubscribe(msg)
+                } label: {
+                    Label("Unsubscribe",
+                          systemImage: "envelope.badge.minus")
+                }
+            }
+            Button {
+                store.openInGmail(thread)
+            } label: {
+                Label("Open in Gmail", systemImage: "safari")
+            }
+        }
+        // macOS menus draw a Label's icon only with this.
+        .labelStyle(.titleAndIcon)
     }
-
-    required init(coder: NSCoder) { fatalError("not used") }
-
-    @objc private func fire() { handler() }
 }
 
 extension ThreadDetailToolbar {
-    /// The rows of the menu as the SwiftUI menu had them: same items, order,
-    /// groups, icons (one per action, `ThreadRowMenuItem`) and disabled states.
-    @MainActor
-    fileprivate func moreMenuRows() -> [MoreMenuRow] {
-        let partlyTrashed = store.isPartlyTrashedRow(thread)
-        var rows: [MoreMenuRow] = []
-        // Hidden when only one non-draft message (drafts are excluded from the
-        // package, so counting them would falsely enable this).
-        if ForwardComposer.forwardableMessages(messages).count > 1,
-           let last = ForwardComposer.newestSentMessage(in: messages) {
-            rows.append(.init(title: "Forward all", symbol: "arrowshape.turn.up.forward") {
-                store.openCompose(.init(replyTo: last, forward: true, forwardAll: true))
-            })
-        }
-        rows.append(.divider)
-        rows.append(.init(title: "Copy as Markdown", symbol: "doc.on.clipboard") {
-            model.actions?.copyMarkdown()
-        })
-        rows.append(.init(title: "Save as Markdown…", symbol: "square.and.arrow.down") {
-            model.actions?.saveMarkdown()
-        })
-        // Tooltip as `.help(_:shortcut:)` wrote it (`AppShortcut.help`).
-        rows.append(.init(title: "Copy Gmail link", symbol: ThreadRowMenuItem.copyLink.symbol,
-                          tip: "Copy Gmail link (\(AppShortcut.copyLink.glyphs))") {
-            store.copyThreadLink(thread)
-        })
-        rows.append(.divider)
-        let read = (thread.isUnread ? ThreadRowMenuItem.markRead : .markUnread)
-        rows.append(.init(title: thread.isUnread ? "Mark as read" : "Mark as unread",
-                          symbol: read.symbol, enabled: !partlyTrashed) {
-            store.setRead(thread, read: thread.isUnread)
-        })
-        rows.append(.init(title: "Snooze", symbol: ThreadRowMenuItem.snooze.symbol,
-                          enabled: !partlyTrashed) {
-            store.mailboxOverlay = .snoozeThread(thread)
-        })
-        let mute = (thread.isMuted ? ThreadRowMenuItem.unmute : .mute)
-        let muteTitle = thread.isMuted ? "Unmute" : "Mute"
-        rows.append(.init(title: muteTitle, symbol: mute.symbol, enabled: !partlyTrashed,
-                          tip: "\(muteTitle) (\(store.keyBindings.displayKey(for: .mute)))") {
-            store.toggleMuteTargets(thread)
-        })
-        rows.append(.init(
-            title: thread.isImportant ? "Mark as not important" : "Mark as important",
-            symbol: thread.isImportant ? "flag.slash" : "flag", enabled: !partlyTrashed,
-            tip: thread.isImportant
-                ? "Mark as not important (\(store.keyBindings.displayKey(for: .markNotImportant)))"
-                : "Mark as important (\(store.keyBindings.displayKey(for: .markImportant)))") {
-            store.setImportantTargets(!thread.isImportant, thread: thread)
-        })
-        rows.append(.init(title: "Move to…", symbol: ThreadRowMenuItem.moveTo.symbol,
-                          tip: "Move to (\(store.keyBindings.displayKey(for: .moveTo)))") {
-            store.openMovePicker(thread: thread)
-        })
-        rows.append(.divider)
-        if thread.inSpam {
-            rows.append(.init(title: "Not spam", symbol: SelectionBarAction.notSpamSymbol,
-                              enabled: !partlyTrashed,
-                              tip: "Not spam (\(store.keyBindings.displayKey(for: .markSpam)))") {
-                store.markNotSpam(thread)
-            })
-        } else {
-            rows.append(.init(title: "Report spam", symbol: SelectionBarAction.reportSpamSymbol,
-                              enabled: !partlyTrashed,
-                              tip: "Report spam (\(store.keyBindings.displayKey(for: .markSpam)))") {
-                store.markSpam(thread)
-            })
-        }
-        // Report phishing deferred — public Gmail API has no phishing endpoint
-        // (docs/plans/2026-07-11-report-phishing-deferred.md). Block is the
-        // local equivalent (From → Spam on sight).
-        let blockEmail = thread.fromEmail
-        if !blockEmail.isEmpty,
-           !store.accounts.contains(where: { $0.id.lowercased() == blockEmail.lowercased() }) {
-            if store.isBlocked(blockEmail) {
-                rows.append(.init(title: "Unblock \(blockEmail)",
-                                  symbol: "person.crop.circle.badge.checkmark") {
-                    store.unblockSender(blockEmail)
-                })
-            } else {
-                rows.append(.init(title: "Block sender", symbol: "person.crop.circle.badge.xmark") {
-                    model.actions?.confirmBlock(blockEmail, thread)
-                })
-            }
-        }
-        if !thread.inSpam, let msg = ListUnsubscribe.preferredMessage(in: messages) {
-            rows.append(.init(title: "Unsubscribe", symbol: "envelope.badge.minus") {
-                model.actions?.unsubscribe(msg)
-            })
-        }
-        rows.append(.init(title: "Open in Gmail", symbol: "safari") {
-            store.openInGmail(thread)
-        })
-        return rows
-    }
-
-    /// Pops the menu up under the button. A leading, doubled or trailing
-    /// divider is left out.
+    /// Pops the menu up under the button, in the button's own view; at the
+    /// pointer when the view is not in a window yet.
     @MainActor
     fileprivate func showMoreMenu() {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        var pendingDivider = false
-        for row in moreMenuRows() {
-            if row.action == nil {
-                pendingDivider = !menu.items.isEmpty
-                continue
-            }
-            if pendingDivider { menu.addItem(.separator()); pendingDivider = false }
-            menu.addItem(MoreMenuItem(row, handler: row.action!))
-        }
-        // Just under the button, in its own view (as the Compose signature
-        // menu); at the pointer when the view is not in a window yet.
+        let menu = NSHostingMenu(rootView: MoreMenuContent(
+            store: store, thread: thread, messages: messages, model: model))
         if let view = moreMenuAnchor.view, view.window != nil {
             let y = view.isFlipped ? view.bounds.maxY + 2 : -2
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: view)

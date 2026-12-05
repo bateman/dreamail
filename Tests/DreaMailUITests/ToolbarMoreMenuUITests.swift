@@ -114,13 +114,15 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         keep("More button", more)
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        // The pop-up is an app menu, and the menu bar has items of the same
-        // names (Snooze, Move to…): each row of this one has its own
-        // identifier, `toolbar.more.<title>` (`MoreMenuItem`).
+        // The pop-up is an app menu (an `NSHostingMenu`), and the menu bar has
+        // items of the same names (Snooze, Move to…). A closed menu's items
+        // have an empty frame (run 47507985966: "Move to…" read as
+        // `menuAction:` with an empty frame), so take the one on screen.
         func row(_ name: String) -> XCUIElement {
-            app.menuItems.matching(identifier: "toolbar.more.\(name)").firstMatch
+            let all = app.menuItems.matching(NSPredicate(
+                format: "label == %@ OR title == %@", name, name))
+            return all.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? all.firstMatch
         }
-        let first = row("Copy as Markdown")
         var opened = false
         // Click again until it shows, as SignatureMenuUITests does for the
         // compose menu opened the same way: a first click can be lost while
@@ -128,7 +130,7 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(15)
         repeat {
             more.click()
-            opened = first.appears(timeout: 2)
+            opened = UITestWait.until(2) { !row("Copy as Markdown").frame.isEmpty }
             if !opened { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
         } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
