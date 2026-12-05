@@ -37,6 +37,8 @@ struct ChatSpaceItem: Identifiable, Equatable, Sendable {
     var isBotDm = false
     var historyOff = false
     var memberCount: Int?
+    /// A DM's other person, `users/{id}`: whose photo the row shows.
+    var dmUser: String?
 }
 
 struct ChatMessageItem: Identifiable, Equatable, Sendable {
@@ -45,6 +47,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     let id: String
     let senderName: String
     let isOwn: Bool
+    /// `users/{id}`, when Google names the sender: whose photo shows.
+    var senderUser: String?
     let created: Date
     var text: String
     var syntax: ChatMarkup.Syntax = .chat
@@ -275,6 +279,7 @@ final class ChatShell {
     @ObservationIgnored fileprivate var noticeSerial = 0
     private var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
+    private let demoAvatars: [String: NSImage]
     /// The real conversations; nil in the demo and in tests.
     let integration: ChatIntegration?
     /// The fake transport in the demo; nil: Send is off.
@@ -302,6 +307,7 @@ final class ChatShell {
         if demo {
             demoSpaces = ChatDemo.spaces(now: now)
             demoMessages = ChatDemo.messages(now: now)
+            demoAvatars = ChatDemo.avatars().compactMapValues { NSImage(data: $0) }
             transport = demoTransport
             reactionUsage = [:]
             for message in demoMessages.values.joined() {
@@ -314,6 +320,7 @@ final class ChatShell {
         } else {
             demoSpaces = []
             demoMessages = [:]
+            demoAvatars = [:]
             transport = nil
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
@@ -366,6 +373,13 @@ final class ChatShell {
     }
 
     func space(_ id: String) -> ChatSpaceItem? { spaces.first { $0.id == id } }
+
+    /// A person's stored photo (the demo's drawn ones); nil: initials.
+    func avatar(accountId: String, user: String?) -> NSImage? {
+        guard let user else { return nil }
+        let key = accountId + "|" + user
+        return integration.map { $0.avatars[key] } ?? demoAvatars[key]
+    }
 
     func toggle() { panelShown.toggle() }
 

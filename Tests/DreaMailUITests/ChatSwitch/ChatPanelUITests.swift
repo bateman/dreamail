@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The Google Chat panel (DEC-118, as changed by the owner on 3 December
@@ -17,6 +18,8 @@ import XCTest
 /// - Full screen and back.
 /// - Images in a grid of thumbnails that open Quick Look; file and Drive
 ///   cards with name and type.
+/// - Sender photos beside the first message of a group and in DM rows;
+///   initials without one.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -314,6 +317,57 @@ final class ChatPanelUITests: XCTestCase {
         add(shot)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(viewer), "Esc closes the viewer")
+    }
+
+    /// Sender photos (C4): the round photo beside a group's first message
+    /// only, initials for a sender without one, and the photo in DM rows.
+    func testSenderPhotosAtGroupStartsAndInDMRows() {
+        let app = launch()
+        openPanel(app)
+        let adaRow = element(app, "chatPanel.row.spaces/demoAda")
+        XCTAssertTrue(adaRow.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(photoPixels(adaRow), 100, "Ada's DM row shows her photo")
+        XCTAssertEqual(photoPixels(element(app, "chatPanel.row.spaces/demoBo")), 0, "Bo has none: initials")
+        attachScreenshot(app, "chat-sender-photos-list")
+
+        adaRow.click()
+        let first = showing(app, "report draft")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let avatars = app.descendants(matching: .any).matching(identifier: "chatPanel.avatar")
+        // a1 (you), then Ada's a2; her a3, a5 and a4 follow within 5 minutes.
+        XCTAssertEqual(avatars.allElementsBoundByIndex.map(\.label), ["Photo of You", "Photo of Ada"])
+        let ada = avatars.element(boundBy: 1).frame
+        XCTAssertEqual(ada.width, 32, accuracy: 1)
+        XCTAssertEqual(ada.minY, first.frame.minY, accuracy: 3, "level with the name line")
+        XCTAssertLessThanOrEqual(ada.maxX, first.frame.minX, "at the start of the message")
+        let later = showing(app, "numbers are in this sheet")
+        XCTAssertEqual(later.frame.minX, first.frame.minX, accuracy: 1, "later messages keep the column")
+        attachScreenshot(app, "chat-sender-photos-group")
+
+        element(app, "chatPanel.back").click()
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(showing(app, "Meeting at").waitForExistence(timeout: 5))
+        XCTAssertEqual(avatars.allElementsBoundByIndex.map(\.label), ["Bo", "Photo of You"],
+                       "Bo without a photo shows his initial")
+        attachScreenshot(app, "chat-sender-photos-initials")
+    }
+
+    /// Pixels of the pink of Ada's demo photo (`ChatDemo.photoColor`) in the
+    /// element's left 60 points, where a row's avatar sits. By hue: the
+    /// screenshot's color management shifts the exact components, and the
+    /// initial discs are other system colors (Bo's is purple).
+    private func photoPixels(_ element: XCUIElement) -> Int {
+        guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
+        let scale = CGFloat(rep.pixelsWide) / max(element.frame.width, 1)
+        var count = 0
+        for x in stride(from: 0, to: min(Int(60 * scale), rep.pixelsWide), by: 2) {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if (0.86...0.94).contains(c.hueComponent), c.saturationComponent > 0.35,
+                   c.brightnessComponent > 0.6 { count += 1 }
+            }
+        }
+        return count
     }
 
     /// Many reactions wrap onto more lines inside the card, never clipped.

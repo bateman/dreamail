@@ -261,7 +261,8 @@ struct ChatListView: View {
             } else {
                 List(selection: $highlighted) {
                     ForEach(spaces) { space in
-                        ChatRow(space: space).tag(space.id)
+                        ChatRow(space: space, photo: shell.avatar(accountId: space.accountId, user: space.dmUser))
+                            .tag(space.id)
                     }
                 }
                 .listStyle(.plain)
@@ -316,6 +317,8 @@ struct ChatListView: View {
 
 private struct ChatRow: View {
     let space: ChatSpaceItem
+    /// The DM's other person's photo; nil: initials.
+    let photo: NSImage?
 
     var body: some View {
         let never = ChatSpaceOrder.isNeverUsed(space.lastActive)
@@ -355,7 +358,7 @@ private struct ChatRow: View {
     @ViewBuilder private var avatar: some View {
         if space.kind == .directMessage {
             AccountAvatarView(name: ChatText.line(space.displayName), key: space.name,
-                              size: 32, decorative: true)
+                              size: 32, photo: photo, decorative: true)
         } else {
             Image(systemName: space.kind == .space ? "number" : "person.2.fill")
                 .font(.system(size: 13, weight: .semibold))
@@ -505,18 +508,23 @@ private struct ChatPanelMessageRow: View {
     var body: some View {
         let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
         let reactions = shell.reactions(of: message)
-        VStack(alignment: .leading, spacing: 2) {
-            content(blocks)
-            let shownImages = message.attachments.filter(\.isImage)
-            if !shownImages.isEmpty { imageGrid(shownImages) }
-            ForEach(message.attachments.filter { !$0.isImage }, id: \.self) { fileCard($0) }
-            ForEach(message.richLinks, id: \.uri) { richLink($0) }
-            if !reactions.isEmpty { chips(reactions) }
-            if message.state == .failed {
-                Button("Retry", action: onRetry)
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .accessibilityIdentifier("chatPanel.retry")
+        // Google Chat's layout: the sender's photo beside a group's first
+        // message; the group's other messages keep its column empty.
+        HStack(alignment: .top, spacing: 8) {
+            if showsHeader { avatar } else { Color.clear.frame(width: Self.avatarSize, height: 0) }
+            VStack(alignment: .leading, spacing: 2) {
+                content(blocks)
+                let shownImages = message.attachments.filter(\.isImage)
+                if !shownImages.isEmpty { imageGrid(shownImages) }
+                ForEach(message.attachments.filter { !$0.isImage }, id: \.self) { fileCard($0) }
+                ForEach(message.richLinks, id: \.uri) { richLink($0) }
+                if !reactions.isEmpty { chips(reactions) }
+                if message.state == .failed {
+                    Button("Retry", action: onRetry)
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .accessibilityIdentifier("chatPanel.retry")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -530,6 +538,21 @@ private struct ChatPanelMessageRow: View {
         .onHover { hovering = $0 }
         // Who reacted and the user's own: read when the counts show.
         .task(id: message.reactions) { await shell.loadReactions(of: message, in: spaceId) }
+    }
+
+    static let avatarSize: CGFloat = 32
+
+    /// The sender's photo, else initials; the user's own falls back to the
+    /// account's Google photo.
+    private var avatar: some View {
+        let name = message.isOwn ? "You" : ChatText.line(message.senderName)
+        let accountId = shell.space(spaceId)?.accountId ?? ""
+        let photo = shell.avatar(accountId: accountId, user: message.senderUser)
+            ?? (message.isOwn ? store.accountPhotos[accountId] : nil)
+        return AccountAvatarView(name: name, key: message.senderUser ?? name, size: Self.avatarSize,
+                                 photo: photo, label: photo == nil ? name : "Photo of \(name)")
+            .accessibilityIdentifier("chatPanel.avatar")
+            .padding(.top, 6)
     }
 
     /// A Google object linked in the message, as Google Chat's chip: the

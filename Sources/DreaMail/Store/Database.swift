@@ -3250,6 +3250,10 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v92") { db in
             try ChatStore.addAttachments(db)
         }
+        // v93: Chat people's photos, keyed by account and user (DEC-144).
+        m.registerMigration("v93") { db in
+            try ChatStore.addAvatars(db)
+        }
         return m
     }
 }
