@@ -668,4 +668,42 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(inlines("ftp://a.example.com"), [.text("ftp://a.example.com", [])])
         XCTAssertEqual(inlines("javascript:alert(1)"), [.text("javascript:alert(1)", [])])
     }
+
+    func testOverlappingRichLinkRangesDoNotCrash() throws {
+        let a = "https://a.example.com", b = "https://a.example.com/x"
+        let same = try message("""
+            {"name":"spaces/s/messages/m","text":"\(a)","annotations":[
+              {"type":"RICH_LINK","startIndex":0,"length":\(a.utf16.count),"richLinkMetadata":{"uri":"\(a)","richLinkType":"DRIVE_FILE"}},
+              {"type":"RICH_LINK","startIndex":0,"length":\(a.utf16.count),"richLinkMetadata":{"uri":"\(a)","richLinkType":"DRIVE_FILE"}}]}
+            """)
+        XCTAssertEqual(ChatRichLinks.extract(same).links.count, 1)
+        let nested = try message("""
+            {"name":"spaces/s/messages/m","text":"x \(b)","annotations":[
+              {"type":"RICH_LINK","startIndex":2,"length":\(a.utf16.count),"richLinkMetadata":{"uri":"\(a)","richLinkType":"DRIVE_FILE"}},
+              {"type":"RICH_LINK","startIndex":2,"length":\(b.utf16.count),"richLinkMetadata":{"uri":"\(b)","richLinkType":"DRIVE_FILE"}}]}
+            """)
+        XCTAssertEqual(ChatRichLinks.extract(nested).links.count, 2)
+    }
+
+    func testPlainTextKeepsTheQueryOfABareURL() {
+        let url = "https://video.example.com/watch?v=abc&t=5"
+        XCTAssertEqual(ChatMarkup.plain(ChatMarkup.parse("see \(url)")), "see \(url)")
+        XCTAssertEqual(ChatMarkup.plain(ChatMarkup.parse("<https://a.example.com/x|doc>")),
+                       "doc (a.example.com)")
+    }
+
+    func testCopyTextAndReplyKeepTheChipsLinks() {
+        var item = ChatMessageItem(id: "m", senderName: "Ada", isOwn: false, created: Date(), text: "see  ok",
+                                   richLinks: [ChatRichLink(kind: .drive, uri: "https://docs.google.com/d/1")])
+        XCTAssertEqual(item.copyText, "see  ok\nhttps://docs.google.com/d/1")
+        item.text = ""
+        XCTAssertEqual(item.copyText, "https://docs.google.com/d/1", "a link-only message")
+    }
+
+    func testBareURLAfterBracketOrQuoteIsALink() {
+        for text in ["(https://a.example.com/x)", "\"https://a.example.com/x\"", "see:https://a.example.com/x"] {
+            XCTAssertTrue(inlines(text).contains { if case .link = $0 { return true } else { return false } }, text)
+        }
+        XCTAssertEqual(inlines("xhttps://a.example.com"), [.text("xhttps://a.example.com", [])])
+    }
 }

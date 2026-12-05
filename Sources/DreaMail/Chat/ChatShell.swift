@@ -65,6 +65,16 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var unread = false
 }
 
+extension ChatMessageItem {
+    /// The text as read, then the links its chips replaced, one per line:
+    /// Copy text and Reply.
+    var copyText: String {
+        let body = text.isEmpty ? (placeholder ?? "")
+            : ChatMarkup.plain(ChatMarkup.parse(text, syntax: syntax), lines: true)
+        return ([body].filter { !$0.isEmpty } + richLinks.map(\.uri)).joined(separator: "\n")
+    }
+}
+
 /// List order (§10.3, DEC-118): newest first; never-used spaces (no time,
 /// or the Unix epoch) at the bottom; DMs with apps left out.
 enum ChatSpaceOrder {
@@ -497,8 +507,7 @@ final class ChatShell {
     /// plain-text mail quotes), and in a named space the reply goes in the
     /// message's thread (Google answers in threads only there).
     func reply(to message: ChatMessageItem, in id: String) {
-        let plain = message.text.isEmpty ? (message.placeholder ?? "")
-            : ChatMarkup.plain(ChatMarkup.parse(message.text, syntax: message.syntax), lines: true)
+        let plain = message.copyText
         let quote = plain.split(separator: "\n", omittingEmptySubsequences: false)
             .map { "> " + $0 }.joined(separator: "\n")
         drafts[id] = quote + "\n" + (drafts[id] ?? "")

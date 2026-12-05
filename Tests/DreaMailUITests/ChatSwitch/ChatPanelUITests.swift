@@ -264,8 +264,9 @@ final class ChatPanelUITests: XCTestCase {
         let bare = showing(app, "travel.example.com")
         XCTAssertTrue(bare.waitForExistence(timeout: 5), "the message with a bare URL shows")
         XCTAssertTrue(bare.label.contains("https://travel.example.com/trip_2027/tickets"), bare.label)
-        XCTAssertTrue(app.links["https://travel.example.com/trip_2027/tickets"].waitForExistence(timeout: 3)
-                      || bare.links.firstMatch.exists, "the URL is a link")
+        // The row is one accessibility element (its links are not separate
+        // elements): the unit tests check the link itself.
+        XCTAssertFalse(bare.label.contains("<"), "no raw markup: \(bare.label)")
         attachScreenshot(app, "chat-bare-link")
     }
 

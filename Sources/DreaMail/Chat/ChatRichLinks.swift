@@ -69,6 +69,7 @@ enum ChatRichLinks {
             // Cut the covered text only when it is the address itself.
             if let start = annotation.startIndex, let length = annotation.length, start >= 0, length > 0,
                start <= units.count - length,
+               !cuts.contains(where: { $0.overlaps(start..<(start + length)) }),
                String(decoding: units[start..<(start + length)], as: UTF16.self) == uri {
                 cuts.append(start..<(start + length))
             }

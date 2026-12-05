@@ -634,7 +634,7 @@ private struct ChatPanelMessageRow: View {
             .accessibilityLabel("Reply")
             .accessibilityIdentifier("chatPanel.reply")
             Menu {
-                Button("Copy text") { Self.copy(blocks, message) }
+                Button("Copy text") { Self.copy(message) }
                     .accessibilityIdentifier("chatPanel.copyText")
             } label: {
                 // Pre-turned: a borderless Menu drops a rotation effect.
@@ -654,10 +654,9 @@ private struct ChatPanelMessageRow: View {
     }
 
     /// The text as read, without the markup's characters.
-    static func copy(_ blocks: [ChatMarkup.Block], _ message: ChatMessageItem) {
-        let text = blocks.isEmpty ? (message.placeholder ?? "") : ChatMarkup.plain(blocks, lines: true)
+    static func copy(_ message: ChatMessageItem) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(message.copyText, forType: .string)
     }
 
     private func content(_ blocks: [ChatMarkup.Block]) -> some View {
@@ -703,7 +702,7 @@ private struct ChatPanelMessageRow: View {
         .accessibilityIdentifier("chatPanel.message.\(message.id)")
         // The hover bar's actions, for VoiceOver and the keyboard.
         .accessibilityAction(named: "Reply", onReply)
-        .accessibilityAction(named: "Copy text") { Self.copy(blocks, message) }
+        .accessibilityAction(named: "Copy text") { Self.copy(message) }
         .accessibilityActions {
             if message.state == .sent, shell.canReact(spaceId) {
                 ForEach(shell.quickReactions, id: \.self) { emoji in

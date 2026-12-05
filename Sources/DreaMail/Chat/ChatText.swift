@@ -379,10 +379,11 @@ enum ChatMarkup {
                 }
                 // A bare address (`https://…`, `www.…`), as Google Chat shows
                 // it: a link, and never styled inside (`_` in a path).
-                if style.isDisjoint(with: .code), links < ChatMarkup.maxLinks,
-                   i == start || text[i - 1].isWhitespace, "hHwW".contains(c) {
-                    let token = String(text[i...].prefix { !$0.isWhitespace && $0 != "<" && $0 != ">" }.prefix(ChatMarkup.maxLinkSpan))
-                    if let found = PlainTextLinks.links(in: token).first, found.range.location == 0,
+                if links < ChatMarkup.maxLinks, "hHwW".contains(c),
+                   i == start || !(text[i - 1].isLetter || text[i - 1].isNumber) {
+                    let token = String(text[i...].prefix { !$0.isWhitespace && $0 != "<" && $0 != ">" }.prefix(ChatMarkup.maxLinkSpan + 1))
+                    // Over-long: stays text, never a link to a cut address.
+                    if token.count <= ChatMarkup.maxLinkSpan, let found = PlainTextLinks.links(in: token).first, found.range.location == 0,
                        ["http", "https"].contains(found.url.scheme?.lowercased() ?? ""),
                        let display = ChatLinkRule.display(url: found.url.absoluteString, text: nil) {
                         emitPlain()
@@ -502,7 +503,8 @@ enum ChatMarkup {
                 return inlines.map { inline -> String in
                     switch inline {
                     case .text(let text, _): return text
-                    case .link(let d): return d.host.map { "\(d.text) (\($0))" } ?? d.text
+                    // No label of its own: the real address, query included.
+                    case .link(let d): return d.host.map { "\(d.text) (\($0))" } ?? d.url.absoluteString
                     case .mention(let name): return name
                     }
                 }.joined()
