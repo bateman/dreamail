@@ -1007,5 +1007,37 @@ class IntegrateOpenPGPTests(unittest.TestCase):
         with self.assertRaises(integrate_openpgp.Failure):
             integrate_openpgp.deny_advisories('[advisories]\nignore = ["approved in DEC-051 @someone"]\n')
 
+class UIWatchdogTests(TempFiles):
+    """ui-watchdog.sh --check: the WindowServer deadlock, from the lines of
+    the spindump XCTest took in run 47499017380 (job Calendar)."""
+
+    MAIN_STUCK = ('  Thread 0x360    DispatchQueue "com.apple.main-thread"(1)    Thread name '
+                  '"ws_main_thread"    479 samples (1-479)    priority 79 (base 79)    '
+                  'last ran 61.230s ago\n')
+    MAIN_RUNNING = ('  Thread 0x360    DispatchQueue "com.apple.main-thread"(1)    Thread name '
+                    '"ws_main_thread"    479 samples (1-479)    priority 79 (base 79)    '
+                    'cpu time 0.412s\n')
+    DELETE = ('    *479  AppleParavirtResource::deleteHostResourceID(unsigned int) + 268 '
+              '(AppleParavirtGPUIOGPUFamily + 112744) [0xfffffe00086b4fe8]\n')
+
+    def check(self, text: str) -> int:
+        dump = Path(self._dir.name) / "spindump.txt"
+        dump.write_text("Process:          WindowServer [167]\n" + text)
+        return subprocess.run(["bash", str(HERE / "ui-watchdog.sh"), "--check", str(dump)],
+                              capture_output=True).returncode
+
+    def test_stuck_main_thread_and_host_delete_is_the_deadlock(self):
+        self.assertEqual(self.check(self.MAIN_STUCK + self.DELETE), 0)
+
+    def test_running_main_thread_is_not(self):
+        self.assertNotEqual(self.check(self.MAIN_RUNNING + self.DELETE), 0)
+
+    def test_main_thread_idle_under_30_s_is_not(self):
+        self.assertNotEqual(self.check(self.MAIN_STUCK.replace("61.230s", "4.100s") + self.DELETE), 0)
+
+    def test_no_host_delete_is_not(self):
+        self.assertNotEqual(self.check(self.MAIN_STUCK), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
