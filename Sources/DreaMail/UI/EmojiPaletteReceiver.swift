@@ -15,17 +15,54 @@ final class EmojiInputView: NSView, NSTextInputClient {
 
     override var acceptsFirstResponder: Bool { armed }
 
-    /// Becomes the first responder and opens the system's emoji picker.
+    /// Bumped by each `arm`, so an older wait gives up.
+    private var armGeneration = 0
+
+    /// Becomes the first responder, then opens the system's emoji picker.
     /// `opensPalette` is false under UI tests: the picker is a system
     /// window that outlives the app, and the test types the emoji instead.
+    ///
+    /// The reaction popover takes a while to close (1.5 s on CI), and
+    /// when it is gone and the window is key again SwiftUI hands the focus
+    /// back to its own view: taking it before then is undone (the first
+    /// version armed after 0.2 s and CI showed the emoji never arriving).
+    /// So this waits until the window is key with no popover shown, takes
+    /// the focus, and opens the picker only once the focus has held for
+    /// two checks 0.1 s apart. It gives up after 5 s, or when the user is
+    /// typing in a field meanwhile.
     func arm(opensPalette: Bool) {
-        guard let window else { return }
-        armed = true
-        guard window.makeFirstResponder(self) else {
-            armed = false
-            return
+        armGeneration += 1
+        settle(generation: armGeneration, opensPalette: opensPalette, checksLeft: 50, held: 0)
+    }
+
+    private func settle(generation: Int, opensPalette: Bool, checksLeft: Int, held: Int) {
+        guard generation == armGeneration, checksLeft > 0, let window else { return }
+        var held = held
+        let popoverShown = NSApp.windows.contains {
+            $0.isVisible && String(describing: type(of: $0)).contains("Popover")
         }
-        if opensPalette { NSApp.orderFrontCharacterPalette(self) }
+        // The user went on to type somewhere (a reply, the search field):
+        // the field keeps the focus.
+        if TextFocus.isEditing(window.firstResponder) { return }
+        if NSApp.keyWindow === window, !popoverShown {
+            if window.firstResponder === self, armed {
+                held += 1
+            } else {
+                armed = true
+                held = 0
+                if !window.makeFirstResponder(self) { armed = false }
+            }
+            if held >= 2 {
+                if opensPalette { NSApp.orderFrontCharacterPalette(self) }
+                return
+            }
+        } else {
+            held = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.settle(generation: generation, opensPalette: opensPalette,
+                         checksLeft: checksLeft - 1, held: held)
+        }
     }
 
     private func disarm() {
@@ -106,9 +143,8 @@ struct EmojiPaletteReceiver: NSViewRepresentable {
         guard context.coordinator.request != request else { return }
         context.coordinator.request = request
         let opensPalette = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] != "1"
-        // After the reaction popover has closed and given the key back to
-        // the window.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        // On the next turn: not while SwiftUI is updating the view.
+        DispatchQueue.main.async {
             view.arm(opensPalette: opensPalette)
         }
     }

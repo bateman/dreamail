@@ -177,7 +177,9 @@ final class EmailReactionsUITests: XCTestCase {
         screenshot(app, "t7 reaction picker with the round +")
         more.click()
         XCTAssertTrue(more.waitForNonExistence(timeout: 5), "the + closes Gmail's picker")
-        Thread.sleep(forTimeInterval: 0.5)
+        // The receiver takes the focus once the popover is gone and holds
+        // it for two checks 0.1 s apart.
+        Thread.sleep(forTimeInterval: 1.0)
         app.typeText("😮")
         let notice = app.staticTexts["Sending is disabled in the demo inbox"]
         XCTAssertTrue(notice.appears(timeout: 5), "the chosen emoji goes to Add reaction")
