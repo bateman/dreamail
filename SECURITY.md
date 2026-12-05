@@ -217,6 +217,27 @@ says it belongs to that same account.
 - **No revocation at Google**, as for Calendar: disconnecting deletes the
   token here only.
 
+## Google Contacts
+
+Address suggestions can also come from the account's Google contacts
+(DEC-145). It is a **separate consent** per account, asked for only when the
+user connects Contacts in Settings → Accounts, with its own refresh token in
+the Keychain (`contactsRefreshToken.<account>`), kept only when Google says
+it belongs to that same account. Without it nothing reaches the People API
+(`https://people.googleapis.com/`).
+
+- **Scopes:** `contacts` (the owner's choice over `contacts.readonly`, so a
+  later edit feature needs no new consent; DreaMail only reads today) and
+  `contacts.other.readonly`, plus `userinfo.email` for the account check.
+  No directory scope.
+- **Stored:** in the encrypted database, per account, each saved and other
+  contact's resource name, name, addresses, photo URL and starred flag, plus
+  the grant and the People API sync tokens. Deleted on disconnect and with
+  the account, under the rules below.
+- **Never** in logs, the AI context, MCP tools or mail search.
+- **No revocation at Google**, as for Calendar: disconnecting deletes the
+  token and the contacts here only.
+
 ## What deleting means
 
 When mail leaves DreaMail's local cache (a message deleted or trashed and

@@ -1,0 +1,233 @@
+import Foundation
+import GRDB
+import Observation
+import Security
+
+/// One account's Contacts connection, as Settings shows it.
+enum ContactsAccountStatus: Equatable, Sendable {
+    case notConnected
+    case connected
+    /// Google no longer accepts the grant (revoked, or the 7-day Testing
+    /// expiry). Reconnecting fixes it.
+    case needsConsent
+}
+
+/// The Contacts folder's only door for the app: connect, disconnect, sync
+/// and the cached contacts completion reads. The cache is `ContactsStore`,
+/// in the encrypted database. Logs nothing: names and addresses stay on
+/// screen. Without a consent nothing here runs and completion is mined
+/// mail only.
+@MainActor
+@Observable
+final class ContactsIntegration {
+    static let shared = ContactsIntegration(dependencies: .live)
+
+    /// Least time between two syncs of one account. The mail poll runs
+    /// about every minute; contacts change far less often.
+    static let minimumInterval: TimeInterval = 5 * 60
+
+    struct Dependencies {
+        var database: @MainActor () -> any DatabaseWriter
+        var steps: ContactsAuthorization.Steps
+        var send: PeopleClient.Send
+        var readRefreshToken: ContactsTokenSource.ReadRefreshToken
+        var refresh: ContactsTokenSource.Refresh
+        /// Deletes the account's Contacts refresh token; the Keychain status.
+        var deleteRefreshToken: @Sendable (_ accountId: String) -> OSStatus
+
+        static let live = Dependencies(
+            database: { AppDatabase.shared.dbPool },
+            steps: ContactsAuthorization.live,
+            send: { try await GoogleHTTP.session.data(for: $0) },
+            readRefreshToken: { Keychain.read($0) },
+            refresh: { try await OAuthService.refreshAccessToken(refreshToken: $0) },
+            deleteRefreshToken: {
+                Keychain.deleteReportingStatus(ContactsAuthorization.keychainKey(accountId: $0))
+            })
+    }
+
+    /// Granted scopes by connected account, read from the database.
+    private(set) var grants: [String: ContactsGrant] = [:]
+    private(set) var needingConsent: Set<String> = []
+    /// Accounts whose Contacts consent is open in the browser.
+    private(set) var connecting: Set<String> = []
+    /// The cached contacts of every connected account.
+    private(set) var saved: [PeopleContact] = []
+    private(set) var other: [PeopleContact] = []
+
+    let deps: Dependencies
+    let now: @MainActor () -> Date
+    @ObservationIgnored private var tokenSources: [String: ContactsTokenSource] = [:]
+    @ObservationIgnored private(set) var lastSync: [String: Date] = [:]
+    /// No request for the account before this time (rate limit, failures).
+    @ObservationIgnored private(set) var pausedUntil: [String: Date] = [:]
+    @ObservationIgnored private var failuresInARow: [String: Int] = [:]
+    @ObservationIgnored private var syncing: Set<String> = []
+    /// Bumped by connect, disconnect and removal: work started before must
+    /// not write its results back.
+    @ObservationIgnored private var generation: [String: Int] = [:]
+
+    init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
+        deps = dependencies
+        self.now = now
+    }
+
+    func status(for accountId: String) -> ContactsAccountStatus {
+        guard grants[accountId] != nil else { return .notConnected }
+        return needingConsent.contains(accountId) ? .needsConsent : .connected
+    }
+
+    /// The grants and the cached contacts, from the database.
+    func reload() async {
+        let read = try? await deps.database().read { db in
+            (try ContactsStore.grants(db), try ContactsStore.contacts(db))
+        }
+        guard let read else { return }
+        grants = read.0
+        saved = read.1.filter { $0.source == .saved }
+        other = read.1.filter { $0.source == .other }
+    }
+
+    /// The separate Contacts consent in the browser, on an explicit user
+    /// action, then a full sync. False when a consent for the account is
+    /// already open, or the account went meanwhile.
+    @discardableResult
+    func connect(accountId: String) async throws -> Bool {
+        guard !connecting.contains(accountId) else { return false }
+        connecting.insert(accountId)
+        defer { connecting.remove(accountId) }
+        let started = generation[accountId, default: 0]
+        let grant = try await ContactsAuthorization.request(accountId: accountId, steps: deps.steps)
+        // The account was removed (or disconnected) while the browser was
+        // open: the token just saved must not outlive it (DEC-019).
+        guard generation[accountId, default: 0] == started else {
+            _ = deps.deleteRefreshToken(accountId)
+            return false
+        }
+        generation[accountId, default: 0] += 1
+        await tokenSources.removeValue(forKey: accountId)?.invalidate()
+        try await deps.database().write {
+            try ContactsStore.connect($0, accountId: accountId, grant: grant)
+        }
+        needingConsent.remove(accountId)
+        pausedUntil[accountId] = nil
+        failuresInARow[accountId] = nil
+        lastSync[accountId] = nil
+        await reload()
+        await sync(accountId: accountId)
+        return true
+    }
+
+    /// Forgets the token first, so nothing can use it, then the rows and
+    /// the memory. The grant stays live at Google, as for Calendar and Chat
+    /// (revoking could also revoke the Gmail access of the same client).
+    func disconnect(accountId: String) async throws {
+        let status = deps.deleteRefreshToken(accountId)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw ContactsError.keychainUnavailable(status)
+        }
+        try await deps.database().write { try ContactsStore.forget($0, accountId: accountId) }
+        await forget(accountId: accountId)
+    }
+
+    /// Account removal and disconnect: the memory of the account. The rows
+    /// and the Keychain token go with the account purge.
+    func forget(accountId: String) async {
+        generation[accountId, default: 0] += 1
+        await tokenSources.removeValue(forKey: accountId)?.invalidate()
+        grants[accountId] = nil
+        needingConsent.remove(accountId)
+        pausedUntil[accountId] = nil
+        failuresInARow[accountId] = nil
+        lastSync[accountId] = nil
+        syncing.remove(accountId)
+        await reload()
+    }
+
+    /// After each mail sync: every connected account whose last sync is
+    /// older than `minimumInterval`.
+    func syncIfDue(accountIds: [String]) async {
+        for accountId in accountIds where grants[accountId] != nil {
+            if let last = lastSync[accountId], now().timeIntervalSince(last) < Self.minimumInterval { continue }
+            await sync(accountId: accountId)
+        }
+    }
+
+    /// One account's sources, each from its sync token (full without one,
+    /// or when Google says it expired).
+    func sync(accountId: String) async {
+        guard let grant = grants[accountId], !needingConsent.contains(accountId),
+              !syncing.contains(accountId) else { return }
+        if let paused = pausedUntil[accountId], paused > now() { return }
+        syncing.insert(accountId)
+        defer { syncing.remove(accountId) }
+        let started = generation[accountId, default: 0]
+        lastSync[accountId] = now()
+        let tokens = tokenSource(accountId)
+        let db = deps.database()
+        do {
+            for source in grant.sources {
+                let token = try await db.read {
+                    try ContactsStore.syncToken($0, accountId: accountId, source: source)
+                }
+                let outcome = try await PeopleClient.sync(source, syncToken: token,
+                                                          accessToken: { try await tokens.token() },
+                                                          send: deps.send)
+                guard generation[accountId, default: 0] == started else { return }
+                let at = now()
+                try await db.write {
+                    try ContactsStore.apply($0, accountId: accountId, source: source, outcome: outcome, at: at)
+                }
+            }
+            failuresInARow[accountId] = nil
+        } catch {
+            guard generation[accountId, default: 0] == started else { return }
+            noteFailure(error, accountId: accountId, tokens: tokens)
+        }
+        await reload()
+    }
+
+    private func noteFailure(_ error: Error, accountId: String, tokens: ContactsTokenSource) {
+        switch error as? ContactsError {
+        case .notGranted:
+            needingConsent.insert(accountId)
+        case .unauthorized:
+            Task { await tokens.expire() }
+        default:
+            let failures = failuresInARow[accountId, default: 0] + 1
+            failuresInARow[accountId] = failures
+            var retryAfter: TimeInterval?
+            if case .rateLimited(let after) = error as? ContactsError { retryAfter = after }
+            pausedUntil[accountId] = now().addingTimeInterval(
+                Self.backoff(retryAfter: retryAfter, failuresInARow: failures))
+        }
+    }
+
+    /// Rate limits and failures in a row: one minute, doubling, at most an
+    /// hour; never shorter than Google's `Retry-After`.
+    static func backoff(retryAfter: TimeInterval?, failuresInARow: Int) -> TimeInterval {
+        let doubling = 60 * pow(2, Double(max(0, min(failuresInARow - 1, 6))))
+        return max(min(retryAfter ?? 0, 86_400), min(3600, doubling))
+    }
+
+    private func tokenSource(_ accountId: String) -> ContactsTokenSource {
+        if let source = tokenSources[accountId] { return source }
+        let source = ContactsTokenSource(accountId: accountId, readRefreshToken: deps.readRefreshToken,
+                                         refresh: deps.refresh)
+        tokenSources[accountId] = source
+        return source
+    }
+
+    /// An error as the banner shows it: never a server body.
+    static func message(for error: Error) -> String {
+        if let oauth = error as? OAuthError {
+            switch oauth {
+            case .tokenExchangeFailed, .authorizationDenied:
+                return "Google did not complete the Contacts sign-in. Try again."
+            default:
+                return oauth.localizedDescription
+            }
+        }
+        return (error as? LocalizedError)?.errorDescription ?? "Google Contacts failed."
+    }
+}
