@@ -233,9 +233,6 @@ enum EmailReaction {
         /// "You're in BCC": the mail reached the account through no address
         /// named in To or Cc.
         case bcc
-        /// "The email comes from an alias": sent from one of the account's
-        /// send-as addresses, not from its own Gmail address.
-        case fromAlias
         case replyToDiffers
         case tooManyReactions
         case openPGP
@@ -246,7 +243,6 @@ enum EmailReaction {
             case .mailingList: return "You can't react to messages sent to a group or a mailing list"
             case .tooManyRecipients: return "You can't react to messages sent to more than \(EmailReaction.maxRecipients) recipients"
             case .bcc: return "You can't react to messages where you're in Bcc"
-            case .fromAlias: return "You can't react to messages sent from one of your aliases"
             case .replyToDiffers: return "You can't react because the sender set a different reply-to address"
             case .tooManyReactions: return "You can't send more than \(EmailReaction.maxReactionsPerUser) reactions to the same message"
             case .openPGP: return "You can't react to encrypted or signed messages"
@@ -263,9 +259,12 @@ enum EmailReaction {
     /// that forwards to the account, takes a reaction: only a Bcc copy does
     /// not. A copy counts as addressed to the user when To or Cc names one
     /// of the account's addresses, or an address of its `Delivered-To`
-    /// chain (the hop a forward went through). The user's own messages
-    /// (sent from the account's address) skip the recipient checks; one
-    /// sent from an alias takes no reaction, as in Gmail.
+    /// chain (the hop a forward went through). The user's own messages,
+    /// sent from the account's address, or from one of its aliases with
+    /// Gmail's SENT label, skip the recipient checks: Gmail web lets the
+    /// user react to a message sent from an alias (DEC-140, correcting
+    /// DEC-139). Without SENT, a message from an alias (shared or forged)
+    /// takes the checks of anyone else's.
     static func unavailable(_ message: Message, accountId: String, ownAddresses: Set<String>,
                             openPGP: Bool, ownReactionCount: Int) -> Unavailable? {
         if openPGP || message.isEncrypted == true || message.isPGPMIME == true { return .openPGP }
@@ -279,8 +278,11 @@ enum EmailReaction {
         let account = accountId.lowercased()
         let own = Set(ownAddresses.map { $0.lowercased() }).union([account])
         let sender = MessageParser.emailAddress(message.fromHeader).lowercased()
-        if sender != account {
-            if own.contains(sender) { return .fromAlias }
+        // An alias may be shared, and a From can be forged: a message from an
+        // alias is the user's own only when Gmail filed it as sent.
+        let mine = sender == account
+            || (own.contains(sender) && message.labelIds.split(separator: " ").contains("SENT"))
+        if !mine {
             let reached = own.union(DeliveredAddress.chainAddresses(message.deliveredTo))
             if !recipients.contains(where: reached.contains) { return .bcc }
             let replyTo = Set(addresses(message.replyToHeader ?? ""))
@@ -325,7 +327,8 @@ enum EmailReaction {
     /// answer. `ownAddresses` are the account's addresses (its own and its
     /// send-as aliases), never another account's. The sender is always
     /// in To unless it is the account itself (the user's own message, which
-    /// goes to its recipients), so a reaction never leaves out who wrote.
+    /// goes to its recipients), so a reaction never leaves out who wrote:
+    /// a message sent from an alias has the alias in To, then its recipients.
     static func recipients(reactingTo message: Message, accountId: String,
                            ownAddresses: Set<String>) -> ReplyRecipients.Result {
         let own = Set(ownAddresses.map { $0.lowercased() }).union([accountId.lowercased()])

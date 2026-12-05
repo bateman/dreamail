@@ -4143,6 +4143,11 @@ private struct EmojiGridPicker: View {
     }
 
     private static let columns = Array(repeating: GridItem(.fixed(32), spacing: 2), count: 9)
+    private static let gridWidth: CGFloat = 9 * 32 + 8 * 2
+    /// Kept free right of the grid for the vertical scroll bar, which
+    /// overlays the content ("Show scroll bars: Automatically") or takes
+    /// its width ("Always"): no emoji ends up under it.
+    private static let scrollBarRoom: CGFloat = 18
 
     var body: some View {
         VStack(spacing: 6) {
@@ -4173,8 +4178,7 @@ private struct EmojiGridPicker: View {
             .accessibilityIdentifier("reactionPicker.grid")
         }
         .padding(8)
-        // Room for a legacy scroll bar ("Show scroll bars: Always").
-        .frame(width: 9 * 34 + 32, height: 340)
+        .frame(width: Self.gridWidth + Self.scrollBarRoom + 16, height: 340)
         .onAppear { searchFocused = true }
     }
 
@@ -4197,6 +4201,10 @@ private struct EmojiGridPicker: View {
                     .accessibilityIdentifier("reactionPicker.emoji")
                 }
             }
+            // Leading, at its own width: the room for the scroll bar stays
+            // on the right instead of being split around a centred grid.
+            .frame(width: Self.gridWidth, alignment: .leading)
+            .padding(.leading, 1)
         } header: {
             Text(title)
                 .font(.system(size: 11, weight: .semibold))
