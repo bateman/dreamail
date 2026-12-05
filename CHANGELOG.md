@@ -7,6 +7,181 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **React to mail sent from your aliases.** A message sent from one of your
+  send-as aliases now takes a reaction, as in Gmail web; the reaction goes
+  to the alias and to the message's other recipients. In the emoji grid the
+  right-hand column no longer sits under the scroll bar.
+
+- **CI: a pre-push check and a run that stops at the first build failure.**
+  `make precheck` (`scripts/precheck.py`) finds on Linux, in seconds, a
+  unit test that uses a type its target does not compile, and the source
+  rules that unit tests enforce by reading the sources, with the patterns
+  read from the tests themselves; it also runs the docs, workflow and
+  shared-docs checks. CI runs it too. When "Unit tests & build" fails, CI
+  cancels the rest of the run instead of running the UI jobs for another
+  25 minutes; "CI result" stays red.
+
+- **Emoji reactions as in Gmail.** The message header's icons show Gmail's
+  round grey background on hover. The reaction picker drops its text field:
+  a round "+" after the quick reactions opens Gmail's full emoji picker,
+  every emoji by category with a search by name, and the one you click is
+  sent. Mail sent to one of your aliases, or
+  forwarded to your account, now takes a reaction, as in Gmail; only Bcc
+  copies and mail sent from one of your aliases do not. A reaction always
+  goes to the message's sender as well, and is sent from the address the
+  message reached.
+
+- **CI: UI jobs stop at once on the runner's WindowServer deadlock.** When
+  WindowServer hangs in the paravirtual GPU driver, no app can start and
+  every later UI test failed after ~70 s until the job timed out (30+
+  minutes). `.github/scripts/ui-watchdog.sh` now saves WindowServer
+  diagnostics at the first "does not have a process ID" and, when the dump
+  shows that deadlock, stops the tests with an error that names it.
+
+- **Emoji reactions, compatible with Gmail.** A reaction sent from Gmail now
+  shows under the message it answers, grouped by emoji with a count; hover a
+  chip to see who reacted. Reaction messages no longer show as messages, and
+  they change neither the conversation's place, snippet nor read state. The
+  new smiley button between the star and Reply adds one, from the quick
+  reactions or the system's emoji picker, with Undo while Undo send lasts.
+  As in Gmail, it is disabled (the tooltip says why) for mailing lists, more
+  than 20 recipients, Bcc, a different Reply-To and after 20 reactions; also
+  on OpenPGP-encrypted or signed mail.
+
+- **Thread rows follow the list's width, as in Gmail.** A narrow list
+  (beside the reading pane) shows each conversation on three lines: sender
+  and date; subject; snippet and labels, with the star on the right. A wide
+  list keeps the single line. Hovering a row puts the actions where the
+  paperclip and the date were.
+
+- **Conversation toolbar "More" as in Gmail.** The button is a vertical
+  "⋮" without the chevron, the size of its neighbours, and every item of
+  its menu has an icon.
+
+- **Custom recurrence, and new events in the Calendar panel as in Gmail
+  (behind the Calendar build switch).** The Repeat menu ends with
+  "Custom…", which opens Gmail's "Custom recurrence" dialog: every N days,
+  weeks, months or years, the days of the week, the day of the month or
+  its nth weekday, and an end date or a number of occurrences. The rule
+  reads back in the menu in words, and an existing rule opens the dialog
+  filled in. A click or a double click on an empty slot now opens the
+  editor in the panel, like "+", instead of a popover; its ↗ takes the
+  place of "More options". The right-click menu of an event shows its
+  icons.
+
+- **The sidebar button is back in its place.** With the sidebar shown it
+  sits at the right end of the sidebar's part of the toolbar, against the
+  divider; with the sidebar hidden, right after the window buttons. No
+  longer beside the list's title.
+
+- **Claude Code sessions push work branches without a prompt.** A
+  `PreToolUse` hook (`scripts/claude-allow-branch-push.py`) approves exactly
+  `git push [-u] origin <feature|fix|test|chore|docs|refactor>/<name>` and
+  `git push [-u] origin ci/train-<n>`, with nothing after the branch name.
+  Every other push still goes through the normal permission check. Deny rules
+  in `.claude/settings.json` also block pushes to `main`, refspecs with a
+  colon or `+`, `--force`, `--delete` and `--mirror`.
+
+- **One sidebar button.** The system sidebar button no longer shows next
+  to DreaMail's own in the toolbar; the one left reads "Hide Sidebar
+  (⌃⌘S)" / "Show Sidebar (⌃⌘S)" in every layout.
+- **Drafts keep an incomplete address, without a banner.** As in Gmail,
+  a draft with an entry such as `name@` is saved as it is: no banner names
+  it, and the red chip is still there when the draft is reopened, also
+  after a relaunch. Send still stops with Gmail's "was not recognized"
+  message.
+
+- **Busy / Free, visibility and notifications in the Calendar panel's
+  editor (behind the Calendar build switch).** As in Google Calendar in
+  Gmail: an event can be marked Free, made Public or Private (the "?"
+  opens Google's help on visibility), and given up to five notifications such as
+  "30 minutes before" or "1 day before", each with its x. A new event
+  starts from its calendar's default notifications. These changes never
+  ask to e-mail the guests.
+
+- **Drafts with an incomplete address are saved, as in Gmail.** A
+  half-typed address such as `name@` made Gmail refuse the whole draft
+  ("Couldn't upload an offline draft: … Invalid To header"), and the
+  draft came back to the Outbox at every reconnect. Such an entry is now
+  red in compose, the draft is saved to Drafts without it and a banner
+  names it; Send keeps the message in compose with Gmail's "was not
+  recognized" message. Names with commas, quotes or accents and
+  international domains are written so Gmail accepts them, and long
+  recipient lists are folded. A draft Gmail still refuses no longer holds
+  up the other Outbox drafts, and the banner says which draft it is and
+  what to do instead of showing the API error.
+
+- **The Calendar panel's event editor opens inside the panel (behind
+  the Calendar build switch).** Creating or editing an event replaces
+  the day view with the editor, as Gmail's side panel, with close and
+  expand at the top; expand opens the larger editor with what was
+  typed. Cancel, Esc and close ask "Discard unsaved changes?" after a
+  change, and so does closing the panel or the window over it. The
+  panel is now at least 340 pt wide so the editor fits.
+  A recurring event can move to another calendar (the whole series),
+  change its time zone in Google Calendar's "Event time zone" dialog,
+  and change how it repeats; its rule is shown in words ("Weekly on
+  Monday, Wednesday, Friday", "Monthly on the first Monday").
+
+- **Sidebar button.** Its tooltip now reads "Hide Sidebar (⌃⌘S)" /
+  "Show Sidebar (⌃⌘S)".
+- **Tooltips.** Compose's Send button reads "Send (⌘↩)". The OpenPGP key list (details, delete) and
+  the search filter chips (back, remove) now have tooltips too.
+
+- **HTML mail without a declared font reads in Arial.** As in Gmail on the
+  web, the reading pane now falls back to Arial, Helvetica, sans-serif instead
+  of a serif font, tables included. Any font the message sets itself still wins; `<pre>`,
+  `<code>` and `<tt>` stay monospace.
+
+- **Sidebar shortcut.** ⌃⌘S hides and shows the sidebar from anywhere in
+  the main window, as in Mail and Finder. View ▸ Hide Sidebar / Show
+  Sidebar carries it; ← and → work as before.
+
+- **Web and e-mail addresses written as plain text in an HTML message are
+  links, as in Gmail.** "Accept or decline: https://…" or "Contact
+  someone@example.com" in a publisher's template is now blue, underlined
+  and clickable. Links open as every other link in a message does: web
+  addresses in the browser, e-mail addresses in a new message. Bare
+  `www.` addresses are linked too, in plain-text messages as well.
+
+- **The Calendar event editor's time chips work as Gmail's.** The start and
+  end times can be typed ("9:10", "910", "9pm"; Return or leaving the field
+  takes the time, text that is not a time puts the old one back) and open a
+  short list under the chip, already on the selected time, with the
+  length next to each end time. Up, Down, Return and Esc work in the list.
+  Times follow the Mac's 12 or 24-hour setting ("08:00").
+
+- **The Calendar panel's event editor looks like Google Calendar's in
+  Gmail (behind the Calendar build switch).** A large title, then one
+  row per field with an icon: date and times as chips that open a
+  month grid or a list of times, All day, the time zone as a link, a
+  "Does not repeat" menu for new events, guests, Google Meet, location,
+  description and calendar, with a blue Save at the bottom right.
+  Guests are chips: Return, a comma or Tab makes one, a pasted list
+  makes one each, contacts are suggested as you type, and an address
+  that is not valid is shown in red. The event's right-click menu now
+  has icons. A Zoom, Teams, Meet or Webex link pasted into the place or
+  description gets a "Join with …" button in the event's details, as
+  Gmail shows conferences (https links on the service's own domain
+  only). A Google Meet link added on Save now shows as soon as
+  Google has made it, instead of after the next refresh.
+
+- **Tooltips with shortcuts everywhere.** Every control bound to a
+  shortcut shows it on hover, as in Gmail and macOS apps ("Settings (⌘,)",
+  "Archive (e)"). Shortcut text comes from the key-binding tables, so a
+  rebound key shows up in the tooltip.
+
+- **"This and following events" for recurring events in the Calendar
+  panel (behind the Calendar build switch).** As in Google Calendar on
+  the web, editing, dragging or deleting an event of a series now offers
+  "This and following events" next to "This event" and "All events"
+  (not on the series' first event). The series is split: the original
+  ends before that event and a new series starts from it with your
+  changes; guests are invited to the new series again. If Google refuses
+  the second step, the new series is removed again, so the same days
+  never end up in two series. Deleted events after the split stay
+  deleted.
+
 - **Older mail loads as you scroll, as Gmail.** At the end of the Inbox, a
   label, Sent, All Mail and the other Gmail-backed lists, the next page of
   older conversations (about 50) comes from Gmail, past the sync window,
