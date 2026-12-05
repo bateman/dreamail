@@ -225,7 +225,7 @@ enum EmailReaction {
     /// Why a message offers no reaction (the button is disabled and its
     /// tooltip says why, as Gmail's). The limits of Gmail's help ("Reply to
     /// emails with emoji reactions", "Unable to send emoji reactions") and
-    /// of Google's format page, plus DreaMail's own OpenPGP rule.
+    /// of Google's format page, plus DreaMail's own rule on encrypted or signed mail.
     enum Unavailable: Equatable {
         case noMessageId
         case mailingList
