@@ -99,11 +99,14 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         more.click()
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        XCTAssertTrue(app.menuItems["Snooze"].appears(timeout: 5), "the menu opened")
-        let menu = app.menus.containing(.menuItem, identifier: "Snooze").firstMatch
-        keep("More menu", menu.exists ? menu : app.windows.firstMatch)
+        // The menu is the button's own child: the menu bar has items of the
+        // same names (Mute, Snooze…), so `app.menuItems[name]` is ambiguous.
+        let menu = more.menus.firstMatch
+        XCTAssertTrue(menu.appears(timeout: 5), "the menu opened")
+        XCTAssertTrue(menu.menuItems["Snooze"].appears(timeout: 5))
+        keep("More menu", menu)
         for name in names {
-            let item = app.menuItems[name]
+            let item = menu.menuItems[name]
             XCTAssertTrue(item.exists, "\(name) is in the menu")
             // The item's frame inset by 4 pt: the menu's border is not an icon.
             let runs = inkRuns(item)

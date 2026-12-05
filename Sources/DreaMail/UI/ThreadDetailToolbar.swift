@@ -362,10 +362,11 @@ struct ThreadDetailToolbar: ViewModifier {
                         // macOS menus draw a Label's icon only with this.
                         .labelStyle(.titleAndIcon)
                     } label: {
-                        // Gmail's "⋮": the message header's More uses the same
-                        // rotated "ellipsis" (ThreadDetailView), no chevron.
-                        Label("More", systemImage: "ellipsis")
-                            .rotationEffect(.degrees(90))
+                        // Gmail's "⋮", no chevron. Only the image is rotated (a
+                        // ready-made template image, as `LabelMenuButton`): a
+                        // rotated view made the button a custom view of 30×28,
+                        // not the toolbar item of its neighbours.
+                        Label { Text("More") } icon: { Image(nsImage: VerticalEllipsis.image) }
                     }
                     .menuIndicator(.hidden)
                     .accessibilityIdentifier("toolbar.more")
@@ -373,4 +374,26 @@ struct ThreadDetailToolbar: ViewModifier {
                 }
             }
     }
+}
+
+/// The "ellipsis" symbol turned a quarter, as a template image the toolbar
+/// tints and sizes like its other symbols.
+enum VerticalEllipsis {
+    static let image: NSImage = {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return NSImage() }
+        let size = NSSize(width: symbol.size.height, height: symbol.size.width)
+        let turned = NSImage(size: size, flipped: false) { rect in
+            let t = NSAffineTransform()
+            t.translateX(by: rect.midX, yBy: rect.midY)
+            t.rotate(byDegrees: 90)
+            t.concat()
+            symbol.draw(in: NSRect(x: -symbol.size.width / 2, y: -symbol.size.height / 2,
+                                   width: symbol.size.width, height: symbol.size.height))
+            return true
+        }
+        turned.isTemplate = true
+        return turned
+    }()
 }
