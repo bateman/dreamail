@@ -4,7 +4,9 @@ import XCTest
 /// three reaction messages (Sarah 🎉 and 👍, the user 🎉). They are not
 /// shown as messages: their emoji sit under Marcus's message, grouped
 /// with a count. "Add reaction" sits between the star and Reply and opens
-/// the picker. Demo t10 reached the user in Bcc: no reaction there.
+/// the picker: the quick reactions and a round "+" for Gmail's full emoji
+/// picker, in the app. The header's icons show Gmail's round background on hover.
+/// Demo t10 reached the user in Bcc: no reaction there.
 final class EmailReactionsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -61,7 +63,9 @@ final class EmailReactionsUITests: XCTestCase {
         let steps: [(String, (XCUIApplication) -> Void)] = [
             ("Add reaction sits between the star and Reply", stepButtonBetweenStarAndReply),
             ("Reactions show under the message, not as messages", stepReactionsUnderTheMessage),
-            ("The picker offers the quick reactions and more", stepPickerOpens),
+            ("Hover shows Gmail's round background and the tooltip", stepHoverShowsTheCircle),
+            ("The picker offers the quick reactions and a round +", stepPickerOpens),
+            ("The + opens Gmail's emoji grid and sends the emoji picked", stepPlusOpensTheEmojiGrid),
             ("No reaction where the user is in Bcc", stepBccHasNoReaction),
         ]
         for (name, step) in steps {
@@ -115,10 +119,83 @@ final class EmailReactionsUITests: XCTestCase {
         let quick = app.descendants(matching: .any).matching(identifier: "reactionPicker.quick")
         XCTAssertTrue(quick.firstMatch.appears(timeout: 5), "the picker opens")
         XCTAssertEqual(quick.allElementsBoundByIndex.map(\.label), ["👍", "❤️", "🎉", "😂", "😮", "🙏"])
-        XCTAssertTrue(element(app, "reactionPicker.more").exists, "the system's picker is one click away")
+        let more = element(app, "reactionPicker.more")
+        XCTAssertTrue(more.exists, "the system's picker is one click away")
+        XCTAssertEqual(more.label, "More emoji")
+        XCTAssertFalse(app.textFields.matching(identifier: "reactionPicker.field").firstMatch.exists,
+                       "no text field, as in Gmail")
+        let lastQuick = quick.allElementsBoundByIndex.last?.frame ?? .zero
+        XCTAssertGreaterThan(more.frame.minX, lastQuick.maxX, "the + comes after the quick reactions")
+        XCTAssertEqual(more.frame.midY, lastQuick.midY, accuracy: 2, "on their line")
         screenshot(app, "t7 reaction picker")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(quick.firstMatch.waitForNonExistence(timeout: 5), "Esc closes the picker")
+    }
+
+    /// Gmail web: a round grey background under the icon while the pointer
+    /// is over it, and the "Add reaction" tooltip.
+    private func stepHoverShowsTheCircle(_ app: XCUIApplication) {
+        open(app, "t7")
+        let button = element(app, "messageHeaderReaction")
+        XCTAssertTrue(button.appears(timeout: 5))
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+        let idle = button.screenshot().pngRepresentation
+        button.hover()
+        let tag = app.descendants(matching: .helpTag).firstMatch
+        XCTAssertTrue(tag.appears(timeout: 5), "the tooltip shows")
+        print("EmailReactions: hover tooltip \(tag.label) \(String(describing: tag.value))")
+        XCTAssertTrue(changes(button, from: idle), "the hover background is drawn under the icon")
+        screenshot(app, "t7 Add reaction hovered")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+        _ = tag.waitForNonExistence(timeout: 10)  // the tooltip goes with the pointer
+        let reply = element(app, "messageHeaderReply")
+        let replyIdle = reply.screenshot().pngRepresentation
+        reply.hover()
+        XCTAssertTrue(changes(reply, from: replyIdle), "the header's other buttons share the hover")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+    }
+
+    /// Whether `element` looks different from `idle` within a few seconds.
+    private func changes(_ element: XCUIElement, from idle: Data) -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        repeat {
+            if element.screenshot().pngRepresentation != idle { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
+    }
+
+    /// Gmail's "+" opens Gmail's own emoji picker, in the page: every emoji
+    /// under Gmail's category headings, with a search field. A click sends
+    /// it; the demo inbox sends nothing and says so, which proves the
+    /// emoji reached Add reaction.
+    private func stepPlusOpensTheEmojiGrid(_ app: XCUIApplication) {
+        open(app, "t7")
+        element(app, "messageHeaderReaction").click()
+        let more = element(app, "reactionPicker.more")
+        XCTAssertTrue(more.appears(timeout: 5))
+        more.click()
+        let grid = element(app, "reactionPicker.grid")
+        XCTAssertTrue(grid.appears(timeout: 5), "the + opens the emoji grid")
+        let headings = app.descendants(matching: .any).matching(identifier: "reactionPicker.heading")
+        XCTAssertTrue(headings.firstMatch.appears(timeout: 5))
+        XCTAssertEqual(headings.firstMatch.label, "Smileys & People", "Gmail's first category")
+        XCTAssertGreaterThan(app.descendants(matching: .any)
+            .matching(identifier: "reactionPicker.emoji").count, 9, "a grid of emoji")
+        screenshot(app, "t7 emoji grid")
+        let search = element(app, "reactionPicker.search")
+        XCTAssertTrue(search.exists, "a search field at the top")
+        // Typed with no click first: the search takes the keys at once.
+        app.typeText("face with open mouth")
+        XCTAssertEqual(search.value as? String, "face with open mouth", "the keys reach the search")
+        let found = app.descendants(matching: .any).matching(identifier: "reactionPicker.emoji")
+            .matching(NSPredicate(format: "label == %@", "face with open mouth")).firstMatch
+        XCTAssertTrue(found.appears(timeout: 5), "search by name finds 😮")
+        screenshot(app, "t7 emoji grid search")
+        found.click()
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 5), "picking closes the picker")
+        let notice = app.staticTexts["Sending is disabled in the demo inbox"]
+        XCTAssertTrue(notice.appears(timeout: 5), "the emoji goes to Add reaction")
     }
 
     private func stepBccHasNoReaction(_ app: XCUIApplication) {

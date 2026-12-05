@@ -1443,6 +1443,26 @@ private extension ContentView {
                 store.reactionPickerMessageId = nil
                 return nil
             }
+            // Its full emoji grid's search (DEC-139): typing goes there,
+            // not to the mailbox's shortcuts, for the same reason.
+            if store.reactionPickerMessageId != nil, let query = store.reactionSearch,
+               event.window?.identifier?.rawValue.contains("Settings") != true,
+               !TextFocus.isEditing(event.window?.firstResponder),
+               event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+                if event.keyCode == 51 {
+                    store.reactionSearch = String(query.dropLast())
+                    return nil
+                }
+                // Not control characters, nor the arrow and function keys'
+                // private-use ones (U+F700-F8FF).
+                if let typed = event.characters, !typed.isEmpty,
+                   !typed.unicodeScalars.contains(where: {
+                       CharacterSet.controlCharacters.contains($0) || (0xF700...0xF8FF).contains($0.value)
+                   }) {
+                    store.reactionSearch = query + typed
+                    return nil
+                }
+            }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {
