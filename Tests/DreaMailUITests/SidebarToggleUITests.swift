@@ -150,10 +150,16 @@ final class SidebarToggleUITests: XCTestCase {
     private func checkPlacement(_ app: XCUIApplication, _ ours: XCUIElement,
                                 state: String, sidebarShown: Bool) {
         let window = app.windows.firstMatch
-        let close = window.buttons[XCUIIdentifierCloseWindow]
-        let zoom = window.buttons[XCUIIdentifierZoomWindow]
-        XCTAssertTrue(close.exists && zoom.exists, "\(state): the window buttons")
-        let lights = close.frame.union(zoom.frame)
+        // The green button is `FullScreenWindow` when the window can go full
+        // screen, `ZoomWindow` otherwise (CI run 47443521061): the lights are
+        // whichever of the window buttons exist.
+        let lights = [XCUIIdentifierCloseWindow, XCUIIdentifierMinimizeWindow,
+                      XCUIIdentifierZoomWindow, XCUIIdentifierFullScreenWindow]
+            .map { window.buttons[$0] }
+            .filter { $0.exists && !$0.frame.isEmpty }
+            .map(\.frame)
+            .reduce(CGRect.null) { $0.union($1) }
+        XCTAssertFalse(lights.isNull, "\(state): the window buttons")
         let button = ours.frame
         XCTAssertEqual(button.width, 44, accuracy: 1, "\(state): 44 pt wide")
         XCTAssertLessThan(abs(button.midY - lights.midY), 20, "\(state): on the window buttons' row")
