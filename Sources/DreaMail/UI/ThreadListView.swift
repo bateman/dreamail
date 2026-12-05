@@ -484,20 +484,8 @@ struct ThreadListView: View {
         }
         .background(Color.mailContent)
         .navigationTitle(isSearching ? "Search" : store.selectedView.title)
-        .toolbar {
-            // View glyph next to the title: the filled form, as on the
-            // selected sidebar row, in the same neutral tint. Shared glass is
-            // hidden so it stays a bare icon — no capsule, no scroll-edge
-            // flicker with the detail nav trio.
-            ToolbarItem(placement: .navigation) {
-                // While searching, no folder stays as context (as Gmail web):
-                // the search covers all mail except Trash and Spam.
-                Image(systemName: isSearching ? "magnifyingglass" : store.selectedView.selectedIcon)
-                    .foregroundStyle(.mailIcon(selected: false))
-                    .accessibilityHidden(true)
-            }
-            .pmHideSharedBackground()
-        }
+        // The view glyph next to the title is declared in ContentView
+        // (`listColumnWithSearch`), after the sidebar button.
         .overlay {
             if groupedThreadCount == 0 && !showsEncryptedDrafts {
                 emptyState
@@ -514,6 +502,21 @@ struct ThreadListView: View {
 
     /// Compact bulk-action strip when one or more checkboxes are on.
     private var multiSelectBar: some View { SelectionBar() }
+}
+
+/// The view glyph next to the list column's title: the filled form, as on
+/// the selected sidebar row, in the same neutral tint. ContentView declares
+/// it (`listColumnWithSearch`), after the sidebar button in the same toolbar.
+struct ListFolderGlyph: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        // While searching, no folder stays as context (as Gmail web): the
+        // search covers all mail except Trash and Spam.
+        Image(systemName: store.isSearchActive ? "magnifyingglass" : store.selectedView.selectedIcon)
+            .foregroundStyle(.mailIcon(selected: false))
+            .accessibilityHidden(true)
+    }
 }
 
 /// The bulk bar above the list while rows are checked: "N selected", "esc to

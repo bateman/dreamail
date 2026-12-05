@@ -415,7 +415,14 @@ struct ContentView: View {
         .toolbar {
             // Our own sidebar toggle: the system one (removed on the sidebar
             // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
-            if layoutMode != .threadFocus {
+            // Sidebar hidden, a conversation in place of the list (compact):
+            // here, at the leading edge, right after the window buttons,
+            // where the system toggle sits in that state. With the list
+            // shown it is the list column's first item (`listColumnWithSearch`).
+            // Sidebar shown: at the trailing edge of the sidebar column
+            // (`sidebarColumn`); as a root item it went to the list column,
+            // beside the view's title (owner's report after #232).
+            if layoutMode == .compactDetail, sidebarHidden {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
                 ToolbarItem(placement: .navigation) { sidebarToggleButton }
@@ -830,8 +837,24 @@ struct ContentView: View {
     /// toolbar modifier outside it the sidebar opened at its minimum width,
     /// not the ideal, and the 1|2 divider could not move left
     /// (ChatPanelUITests, train 3).
+    ///
+    /// With the sidebar shown, our toggle is this column's trailing toolbar
+    /// item, against the divider: where the system toggle sat before #232
+    /// (owner's report). Items declared on a split view's column go to that
+    /// column's part of the toolbar, and with `.automatic` macOS lays them
+    /// out leading to trailing in that part (`ToolbarItemPlacement.automatic`
+    /// docs), so the flexible spacer before it pushes it to the trailing
+    /// edge. Hidden, the column and its items are gone: the root toolbar
+    /// shows the button instead, so only one exists at a time.
     private var sidebarColumn: some View {
         Sidebar()
+            .toolbar {
+                if !sidebarHidden {
+                    ToolbarSpacer(.flexible)
+                    ToolbarItem { sidebarToggleButton }
+                        .pmHideSharedBackground()
+                }
+            }
             .toolbar(removing: .sidebarToggle)
             .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
     }
@@ -1140,6 +1163,24 @@ struct ContentView: View {
             trailingButtons: layoutMode == .list ? paneButtons : nil,
             fillsColumn: layoutMode == .threePane))
             .background(ToolbarSeparatorHider().accessibilityHidden(true))
+            .toolbar {
+                // Sidebar hidden: the column's first item, right after the
+                // window buttons. In the same builder as the glyph, so it
+                // comes first by declaration order: as a root item it came
+                // after the glyph with three panes (CI run 47451220214).
+                if sidebarHidden {
+                    ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                        .pmHideSharedBackground()
+                }
+                // The view glyph next to the title (`ListFolderGlyph`).
+                // Shared glass is hidden so it stays a bare icon: no capsule,
+                // no scroll-edge flicker with the detail nav trio. Thread
+                // lists only, as before (not Scheduled or Outbox).
+                if store.selectedView != .scheduled, store.selectedView != .outbox {
+                    ToolbarItem(placement: .navigation) { ListFolderGlyph() }
+                        .pmHideSharedBackground()
+                }
+            }
     }
 
     @ViewBuilder
