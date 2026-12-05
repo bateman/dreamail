@@ -210,6 +210,12 @@ final class ChatIntegration {
         status(for: accountId) == .connected && grants[accountId]?.canSend == true
     }
 
+    /// Reactions are on for the account: connected, with
+    /// `chat.messages.reactions`. Without it they show read-only.
+    func canReact(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.canReact == true
+    }
+
     /// Connected before sending and reactions (or with them unticked):
     /// reading goes on; Settings offers to reconnect.
     func needsWriteScopes(_ accountId: String) -> Bool {

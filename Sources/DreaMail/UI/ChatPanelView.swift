@@ -393,7 +393,7 @@ struct ChatConversationView: View {
                         let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             if index == firstUnread { unreadLine }
-                            ChatPanelMessageRow(message: message,
+                            ChatPanelMessageRow(shell: shell, spaceId: space.id, message: message,
                                                 showsHeader: Self.startsGroup(messages, at: index),
                                                 onReply: { shell.reply(to: message, in: space.id) },
                                                 onRetry: {
@@ -408,6 +408,15 @@ struct ChatConversationView: View {
                 .onChange(of: messages.count) { scrollToEnd(proxy, messages) }
             }
             .accessibilityIdentifier("chatPanel.conversation")
+            if let notice = shell.reactionNotice[space.id] {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("chatPanel.reactionNotice")
+            }
             Divider()
             ChatComposeBox(shell: shell, space: space)
         }
@@ -462,16 +471,42 @@ struct ChatConversationView: View {
 }
 
 private struct ChatPanelMessageRow: View {
+    let shell: ChatShell
+    let spaceId: String
     let message: ChatMessageItem
     let showsHeader: Bool
     let onReply: () -> Void
     let onRetry: () -> Void
+    @Environment(MailStore.self) private var store
     @State private var hovering = false
+
+    /// The emoji picker of this message is open. Through the mail
+    /// reaction picker's state (`MailStore.reactionPickerMessageId`), so the
+    /// key monitor closes it on Esc and types into its search.
+    private var pickerShown: Binding<Bool> {
+        let id = "chat|" + message.id
+        return Binding(get: { store.reactionPickerMessageId == id },
+                       set: { shown in
+                           if shown {
+                               store.reactionPickerMessageId = id
+                               store.reactionSearch = ""
+                           } else if store.reactionPickerMessageId == id {
+                               store.reactionPickerMessageId = nil
+                           }
+                       })
+    }
+
+    private func react(_ emoji: String) {
+        pickerShown.wrappedValue = false
+        Task { await shell.toggleReaction(emoji, on: message, in: spaceId) }
+    }
 
     var body: some View {
         let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
+        let reactions = shell.reactions(of: message)
         VStack(alignment: .leading, spacing: 2) {
             content(blocks)
+            if !reactions.isEmpty { chips(reactions) }
             if message.state == .failed {
                 Button("Retry", action: onRetry)
                     .buttonStyle(.link)
@@ -481,16 +516,83 @@ private struct ChatPanelMessageRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        // Google Chat's hover bar: Reply, and ⋮ with what needs nothing new.
+        // Google Chat's hover bar: quick reactions and the picker, Reply,
+        // and ⋮ with what needs nothing new. Kept while its picker is open.
         .overlay(alignment: .topTrailing) {
-            if hovering, message.state == .sent { hoverBar(blocks) }
+            if hovering || pickerShown.wrappedValue, message.state == .sent { hoverBar(blocks) }
         }
         // After the overlay: the pointer on the bar still hovers the row.
         .onHover { hovering = $0 }
+        // Who reacted and the user's own: read when the counts show.
+        .task(id: message.reactions) { await shell.loadReactions(of: message, in: spaceId) }
+    }
+
+    /// One chip per emoji with its count, the user's own highlighted; a
+    /// click adds or takes off the user's; hovering names who reacted.
+    /// Read-only without the reactions permission.
+    private func chips(_ reactions: [ChatReaction]) -> some View {
+        let canReact = shell.canReact(spaceId)
+        return HStack(spacing: 4) {
+            ForEach(reactions, id: \.emoji) { reaction in
+                let names = shell.reactionTooltip(reaction, of: message)
+                Button { react(reaction.emoji) } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: reaction.emoji)
+                        Text(verbatim: "\(reaction.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(reaction.mine ? Color.accentColor : Color.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(reaction.mine ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12),
+                                in: Capsule())
+                    .overlay(Capsule().strokeBorder(reaction.mine ? Color.accentColor.opacity(0.6) : Color.clear))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canReact || message.state != .sent)
+                .help(canReact ? names : names + "\nReconnect Google Chat in Settings → Accounts to react.")
+                .onHover { if $0 { Task { await shell.loadReactions(of: message, in: spaceId) } } }
+                .accessibilityLabel("\(reaction.emoji) \(reaction.count)" + (reaction.mine ? ", your reaction" : "")
+                                    + ": \(names)")
+                .accessibilityIdentifier("chatPanel.reaction.\(reaction.emoji)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.reactions")
     }
 
     private func hoverBar(_ blocks: [ChatMarkup.Block]) -> some View {
         HStack(spacing: 2) {
+            if shell.canReact(spaceId) {
+                ForEach(shell.quickReactions, id: \.self) { emoji in
+                    Button { react(emoji) } label: {
+                        Text(verbatim: emoji).frame(width: 24, height: 22).contentShape(Rectangle())
+                    }
+                    .help("React with \(emoji)")
+                    .accessibilityLabel("React with \(emoji)")
+                    .accessibilityIdentifier("chatPanel.quickReaction")
+                }
+                Button { pickerShown.wrappedValue = true } label: {
+                    Image(systemName: "face.smiling")
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 7, weight: .bold))
+                                .padding(1)
+                                .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                                .offset(x: 3, y: -3)
+                        }
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .help("Add reaction")
+                .accessibilityLabel("Add reaction")
+                .accessibilityIdentifier("chatPanel.addReaction")
+                .popover(isPresented: pickerShown, arrowEdge: .bottom) {
+                    EmojiGridPicker(onPick: react)
+                        .environment(store)
+                        .onDisappear { store.reactionSearch = nil }
+                }
+            }
             Button(action: onReply) {
                 Image(systemName: "arrowshape.turn.up.left").frame(width: 24, height: 22)
                     .contentShape(Rectangle())
@@ -569,6 +671,13 @@ private struct ChatPanelMessageRow: View {
         // The hover bar's actions, for VoiceOver and the keyboard.
         .accessibilityAction(named: "Reply", onReply)
         .accessibilityAction(named: "Copy text") { Self.copy(blocks, message) }
+        .accessibilityActions {
+            if message.state == .sent, shell.canReact(spaceId) {
+                ForEach(shell.quickReactions, id: \.self) { emoji in
+                    Button("React with \(emoji)") { react(emoji) }
+                }
+            }
+        }
     }
 
     private func accessibilityText(_ blocks: [ChatMarkup.Block]) -> String {

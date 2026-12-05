@@ -242,6 +242,8 @@ struct GChatMessage: Decodable, Sendable {
     let cardsV2: [Card]?
     /// Present when the message was deleted (`showDeleted`).
     let deletionMetadata: Deletion?
+    /// Each emoji's count; never who reacted, nor whether the user did.
+    var emojiReactionSummaries: [ReactionSummary]? = nil
 
     struct Thread: Decodable, Sendable {
         let name: String?
@@ -259,7 +261,32 @@ struct GChatMessage: Decodable, Sendable {
     /// Only its presence is used.
     struct Card: Decodable, Sendable {}
     struct Deletion: Decodable, Sendable {}
+    struct ReactionSummary: Decodable, Sendable {
+        let emoji: GChatEmoji?
+        let reactionCount: Int?
+    }
 }
+
+/// A Unicode emoji; custom emoji (Workspace only) have no `unicode`.
+struct GChatEmoji: Codable, Sendable {
+    let unicode: String?
+}
+
+/// One person's reaction to a message.
+struct GChatReaction: Decodable, Sendable {
+    /// `spaces/{space}/messages/{message}/reactions/{reaction}`.
+    let name: String?
+    let user: GChatUser?
+    let emoji: GChatEmoji?
+}
+
+struct GChatReactionPage: Decodable, Sendable {
+    let reactions: [GChatReaction]?
+    let nextPageToken: String?
+}
+
+/// What a DELETE returns.
+private struct GChatEmpty: Decodable {}
 
 struct GChatMessagePage: Decodable, Sendable {
     let messages: [GChatMessage]?
@@ -393,6 +420,81 @@ actor ChatClient {
         let prefix = space + "/threads/"
         guard name.hasPrefix(prefix) else { return false }
         return isSpaceName("spaces/" + name.dropFirst(prefix.count))
+    }
+
+    // MARK: Reactions
+
+    /// The first page (200) of a message's reactions, `filter` as Google's
+    /// list takes it; whether more pages follow.
+    func reactions(message: String, filter: String? = nil) async throws -> (reactions: [GChatReaction], more: Bool) {
+        guard grant.canReadReactions else { throw ChatError.notGranted }
+        var query = ["pageSize": String(Self.reactionPage)]
+        query["filter"] = filter
+        let page: GChatReactionPage = try await send("GET", try Self.reactionsPath(message: message), query: query)
+        return (Array((page.reactions ?? []).prefix(Self.reactionPage)), !(page.nextPageToken ?? "").isEmpty)
+    }
+
+    /// Adds the user's `emoji` to a message (reactions.create).
+    func addReaction(message: String, emoji: String) async throws -> GChatReaction {
+        guard grant.canReact else { throw ChatError.notGranted }
+        return try await send("POST", try Self.reactionsPath(message: message), query: [:],
+                              body: try Self.reactionBody(emoji: emoji))
+    }
+
+    /// Deletes one reaction by its name (reactions.delete).
+    func deleteReaction(_ name: String) async throws {
+        guard grant.canReact else { throw ChatError.notGranted }
+        guard Self.isReactionName(name) else { throw ChatError.badResponse }
+        let _: GChatEmpty = try await send("DELETE", "/" + name, query: [:])
+    }
+
+    static let reactionPage = 200
+
+    /// `/{message}/reactions`, for a message name that is Google's.
+    static func reactionsPath(message: String) throws -> String {
+        guard isMessageName(message) else { throw ChatError.badResponse }
+        return "/\(message)/reactions"
+    }
+
+    /// reactions.create's body: a Reaction with only its emoji.
+    static func reactionBody(emoji: String) throws -> Data {
+        guard ChatReactions.isEmoji(emoji) else { throw ChatError.badResponse }
+        return try JSONSerialization.data(withJSONObject: ["emoji": ["unicode": emoji]])
+    }
+
+    /// The list filter for one user's reactions with one emoji. The emoji
+    /// goes between quotes: one with `"` or `\` never gets here.
+    static func reactionFilter(emoji: String, user: String) throws -> String {
+        guard ChatReactions.isEmoji(emoji), isUserName(user) else { throw ChatError.badResponse }
+        return "emoji.unicode = \"\(emoji)\" AND user.name = \"\(user)\""
+    }
+
+    /// `spaces/{id}/messages/{id}`: ids of letters, digits, `-`, `_` and
+    /// `.` (a message in a thread), never `.` or `..` alone.
+    static func isMessageName(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "spaces" && parts[2] == "messages"
+            && isSpaceName("spaces/" + parts[1]) && isResourceId(parts[3])
+    }
+
+    /// `{message}/reactions/{id}`.
+    static func isReactionName(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 6 && parts[4] == "reactions" && isResourceId(parts[5])
+            && isMessageName(parts[0...3].joined(separator: "/"))
+    }
+
+    /// `users/` and digits, as Google names people.
+    static func isUserName(_ name: String) -> Bool {
+        let id = name.dropFirst("users/".count)
+        return name.hasPrefix("users/") && (1...64).contains(id.count) && id.allSatisfy(\.isASCII)
+            && id.allSatisfy(\.isNumber)
+    }
+
+    private static func isResourceId(_ id: Substring) -> Bool {
+        (1...128).contains(id.count) && id != "." && id != ".."
+            && id.unicodeScalars.allSatisfy { $0.isASCII
+                && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
     }
 
     // MARK: Requests

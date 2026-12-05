@@ -516,6 +516,138 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(h.net.requests.count, count, "nothing sent while backing off")
     }
 
+    // MARK: - Reactions
+
+    func testReactionRequests() async throws {
+        let net = ChatStubTransport()
+        net.respond = { request, _ in
+            switch request.httpMethod {
+            case "POST": return (200, #"{"name":"spaces/AB/messages/m.1/reactions/r1","emoji":{"unicode":"👍"}}"#, [:])
+            case "DELETE": return (200, "{}", [:])
+            default: return (200, #"{"reactions":[{"name":"spaces/AB/messages/m.1/reactions/r1","user":{"name":"users/1"},"emoji":{"unicode":"👍"}}],"nextPageToken":"n"}"#, [:])
+            }
+        }
+        let chat = client(net, grant: ChatScope.consent.joined(separator: " "))
+        let added = try await chat.addReaction(message: "spaces/AB/messages/m.1", emoji: "👍")
+        XCTAssertEqual(added.name, "spaces/AB/messages/m.1/reactions/r1")
+        let filter = try ChatClient.reactionFilter(emoji: "👍", user: "users/1")
+        XCTAssertEqual(filter, #"emoji.unicode = "👍" AND user.name = "users/1""#)
+        let page = try await chat.reactions(message: "spaces/AB/messages/m.1", filter: filter)
+        XCTAssertEqual(page.reactions.count, 1)
+        XCTAssertTrue(page.more)
+        try await chat.deleteReaction("spaces/AB/messages/m.1/reactions/r1")
+
+        let create = net.requests[0], list = net.requests[1], delete = net.requests[2]
+        XCTAssertEqual(create.httpMethod, "POST")
+        XCTAssertEqual(create.url?.path, "/v1/spaces/AB/messages/m.1/reactions")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: try XCTUnwrap(create.httpBody)) as? [String: [String: String]],
+                       ["emoji": ["unicode": "👍"]])
+        XCTAssertEqual(list.httpMethod, "GET")
+        XCTAssertEqual(list.url?.path, "/v1/spaces/AB/messages/m.1/reactions")
+        XCTAssertEqual(ChatStubTransport.query(list, "filter"), filter)
+        XCTAssertEqual(ChatStubTransport.query(list, "pageSize"), "200")
+        XCTAssertEqual(delete.httpMethod, "DELETE")
+        XCTAssertEqual(delete.url?.path, "/v1/spaces/AB/messages/m.1/reactions/r1")
+        XCTAssertEqual(delete.value(forHTTPHeaderField: "Authorization"), "Bearer access-not-real")
+
+        // Names that are not Google's never reach a path; nor a quote a filter.
+        for bad in ["spaces/AB/messages/..", "spaces/AB/messages/a/b", "spaces/../messages/x", "users/1"] {
+            XCTAssertThrowsError(try ChatClient.reactionsPath(message: bad), bad)
+        }
+        for bad in ["spaces/AB/messages/m/reactions/..", "spaces/AB/messages/m/reactions"] {
+            await assertError(.badResponse) { try await chat.deleteReaction(bad) }
+        }
+        for bad in ["\"", "a", "👍\" OR user.name = \"users/2", "👍👍", "", "\\"] {
+            XCTAssertThrowsError(try ChatClient.reactionFilter(emoji: bad, user: "users/1"), bad)
+            XCTAssertThrowsError(try ChatClient.reactionBody(emoji: bad), bad)
+        }
+        XCTAssertThrowsError(try ChatClient.reactionFilter(emoji: "👍", user: "users/1\" OR x"))
+        XCTAssertEqual(net.requests.count, 3)
+
+        // Writing needs chat.messages.reactions; listing, either scope.
+        let readOnly = client(net, grant: ChatScope.read.joined(separator: " "))
+        await assertError(.notGranted) { _ = try await readOnly.addReaction(message: "spaces/AB/messages/m", emoji: "👍") }
+        await assertError(.notGranted) { try await readOnly.deleteReaction("spaces/AB/messages/m/reactions/r") }
+        _ = try await readOnly.reactions(message: "spaces/AB/messages/m")
+        XCTAssertEqual(net.requests.count, 4)
+    }
+
+    func testReactionSummariesAreDecodedAndCached() throws {
+        let json = #"{"name":"spaces/OLD/messages/2","createTime":"2026-12-01T10:00:00Z","text":"hi","emojiReactionSummaries":[{"emoji":{"unicode":"👍"},"reactionCount":3},{"emoji":{"customEmoji":{"uid":"x"}},"reactionCount":1},{"emoji":{"unicode":"🎉"},"reactionCount":0}]}"#
+        let message = try JSONDecoder().decode(GChatMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(ChatReactions.summaries(message), [ChatReaction(emoji: "👍", count: 3)],
+                       "custom emoji and empty counts left out")
+        let record = try XCTUnwrap(ChatStore.record(message, accountId: Self.account, space: "spaces/OLD", userName: nil))
+        XCTAssertEqual(record.reactions, [ChatReaction(emoji: "👍", count: 3)])
+
+        let queue = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(queue)
+        try queue.write { db in
+            try Account(id: Self.account, displayName: "Ada", historyId: nil, lastSyncAt: nil, senderName: "Ada").insert(db)
+            try ChatStore.connect(db, accountId: Self.account, userName: "users/1")
+            try ChatStore.saveSpaces(db, accountId: Self.account, spaces: [
+                GChatSpace(name: "spaces/OLD", spaceType: "SPACE", singleUserBotDm: nil,
+                           lastActiveTime: "2026-12-01T09:00:00Z", displayName: "Old"),
+            ])
+            try record.insert(db)
+        }
+        let items = try queue.read { try ChatStore.messages($0, accountId: Self.account, space: "spaces/OLD") }
+        XCTAssertEqual(items.first?.reactions, [ChatReaction(emoji: "👍", count: 3, mine: false)])
+    }
+
+    /// Removing: the user's reaction found by the filter, then deleted. A
+    /// grant without the reactions scope sends nothing and is no lost grant.
+    @MainActor
+    func testReactRemovesTheUsersOwnAndNeedsTheScope() async throws {
+        let h = try Harness()
+        h.grantedScope = ChatScope.consent.joined(separator: " ")
+        try h.connectedAccount(userName: "users/1")
+        try h.seedSpace()
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/OLD")
+        h.net.respond = { request, _ in
+            request.httpMethod == "GET"
+                ? (200, #"{"reactions":[{"name":"spaces/OLD/messages/1/reactions/r9","user":{"name":"users/1"},"emoji":{"unicode":"👍"}}]}"#, [:])
+                : (200, "{}", [:])
+        }
+        try await h.chat.react(key, message: "spaces/OLD/messages/1", emoji: "👍", add: false)
+        XCTAssertEqual(h.net.requests.map { $0.httpMethod ?? "" }, ["GET", "DELETE"])
+        XCTAssertEqual(ChatStubTransport.query(h.net.requests[0], "filter"),
+                       #"emoji.unicode = "👍" AND user.name = "users/1""#)
+        XCTAssertEqual(h.net.requests[1].url?.path, "/v1/spaces/OLD/messages/1/reactions/r9")
+
+        await assertError(.badResponse) {
+            try await h.chat.react(key, message: "spaces/OTHER/messages/1", emoji: "👍", add: true)
+        }
+
+        let old = try Harness()
+        old.grantedScope = (ChatScope.read + [ChatScope.messagesCreate]).joined(separator: " ")
+        try old.connectedAccount()
+        await assertError(.notGranted) {
+            try await old.chat.react(key, message: "spaces/OLD/messages/1", emoji: "👍", add: true)
+        }
+        XCTAssertFalse(old.net.requests.contains { $0.url?.path.contains("/reactions") == true })
+        XCTAssertEqual(old.chat.status(for: Self.account), .connected, "reading goes on")
+    }
+
+    /// Who reacted: named from the cache, the user's own marked.
+    @MainActor
+    func testReactionsListNamesWhoReacted() async throws {
+        let h = try Harness()
+        h.grantedScope = ChatScope.read.joined(separator: " ")
+        try h.connectedAccount(userName: "users/1")
+        try h.seedSpace()
+        h.net.respond = { _, _ in
+            (200, #"{"reactions":[{"user":{"name":"users/2"},"emoji":{"unicode":"👍"}},{"user":{"name":"users/1"},"emoji":{"unicode":"👍"}},{"user":{"name":"users/7"},"emoji":{"unicode":"🎉"}}]}"#, [:])
+        }
+        let found = try await h.chat.reactions(.init(accountId: Self.account, space: "spaces/OLD"),
+                                               message: "spaces/OLD/messages/1",
+                                               summary: [ChatReaction(emoji: "👍", count: 2)])
+        XCTAssertEqual(found.reactions, [ChatReaction(emoji: "👍", count: 2, mine: true),
+                                         ChatReaction(emoji: "🎉", count: 1)])
+        XCTAssertEqual(found.names["👍"], ["You", "Bo"], "Bo from the cached message")
+        XCTAssertEqual(found.names["🎉"], [], "unknown: counted, not named")
+    }
+
     func test401RefreshesOnceThenMeansNotGranted() async {
         let net = ChatStubTransport()
         net.respond = { _, _ in (401, "{}", [:]) }

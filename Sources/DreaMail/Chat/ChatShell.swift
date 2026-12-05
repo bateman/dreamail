@@ -55,6 +55,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var threadReply = false
     /// `spaces/{space}/threads/{thread}`, when known.
     var threadName: String?
+    /// Google's counts (the demo's own); `mine` only where known.
+    var reactions: [ChatReaction] = []
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
@@ -234,6 +236,19 @@ final class ChatShell {
     var replyThread: [String: String] = [:]
     /// Bumped by Reply: the compose box takes the focus.
     var composeFocusRequest = 0
+    /// What this Mac knows of a message's reactions beyond the cache's
+    /// counts, by message id: who reacted and the user's own (from
+    /// reactions.list), or a change made here. In memory only.
+    var reactionDetails: [String: ReactionDetail] = [:]
+    /// A reaction that could not be changed, per conversation.
+    var reactionNotice: [String: String] = [:]
+    /// How often the user reacted with each emoji here: the hover bar's
+    /// quick reactions. Kept in the defaults, except in the demo.
+    var reactionUsage: [String: Int] {
+        didSet { if integration != nil { UserDefaults.standard.set(reactionUsage, forKey: Self.usageKey) } }
+    }
+    @ObservationIgnored fileprivate var reacting: Set<String> = []
+    @ObservationIgnored fileprivate var loadingReactions: Set<String> = []
     private var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     /// The real conversations; nil in the demo and in tests.
@@ -264,10 +279,19 @@ final class ChatShell {
             demoSpaces = ChatDemo.spaces(now: now)
             demoMessages = ChatDemo.messages(now: now)
             transport = demoTransport
+            reactionUsage = [:]
+            for message in demoMessages.values.joined() {
+                guard let names = ChatDemo.reactors[message.id] else { continue }
+                reactionDetails[message.id] = ReactionDetail(
+                    base: message.reactions, reactions: message.reactions,
+                    names: Dictionary(names.map { ($0.emoji, $0.names) }, uniquingKeysWith: { a, _ in a }),
+                    at: .distantFuture)
+            }
         } else {
             demoSpaces = []
             demoMessages = [:]
             transport = nil
+            reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
     }
 
@@ -479,5 +503,130 @@ final class ChatShell {
               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
               let sent = try? JSONDecoder().decode(GChatMessage.self, from: reply.0) else { return nil }
         return sent.name
+    }
+}
+
+// MARK: - Reactions (DEC-142)
+
+extension ChatShell {
+    struct ReactionDetail: Equatable {
+        /// The cache's counts it was made over: when they change, Google's
+        /// counts win and only the user's own are carried over.
+        var base: [ChatReaction]
+        var reactions: [ChatReaction]
+        /// Who reacted, per emoji, "You" first.
+        var names: [String: [String]]
+        /// When Google's list was read; `distantPast` for a change made
+        /// here before any read.
+        var at: Date
+    }
+
+    static let usageKey = "chatReactionUsage"
+    /// Who reacted is read again past this age, on hover.
+    static let reactionsFresh: TimeInterval = 60
+
+    /// The demo reacts; a real account needs `chat.messages.reactions`.
+    /// Without it reactions show read-only.
+    func canReact(_ id: String) -> Bool {
+        guard let integration else { return transport != nil }
+        return space(id).map { integration.canReact($0.accountId) } ?? false
+    }
+
+    /// The hover bar's three: the most used here, then Google Chat's.
+    var quickReactions: [String] { ChatReactions.quick(usage: reactionUsage) }
+
+    /// A message's reactions as the panel shows them.
+    func reactions(of message: ChatMessageItem) -> [ChatReaction] {
+        guard let detail = reactionDetails[message.id] else { return message.reactions }
+        if detail.base == message.reactions { return detail.reactions }
+        return message.reactions.map { reaction in
+            var shown = reaction
+            shown.mine = detail.reactions.first { $0.emoji == reaction.emoji }?.mine ?? false
+            return shown
+        }
+    }
+
+    /// "You, Ada and 2 others": who reacted with a chip's emoji.
+    func reactionTooltip(_ reaction: ChatReaction, of message: ChatMessageItem) -> String {
+        let names = reactionDetails[message.id]?.names[reaction.emoji] ?? (reaction.mine ? ["You"] : [])
+        return ChatReactions.tooltip(names: names, count: reaction.count)
+    }
+
+    /// Adds the user's `emoji` to a message, or takes it off when there:
+    /// shown at once, rolled back with a notice when Google refuses.
+    func toggleReaction(_ emoji: String, on message: ChatMessageItem, in id: String) async {
+        guard canReact(id), message.state == .sent, ChatReactions.isEmoji(emoji),
+              let space = space(id) else { return }
+        let key = message.id + "|" + emoji
+        guard reacting.insert(key).inserted else { return }
+        defer { reacting.remove(key) }
+        let adding = !(reactions(of: message).first { $0.emoji == emoji }?.mine ?? false)
+        flip(emoji, messageId: message.id, in: id)
+        reactionNotice[id] = nil
+        let name = ChatReactions.messageName(message.id, space: space.name)
+        var done = false
+        if let integration {
+            done = (try? await integration.react(space.key, message: name, emoji: emoji, add: adding)) != nil
+        } else if let transport {
+            done = await Self.demoReact(message: name, emoji: emoji, add: adding, transport: transport)
+        }
+        guard done else {
+            // Only this emoji goes back: another changed meanwhile stays.
+            flip(emoji, messageId: message.id, in: id)
+            reactionNotice[id] = adding ? "Couldn't add the reaction. Try again."
+                                        : "Couldn't remove the reaction. Try again."
+            return
+        }
+        if adding { reactionUsage[emoji, default: 0] += 1 }
+    }
+
+    /// The user's `emoji` on or off in what the panel shows.
+    private func flip(_ emoji: String, messageId: String, in id: String) {
+        guard let message = messages[id]?.first(where: { $0.id == messageId }) else { return }
+        let current = reactions(of: message)
+        let wasMine = current.first { $0.emoji == emoji }?.mine ?? false
+        var detail = reactionDetails[messageId]
+            ?? ReactionDetail(base: message.reactions, reactions: current, names: [:], at: .distantPast)
+        detail.base = message.reactions
+        detail.reactions = ChatReactions.toggled(current, emoji)
+        let others = (detail.names[emoji] ?? []).filter { $0 != "You" }
+        detail.names[emoji] = wasMine ? others : ["You"] + others
+        reactionDetails[messageId] = detail
+    }
+
+    /// Who reacted and the user's own, read from Google for a message that
+    /// shows reactions, again on hover past a minute; never in the demo,
+    /// never while the user's change is on its way.
+    func loadReactions(of message: ChatMessageItem, in id: String) async {
+        guard let integration, !message.reactions.isEmpty, message.state == .sent,
+              let space = space(id) else { return }
+        if let detail = reactionDetails[message.id], detail.base == message.reactions,
+           Date().timeIntervalSince(detail.at) < Self.reactionsFresh { return }
+        let busy = { self.reacting.contains { $0.hasPrefix(message.id + "|") } }
+        guard !busy(), loadingReactions.insert(message.id).inserted else { return }
+        defer { loadingReactions.remove(message.id) }
+        guard let found = try? await integration.reactions(
+                  space.key, message: ChatReactions.messageName(message.id, space: space.name),
+                  summary: message.reactions),
+              !busy() else { return }
+        reactionDetails[message.id] = ReactionDetail(base: message.reactions, reactions: found.reactions,
+                                                     names: found.names, at: Date())
+    }
+
+    /// reactions.create or .delete through the demo's transport. The demo
+    /// keeps no reaction names: any one is deleted.
+    nonisolated static func demoReact(message: String, emoji: String, add: Bool,
+                                      transport: ChatTransport) async -> Bool {
+        guard let path = try? ChatClient.reactionsPath(message: message),
+              let url = try? ChatClient.url(path: add ? path : path + "/demo", query: [:]) else { return false }
+        var request = URLRequest(url: url)
+        request.httpMethod = add ? "POST" : "DELETE"
+        if add {
+            guard let body = try? ChatClient.reactionBody(emoji: emoji) else { return false }
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        guard let reply = try? await transport.data(request) else { return false }
+        return (reply.1 as? HTTPURLResponse)?.statusCode == 200
     }
 }
