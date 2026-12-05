@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-209** Arresto rapido della CI (branch `tooling/precheck-fail-fast`): in una pull request con un errore di compilazione o un test unitario rosso, il job "Stop the run after a unit failure" parte appena fallisce "Unit tests & build", i job UI risultano annullati entro un minuto, e "CI result" è rosso; in una run verde quel job risulta saltato e i job UI partono insieme ai test unitari come prima.
+- ☐ **C-210** Arresto rapido della CI (branch `tooling/precheck-fail-fast`): in una pull request con un errore di compilazione o un test unitario rosso, il job "Stop the run after a unit failure" parte appena fallisce "Unit tests & build", i job UI risultano annullati entro un minuto, e "CI result" è rosso; in una run verde quel job risulta saltato e i job UI partono insieme ai test unitari come prima.
 
 ## CHANGELOG.md: Unreleased
 

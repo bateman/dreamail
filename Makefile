@@ -104,7 +104,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check precheck
+.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -560,6 +560,15 @@ checks: script-tests shellcheck docs-check
 	python3 .github/scripts/check-workflows.py
 	python3 .github/scripts/check-package-pins.py
 
+# What the macOS CI round would otherwise find 30 minutes later: a test using
+# a type its target does not compile, and the source rules that unit tests
+# check by reading the sources (each rule names the test it mirrors). Also
+# runs docs-check, check-workflows.py and check-shared-docs.py. CI runs it in
+# the "Shared docs" job.
+.PHONY: precheck
+precheck:
+	python3 scripts/precheck.py
+
 # Pull requests write their plan rows, C-nn checks, changelog entry and
 # DEC/version rows to docs/pending/<branch-with-dashes>.md, never to the
 # shared documents (docs/pending/README.md). `docs-collect` folds every
@@ -570,14 +579,6 @@ docs-collect:
 
 docs-check:
 	python3 scripts/collect_docs.py --check
-
-# What the macOS CI round would otherwise find 30 minutes later: a test using
-# a type its target does not compile, and the source rules that unit tests
-# check by reading the sources (each rule names the test it mirrors). Also
-# runs docs-check, check-workflows.py and check-shared-docs.py. CI runs it in
-# the "Shared docs" job.
-precheck:
-	python3 scripts/precheck.py
 
 # Unit tests of the Python scripts: the CI guards in .github/scripts and the
 # MCP helpers in scripts/. The helpers run with HOME in the git-ignored build
