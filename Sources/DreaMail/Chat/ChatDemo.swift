@@ -43,7 +43,7 @@ enum ChatDemo {
     static func messages(now: Date) -> [String: [ChatMessageItem]] {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         func key(_ name: String, _ acct: String = account) -> String { acct + "|" + name }
-        return [
+        let all: [String: [ChatMessageItem]] = [
             key("spaces/demoAda"): [
                 ChatMessageItem(id: "a1", senderName: "You", isOwn: true, created: ago(20),
                                 text: "Could you send the *report* when it is ready?"),
@@ -86,14 +86,50 @@ enum ChatDemo {
                                 text: "Lunch on Friday?"),
             ],
         ]
+        return all.mapValues { items in
+            items.map { item in
+                var item = item
+                item.reactions = (reactors[item.id] ?? []).map {
+                    ChatReaction(emoji: $0.emoji, count: $0.names.count, mine: $0.names.contains("You"))
+                }
+                return item
+            }
+        }
     }
 
+    /// Who reacted to the demo's messages, by message id.
+    static let reactors: [String: [(emoji: String, names: [String])]] = [
+        "a1": [("❤️", ["Ada"])],
+        "a2": [("👍", ["You"])],
+        "g2": [("😂", ["Dee", "Hal"])],
+        "k1": [("👍", ["You", "Eli", "Fay"]), ("🎉", ["Eli"])],
+        // More chips than one line of the card holds: they wrap.
+        "t2": ["🎉", "✈️", "🚆", "👍", "❤️", "😂", "🙌", "🔥", "💯", "👏", "😮", "🙏"].map { (emoji: $0, names: ["Ada"]) }
+            + [(emoji: "😀", names: ["Ada", "Bo", "You"])],
+    ]
+
     /// The fake `spaces.messages.create`: echoes the message back, named
-    /// from its `messageId`, as Google returns the created message.
-    /// Refuses anything else.
+    /// from its `messageId`, as Google returns the created message. The
+    /// fake reactions.create and .delete: the reaction back, named; an
+    /// empty answer. Refuses anything else.
     static let transport = ChatTransport { request in
-        guard request.httpMethod == "POST", let url = request.url,
-              url.host == "chat.googleapis.com", url.path.hasPrefix("/v1/"), url.path.hasSuffix("/messages"),
+        guard let url = request.url, url.host == "chat.googleapis.com", url.path.hasPrefix("/v1/") else {
+            throw ChatError.badResponse
+        }
+        let path = String(url.path.dropFirst("/v1/".count))
+        let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        if path.hasSuffix("/reactions"), ChatClient.isMessageName(String(path.dropLast("/reactions".count))) {
+            guard request.httpMethod == "POST", let body = request.httpBody,
+                  var json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  (json["emoji"] as? [String: Any])?["unicode"] is String else { throw ChatError.badResponse }
+            json["name"] = path + "/demo-" + UUID().uuidString.lowercased()
+            return (try JSONSerialization.data(withJSONObject: json), ok)
+        }
+        if ChatClient.isReactionName(path) {
+            guard request.httpMethod == "DELETE" else { throw ChatError.badResponse }
+            return (Data("{}".utf8), ok)
+        }
+        guard request.httpMethod == "POST", url.path.hasSuffix("/messages"),
               let messageId = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                   .queryItems?.first(where: { $0.name == "messageId" })?.value,
               let body = request.httpBody,

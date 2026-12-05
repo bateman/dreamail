@@ -3237,6 +3237,10 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v89") { db in
             try ChatStore.addThreadColumn(db)
         }
+        // v90: each cached Chat message's reaction counts (DEC-142).
+        m.registerMigration("v90") { db in
+            try ChatStore.addReactionsColumn(db)
+        }
         return m
     }
 }
