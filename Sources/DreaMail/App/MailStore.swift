@@ -2778,13 +2778,13 @@ struct ComposeRequest: Identifiable {
                 let args: StatementArguments
                 if afterRowId > 0 {
                     sql = """
-                        SELECT rowid, fromHeader, toHeader, ccHeader, labelIds FROM message
+                        SELECT rowid, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
                         WHERE rowid > ? ORDER BY rowid
                         """
                     args = [afterRowId]
                 } else {
                     sql = """
-                        SELECT rowid, fromHeader, toHeader, ccHeader, labelIds FROM message
+                        SELECT rowid, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
                         ORDER BY rowid
                         """
                     args = []
@@ -2808,6 +2808,7 @@ struct ComposeRequest: Identifiable {
                         fromHeader: row["fromHeader"],
                         toHeader: row["toHeader"],
                         ccHeader: row["ccHeader"],
+                        bccHeader: row["bccHeader"],
                         labelIds: row["labelIds"]))
                     count += 1
                     if batch.count >= 512 { flush() }

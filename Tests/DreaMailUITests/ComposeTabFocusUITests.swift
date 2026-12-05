@@ -89,6 +89,7 @@ final class ComposeTabFocusUITests: XCTestCase {
             ("Tab with a plain address moves to Subject", stepTabWithPlainAddressMovesToSubject),
             ("Comma-committed recipients keep To focused", stepCommaCommittedRecipientsKeepToFocused),
             ("A clicked suggestion returns focus to the recipient draft", stepClickedSuggestionReturnsFocusToRecipientDraft),
+            ("A Bcc-only recipient of sent mail is suggested", stepBccOnlyRecipientIsSuggested),
         ]
         for (name, step) in steps {
             XCTContext.runActivity(named: name) { _ in step(app) }
@@ -179,5 +180,18 @@ final class ComposeTabFocusUITests: XCTestCase {
                       "To should regain focus after clicking a suggestion")
         app.typeText("next@example.net")
         XCTAssertEqual(to.value as? String, "next@example.net")
+    }
+
+    /// quinn@example.com is only ever blind-copied in the demo's sent mail.
+    private func stepBccOnlyRecipientIsSuggested(_ app: XCUIApplication) {
+        _ = openCompose(app)
+
+        app.typeText("quinn")
+        // As above: the row's own identifier never reaches the AX tree.
+        let suggestion = app.buttons.matching(NSPredicate(
+            format: "identifier == 'addressSuggestion.To.quinn@example.com' "
+                + "OR label CONTAINS 'quinn@example.com'")).firstMatch
+        XCTAssertTrue(suggestion.appears(timeout: 10),
+                      "a Bcc-only recipient of sent mail should be suggested")
     }
 }
