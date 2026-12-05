@@ -1,0 +1,148 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// A file in a message, as Google Chat web shows it (DEC-144): uploaded
+/// images as thumbnails, other uploads as a card that downloads and opens
+/// the file, Drive files as a card that opens Drive in the browser, GIFs
+/// from their hosting URL. Never logged, never given to AI, MCP or search
+/// (DEC-121).
+struct ChatAttachment: Codable, Equatable, Hashable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        /// `image/*` uploaded content: a thumbnail, Quick Look on click.
+        case image
+        /// Other uploaded content: a card; a click downloads and opens it.
+        case file
+        /// `DRIVE_FILE`: a card that opens Drive in the browser (no Drive
+        /// scope).
+        case drive
+        /// `attachedGifs`: an image from its hosting URL.
+        case gif
+    }
+
+    let kind: Kind
+    /// Display-safe file name.
+    let name: String
+    /// The MIME type Google gives (empty for a GIF).
+    let contentType: String
+    /// The media resource name (image, file), the Drive file id (drive) or
+    /// the https URL (gif).
+    let ref: String
+
+    var isImage: Bool { kind == .image || kind == .gif }
+}
+
+enum ChatAttachments {
+    /// Google Chat takes 20 images or videos per message; a few more for
+    /// files and GIFs.
+    static let maxPerMessage = 30
+    /// What is downloaded for a thumbnail, and for a file or a full image
+    /// opened (Google Chat's own upload limit is 200 MB).
+    static let maxImageBytes = 25 * 1_024 * 1_024
+    static let maxFileBytes = 200 * 1_024 * 1_024
+    /// Longest side of a stored thumbnail, in pixels (two per point of the
+    /// largest thumbnail shown).
+    static let thumbnailSide = 640
+
+    /// The message's attachments the panel can show, and the names of those
+    /// it cannot (they stay in the "Attachment: …" placeholder).
+    static func extract(_ message: GChatMessage) -> (attachments: [ChatAttachment], others: [String]) {
+        var out: [ChatAttachment] = []
+        var others: [String] = []
+        for attachment in message.attachment ?? [] {
+            let name = ChatText.line(attachment.contentName ?? "")
+            let type = (attachment.contentType ?? "").lowercased()
+            let item: ChatAttachment?
+            switch attachment.source {
+            case "UPLOADED_CONTENT":
+                item = attachment.attachmentDataRef?.resourceName
+                    .flatMap { (try? ChatClient.mediaRequest(resourceName: $0, maxBytes: 1)) != nil ? $0 : nil }
+                    .map { ChatAttachment(kind: isImageType(type) ? .image : .file,
+                                          name: name.isEmpty ? "Attachment" : name, contentType: type, ref: $0) }
+            case "DRIVE_FILE":
+                item = attachment.driveDataRef?.driveFileId
+                    .flatMap { driveURL(fileId: $0) != nil ? $0 : nil }
+                    .map { ChatAttachment(kind: .drive, name: name.isEmpty ? "Drive file" : name,
+                                          contentType: type, ref: $0) }
+            default:
+                item = nil
+            }
+            if let item, out.count < maxPerMessage {
+                out.append(item)
+            } else {
+                others.append(name)
+            }
+        }
+        for gif in message.attachedGifs ?? [] {
+            guard out.count < maxPerMessage, let uri = gif.uri, let url = URL(string: uri),
+                  RemoteImageFetchPolicy.isAllowedRequestURL(url) else { continue }
+            out.append(ChatAttachment(kind: .gif, name: "GIF", contentType: "image/gif", ref: url.absoluteString))
+        }
+        return (out, others)
+    }
+
+    /// Raster images only: SVG is a script grammar and stays a file card.
+    static func isImageType(_ type: String) -> Bool {
+        type.hasPrefix("image/") && !type.contains("svg")
+    }
+
+    /// Drive's page for a file, built from its id (letters, digits, `-`
+    /// and `_` only), never taken from the server.
+    static func driveURL(fileId: String) -> URL? {
+        guard (1...200).contains(fileId.count),
+              fileId.unicodeScalars.allSatisfy({ $0.isASCII
+                  && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_") }) else { return nil }
+        return URL(string: "https://drive.google.com/open?id=" + fileId)
+    }
+
+    /// The card's second line: "PDF document", "Google Docs".
+    static func typeLabel(_ attachment: ChatAttachment) -> String {
+        if attachment.kind == .drive {
+            switch attachment.contentType {
+            case "application/vnd.google-apps.document": return "Google Docs"
+            case "application/vnd.google-apps.spreadsheet": return "Google Sheets"
+            case "application/vnd.google-apps.presentation": return "Google Slides"
+            case "application/vnd.google-apps.form": return "Google Forms"
+            default: return "Google Drive"
+            }
+        }
+        if let type = UTType(mimeType: attachment.contentType), let description = type.localizedDescription {
+            return description
+        }
+        let ext = (attachment.name as NSString).pathExtension
+        return ext.isEmpty ? "File" : ext.uppercased() + " file"
+    }
+
+    /// The bytes a thumbnail is made of, checked and re-encoded: ImageIO must
+    /// read them as an image of sane size (`RemoteImageFetchPolicy`'s
+    /// limits, read from the header before any decode), downscaled to
+    /// `side` pixels. JPEG, or PNG where there is transparency. Nil for
+    /// anything else. Call off the main actor.
+    static func thumbnail(_ data: Data, side: Int = thumbnailSide) -> (data: Data, mimeType: String)? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+              let typeId = CGImageSourceGetType(source) as String?,
+              let type = UTType(typeId), type.conforms(to: .image), !type.conforms(to: .svg),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0,
+              max(width, height) <= RemoteImageFetchPolicy.maxDimension,
+              width * height <= RemoteImageFetchPolicy.maxPixels else { return nil }
+        let thumbOptions = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceShouldCacheImmediately: true,
+                            kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else { return nil }
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let out = NSMutableData()
+        let outType = opaque ? UTType.jpeg : UTType.png
+        guard let dest = CGImageDestinationCreateWithData(out, outType.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, opaque ? [kCGImageDestinationLossyCompressionQuality: 0.8]
+                                                          as CFDictionary : nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return (out as Data, opaque ? "image/jpeg" : "image/png")
+    }
+}

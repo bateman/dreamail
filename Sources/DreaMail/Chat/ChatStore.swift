@@ -80,6 +80,23 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     var reactions: [ChatReaction]? = nil
     /// Google objects linked in the message (v91; stored as JSON, nil without any).
     var richLinks: [ChatRichLink]? = nil
+    /// Images, files, Drive files and GIFs (v92; stored as JSON, nil without any).
+    var attachments: [ChatAttachment]? = nil
+}
+
+/// A message's image as the panel shows it (v92): an uploaded image's
+/// thumbnail, re-encoded, or a GIF as its host served it. Cascades with its
+/// message, so every purge of the cache deletes it too.
+struct ChatImageRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
+    static let databaseTableName = "googleChatImage"
+    var accountId: String
+    var messageName: String
+    /// `ChatAttachment.ref`.
+    var ref: String
+    var mimeType: String
+    var byteCount: Int
+    var storedAt: Date
+    var data: Data
 }
 
 enum ChatStore {
@@ -162,6 +179,57 @@ enum ChatStore {
         try db.alter(table: ChatMessageRecord.databaseTableName) { t in
             t.add(column: "richLinks", .text)
         }
+    }
+
+    /// v92: each message's attachments, and the images shown for them.
+    static func addAttachments(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "attachments", .text)
+        }
+        try db.create(table: ChatImageRecord.databaseTableName) { t in
+            t.column("accountId", .text).notNull()
+            t.column("messageName", .text).notNull()
+            t.column("ref", .text).notNull()
+            t.column("mimeType", .text).notNull()
+            t.column("byteCount", .integer).notNull()
+            t.column("storedAt", .datetime).notNull()
+            // Last: the small columns stay in the row's own page.
+            t.column("data", .blob).notNull()
+            t.primaryKey(["accountId", "messageName", "ref"])
+            t.foreignKey(["accountId", "messageName"], references: ChatMessageRecord.databaseTableName,
+                         columns: ["accountId", "name"], onDelete: .cascade)
+        }
+    }
+
+    // MARK: Images
+
+    /// Image bytes kept for Chat in all.
+    static let imageBudgetBytes = 100 * 1_024 * 1_024
+
+    static func image(_ db: Database, accountId: String, message: String, ref: String) throws -> ChatImageRecord? {
+        try ChatImageRecord.fetchOne(db, key: ["accountId": accountId, "messageName": message, "ref": ref])
+    }
+
+    /// Keeps an image of a message still cached, with `ref` among its
+    /// attachments; then the oldest images go past the budget. Nothing is
+    /// written otherwise: a message deleted while the download ran never
+    /// comes back.
+    static func saveImage(_ db: Database, accountId: String, message: String, ref: String,
+                          mimeType: String, data: Data, at: Date, budget: Int = imageBudgetBytes) throws {
+        guard !data.isEmpty, data.count <= ChatAttachments.maxImageBytes,
+              let row = try ChatMessageRecord.fetchOne(db, key: ["accountId": accountId, "name": message]),
+              (row.attachments ?? []).contains(where: { $0.ref == ref && $0.isImage }) else { return }
+        try ChatImageRecord(accountId: accountId, messageName: message, ref: ref, mimeType: mimeType,
+                            byteCount: data.count, storedAt: at, data: data).save(db)
+        // shortcut: the oldest stored go first, not the least recently
+        // shown; add a "used" mark if the budget is reached in practice.
+        try db.execute(sql: """
+            DELETE FROM googleChatImage WHERE rowid IN (
+                SELECT rowid FROM (
+                    SELECT rowid, SUM(byteCount) OVER (ORDER BY storedAt DESC, rowid DESC) AS total
+                    FROM googleChatImage)
+                WHERE total > ?)
+            """, arguments: [budget])
     }
 
     /// A message just sent, from Google's answer, so it shows before the
@@ -323,13 +391,15 @@ enum ChatStore {
                        userName: String?) -> ChatMessageRecord? {
         guard let created = message.createTime.flatMap(ChatClient.parseTime) else { return nil }
         let updated = message.lastUpdateTime.flatMap(ChatClient.parseTime)
-        let files = (message.attachment ?? []).compactMap(\.contentName).map { ChatText.line($0) }
+        // What the panel cannot show stays a placeholder.
+        let (attachments, others) = ChatAttachments.extract(message)
+        let files = others.filter { !$0.isEmpty }
         var placeholder: String?
         if !(message.cardsV2 ?? []).isEmpty {
             placeholder = "Message with a card"
         } else if !files.isEmpty {
             placeholder = ChatText.line("Attachment: " + files.joined(separator: ", "), limit: 500)
-        } else if !(message.attachment ?? []).isEmpty {
+        } else if !others.isEmpty {
             placeholder = "Attachment"
         }
         let rich = ChatRichLinks.extract(message)
@@ -345,7 +415,8 @@ enum ChatStore {
             threadReply: message.threadReply == true, mentionsMe: mentionsMe,
             threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil },
             reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 },
-            richLinks: rich.links.isEmpty ? nil : rich.links)
+            richLinks: rich.links.isEmpty ? nil : rich.links,
+            attachments: attachments.isEmpty ? nil : attachments)
     }
 
     // MARK: Purges
@@ -465,6 +536,7 @@ enum ChatStore {
                 edited: record.updated != nil, placeholder: record.placeholder,
                 threadReply: record.threadReply, threadName: record.threadName,
                 reactions: record.reactions ?? [], richLinks: record.richLinks ?? [],
+                attachments: record.attachments ?? [],
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }
@@ -532,7 +604,8 @@ enum ChatStore {
         let own = me != nil && record.senderName == me
         let who = own ? "You" : senderName(record, members: members).split(separator: " ").first.map(String.init)
             ?? "Someone"
-        let body = record.text.isEmpty ? (record.placeholder ?? "") : ChatMarkup.plain(ChatMarkup.parse(record.text))
+        let files = (record.attachments ?? []).map(\.name).joined(separator: ", ")
+        let body = record.text.isEmpty ? (record.placeholder ?? files) : ChatMarkup.plain(ChatMarkup.parse(record.text))
         return ChatText.line(who + ": " + body)
     }
 }

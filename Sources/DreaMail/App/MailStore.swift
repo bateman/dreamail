@@ -5837,60 +5837,14 @@ struct ComposeRequest: Identifiable {
     private func attachmentTempURL(_ attachment: AttachmentRow, message: Message) async throws -> URL {
         // Keyed by attachment row too, so two same-named attachments on one
         // message can't serve each other's cached bytes.
-        let root = AttachmentCache.defaultRoot
         let dir = AttachmentCache.messageDirectory(
-            root: root, accountId: message.accountId,
-            gmailMessageId: message.gmailId, attachmentRowId: attachment.id)
-        let url = dir.appendingPathComponent(MessageParser.safeFilename(attachment.filename))
-        let fm = FileManager.default
-        // A link anywhere in the tree would send the copy (and, at account
-        // removal, the cleanup) outside the cache. Refuse instead (F-04).
-        if fm.fileExists(atPath: dir.path), !AttachmentCache.isContained(dir, in: root) {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        if fm.fileExists(atPath: url.path) {
-            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-            if values.isRegularFile == true, values.isSymbolicLink != true {
-                // Re-assert owner-only: copies cached by an older build may
-                // still be 0644 inside a 0755 tree.
-                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-                Self.markQuarantined(url)
-                return url
-            }
-            try fm.removeItem(at: url)
-        }
-        let data = try await downloadAttachment(attachment, message: message)
+            accountId: message.accountId, gmailMessageId: message.gmailId, attachmentRowId: attachment.id)
         // The account may have been removed while the download ran; writing
         // now would recreate its folder after the cleanup (F-04).
-        guard AttachmentCache.mayStore(accountId: message.accountId,
-                                       liveAccounts: accounts.map(\.id)) else {
-            throw CancellationError()
-        }
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
-                               attributes: [.posixPermissions: 0o700])
-        guard AttachmentCache.isContained(dir, in: root) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        // createDirectory's attributes only apply to directories it creates;
-        // tighten any tree an older build left at 0755.
-        var ancestor = dir
-        for _ in 0..<3 {
-            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ancestor.path)
-            ancestor.deleteLastPathComponent()
-        }
-        try data.write(to: url, options: .atomic)
-        // Owner-only before the file leaves our hands. A same-user process
-        // could still swap bytes between this validation and LaunchServices'
-        // open (inherent temp-file race); user-only perms plus the quarantine
-        // tag re-applied on every open bound what that buys an attacker.
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        let written = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard written.isRegularFile == true, written.isSymbolicLink != true else {
-            try? fm.removeItem(at: url)
-            throw CocoaError(.fileWriteUnknown)
-        }
-        Self.markQuarantined(url)
-        return url
+        return try await AttachmentCache.copy(
+            named: attachment.filename, in: dir,
+            mayStore: { AttachmentCache.mayStore(accountId: message.accountId, liveAccounts: accounts.map(\.id)) },
+            download: { try await downloadAttachment(attachment, message: message) })
     }
 
     /// Picks a non-existing destination so sender-controlled duplicate names
@@ -5945,17 +5899,8 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// Tags a written-out attachment with `com.apple.quarantine`. The flags
-    /// deliberately omit the "user approved" bit, so an email attachment still
-    /// triggers Gatekeeper's "downloaded from the Internet" first-open warning
-    /// and any handling app's own web-content checks. Best-effort.
-    static func markQuarantined(_ url: URL) {
-        let stamp = String(format: "%08x", UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)))
-        let value = "0001;\(stamp);DreaMail;\(UUID().uuidString)"
-        value.withCString { cstr in
-            _ = setxattr(url.path, "com.apple.quarantine", cstr, strlen(cstr), 0, 0)
-        }
-    }
+    /// `AttachmentCache.markQuarantined`.
+    static func markQuarantined(_ url: URL) { AttachmentCache.markQuarantined(url) }
 
     /// Save As… — the user picks the destination via the system save panel,
     /// which is the only place outside the sandbox the app can write.

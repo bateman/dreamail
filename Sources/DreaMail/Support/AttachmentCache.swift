@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 #if canImport(Darwin)
@@ -36,6 +37,90 @@ enum AttachmentCache {
         root.appendingPathComponent(accountFolderName(accountId), isDirectory: true)
             .appendingPathComponent(MessageParser.safeFilename(gmailMessageId), isDirectory: true)
             .appendingPathComponent(String(attachmentRowId ?? 0), isDirectory: true)
+    }
+
+    /// Google Chat's copies of an account: `<root>/<account>/chat/…`. Never
+    /// a Gmail message id (those are hex), so `removeMessages` at launch
+    /// deletes it as it deletes the copies of messages that are gone.
+    static let chatFolderName = "chat"
+
+    /// The folder of one Chat attachment's copy, named by a digest of its
+    /// message and reference (no server text in a path).
+    static func chatDirectory(root: URL = defaultRoot, accountId: String, message: String, ref: String) -> URL {
+        let digest = SHA256.hash(data: Data((message + "|" + ref).utf8))
+            .prefix(16).map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent(accountFolderName(accountId), isDirectory: true)
+            .appendingPathComponent(chatFolderName, isDirectory: true)
+            .appendingPathComponent(digest, isDirectory: true)
+    }
+
+    /// Deletes the account's Chat copies (Chat disconnected or removed).
+    @discardableResult
+    static func removeChat(accountId: String, root: URL = defaultRoot) -> Bool {
+        withAccountFolder(accountId, root: root) { removeEntry(named: chatFolderName, in: $0) }
+    }
+
+    /// The private copy `filename` in `dir`, downloaded once: an existing
+    /// regular file is reused. Owner-only, quarantined, and refused when a
+    /// link anywhere from `root` down would send it (or its removal)
+    /// outside the cache (F-04). `mayStore` is asked after the download: an
+    /// account removed meanwhile must not get its folder back.
+    @MainActor
+    static func copy(named filename: String, in dir: URL, root: URL = defaultRoot,
+                     mayStore: () -> Bool, download: () async throws -> Data) async throws -> URL {
+        let url = dir.appendingPathComponent(MessageParser.safeFilename(filename))
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.path), !isContained(dir, in: root) {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if fm.fileExists(atPath: url.path) {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            if values.isRegularFile == true, values.isSymbolicLink != true {
+                // Re-assert owner-only: copies cached by an older build may
+                // still be 0644 inside a 0755 tree.
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                markQuarantined(url)
+                return url
+            }
+            try fm.removeItem(at: url)
+        }
+        let data = try await download()
+        guard mayStore() else { throw CancellationError() }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        guard isContained(dir, in: root) else { throw CocoaError(.fileWriteUnknown) }
+        // createDirectory's attributes only apply to directories it creates;
+        // tighten any tree an older build left at 0755.
+        var ancestor = dir
+        for _ in 0..<3 {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ancestor.path)
+            ancestor.deleteLastPathComponent()
+        }
+        try data.write(to: url, options: .atomic)
+        // Owner-only before the file leaves our hands. A same-user process
+        // could still swap bytes between this validation and LaunchServices'
+        // open (inherent temp-file race); user-only perms plus the quarantine
+        // tag re-applied on every open bound what that buys an attacker.
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        let written = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard written.isRegularFile == true, written.isSymbolicLink != true else {
+            try? fm.removeItem(at: url)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        markQuarantined(url)
+        return url
+    }
+
+    /// Tags a written-out attachment with `com.apple.quarantine`. The flags
+    /// deliberately omit the "user approved" bit, so an attachment still
+    /// triggers Gatekeeper's "downloaded from the Internet" first-open warning
+    /// and any handling app's own web-content checks. Best-effort.
+    static func markQuarantined(_ url: URL) {
+        let stamp = String(format: "%08x", UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)))
+        let value = "0001;\(stamp);DreaMail;\(UUID().uuidString)"
+        value.withCString { cstr in
+            _ = setxattr(url.path, "com.apple.quarantine", cstr, strlen(cstr), 0, 0)
+        }
     }
 
     /// True when every component from `root` down to `directory` is a real

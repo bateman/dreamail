@@ -3245,6 +3245,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v91") { db in
             try ChatStore.addRichLinksColumn(db)
         }
+        // v92: each cached Chat message's attachments, and the images shown
+        // for them (DEC-144).
+        m.registerMigration("v92") { db in
+            try ChatStore.addAttachments(db)
+        }
         return m
     }
 }
