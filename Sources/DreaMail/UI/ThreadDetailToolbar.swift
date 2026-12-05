@@ -274,9 +274,9 @@ enum VerticalEllipsis {
 // MARK: "More" (⋮) menu
 
 /// The items of the "More" menu, as SwiftUI: shown by an `NSHostingMenu`
-/// popped up from the ⋮ button. A hand-built `NSMenu` with `NSMenuItem.image`
-/// drew no icons on the CI runner (train 16); SwiftUI `Label`s with
-/// `.titleAndIcon` do (train 14), as in the Calendar menus.
+/// popped up from the ⋮ button (a toolbar `Menu` is a pop-up button smaller
+/// than the other toolbar buttons). Hand-built `NSMenuItem`s with an `image`
+/// showed no icons on the CI runner; SwiftUI `Label`s with `.titleAndIcon` do.
 private struct MoreMenuContent: View {
     let store: MailStore
     let thread: MailThread
@@ -345,7 +345,7 @@ private struct MoreMenuContent: View {
             .help(thread.isImportant
                   ? "Mark as not important (\(store.keyBindings.displayKey(for: .markNotImportant)))"
                   : "Mark as important (\(store.keyBindings.displayKey(for: .markImportant)))")
-                  .disabled(store.isPartlyTrashedRow(thread))
+            .disabled(store.isPartlyTrashedRow(thread))
             Button {
                 store.openMovePicker(thread: thread)
             } label: {
@@ -433,7 +433,7 @@ extension ThreadDetailToolbar {
 
 /// Holds the ⋮ button's view.
 @MainActor
-final class MoreMenuAnchor {
+private final class MoreMenuAnchor {
     weak var view: NSView?
 }
 
