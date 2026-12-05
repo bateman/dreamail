@@ -725,6 +725,9 @@ private struct SelectionBarIcon: View {
 /// times and `ThreadListSections` / `ThreadListView` bodies zero times.
 private struct ThreadSelectionList<Content: View>: View {
     @EnvironmentObject private var listFocus: ListFocusState
+    @AppStorage("fontScale") private var fontScale = 1.0
+    /// The list's width, once measured; nil keeps the single line.
+    @State private var listWidth: Double?
     let topMargin: CGFloat
     let bottomMargin: CGFloat
     let onSelect: (String?) -> Void
@@ -758,6 +761,24 @@ private struct ThreadSelectionList<Content: View>: View {
         .contentMargins(.top, topMargin, for: .scrollContent)
         // Sections have no footer: keep the last row off the window edge.
         .contentMargins(.bottom, bottomMargin, for: .scrollContent)
+        // Gmail's narrow rows: three lines below the threshold. Rows read it
+        // from the environment, so only a crossing redraws them.
+        .environment(\.threadRowWraps, listWidth.map {
+            ThreadRowWrapping.wraps(width: $0, fontScale: fontScale)
+        } ?? false)
+        .onGeometryChange(for: Double.self) { Double($0.size.width.rounded()) } action: { listWidth = $0 }
+    }
+}
+
+private struct ThreadRowWrapsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Thread rows wrap onto three lines (`ThreadRowWrapping`).
+    var threadRowWraps: Bool {
+        get { self[ThreadRowWrapsKey.self] }
+        set { self[ThreadRowWrapsKey.self] = newValue }
     }
 }
 
@@ -2154,8 +2175,8 @@ struct ThreadRowModel: Equatable {
     var userLabels: [ThreadRowLabelChip] { display.labels }
 }
 
-/// Dense single-line row:
-/// [check] [star] [dot] participants   subject  snippet…………  [ai] [labels] time|actions
+/// Dense row: one line in a wide list, Gmail's three in a narrow one
+/// (`singleLineRow`, `wrappedRow`).
 ///
 /// No `@EnvironmentObject` — observing MailStore made every ↓ re-render every
 /// visible row. Actions arrive as closures; body skips when `model` is equal.
@@ -2175,6 +2196,8 @@ struct ThreadRow: View, Equatable {
     @Environment(\.backgroundProminence) private var prominence
     @Environment(\.mailAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
+    /// Three lines in a narrow list (`ThreadRowWrapping`).
+    @Environment(\.threadRowWraps) private var wraps
 
     // Closures are deliberately excluded: a skipped body keeps the OLD
     // captures, which is safe only because they capture `store` (stable
@@ -2213,167 +2236,8 @@ struct ThreadRow: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            // Select toggle; shift-click selects a range.
-            Button {
-                let shift = NSEvent.modifierFlags.contains(.shift)
-                onToggleCheck(shift)
-            } label: {
-                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 14 * fontScale))
-                    .foregroundStyle(isChecked ? inked(accent.foreground) : inked(Color.secondary.opacity(0.55), emphasis: 0.7))
-                    .frame(width: 16 * fontScale, height: 16 * fontScale)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .opacity(showCheckbox ? 1 : 0)
-            .help(isChecked ? "Deselect (x)" : "Select (x). Shift-click for a range.")
-            .accessibilityIdentifier("rowCheck")
-
-            // Gmail's place for the star: first, before the sender.
-            Button(action: onStar) {
-                Image(systemName: thread.isStarred ? "star.fill" : "star")
-                    .font(.system(size: 14 * fontScale))
-                    .foregroundStyle(thread.isStarred ? inked(.yellow) : inked(.secondary, emphasis: 0.8))
-                    .frame(width: 16 * fontScale, height: 16 * fontScale)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleButtonStyle())
-            .help(thread.isStarred ? "Unstar" : "Star")
-            .accessibilityLabel(thread.isStarred ? "Unstar" : "Star")
-            .accessibilityIdentifier("rowStar")
-
-            Circle()
-                .fill(thread.isUnread ? inked(accent.foreground) : .clear)
-                .frame(width: 7, height: 7)
-
-            // Middle content: when this row is already selected (e.g. the
-            // Superhuman-style pre-highlighted top row), List(selection:)
-            // fires no onChange — a clear overlay requests an explicit open.
-            // The overlay is mounted only while selected so it never steals
-            // hits from unselected rows (a permanent contentShape + gesture
-            // on this HStack hijacks List selection on macOS). Checkbox and
-            // trailing hover actions stay outside and keep their own hits.
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    participantsText
-                        .font(.system(size: 14 * fontScale))
-                        .lineLimit(1)
-                    if thread.messageCount > 1 {
-                        Text("\(thread.messageCount)")
-                            .font(.system(size: 11.5 * fontScale).monospacedDigit())
-                            .foregroundStyle(inked(.secondary, emphasis: 0.8))
-                    }
-                }
-                .frame(width: 168 * fontScale, alignment: .leading)
-
-                Text.concat(
-                    Text(model.display.subject)
-                        .fontWeight(thread.isUnread ? .semibold : .medium)
-                        .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9)),
-                    Text("  \(model.display.snippet)")
-                        .italic(model.display.snippetIsEncrypted)
-                        .foregroundColor(inked(.secondary, emphasis: 0.8)))
-                    .font(.system(size: 14 * fontScale))
-                    .lineLimit(1)
-
-                // On-device AI triage bucket, once the thread has been sorted.
-                if let category = model.category {
-                    let tint = Color.aiCategory(category)
-                    let chrome = ThreadRowPillChrome.forFocused(model.isFocused)
-                    // AI palette is mid/dark semantic colors — white on the
-                    // system selection. On a selection painted in a custom
-                    // accent the tint could match it: the pill becomes an
-                    // outline in the selection ink.
-                    let fg: Color = ink ?? (chrome == .onSelection ? .white : tint)
-                    Text(category)
-                        .font(.system(size: 10.5 * fontScale, weight: .medium))
-                        .foregroundStyle(fg)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(ink == nil ? tint.opacity(chrome.fillOpacity) : .clear,
-                                    in: Capsule())
-                        .overlay {
-                            if let ink { Capsule().strokeBorder(ink, lineWidth: 1) }
-                        }
-                        .fixedSize()
-                }
-
-                Spacer(minLength: 8)
-            }
-            .overlay {
-                if model.isFocused {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture { onOpenIfFocused() }
-                }
-            }
-
-            // Fixed-height trailing area. Labels, paperclip and reminder stay
-            // put; the date and the hover buttons share one fixed-width slot.
-            HStack(spacing: 5) {
-                // User labels as Gmail-style chips right before the date.
-                HStack(spacing: LabelChipMetrics(fontSize: ThreadRowChipLayout.fontSize * fontScale).spacing) {
-                    ForEach(model.userLabels.prefix(2), id: \.name) { chip in
-                        labelPill(chip)
-                    }
-                }
-                // In a tight row the chips truncate before the date.
-                .layoutPriority(-1)
-                if model.userLabels.count > 2 {
-                    Text("+\(model.userLabels.count - 2)")
-                        .font(.system(size: 11 * fontScale).monospacedDigit())
-                        .foregroundStyle(inked(.secondary, emphasis: 0.8))
-                }
-                if model.display.isEncrypted {
-                    // From the MIME structure alone, never a signature verdict.
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
-                        .help("Encrypted message")
-                        .accessibilityIdentifier("threadRowEncrypted")
-                }
-                if let signedText = model.display.signedText {
-                    // Only from a verified reading, never the MIME structure.
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
-                        .help(signedText)
-                        .accessibilityLabel(signedText)
-                        .accessibilityIdentifier("threadRowSigned")
-                }
-                if thread.hasAttachment {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 12 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
-                }
-                if thread.reminderAt != nil {
-                    // Neutral like the paperclip: the glyph is the cue.
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 12 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
-                }
-                // The date sets the slot's width when it is wider than the
-                // buttons (a prior-year date, a long locale, a large text
-                // size); `fixedSize` keeps it from being clipped.
-                ZStack(alignment: .trailing) {
-                    Text(thread.lastDate, format: relativeFormat)
-                        .font(.system(size: 12 * fontScale).monospacedDigit())
-                        .foregroundStyle(inked(.secondary, emphasis: 0.8))
-                        .fixedSize()
-                        .frame(minWidth: ThreadRowActionLayout.actionsWidth(fontScale: fontScale),
-                               alignment: .trailing)
-                        .opacity(hovering ? 0 : 1)
-                    HStack(spacing: ThreadRowActionLayout.spacing) {
-                        ForEach(ThreadRowHoverAction.allCases, id: \.self) { action in
-                            hoverButton(action)
-                        }
-                    }
-                    .opacity(hovering ? 1 : 0)
-                    // Hidden buttons must not take clicks or VoiceOver focus.
-                    .allowsHitTesting(hovering)
-                    .accessibilityHidden(!hovering)
-                }
-            }
-            // Match the visual icon size (~13pt + small pad). Hit expansion is
-            // layout-neutral via pmHitTarget so rows stay dense.
-            .frame(height: metrics.rowContentHeight)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+        Group {
+            if wraps { wrappedRow } else { singleLineRow }
         }
         .padding(.vertical, metrics.rowVerticalPadding)
         .padding(.horizontal, 6)
@@ -2394,6 +2258,265 @@ struct ThreadRow: View, Equatable {
         .accessibilityAction(named: thread.isStarred ? "Unstar" : "Star", onStar)
         .accessibilityAction(named: "Snooze", onSnooze)
         .accessibilityAction(named: ThreadRowHoverAction.toggleRead.title(isUnread: thread.isUnread), onToggleRead)
+    }
+
+    /// Wide list, one line:
+    /// [check] [star] [dot] sender  subject  snippet…  [ai] [labels] [icons] date|actions
+    private var singleLineRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            checkButton
+            // Gmail's place for the star: first, before the sender.
+            starButton
+            unreadDot
+
+            // Middle content: when this row is already selected (e.g. the
+            // Superhuman-style pre-highlighted top row), List(selection:)
+            // fires no onChange — a clear overlay requests an explicit open.
+            // The overlay is mounted only while selected so it never steals
+            // hits from unselected rows (a permanent contentShape + gesture
+            // on this HStack hijacks List selection on macOS). Checkbox and
+            // trailing hover actions stay outside and keep their own hits.
+            HStack(spacing: 8) {
+                sender
+                    .frame(width: 168 * fontScale, alignment: .leading)
+
+                Text.concat(subjectText, Text(verbatim: "  "), snippetText)
+                    .font(.system(size: 14 * fontScale))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("rowSubject")
+
+                categoryPill
+
+                Spacer(minLength: 8)
+            }
+            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+
+            // Fixed-height trailing area. Labels, paperclip and reminder stay
+            // put; the date and the hover buttons share one fixed-width slot.
+            HStack(spacing: 5) {
+                labelChips
+                statusIcons
+                dateOrActions
+            }
+            // Match the visual icon size (~13pt + small pad). Hit expansion is
+            // layout-neutral via pmHitTarget so rows stay dense.
+            .frame(height: metrics.rowContentHeight)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+    }
+
+    /// Narrow list, Gmail's three lines:
+    /// [check] [dot] sender                     [icons] date|actions
+    ///               subject…                          [star]
+    ///               snippet…                [ai] [labels]
+    /// The star sits in the right column, centred on lines 2 and 3.
+    private var wrappedRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: 8) {
+                checkButton
+                unreadDot
+                sender
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+                HStack(spacing: 5) {
+                    statusIcons
+                    dateOrActions
+                }
+                .frame(height: metrics.rowContentHeight)
+                .animation(.easeOut(duration: 0.12), value: hovering)
+            }
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    subjectText
+                        .font(.system(size: 14 * fontScale))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityIdentifier("rowSubject")
+                    HStack(spacing: 5) {
+                        snippetText
+                            .font(.system(size: 14 * fontScale))
+                            .lineLimit(1)
+                            // Gmail truncates the snippet, not the labels.
+                            .layoutPriority(-2)
+                            .accessibilityIdentifier("rowSnippet")
+                        Spacer(minLength: 8)
+                        categoryPill
+                        labelChips
+                    }
+                    .frame(height: metrics.rowContentHeight)
+                }
+                // Under the sender, past the checkbox and the dot.
+                .padding(.leading, 16 * fontScale + 8 + 7 + 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+                starButton
+            }
+        }
+    }
+
+    /// Select toggle; shift-click selects a range.
+    private var checkButton: some View {
+        Button {
+            let shift = NSEvent.modifierFlags.contains(.shift)
+            onToggleCheck(shift)
+        } label: {
+            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 14 * fontScale))
+                .foregroundStyle(isChecked ? inked(accent.foreground) : inked(Color.secondary.opacity(0.55), emphasis: 0.7))
+                .frame(width: 16 * fontScale, height: 16 * fontScale)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(showCheckbox ? 1 : 0)
+        .help(isChecked ? "Deselect (x)" : "Select (x). Shift-click for a range.")
+        .accessibilityIdentifier("rowCheck")
+    }
+
+    private var starButton: some View {
+        Button(action: onStar) {
+            Image(systemName: thread.isStarred ? "star.fill" : "star")
+                .font(.system(size: 14 * fontScale))
+                .foregroundStyle(thread.isStarred ? inked(.yellow) : inked(.secondary, emphasis: 0.8))
+                .frame(width: 16 * fontScale, height: 16 * fontScale)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScaleButtonStyle())
+        .help(thread.isStarred ? "Unstar" : "Star")
+        .accessibilityLabel(thread.isStarred ? "Unstar" : "Star")
+        .accessibilityIdentifier("rowStar")
+    }
+
+    private var unreadDot: some View {
+        Circle()
+            .fill(thread.isUnread ? inked(accent.foreground) : .clear)
+            .frame(width: 7, height: 7)
+    }
+
+    /// Participants and the message count.
+    private var sender: some View {
+        HStack(spacing: 4) {
+            participantsText
+                .font(.system(size: 14 * fontScale))
+                .lineLimit(1)
+                .accessibilityIdentifier("rowSender")
+            if thread.messageCount > 1 {
+                Text("\(thread.messageCount)")
+                    .font(.system(size: 11.5 * fontScale).monospacedDigit())
+                    .foregroundStyle(inked(.secondary, emphasis: 0.8))
+            }
+        }
+    }
+
+    private var subjectText: Text {
+        Text(model.display.subject)
+            .fontWeight(thread.isUnread ? .semibold : .medium)
+            .foregroundColor(thread.isUnread ? inked(.primary) : inked(.primary.opacity(0.65), emphasis: 0.9))
+    }
+
+    private var snippetText: Text {
+        Text(model.display.snippet)
+            .italic(model.display.snippetIsEncrypted)
+            .foregroundColor(inked(.secondary, emphasis: 0.8))
+    }
+
+    /// On-device AI triage bucket, once the thread has been sorted.
+    @ViewBuilder private var categoryPill: some View {
+        if let category = model.category {
+            let tint = Color.aiCategory(category)
+            let chrome = ThreadRowPillChrome.forFocused(model.isFocused)
+            // AI palette is mid/dark semantic colors — white on the
+            // system selection. On a selection painted in a custom
+            // accent the tint could match it: the pill becomes an
+            // outline in the selection ink.
+            let fg: Color = ink ?? (chrome == .onSelection ? .white : tint)
+            Text(category)
+                .font(.system(size: 10.5 * fontScale, weight: .medium))
+                .foregroundStyle(fg)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(ink == nil ? tint.opacity(chrome.fillOpacity) : .clear,
+                            in: Capsule())
+                .overlay {
+                    if let ink { Capsule().strokeBorder(ink, lineWidth: 1) }
+                }
+                .fixedSize()
+        }
+    }
+
+    /// User labels as Gmail-style chips: two, then "+N".
+    @ViewBuilder private var labelChips: some View {
+        HStack(spacing: LabelChipMetrics(fontSize: ThreadRowChipLayout.fontSize * fontScale).spacing) {
+            ForEach(model.userLabels.prefix(2), id: \.name) { chip in
+                labelPill(chip)
+            }
+        }
+        // In a tight row the chips truncate before the date.
+        .layoutPriority(-1)
+        if model.userLabels.count > 2 {
+            Text("+\(model.userLabels.count - 2)")
+                .font(.system(size: 11 * fontScale).monospacedDigit())
+                .foregroundStyle(inked(.secondary, emphasis: 0.8))
+        }
+    }
+
+    /// Padlock, seal, paperclip and reminder bell, before the date.
+    @ViewBuilder private var statusIcons: some View {
+        if model.display.isEncrypted {
+            // From the MIME structure alone, never a signature verdict.
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
+                .help("Encrypted message")
+                .accessibilityIdentifier("threadRowEncrypted")
+        }
+        if let signedText = model.display.signedText {
+            // Only from a verified reading, never the MIME structure.
+            Image(systemName: "checkmark.seal.fill")
+                .font(.system(size: 11 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
+                .help(signedText)
+                .accessibilityLabel(signedText)
+                .accessibilityIdentifier("threadRowSigned")
+        }
+        if thread.hasAttachment {
+            // Gmail: the hover actions take the paperclip's place too.
+            Image(systemName: "paperclip")
+                .font(.system(size: 12 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
+                .opacity(hovering ? 0 : 1)
+                .accessibilityHidden(hovering)
+                .accessibilityIdentifier("rowAttachment")
+        }
+        if thread.reminderAt != nil {
+            // Neutral like the paperclip: the glyph is the cue.
+            Image(systemName: "bell.fill")
+                .font(.system(size: 12 * fontScale)).foregroundStyle(inked(.secondary, emphasis: 0.8))
+        }
+    }
+
+    /// The date and the hover buttons share one fixed-width slot. The date
+    /// sets the slot's width when it is wider than the buttons (a prior-year
+    /// date, a long locale, a large text size); `fixedSize` keeps it from
+    /// being clipped.
+    private var dateOrActions: some View {
+        ZStack(alignment: .trailing) {
+            Text(thread.lastDate, format: relativeFormat)
+                .font(.system(size: 12 * fontScale).monospacedDigit())
+                .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                .fixedSize()
+                .frame(minWidth: ThreadRowActionLayout.actionsWidth(fontScale: fontScale),
+                       alignment: .trailing)
+                .opacity(hovering ? 0 : 1)
+                // Out of the tree while the actions hold the slot, as they
+                // are while the date shows.
+                .accessibilityHidden(hovering)
+                .accessibilityIdentifier("rowDate")
+            HStack(spacing: ThreadRowActionLayout.spacing) {
+                ForEach(ThreadRowHoverAction.allCases, id: \.self) { action in
+                    hoverButton(action)
+                }
+            }
+            .opacity(hovering ? 1 : 0)
+            // Hidden buttons must not take clicks or VoiceOver focus.
+            .allowsHitTesting(hovering)
+            .accessibilityHidden(!hovering)
+        }
     }
 
     /// Set only by the hover-actions UI tests. `.contain` changes the row's
@@ -2480,6 +2603,24 @@ struct ThreadRow: View, Equatable {
 
     private var relativeFormat: Date.FormatStyle {
         thread.lastDate.threadListFormat
+    }
+}
+
+/// A clear overlay that opens the row when it is already the selected one
+/// (List(selection:) fires no change then). Mounted only while selected, so
+/// it never steals hits from other rows.
+private struct OpenWhenFocused: ViewModifier {
+    let isFocused: Bool
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if isFocused {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { open() }
+            }
+        }
     }
 }
 
