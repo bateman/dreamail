@@ -38,12 +38,20 @@ final class EmojiInputView: NSView, NSTextInputClient {
         return true
     }
 
+    /// Whether a key event is the emoji this view waits for. The app's key
+    /// monitor asks first (it would swallow the key otherwise); any other
+    /// key disarms the view, so a later emoji is never taken by mistake.
+    func takes(_ event: NSEvent) -> Bool {
+        if armed, let text = event.characters, EmailReaction.isSingleEmoji(text) { return true }
+        disarm()
+        return false
+    }
+
     override func keyDown(with event: NSEvent) {
-        if let text = event.characters, EmailReaction.isSingleEmoji(text) {
+        if takes(event) {
             interpretKeyEvents([event])
             return
         }
-        disarm()
         nextResponder?.keyDown(with: event)
     }
 

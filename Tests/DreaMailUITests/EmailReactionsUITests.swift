@@ -144,15 +144,25 @@ final class EmailReactionsUITests: XCTestCase {
         let tag = app.descendants(matching: .helpTag).firstMatch
         XCTAssertTrue(tag.appears(timeout: 5), "the tooltip shows")
         print("EmailReactions: hover tooltip \(tag.label) \(String(describing: tag.value))")
-        XCTAssertNotEqual(button.screenshot().pngRepresentation, idle,
-                          "the hover background is drawn under the icon")
+        XCTAssertTrue(changes(button, from: idle), "the hover background is drawn under the icon")
         screenshot(app, "t7 Add reaction hovered")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+        _ = tag.waitForNonExistence(timeout: 10)  // the tooltip goes with the pointer
         let reply = element(app, "messageHeaderReply")
         let replyIdle = reply.screenshot().pngRepresentation
         reply.hover()
-        XCTAssertNotEqual(reply.screenshot().pngRepresentation, replyIdle,
-                          "the header's other buttons share the hover")
+        XCTAssertTrue(changes(reply, from: replyIdle), "the header's other buttons share the hover")
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+    }
+
+    /// Whether `element` looks different from `idle` within a few seconds.
+    private func changes(_ element: XCUIElement, from idle: Data) -> Bool {
+        let deadline = Date().addingTimeInterval(3)
+        repeat {
+            if element.screenshot().pngRepresentation != idle { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return false
     }
 
     /// The emoji the system's picker types reaches the reaction: the demo
