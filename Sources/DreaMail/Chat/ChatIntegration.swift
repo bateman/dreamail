@@ -280,8 +280,7 @@ final class ChatIntegration {
         guard deps.enabled,
               let stored = try? await deps.database().read({ try ChatStore.avatarImages($0) }) else { return }
         avatarsLoaded = true
-        avatars = stored.filter { key, _ in connected.contains { key.hasPrefix($0 + "|") } }
-            .compactMapValues { NSImage(data: $0) }
+        avatars = stored.compactMapValues { NSImage(data: $0) }
     }
 
     /// Settings' line: "29 conversations, 2 unread", from the cache the

@@ -560,12 +560,10 @@ enum ChatStore {
         // Photos of people no cached member row or message names any more.
         try db.execute(sql: """
             DELETE FROM googleChatAvatar
-            WHERE NOT EXISTS (SELECT 1 FROM googleChatMember m
-                              WHERE m.accountId = googleChatAvatar.accountId
-                                AND m.userName = googleChatAvatar.userName)
-              AND NOT EXISTS (SELECT 1 FROM googleChatMessage g
-                              WHERE g.accountId = googleChatAvatar.accountId
-                                AND g.senderName = googleChatAvatar.userName)
+            WHERE (accountId, userName) NOT IN (
+                SELECT accountId, userName FROM googleChatMember
+                UNION
+                SELECT accountId, senderName FROM googleChatMessage WHERE senderName IS NOT NULL)
             """)
     }
 

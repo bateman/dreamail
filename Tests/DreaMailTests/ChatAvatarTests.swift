@@ -217,6 +217,36 @@ final class ChatAvatarTests: XCTestCase {
         XCTAssertTrue(chat.avatars.isEmpty)
     }
 
+    func testTheHourlyPurgeDropsRemovedPeoplesPhotosFromMemory() async throws {
+        let h = try Harness()
+        try seedAvatars(h)
+        let chat = h.chat!
+        chat.load(accountId: Self.account)
+        await chat.loadAvatars()
+        XCTAssertEqual(chat.avatars.count, 2)
+        await chat.purge()
+        XCTAssertEqual(Set(chat.avatars.keys), [Self.account + "|users/2"], "users/9 is named nowhere")
+    }
+
+    func testGroupsAreBySenderIdNotByName() {
+        let at = Self.clock
+        func item(_ id: String, _ name: String, _ user: String?, own: Bool = false, _ minutes: Double)
+            -> ChatMessageItem {
+            ChatMessageItem(id: id, senderName: name, isOwn: own, senderUser: user,
+                            created: at.addingTimeInterval(minutes * 60), text: id)
+        }
+        let messages = [
+            item("1", "Alex", "users/1", 0),
+            item("2", "Alex", "users/2", 1),  // another Alex
+            item("3", "Alex", "users/2", 2),
+            item("4", "You", "users/9", own: true, 3),
+            item("5", "You", nil, own: true, 4),  // just sent: no id yet
+            item("6", "Alex", "users/2", 10),  // past 5 minutes
+        ]
+        XCTAssertEqual(messages.indices.map { ChatMessageItem.startsGroup(messages, at: $0) },
+                       [true, true, false, true, false, true])
+    }
+
     func testDueRule() {
         let at = Self.clock
         XCTAssertTrue(AccountPhotoPolicy.isDue(fetchedAt: nil, failed: false, hasImage: false, now: at))

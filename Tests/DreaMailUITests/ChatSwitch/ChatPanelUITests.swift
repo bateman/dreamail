@@ -326,7 +326,9 @@ final class ChatPanelUITests: XCTestCase {
         openPanel(app)
         let adaRow = element(app, "chatPanel.row.spaces/demoAda")
         XCTAssertTrue(adaRow.waitForExistence(timeout: 5))
-        XCTAssertGreaterThan(photoPixels(adaRow), 100, "Ada's DM row shows her photo")
+        // At 1x the 32 pt disc is ~800 px, about half of it the photo's pink
+        // background (~400 px; ~1,600 at 2x): 150 passes with a wide margin.
+        XCTAssertGreaterThan(photoPixels(adaRow), 150, "Ada's DM row shows her photo")
         XCTAssertEqual(photoPixels(element(app, "chatPanel.row.spaces/demoBo")), 0, "Bo has none: initials")
         attachScreenshot(app, "chat-sender-photos-list")
 
@@ -360,8 +362,8 @@ final class ChatPanelUITests: XCTestCase {
         guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
         let scale = CGFloat(rep.pixelsWide) / max(element.frame.width, 1)
         var count = 0
-        for x in stride(from: 0, to: min(Int(60 * scale), rep.pixelsWide), by: 2) {
-            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+        for x in 0..<min(Int(60 * scale), rep.pixelsWide) {
+            for y in 0..<rep.pixelsHigh {
                 guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 if (0.86...0.94).contains(c.hueComponent), c.saturationComponent > 0.35,
                    c.brightnessComponent > 0.6 { count += 1 }

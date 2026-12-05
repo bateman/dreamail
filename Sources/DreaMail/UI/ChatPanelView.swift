@@ -398,7 +398,8 @@ struct ChatConversationView: View {
                         let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             if index == firstUnread { unreadLine }
-                            ChatPanelMessageRow(shell: shell, spaceId: space.id, message: message,
+                            ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                                                message: message,
                                                 showsHeader: Self.startsGroup(messages, at: index),
                                                 onReply: { shell.reply(to: message, in: space.id) },
                                                 onRetry: {
@@ -465,19 +466,15 @@ struct ChatConversationView: View {
         .padding(.vertical, 6)
     }
 
-    /// One header (name, time) for consecutive messages from one sender
-    /// within 5 minutes (§10.4).
     static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
-        guard index > 0 else { return true }
-        let previous = messages[index - 1], current = messages[index]
-        return previous.senderName != current.senderName
-            || current.created.timeIntervalSince(previous.created) > 5 * 60
+        ChatMessageItem.startsGroup(messages, at: index)
     }
 }
 
 private struct ChatPanelMessageRow: View {
     let shell: ChatShell
     let spaceId: String
+    let accountId: String
     let message: ChatMessageItem
     let showsHeader: Bool
     let onReply: () -> Void
@@ -547,7 +544,6 @@ private struct ChatPanelMessageRow: View {
     /// account's Google photo.
     private var avatar: some View {
         let name = message.isOwn ? "You" : ChatText.line(message.senderName)
-        let accountId = shell.space(spaceId)?.accountId ?? ""
         let photo = shell.avatar(accountId: accountId, user: message.senderUser)
             ?? (message.isOwn ? store.accountPhotos[accountId] : nil)
         return AccountAvatarView(name: name, key: message.senderUser ?? name, size: Self.avatarSize,

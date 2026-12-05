@@ -170,6 +170,8 @@ extension ChatIntegration {
         let at = now()
         try? await deps.database().write { try ChatStore.purge($0, now: at) }
         await reload()
+        // Photos of people the purge removed leave memory too.
+        await loadAvatars()
     }
 
     /// One list poll of one account.

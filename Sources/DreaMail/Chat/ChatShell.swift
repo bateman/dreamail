@@ -72,6 +72,18 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
 }
 
 extension ChatMessageItem {
+    /// One header (name, time, photo) for consecutive messages from one
+    /// sender within 5 minutes (§10.4). A sender is their user id, so two
+    /// people with one name never share a header or a photo; the user's own
+    /// messages (sent ones carry no id yet) are one sender.
+    static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let previous = messages[index - 1], current = messages[index]
+        func sender(_ m: ChatMessageItem) -> String { m.isOwn ? "" : "|" + (m.senderUser ?? m.senderName) }
+        return sender(previous) != sender(current)
+            || current.created.timeIntervalSince(previous.created) > 5 * 60
+    }
+
     /// The text as read, then the links its chips replaced, one per line:
     /// Copy text and Reply.
     var copyText: String {
