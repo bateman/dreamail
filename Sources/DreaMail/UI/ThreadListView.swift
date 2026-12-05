@@ -2336,6 +2336,8 @@ struct ThreadRow: View, Equatable {
                         snippetText
                             .font(.system(size: 14 * fontScale))
                             .lineLimit(1)
+                            // Gmail truncates the snippet, not the labels.
+                            .layoutPriority(-2)
                             .accessibilityIdentifier("rowSnippet")
                         Spacer(minLength: 8)
                         categoryPill

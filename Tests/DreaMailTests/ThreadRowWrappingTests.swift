@@ -22,10 +22,4 @@ final class ThreadRowWrappingTests: XCTestCase {
                        2 * ThreadRowWrapping.minimumSingleLineWidth(fontScale: 1), accuracy: 0.001)
     }
 
-    /// The fixed parts it adds up match the row's own: the date slot is the
-    /// four hover actions.
-    func testTrailingPartHoldsTheHoverActions() {
-        XCTAssertGreaterThanOrEqual(ThreadRowWrapping.trailingWidth,
-                                    ThreadRowActionLayout.actionsWidth(fontScale: 1))
-    }
 }

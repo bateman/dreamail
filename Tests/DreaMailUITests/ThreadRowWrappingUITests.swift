@@ -158,6 +158,7 @@ final class ThreadRowWrappingUITests: XCTestCase {
             XCTAssertGreaterThan(snippet.midY, subject.maxY, "snippet below the subject")
             XCTAssertEqual(chip.midY, snippet.midY, accuracy: 4, "labels on the snippet's line")
             XCTAssertGreaterThan(chip.minX, snippet.minX, "labels after the snippet")
+            XCTAssertGreaterThanOrEqual(chip.width, 20, "the label is not squeezed out by the snippet: \(chip)")
             // The star: right column, centred on lines 2 and 3.
             XCTAssertGreaterThan(star.minX, chip.maxX - 0.5, "star right of the labels")
             XCTAssertGreaterThan(star.minX, subject.minX, "star right of the subject")
