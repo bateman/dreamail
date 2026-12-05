@@ -98,6 +98,25 @@ of trains, and so do branches allowed to edit the shared documents
 - Changes to documents only (plans, analyses, decisions) collect on one branch and reach `main` once, not one pull request each: every merge to `main` starts a CI run.
 - When more branches are expected within about half an hour, the orchestrator waits and puts them in the same train.
 
+## Process: local orchestrator on the owner's Mac
+
+- The orchestration can move to a Claude Code session on the owner's Mac,
+  only when the owner starts it (typically at night). The cloud
+  orchestrator never asks to attach a computer, never asks for repository
+  trust and never messages sessions on the Mac.
+- The handoff goes through a file, not through messages between sessions:
+  the orchestrator handing over writes the state (open pull requests and
+  branches with their heads, trains, sessions, pending manual checks, rules
+  in force) and the owner passes it on; the way back works the same.
+- Only one orchestrator at a time: whoever handed over does not push, merge
+  or start sessions until the file comes back.
+- On the Mac the parallel work runs as sub-agents in separate git
+  worktrees. Before every push: `make test`, the UI tests touched by the
+  change, `make checks` and `make precheck`; push only with everything
+  green locally. Then the same trains, tiers, reviews and CI on GitHub.
+- Screenshots and checks only with the demo inbox, never with the owner's
+  real accounts.
+
 ## Product default: do as Gmail does
 
 When a request leaves a choice open and an assumption is needed (behaviour,
