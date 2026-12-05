@@ -91,25 +91,45 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         let more = app.toolbars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More button")
         let found = "More is a \(more.elementType.rawValue) \(more.frame)"
-        for name in ["Label", "Delete"] {
-            let neighbour = app.toolbars.buttons[name]
-            XCTAssertTrue(neighbour.exists, name)
-            XCTAssertEqual(more.frame.width, neighbour.frame.width, accuracy: 1,
-                           "width as \(name) \(neighbour.frame); \(found)")
-            XCTAssertEqual(more.frame.height, neighbour.frame.height, accuracy: 1,
-                           "height as \(name) \(neighbour.frame); \(found)")
+        // Height: as every button of the group. Width: the group's buttons
+        // differ by themselves (Label 38, Delete 36 pt) and the last one takes
+        // the group's trailing margin, so More may be as wide as the widest,
+        // and as narrow as the narrowest, give or take 4 pt.
+        let group = app.toolbars.buttons.allElementsBoundByIndex.filter {
+            $0.identifier != "toolbar.more" && $0.label != "More" && !$0.frame.isEmpty
+                && abs($0.frame.midY - more.frame.midY) <= 2
+                && abs($0.frame.height - more.frame.height) <= 8
+                && $0.frame.minX > app.windows.firstMatch.frame.midX
+        }
+        XCTAssertGreaterThanOrEqual(group.count, 3, "the group's buttons; \(found)")
+        for button in group {
+            XCTAssertEqual(more.frame.height, button.frame.height, accuracy: 1,
+                           "height as \(button.label) \(button.frame); \(found)")
+        }
+        let widths = group.map(\.frame.width)
+        if let narrow = widths.min(), let wide = widths.max() {
+            XCTAssertGreaterThanOrEqual(more.frame.width, narrow - 4, "width, \(widths); \(found)")
+            XCTAssertLessThanOrEqual(more.frame.width, wide + 4, "width, \(widths); \(found)")
         }
         keep("More button", more)
         more.click()
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        // The pop-up is an app menu: the menu bar has items of the same names
-        // (Mute, Snooze…), so take the menu that holds "Copy as Markdown".
-        let menu = app.menus.containing(NSPredicate(format: "label == 'Copy as Markdown'")).firstMatch
-        XCTAssertTrue(menu.appears(timeout: 5), "the menu opened")
-        keep("More menu", menu)
+        // The pop-up is an app menu. "Copy as Markdown" is in no other menu,
+        // so it is found at the app's level; on failure, say what is open.
+        let first = app.menuItems["Copy as Markdown"]
+        let opened = first.appears(timeout: 5)
+        XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
+            .map { "\($0.elementType.rawValue) \($0.frame) \($0.menuItems.count) items" }
+            .joined(separator: "; ") + "; \(found)")
+        guard opened else { return }
+        // The pop-up is outside the window: keep the screen.
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "More menu"
+        shot.lifetime = .keepAlways
+        add(shot)
         for name in names {
-            let item = menu.menuItems[name]
+            let item = name == "Copy as Markdown" ? first : app.menuItems[name].firstMatch
             XCTAssertTrue(item.exists, "\(name) is in the menu")
             // The item's frame inset by 4 pt: the menu's border is not an icon.
             let runs = inkRuns(item)

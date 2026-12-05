@@ -50,6 +50,8 @@ final class ThreadToolbarModel {
 /// content updates.
 struct ThreadDetailToolbar: ViewModifier {
     @Environment(MailStore.self) private var store
+    /// The ⋮ button's view, where its menu pops up.
+    @State private var moreMenuAnchor = MoreMenuAnchor()
     let thread: MailThread
     let compactMode: Bool
     var focusMode: Bool = false
@@ -238,6 +240,7 @@ struct ThreadDetailToolbar: ViewModifier {
                     } label: {
                         // Only the image is rotated: a ready-made template image.
                         Label { Text("More") } icon: { Image(nsImage: VerticalEllipsis.image) }
+                            .background(MoreMenuAnchorView(anchor: moreMenuAnchor))
                     }
                     .accessibilityIdentifier("toolbar.more")
                     .help("More actions")
@@ -396,8 +399,8 @@ extension ThreadDetailToolbar {
         return rows
     }
 
-    /// Pops the menu up at the pointer, which a click on the button leaves
-    /// over it. A leading, doubled or trailing divider is left out.
+    /// Pops the menu up under the button. A leading, doubled or trailing
+    /// divider is left out.
     @MainActor
     fileprivate func showMoreMenu() {
         let menu = NSMenu()
@@ -411,6 +414,33 @@ extension ThreadDetailToolbar {
             if pendingDivider { menu.addItem(.separator()); pendingDivider = false }
             menu.addItem(MoreMenuItem(row, handler: row.action!))
         }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        // Just under the button, in its own view (as the Compose signature
+        // menu); at the pointer when the view is not in a window yet.
+        if let view = moreMenuAnchor.view, view.window != nil {
+            let y = view.isFlipped ? view.bounds.maxY + 2 : -2
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+}
+
+/// Holds the ⋮ button's view.
+@MainActor
+final class MoreMenuAnchor {
+    weak var view: NSView?
+}
+
+private struct MoreMenuAnchorView: NSViewRepresentable {
+    let anchor: MoreMenuAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        anchor.view = view
     }
 }
