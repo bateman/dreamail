@@ -294,7 +294,12 @@ private final class MoreMenuItem: NSMenuItem {
         target = self
         isEnabled = row.enabled
         toolTip = row.tip
-        image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+        // The accessibility identifier of a menu item defaults to its action
+        // ("menuAction:"), the same for every row: a UI test needs its own.
+        identifier = NSUserInterfaceItemIdentifier("toolbar.more.\(row.title)")
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        let symbol = NSImage(systemSymbolName: row.symbol, accessibilityDescription: row.title)
+        image = symbol?.withSymbolConfiguration(config) ?? symbol
     }
 
     required init(coder: NSCoder) { fatalError("not used") }

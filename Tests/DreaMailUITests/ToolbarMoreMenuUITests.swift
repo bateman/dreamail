@@ -114,12 +114,17 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         keep("More button", more)
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        // The pop-up is an app menu ("Copy as Markdown" is in no other menu).
+        // The pop-up is an app menu, and the menu bar has items of the same
+        // names (Snooze, Move to…): each row of this one has its own
+        // identifier, `toolbar.more.<title>` (`MoreMenuItem`).
+        func row(_ name: String) -> XCUIElement {
+            app.menuItems.matching(identifier: "toolbar.more.\(name)").firstMatch
+        }
+        let first = row("Copy as Markdown")
+        var opened = false
         // Click again until it shows, as SignatureMenuUITests does for the
         // compose menu opened the same way: a first click can be lost while
         // the window is still taking the focus.
-        let first = app.menuItems["Copy as Markdown"]
-        var opened = false
         let deadline = Date().addingTimeInterval(15)
         repeat {
             more.click()
@@ -135,14 +140,25 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         shot.name = "More menu"
         shot.lifetime = .keepAlways
         add(shot)
+        // An icon on every row: the first mark is a glyph (not a word) and
+        // every title starts in one column after it. Several words in a title
+        // are several marks too, so the count alone proves nothing: without
+        // icons the titles start at the item's edge, each after its own words.
+        var titleStarts: [String: CGFloat] = [:]
         for name in names {
-            let item = name == "Copy as Markdown" ? first : app.menuItems[name].firstMatch
-            XCTAssertTrue(item.exists, "\(name) is in the menu")
-            // The item's frame inset by 4 pt: the menu's border is not an icon.
-            let runs = inkRuns(item)
-            XCTAssertGreaterThanOrEqual(runs.filter { $0.lowerBound >= 4 }.count, 2,
-                                        "\(name): an icon, then the title; marks at \(runs)")
+            let item = row(name)
+            XCTAssertTrue(item.exists && !item.frame.isEmpty, "\(name) is in the menu")
+            let runs = inkRuns(item).filter { $0.lowerBound >= 4 }
+            XCTAssertGreaterThanOrEqual(runs.count, 2, "\(name): an icon, then the title; marks at \(runs)")
+            guard runs.count >= 2 else { continue }
+            XCTAssertLessThanOrEqual(runs[0].upperBound - runs[0].lowerBound, 24,
+                                     "\(name): the first mark is a glyph; marks at \(runs)")
+            titleStarts[name] = runs[1].lowerBound
         }
+        if let low = titleStarts.values.min(), let high = titleStarts.values.max() {
+            XCTAssertLessThanOrEqual(high - low, 2, "every title starts after the icon column: \(titleStarts)")
+        }
+        XCTAssertEqual(titleStarts.count, names.count, "every row measured")
         app.typeKey(.escape, modifierFlags: [])
     }
 }
