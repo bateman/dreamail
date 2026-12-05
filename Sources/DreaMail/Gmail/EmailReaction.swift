@@ -74,8 +74,10 @@ enum EmailReaction {
             }
         }
         if first.properties.isEmojiPresentation { return true }
-        // Text-default emoji (❤, ☺) need the emoji selector to show as emoji.
-        return scalars.count > 1 && scalars[1].value == 0xFE0F
+        // Text-default emoji (❤, ✌) need the emoji selector or a skin tone
+        // to show as emoji.
+        return scalars.count > 1
+            && (scalars[1].value == 0xFE0F || scalars[1].properties.isEmojiModifier)
     }
 
     /// The single message ID of an `In-Reply-To` value (`<id@host>`), or nil

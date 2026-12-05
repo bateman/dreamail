@@ -2836,11 +2836,8 @@ struct MessageCard: View {
     private var reactionChips: some View {
         let chips = EmailReaction.chips(shownReactions)
         let canReact = reactionUnavailable == nil
-        // Wraps: a conversation can carry many reactions (at most
-        // `EmailReaction.maxChips` chips).
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 52 * fontScale), spacing: 6,
-                                            alignment: .leading)],
-                         alignment: .leading, spacing: 6) {
+        // At most `EmailReaction.maxChips` chips, packed as in Gmail.
+        return HStack(spacing: 6) {
             ForEach(chips) { chip in
                 let names = reactorNames(chip)
                 Button {

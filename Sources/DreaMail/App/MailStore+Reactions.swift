@@ -22,7 +22,7 @@ extension MailStore {
         let local = EmailReaction.Reaction(messageId: "local:\(UUID().uuidString)", emoji: emoji,
                                            fromHeader: from, date: Date(), isOwn: true)
         localReactions[message.id, default: []].append(local)
-        offerUndo("Reaction sent") { [weak self] in
+        let undoId = offerUndo("Reaction sent") { [weak self] in
             self?.dropLocalReaction(local, of: message.id)
         }
         let raw = EmailReaction.outgoing(emoji: emoji, reactingTo: message, from: from,
@@ -32,6 +32,12 @@ extension MailStore {
             try? await Task.sleep(for: .seconds(Self.undoSendWindow))
             guard let self,
                   self.localReactions[message.id]?.contains(local) == true else { return }
+            // Sent from here on: its Undo goes, whatever the toast's own timer.
+            if self.triageUndo?.id == undoId {
+                self.triageUndo = nil
+                self.undoTimer?.invalidate()
+                self.undoTimer = nil
+            }
             await self.deliverReaction(raw, local: local, to: message)
         }
     }

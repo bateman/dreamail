@@ -13,7 +13,7 @@ final class EmailReactionTests: XCTestCase {
     // MARK: - The JSON part
 
     func testValidReactionsAreRead() {
-        for emoji in ["👍", "👍🏽", "❤️", "🎉", "🇮🇹", "1️⃣", "👨‍👩‍👧‍👦", "🧑🏻‍💻",
+        for emoji in ["👍", "👍🏽", "❤️", "🎉", "🇮🇹", "1️⃣", "✌🏽", "☝🏻", "⛹🏻‍♀️", "🕵🏻‍♂️", "👨‍👩‍👧‍👦", "🧑🏻‍💻",
                       "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"] {
             XCTAssertEqual(EmailReaction.emoji(fromJSON: json("{\"emoji\":\"\(emoji)\",\"version\":1}")),
                            emoji, emoji)
