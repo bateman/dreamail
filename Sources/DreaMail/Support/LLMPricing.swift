@@ -57,20 +57,25 @@ enum LLMPricing {
         ]
     }
 
+    /// The longest matching key across both tables wins, so an override for
+    /// "gpt-5" does not reprice "gpt-5-mini". On equal key length the override wins.
     static func price(model: String, overrides: [String: LLMPrice]) -> LLMPrice? {
         let key = matchKey(model: model)
-        if let hit = longestPrefixMatch(key: key, in: overrides) { return hit }
-        return longestPrefixMatch(key: key, in: shippedDefaults())
+        let mine = longestPrefixMatch(key: key, in: overrides)
+        let shipped = longestPrefixMatch(key: key, in: shippedDefaults())
+        guard let shipped else { return mine?.price }
+        guard let mine else { return shipped.price }
+        return shipped.key.count > mine.key.count ? shipped.price : mine.price
     }
 
     /// Exact key wins; otherwise the longest non-empty prefix key wins.
-    private static func longestPrefixMatch(key: String,
-                                          in table: [String: LLMPrice]) -> LLMPrice? {
-        if let exact = table[key] { return exact }
+    private static func longestPrefixMatch(key: String, in table: [String: LLMPrice])
+        -> (key: String, price: LLMPrice)? {
+        if let exact = table[key] { return (key, exact) }
         return table
             .filter { key.hasPrefix($0.key) && !$0.key.isEmpty }
-            .max { $0.key.count < $1.key.count }?
-            .value
+            .max { $0.key.count < $1.key.count }
+            .map { ($0.key, $0.value) }
     }
 
     static func loadOverrides(from defaults: UserDefaults = .standard) -> [String: LLMPrice] {
@@ -85,6 +90,37 @@ enum LLMPricing {
         if let data = try? JSONEncoder().encode(overrides) {
             defaults.set(data, forKey: defaultsKey)
         }
+    }
+
+    /// Upper bound for an edited price, USD per million tokens. Catches typos
+    /// (an extra zero, a pasted token count), not real prices.
+    static let maxEditablePrice = 1000.0
+
+    /// Parses an edited price field: a plain decimal from 0 to `maxEditablePrice`.
+    static func parsePrice(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        // Plain decimals only: Double() would also take "0x10", "1e2", "nan".
+        guard trimmed.range(of: #"^(\d+\.?\d*|\.\d+)$"#, options: .regularExpression) != nil,
+              let value = Double(trimmed), value.isFinite,
+              value >= 0, value <= maxEditablePrice else { return nil }
+        return value
+    }
+
+    /// Models the editor lists: the models of keyed providers (their default,
+    /// fetched list and per-task picks), de-duplicated by match key, sorted.
+    /// Subscription providers and the built-in Ollama have no dollar price.
+    static func editableModels(providers: [LLMProviderConfig],
+                               assignments: [LLMTaskAssignment]) -> [String] {
+        var byKey: [String: String] = [:]
+        for provider in providers
+        where provider.authMode == .apiKey && provider.id != LLMProviderStore.builtInOllamaID {
+            let assigned = assignments.filter { $0.providerID == provider.id }.map(\.model)
+            for model in [provider.defaultModel] + (provider.models ?? []) + assigned {
+                let key = matchKey(model: model)
+                if !key.isEmpty { byKey[key] = byKey[key] ?? model }
+            }
+        }
+        return byKey.values.sorted { matchKey(model: $0) < matchKey(model: $1) }
     }
 
     static func cost(usage: LLMUsage, price: LLMPrice) -> Double {
