@@ -75,8 +75,11 @@ final class OlderMailOnScrollUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(20) {
             let rows = app.descendants(matching: .any)
                 .matching(identifier: "threadRow.you@example.com:\(last)").allElementsBoundByIndex
-            let outer = rows.filter { r in !rows.contains { $0.frame != r.frame && $0.frame.contains(r.frame) } }
-            count = Set(outer.map { "\($0.frame)" }).count
+            // Each frame is read once: a row still moving would otherwise
+            // "contain" its own earlier frame and drop out of the count.
+            let frames = rows.map(\.frame)
+            let outer = frames.filter { f in !frames.contains { $0 != f && $0.contains(f) } }
+            count = Set(outer.map { "\($0)" }).count
             if count == 0 { _ = self.scroll(app, until: self.row(app, last)) }
             return count == 1
         }, "\(last) shown \(count) times")
