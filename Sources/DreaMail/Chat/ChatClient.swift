@@ -268,7 +268,7 @@ struct GChatMessage: Decodable, Sendable {
 }
 
 /// A Unicode emoji; custom emoji (Workspace only) have no `unicode`.
-struct GChatEmoji: Codable, Sendable {
+struct GChatEmoji: Decodable, Sendable {
     let unicode: String?
 }
 

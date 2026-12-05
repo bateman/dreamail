@@ -606,11 +606,12 @@ final class ChatConnectTests: XCTestCase {
         let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/OLD")
         h.net.respond = { request, _ in
             request.httpMethod == "GET"
-                ? (200, #"{"reactions":[{"name":"spaces/OLD/messages/1/reactions/r9","user":{"name":"users/1"},"emoji":{"unicode":"👍"}}]}"#, [:])
+                ? (200, #"{"reactions":[{"name":"spaces/OLD/messages/1/reactions/r9","user":{"name":"users/1"},"emoji":{"unicode":"👍"}},{"name":"spaces/OLD/messages/1/reactions/r2","user":{"name":"users/2"},"emoji":{"unicode":"👍"}},{"name":"spaces/OLD/messages/1/reactions/r3","user":{"name":"users/1"},"emoji":{"unicode":"🎉"}},{"name":"spaces/OLD/messages/9/reactions/r4","user":{"name":"users/1"},"emoji":{"unicode":"👍"}}]}"#, [:])
                 : (200, "{}", [:])
         }
         try await h.chat.react(key, message: "spaces/OLD/messages/1", emoji: "👍", add: false)
-        XCTAssertEqual(h.net.requests.map { $0.httpMethod ?? "" }, ["GET", "DELETE"])
+        XCTAssertEqual(h.net.requests.map { $0.httpMethod ?? "" }, ["GET", "DELETE"],
+                       "another user's, another emoji's and another message's reaction stay, whatever the list says")
         XCTAssertEqual(ChatStubTransport.query(h.net.requests[0], "filter"),
                        #"emoji.unicode = "👍" AND user.name = "users/1""#)
         XCTAssertEqual(h.net.requests[1].url?.path, "/v1/spaces/OLD/messages/1/reactions/r9")
@@ -646,6 +647,64 @@ final class ChatConnectTests: XCTestCase {
                                          ChatReaction(emoji: "🎉", count: 1)])
         XCTAssertEqual(found.names["👍"], ["You", "Bo"], "Bo from the cached message")
         XCTAssertEqual(found.names["🎉"], [], "unknown: counted, not named")
+    }
+
+    /// A read of who reacted that started before the user's click and ends
+    /// after it never undoes the click on screen.
+    @MainActor
+    func testAReadOfWhoReactedNeverUndoesAChangeMadeMeanwhile() async throws {
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: ChatShell.usageKey) }
+        let h = try Harness()
+        h.grantedScope = ChatScope.consent.joined(separator: " ")
+        try h.connectedAccount(userName: "users/1")
+        try h.seedSpace()
+        h.chat.noteGrant(ChatGrant(scopes: Set(ChatScope.consent)), accountId: Self.account)
+        await h.chat.reload()
+        let id = Self.account + "|spaces/OLD"
+        let message = ChatMessageItem(id: "spaces/OLD/messages/1", senderName: "Bo", isOwn: false,
+                                      created: Self.clock, text: "cached",
+                                      reactions: [ChatReaction(emoji: "👍", count: 1)])
+        h.chat.messages[id] = [message]
+        h.net.onRequest = { request in
+            if request.httpMethod == "GET" { try? await Task.sleep(nanoseconds: 400_000_000) }
+        }
+        h.net.respond = { request, _ in
+            request.httpMethod == "GET"
+                ? (200, #"{"reactions":[{"user":{"name":"users/2"},"emoji":{"unicode":"👍"}}]}"#, [:])
+                : (200, #"{"name":"spaces/OLD/messages/1/reactions/r1","emoji":{"unicode":"👍"}}"#, [:])
+        }
+        let shell = ChatShell(demo: false, integration: h.chat)
+        let loading = Task { await shell.loadReactions(of: message, in: id) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await shell.toggleReaction("👍", on: message, in: id)
+        await loading.value
+        XCTAssertTrue(h.net.requests.contains { $0.httpMethod == "GET" }, "the read ran")
+        XCTAssertTrue(h.net.requests.contains { $0.httpMethod == "POST" }, "the click was sent")
+        XCTAssertEqual(shell.reactions(of: message), [ChatReaction(emoji: "👍", count: 2, mine: true)])
+    }
+
+    /// Disconnecting or removing an account clears what the panel keeps of
+    /// it in memory: drafts, unsent messages, reply threads, notices, and
+    /// who reacted.
+    @MainActor
+    func testForgettingAnAccountClearsThePanelsMemoryOfIt() async throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        let shell = ChatShell(demo: false, integration: h.chat)
+        let id = Self.account + "|spaces/OLD", other = "other@example.com|spaces/X"
+        shell.drafts = [id: "a", other: "b"]
+        shell.outbox[id] = [ChatMessageItem(id: "client-1", senderName: "You", isOwn: true, created: Self.clock,
+                                            text: "x", state: .failed)]
+        shell.replyThread[id] = "spaces/OLD/threads/t"
+        shell.reactionNotice[id] = "Couldn't add the reaction. Try again."
+        shell.reactionDetails["spaces/OLD/messages/1"] = .init(base: [], reactions: [], names: ["👍": ["Bo"]],
+                                                              at: Self.clock)
+        await h.chat.forget(accountId: Self.account)
+        XCTAssertEqual(shell.drafts, [other: "b"], "another account's stays")
+        XCTAssertTrue(shell.outbox.isEmpty)
+        XCTAssertTrue(shell.replyThread.isEmpty)
+        XCTAssertTrue(shell.reactionNotice.isEmpty)
+        XCTAssertTrue(shell.reactionDetails.isEmpty, "no reactor names left in memory")
     }
 
     func test401RefreshesOnceThenMeansNotGranted() async {

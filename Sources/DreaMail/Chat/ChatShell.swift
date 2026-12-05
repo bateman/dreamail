@@ -249,6 +249,10 @@ final class ChatShell {
     }
     @ObservationIgnored fileprivate var reacting: Set<String> = []
     @ObservationIgnored fileprivate var loadingReactions: Set<String> = []
+    /// Bumped by each change made here, per message: a read of who reacted
+    /// started before one never overwrites it.
+    @ObservationIgnored fileprivate var reactionChanges: [String: Int] = [:]
+    @ObservationIgnored fileprivate var noticeSerial = 0
     private var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     /// The real conversations; nil in the demo and in tests.
@@ -293,6 +297,19 @@ final class ChatShell {
             transport = nil
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
+        self.integration?.onForget = { [weak self] in self?.forget(accountId: $0) }
+    }
+
+    /// An account disconnected or removed: what the panel kept of it in
+    /// memory goes too. Who reacted goes for every account: it is read
+    /// again when shown.
+    func forget(accountId: String) {
+        let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        drafts = drafts.filter { !mine($0.key) }
+        outbox = outbox.filter { !mine($0.key) }
+        replyThread = replyThread.filter { !mine($0.key) }
+        reactionNotice = reactionNotice.filter { !mine($0.key) }
+        reactionDetails = [:]
     }
 
     var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
@@ -336,6 +353,7 @@ final class ChatShell {
     func open(_ id: String) {
         guard let space = self.space(id) else { return }
         openedId = id
+        reactionNotice[id] = nil
         guard let integration else {
             if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
                 demoSpaces[index].unread = false
@@ -524,6 +542,10 @@ extension ChatShell {
     static let usageKey = "chatReactionUsage"
     /// Who reacted is read again past this age, on hover.
     static let reactionsFresh: TimeInterval = 60
+    /// Reads of who reacted in flight at once.
+    static let maxReactionReads = 3
+    /// How long a reaction failure stays on screen.
+    static let noticeLifetime: UInt64 = 6_000_000_000
 
     /// The demo reacts; a real account needs `chat.messages.reactions`.
     /// Without it reactions show read-only.
@@ -575,6 +597,12 @@ extension ChatShell {
             flip(emoji, messageId: message.id, in: id)
             reactionNotice[id] = adding ? "Couldn't add the reaction. Try again."
                                         : "Couldn't remove the reaction. Try again."
+            noticeSerial += 1
+            let serial = noticeSerial
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: Self.noticeLifetime)
+                if self?.noticeSerial == serial { self?.reactionNotice[id] = nil }
+            }
             return
         }
         if adding { reactionUsage[emoji, default: 0] += 1 }
@@ -592,6 +620,7 @@ extension ChatShell {
         let others = (detail.names[emoji] ?? []).filter { $0 != "You" }
         detail.names[emoji] = wasMine ? others : ["You"] + others
         reactionDetails[messageId] = detail
+        reactionChanges[messageId, default: 0] += 1
     }
 
     /// Who reacted and the user's own, read from Google for a message that
@@ -602,13 +631,20 @@ extension ChatShell {
               let space = space(id) else { return }
         if let detail = reactionDetails[message.id], detail.base == message.reactions,
            Date().timeIntervalSince(detail.at) < Self.reactionsFresh { return }
+        // A few reads at a time: Google allows 15 a second per space, and
+        // a 429 pauses the whole account. Rows that leave the screen stop
+        // waiting (their task is cancelled).
+        while loadingReactions.count >= Self.maxReactionReads, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
         let busy = { self.reacting.contains { $0.hasPrefix(message.id + "|") } }
-        guard !busy(), loadingReactions.insert(message.id).inserted else { return }
+        guard !Task.isCancelled, !busy(), loadingReactions.insert(message.id).inserted else { return }
         defer { loadingReactions.remove(message.id) }
+        let change = reactionChanges[message.id]
         guard let found = try? await integration.reactions(
                   space.key, message: ChatReactions.messageName(message.id, space: space.name),
                   summary: message.reactions),
-              !busy() else { return }
+              reactionChanges[message.id] == change, !busy() else { return }
         reactionDetails[message.id] = ReactionDetail(base: message.reactions, reactions: found.reactions,
                                                      names: found.names, at: Date())
     }

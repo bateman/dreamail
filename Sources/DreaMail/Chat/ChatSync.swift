@@ -419,8 +419,12 @@ extension ChatIntegration {
         let filter = try ChatClient.reactionFilter(emoji: emoji, user: me)
         try await withClient(key, allowed: \.canReact) { client in
             // One normally; a page of them at most.
-            for reaction in try await client.reactions(message: message, filter: filter).reactions {
-                if let name = reaction.name { try await client.deleteReaction(name) }
+            // Only what the filter asked for, whatever the server answers.
+            for reaction in try await client.reactions(message: message, filter: filter).reactions
+            where reaction.user?.name == me && reaction.emoji?.unicode == emoji {
+                if let name = reaction.name, name.hasPrefix(message + "/reactions/") {
+                    try await client.deleteReaction(name)
+                }
             }
         }
     }
