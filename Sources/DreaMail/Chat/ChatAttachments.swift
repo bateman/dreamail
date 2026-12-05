@@ -121,6 +121,29 @@ enum ChatAttachments {
     /// Pixels a thumbnail is made from at most (a full decode of a larger
     /// image would take hundreds of MB).
     static let maxPixels = 25_000_000
+    /// PNG, GIF and WebP are decoded whole before the downscale (JPEG and
+    /// HEIC are subsampled): about 48 MB at this size.
+    static let maxFullDecodePixels = 12_000_000
+
+    /// The name of an image's copy: `image.` and the extension of the
+    /// type its bytes declare; nil for bytes no rule names. Never the
+    /// sender's name, so Quick Look reads it as the image it was checked to
+    /// be.
+    static func imageFileName(_ data: Data) -> String? {
+        magicType(data).flatMap { UTType($0)?.preferredFilenameExtension }.map { "image." + $0 }
+    }
+
+    /// The copy name of an image attachment, from its declared type
+    /// ("image.png"); the bytes must then match it (`checkedImage`).
+    static func imageCopyName(_ attachment: ChatAttachment) -> String? {
+        UTType(mimeType: attachment.contentType)?.preferredFilenameExtension.map { "image." + $0 }
+    }
+
+    /// Downloaded image bytes whose signature is the declared type's.
+    static func checkedImage(_ data: Data, for attachment: ChatAttachment) throws -> Data {
+        guard let name = imageCopyName(attachment), imageFileName(data) == name else { throw ChatError.badResponse }
+        return data
+    }
 
     /// JPEG, PNG, GIF and WebP by their signature (the remote-image rule),
     /// and HEIC/HEIF, which iPhones send, by its `ftyp` brand.
@@ -151,7 +174,8 @@ enum ChatAttachments {
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0,
               max(width, height) <= RemoteImageFetchPolicy.maxDimension,
-              width * height <= maxPixels else { return nil }
+              width * height <= ([UTType.jpeg.identifier, UTType.heic.identifier].contains(declared)
+                                 ? maxPixels : maxFullDecodePixels) else { return nil }
         let thumbOptions = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                             kCGImageSourceCreateThumbnailWithTransform: true,
                             kCGImageSourceShouldCacheImmediately: true,

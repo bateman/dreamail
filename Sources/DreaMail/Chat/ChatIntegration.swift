@@ -108,6 +108,7 @@ final class ChatIntegration {
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
     @ObservationIgnored var avatarsLoaded = false
+    @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
