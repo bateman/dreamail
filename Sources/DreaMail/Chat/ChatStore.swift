@@ -78,6 +78,8 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     var threadName: String? = nil
     /// Google's count per emoji (v90; stored as JSON, nil without any).
     var reactions: [ChatReaction]? = nil
+    /// Google objects linked in the message (v91; stored as JSON, nil without any).
+    var richLinks: [ChatRichLink]? = nil
 }
 
 enum ChatStore {
@@ -152,6 +154,13 @@ enum ChatStore {
     static func addReactionsColumn(_ db: Database) throws {
         try db.alter(table: ChatMessageRecord.databaseTableName) { t in
             t.add(column: "reactions", .text)
+        }
+    }
+
+    /// v91: each message's rich links (Drive, Meet, Calendar, Chat, Gmail).
+    static func addRichLinksColumn(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "richLinks", .text)
         }
     }
 
@@ -323,6 +332,7 @@ enum ChatStore {
         } else if !(message.attachment ?? []).isEmpty {
             placeholder = "Attachment"
         }
+        let rich = ChatRichLinks.extract(message)
         let mentionsMe = userName.map { me in
             (message.annotations ?? []).contains { $0.type == "USER_MENTION" && $0.userMention?.user?.name == me }
         } ?? false
@@ -331,10 +341,11 @@ enum ChatStore {
             senderName: message.sender?.name,
             senderDisplayName: message.sender?.displayName.map { ChatText.line($0) },
             created: created, updated: updated.flatMap { $0 > created ? $0 : nil },
-            text: ChatText.body(message.text ?? ""), placeholder: placeholder,
+            text: ChatText.body(rich.text), placeholder: placeholder,
             threadReply: message.threadReply == true, mentionsMe: mentionsMe,
             threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil },
-            reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 })
+            reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 },
+            richLinks: rich.links.isEmpty ? nil : rich.links)
     }
 
     // MARK: Purges
@@ -453,7 +464,7 @@ enum ChatStore {
                 isOwn: own, created: record.created, text: record.text,
                 edited: record.updated != nil, placeholder: record.placeholder,
                 threadReply: record.threadReply, threadName: record.threadName,
-                reactions: record.reactions ?? [],
+                reactions: record.reactions ?? [], richLinks: record.richLinks ?? [],
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }
