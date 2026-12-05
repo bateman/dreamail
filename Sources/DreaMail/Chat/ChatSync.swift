@@ -170,6 +170,8 @@ extension ChatIntegration {
         let at = now()
         try? await deps.database().write { try ChatStore.purge($0, now: at) }
         await reload()
+        // Photos of people the purge removed leave memory too.
+        await loadAvatars()
     }
 
     /// One list poll of one account.
@@ -225,6 +227,7 @@ extension ChatIntegration {
             try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
             swept.insert(accountId)
             noteSuccess(accountId)
+            await refreshAvatars(accountId: accountId, started: started)
         } catch {
             if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
         }
@@ -314,6 +317,37 @@ extension ChatIntegration {
             // That space only (Google refuses it, not the account: the
             // listing just worked). Its cache stays; the others go on.
         }
+    }
+
+    /// Photos fetched per list poll at most.
+    static let maxAvatarFetches = 10
+
+    /// People's photos due a refresh (new, or 24 h old; an hour after a
+    /// failure with none stored), one at a time, through the account
+    /// photo's fetcher: allowlisted hosts only, no token, no cookies. The
+    /// first failure ends the round (the host is likely unreachable).
+    func refreshAvatars(accountId: String, started: Int) async {
+        let db = deps.database()
+        let at = now()
+        guard let due = try? await db.read({ try ChatStore.dueAvatars($0, accountId: accountId, now: at) })
+        else { return }
+        var stored = false
+        for row in due.prefix(Self.maxAvatarFetches) {
+            guard !Task.isCancelled, isCurrent(accountId, started) else { return }
+            // Stored only once allowlisted; checked again before any request.
+            guard let url = AccountPhotoPolicy.validatedURL(row.url) else { continue }
+            let image = try? await AccountPhotoFetcher.fetch(url, transport: deps.avatarTransport,
+                                                            maxPixelSize: ChatStore.avatarPixels)
+            guard !Task.isCancelled, isCurrent(accountId, started) else { return }
+            let stamp = now()
+            try? await db.write {
+                try ChatStore.saveAvatar($0, accountId: accountId, userName: row.userName, url: row.url,
+                                         image: image, at: stamp)
+            }
+            guard image != nil else { break }
+            stored = true
+        }
+        if stored { await loadAvatars() }
     }
 
     static func isDue(_ last: Date?, at: Date) -> Bool {

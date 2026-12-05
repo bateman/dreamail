@@ -12,7 +12,7 @@ enum ChatDemo {
 
     static func spaces(now: Date) -> [ChatSpaceItem] {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
-        return [
+        let all = [
             ChatSpaceItem(accountId: account, name: "spaces/demoAda", kind: .directMessage,
                           displayName: "Ada Example", lastActive: ago(5),
                           preview: "Ada: Here is the report draft", unread: true),
@@ -44,6 +44,54 @@ enum ChatDemo {
                           displayName: "Gus Example", lastActive: ago(15),
                           preview: "Gus: Lunch on Friday?", unread: true),
         ]
+        // A DM's other person: `spaces/demoAda` is with `users/demoAda`.
+        return all.map { space in
+            var space = space
+            if space.kind == .directMessage { space.dmUser = "users/" + space.name.dropFirst("spaces/".count) }
+            return space
+        }
+    }
+
+    /// The demo's people with a photo, drawn here (never the network), by
+    /// "account|users/{id}". Bo, Dee and Fay have none: initials.
+    static func avatars() -> [String: Data] {
+        let colors: [(String, String, (CGFloat, CGFloat, CGFloat))] = [
+            (account, "users/demoAda", photoColor),
+            (account, "users/demoCy", (0.10, 0.55, 0.55)),
+            (account, "users/demoEli", (0.90, 0.60, 0.10)),
+            (account, "users/demoMe", (0.20, 0.40, 0.85)),
+            (secondAccount, "users/demoGus", (0.45, 0.30, 0.75)),
+        ]
+        var out: [String: Data] = [:]
+        for (acct, user, color) in colors { out[acct + "|" + user] = portrait(color) }
+        return out
+    }
+
+    /// Ada's background: the UI test finds it in her DM row.
+    static let photoColor: (CGFloat, CGFloat, CGFloat) = (0.85, 0.25, 0.60)
+
+    /// A head and shoulders on a flat color, 64 px.
+    private static func portrait(_ color: (CGFloat, CGFloat, CGFloat)) -> Data? {
+        let side = 64
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(red: color.0, green: color.1, blue: color.2, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.setFillColor(red: 0.98, green: 0.92, blue: 0.85, alpha: 1)
+        ctx.fillEllipse(in: CGRect(x: 20, y: 30, width: 24, height: 24))
+        ctx.fillEllipse(in: CGRect(x: 8, y: -20, width: 48, height: 44))
+        guard let image = ctx.makeImage() else { return nil }
+        return encode(image)
+    }
+
+    private static func encode(_ image: CGImage) -> Data? {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
 
     static func messages(now: Date) -> [String: [ChatMessageItem]] {
@@ -51,30 +99,30 @@ enum ChatDemo {
         func key(_ name: String, _ acct: String = account) -> String { acct + "|" + name }
         let all: [String: [ChatMessageItem]] = [
             key("spaces/demoAda"): [
-                ChatMessageItem(id: "a1", senderName: "You", isOwn: true, created: ago(20),
+                ChatMessageItem(id: "a1", senderName: "You", isOwn: true, senderUser: "users/demoMe", created: ago(20),
                                 text: "Could you send the *report* when it is ready?"),
-                ChatMessageItem(id: "a2", senderName: "Ada", isOwn: false, created: ago(6),
+                ChatMessageItem(id: "a2", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: ago(6),
                                 text: "Here is the report draft: <https://docs.example.com/report|report>"),
-                ChatMessageItem(id: "a3", senderName: "Ada", isOwn: false, created: ago(5),
+                ChatMessageItem(id: "a3", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: ago(5),
                                 text: "", placeholder: "Attachment: report.pdf"),
-                ChatMessageItem(id: "a5", senderName: "Ada", isOwn: false, created: ago(5),
+                ChatMessageItem(id: "a5", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: ago(5),
                                 text: "The numbers are in this sheet",
                                 richLinks: [ChatRichLink(kind: .drive,
                                                          uri: "https://docs.google.com/spreadsheets/d/demoSheet/edit")]),
-                ChatMessageItem(id: "a4", senderName: "Ada", isOwn: false, created: ago(5),
+                ChatMessageItem(id: "a4", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: ago(5),
                                 text: "Changes:\n* _new_ chart\n- ~old~ table removed\n```\ntotal = 42\n```",
                                 edited: true),
             ],
             key("spaces/demoBo"): [
-                ChatMessageItem(id: "b1", senderName: "Bo", isOwn: false, created: ago(95),
+                ChatMessageItem(id: "b1", senderName: "Bo", isOwn: false, senderUser: "users/demoBo", created: ago(95),
                                 text: "Meeting at `10:00`?"),
-                ChatMessageItem(id: "b2", senderName: "You", isOwn: true, created: ago(90),
+                ChatMessageItem(id: "b2", senderName: "You", isOwn: true, senderUser: "users/demoMe", created: ago(90),
                                 text: "See you tomorrow"),
             ],
             // Images, a file and a Drive file (DEC-144); the fake transport
             // serves the media, drawn here.
             key("spaces/demoCy"): [
-                ChatMessageItem(id: "c1", senderName: "Cy", isOwn: false, created: ago(125),
+                ChatMessageItem(id: "c1", senderName: "Cy", isOwn: false, senderUser: "users/demoCy", created: ago(125),
                                 text: "Photos from the hike",
                                 attachments: [
                                     ChatAttachment(kind: .image, name: "lake.png", contentType: "image/png",
@@ -82,12 +130,12 @@ enum ChatDemo {
                                     ChatAttachment(kind: .image, name: "summit.png", contentType: "image/png",
                                                    ref: Self.mediaPrefix + "summit"),
                                 ]),
-                ChatMessageItem(id: "c2", senderName: "Cy", isOwn: false, created: ago(121), text: "",
+                ChatMessageItem(id: "c2", senderName: "Cy", isOwn: false, senderUser: "users/demoCy", created: ago(121), text: "",
                                 attachments: [
                                     ChatAttachment(kind: .file, name: "tickets.pdf", contentType: "application/pdf",
                                                    ref: Self.mediaPrefix + "tickets"),
                                 ]),
-                ChatMessageItem(id: "c3", senderName: "Cy", isOwn: false, created: ago(120), text: "Trip plan",
+                ChatMessageItem(id: "c3", senderName: "Cy", isOwn: false, senderUser: "users/demoCy", created: ago(120), text: "Trip plan",
                                 attachments: [
                                     ChatAttachment(kind: .drive, name: "Trip plan",
                                                    contentType: "application/vnd.google-apps.document",
@@ -95,27 +143,27 @@ enum ChatDemo {
                                 ]),
             ],
             key("spaces/demoTrip"): [
-                ChatMessageItem(id: "t1", senderName: "Ada", isOwn: false, created: ago(250),
+                ChatMessageItem(id: "t1", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: ago(250),
                                 text: "Who books the train?"),
-                ChatMessageItem(id: "t2", senderName: "Cy", isOwn: false, created: ago(240),
+                ChatMessageItem(id: "t2", senderName: "Cy", isOwn: false, senderUser: "users/demoCy", created: ago(240),
                                 text: "Tickets are booked, details on https://travel.example.com/trip_2027/tickets."),
             ],
             key("spaces/demoGarden"): [
-                ChatMessageItem(id: "g1", senderName: "Dee", isOwn: false, created: ago(40),
+                ChatMessageItem(id: "g1", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(40),
                                 text: "", placeholder: "Message with a card"),
-                ChatMessageItem(id: "g2", senderName: "Dee", isOwn: false, created: ago(30),
+                ChatMessageItem(id: "g2", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(30),
                                 text: "@You can you bring the seeds?"),
             ],
             key("spaces/demoBooks"): [
-                ChatMessageItem(id: "k1", senderName: "Eli", isOwn: false, created: ago(60 * 27),
+                ChatMessageItem(id: "k1", senderName: "Eli", isOwn: false, senderUser: "users/demoEli", created: ago(60 * 27),
                                 text: "Vote for the **next title**", syntax: .markdown,
                                 threadName: "spaces/demoBooks/threads/k1"),
-                ChatMessageItem(id: "k2", senderName: "Eli", isOwn: false, created: ago(60 * 26),
+                ChatMessageItem(id: "k2", senderName: "Eli", isOwn: false, senderUser: "users/demoEli", created: ago(60 * 26),
                                 text: "Next title in the thread", threadReply: true,
                                 threadName: "spaces/demoBooks/threads/k1"),
             ],
             key("spaces/demoGus", secondAccount): [
-                ChatMessageItem(id: "u1", senderName: "Gus", isOwn: false, created: ago(15),
+                ChatMessageItem(id: "u1", senderName: "Gus", isOwn: false, senderUser: "users/demoGus", created: ago(15),
                                 text: "Lunch on Friday?"),
             ],
         ]
@@ -161,12 +209,7 @@ enum ChatDemo {
         ctx.addLine(to: CGPoint(x: 480, y: 0))
         ctx.fillPath()
         guard let image = ctx.makeImage() else { return nil }
-        let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
-            return nil
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        return CGImageDestinationFinalize(dest) ? out as Data : nil
+        return encode(image)
     }
 
     private static func pdf() -> Data? {
