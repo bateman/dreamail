@@ -417,7 +417,7 @@ enum DemoSeed {
                  attachment: Bool = false, extraLabels: [String] = [],
                  listUnsubscribe: String? = nil,
                  listUnsubscribePost: String? = nil,
-                 to: String? = nil, cc: String = "", deliveredTo: String? = nil,
+                 to: String? = nil, cc: String = "", bcc: String = "", deliveredTo: String? = nil,
                  html: String? = nil, sent: Bool = false, trashed: Bool = false,
                  draft: Bool = false) {
             // The user's own reply is in Sent, not the Inbox; a deleted
@@ -433,6 +433,7 @@ enum DemoSeed {
                 fromHeader: from,
                 toHeader: to ?? "Alex Rivera <\(account)>",
                 ccHeader: cc,
+                bccHeader: bcc,
                 subject: subject,
                 date: date(hoursAgo),
                 snippet: snippet,
@@ -530,7 +531,8 @@ enum DemoSeed {
             snippet: "Thanks, Priya. I read it on the train: the argument holds up. Figure 3 looks off to me, the scales do not match the text.",
             body: "Thanks, Priya. I read it on the train: the argument holds up.\n\nFigure 3 looks off to me, the scales do not match the text.\n\nAlex",
             hoursAgo: 27, unread: false, extraLabels: ["Label_research"],
-            to: "Priya Raman <priya@example.edu>", sent: true)
+            // Blind-copied: the Bcc-only recipient still shows in To suggestions.
+            to: "Priya Raman <priya@example.edu>", bcc: "Quinn Hart <quinn@example.com>", sent: true)
         add("t2", from: "Priya Raman <priya@example.edu>",
             subject: "Re: Draft ready for your review",
             snippet: "Good catch, the normalization was wrong. I am rerunning the analysis now and will send the revised figures tonight.",
