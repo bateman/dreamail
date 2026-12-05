@@ -73,3 +73,35 @@ enum SidebarDensity: String, CaseIterable, Identifiable {
     /// (`mailRowSizeOverride`).
     var listRowSize: SidebarRowSize? { self == .compact ? .small : nil }
 }
+
+/// When a thread row wraps onto three lines, as Gmail's rows do in a narrow
+/// list (sender and date; subject; snippet and labels).
+///
+/// Gmail's breakpoint could not be measured; this one is where the single
+/// line no longer leaves the subject and snippet a readable stretch: the
+/// row's fixed parts at scale 1 plus `minimumTextWidth`, times the font
+/// scale.
+enum ThreadRowWrapping {
+    /// Checkbox, star and unread dot (16 + 16 + 7) and their three 8 pt gaps.
+    static let leadingWidth = 63.0
+    /// The sender column (168) and its gap.
+    static let senderWidth = 176.0
+    /// About 30 characters at 14 pt: the subject and a start of the snippet.
+    static let minimumTextWidth = 240.0
+    /// The spacer's minimum and its gap, the paperclip and its gap, and the
+    /// date slot (the four hover actions, 75.5 pt).
+    static let trailingWidth = 16.0 + 17.0 + 75.5
+    /// The List's own row insets, both sides.
+    static let listInsets = 20.0
+
+    /// Narrowest list that keeps the single line, at `fontScale`
+    /// (607.5 pt at scale 1).
+    static func minimumSingleLineWidth(fontScale: Double) -> Double {
+        (leadingWidth + senderWidth + minimumTextWidth + trailingWidth + listInsets) * fontScale
+    }
+
+    /// True when a list `width` points wide shows three-line rows.
+    static func wraps(width: Double, fontScale: Double) -> Bool {
+        width < minimumSingleLineWidth(fontScale: fontScale)
+    }
+}
