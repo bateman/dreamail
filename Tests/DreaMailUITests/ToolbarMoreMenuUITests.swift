@@ -112,13 +112,20 @@ final class ToolbarMoreMenuUITests: XCTestCase {
             XCTAssertLessThanOrEqual(more.frame.width, wide + 4, "width, \(widths); \(found)")
         }
         keep("More button", more)
-        more.click()
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        // The pop-up is an app menu. "Copy as Markdown" is in no other menu,
-        // so it is found at the app's level; on failure, say what is open.
+        // The pop-up is an app menu ("Copy as Markdown" is in no other menu).
+        // Click again until it shows, as SignatureMenuUITests does for the
+        // compose menu opened the same way: a first click can be lost while
+        // the window is still taking the focus.
         let first = app.menuItems["Copy as Markdown"]
-        let opened = first.appears(timeout: 5)
+        var opened = false
+        let deadline = Date().addingTimeInterval(15)
+        repeat {
+            more.click()
+            opened = first.appears(timeout: 2)
+            if !opened { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
+        } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
             .map { "\($0.elementType.rawValue) \($0.frame) \($0.menuItems.count) items" }
             .joined(separator: "; ") + "; \(found)")
