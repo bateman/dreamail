@@ -311,7 +311,7 @@ enum PGPAttachments {
     static let quarantineAttribute = "com.apple.quarantine"
 
     /// `com.apple.quarantine` without the "user approved" bit, as for any
-    /// saved attachment (`AttachmentCache.markQuarantined`), on the file itself
+    /// saved attachment (the attachment cache's `markQuarantined`), on the file itself
     /// (never through a link). False when it could not be set.
     static func quarantine(_ url: URL) -> Bool {
         let stamp = String(format: "%08x", UInt32(truncatingIfNeeded: Int(Date().timeIntervalSince1970)))
