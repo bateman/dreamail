@@ -394,7 +394,11 @@ struct ChatConversationView: View {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             if index == firstUnread { unreadLine }
                             ChatPanelMessageRow(message: message,
-                                           showsHeader: Self.startsGroup(messages, at: index))
+                                                showsHeader: Self.startsGroup(messages, at: index),
+                                                onReply: { shell.reply(to: message, in: space.id) },
+                                                onRetry: {
+                                                    Task { await shell.retry(space.id, messageId: message.id) }
+                                                })
                                 .id(message.id)
                         }
                     }
@@ -460,11 +464,70 @@ struct ChatConversationView: View {
 private struct ChatPanelMessageRow: View {
     let message: ChatMessageItem
     let showsHeader: Bool
+    let onReply: () -> Void
+    let onRetry: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
-        let urls = ChatMarkup.linkURLs(blocks)
         VStack(alignment: .leading, spacing: 2) {
+            content(blocks)
+            if message.state == .failed {
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityIdentifier("chatPanel.retry")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        // Google Chat's hover bar: Reply, and ⋮ with what needs nothing new.
+        .overlay(alignment: .topTrailing) {
+            if hovering, message.state == .sent { hoverBar(blocks) }
+        }
+        // After the overlay: the pointer on the bar still hovers the row.
+        .onHover { hovering = $0 }
+    }
+
+    private func hoverBar(_ blocks: [ChatMarkup.Block]) -> some View {
+        HStack(spacing: 2) {
+            Button(action: onReply) {
+                Image(systemName: "arrowshape.turn.up.left").frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .help("Reply")
+            .accessibilityLabel("Reply")
+            .accessibilityIdentifier("chatPanel.reply")
+            Menu {
+                Button("Copy text") { Self.copy(blocks, message) }
+                    .accessibilityIdentifier("chatPanel.copyText")
+            } label: {
+                // Pre-turned: a borderless Menu drops a rotation effect.
+                Image(nsImage: VerticalEllipsis.image)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 24, height: 22)
+            .help("More options")
+            .accessibilityLabel("More options")
+            .accessibilityIdentifier("chatPanel.more")
+        }
+        .buttonStyle(.borderless)
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: PMRadius.sm).fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
+    }
+
+    /// The text as read, without the markup's characters.
+    static func copy(_ blocks: [ChatMarkup.Block], _ message: ChatMessageItem) {
+        let text = blocks.isEmpty ? (message.placeholder ?? "") : ChatMarkup.plain(blocks, lines: true)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func content(_ blocks: [ChatMarkup.Block]) -> some View {
+        let urls = ChatMarkup.linkURLs(blocks)
+        return VStack(alignment: .leading, spacing: 2) {
             if showsHeader {
                 HStack(spacing: 6) {
                     Text(message.isOwn ? "You" : ChatText.line(message.senderName))
@@ -503,6 +566,9 @@ private struct ChatPanelMessageRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(blocks))
         .accessibilityIdentifier("chatPanel.message.\(message.id)")
+        // The hover bar's actions, for VoiceOver and the keyboard.
+        .accessibilityAction(named: "Reply", onReply)
+        .accessibilityAction(named: "Copy text") { Self.copy(blocks, message) }
     }
 
     private func accessibilityText(_ blocks: [ChatMarkup.Block]) -> String {
@@ -595,6 +661,9 @@ private struct ChatPanelNotices: View {
                 out.append("Reconnect Google Chat for \(id) in Settings → Accounts to show its conversations.")
             case .unavailable: out.append("Google Chat isn't available for \(id).")
             default:
+                if integration.needsSendScope(id) {
+                    out.append("Reconnect Google Chat for \(id) in Settings → Accounts to send messages.")
+                }
                 if let failure = integration.failures[id] { out.append(failure) }
             }
         }
@@ -604,44 +673,90 @@ private struct ChatPanelNotices: View {
 
 // MARK: - Compose box
 
+/// Google Chat's compose field: a pill with the emoji button, the text
+/// ("History is on" / "History is off" until typed) and the send arrow.
 /// Return sends, Shift+Return adds a line (the key monitor inserts it,
-/// `ChatPanelKeys.newLine`). PR 2 sends through the demo's fake transport
-/// only; without it Send is off.
+/// `ChatPanelKeys.newLine`). After Reply in a named space, a line says the
+/// message goes in the thread, with a way out.
 private struct ChatComposeBox: View {
     @Bindable var shell: ChatShell
     let space: ChatSpaceItem
+    @FocusState private var focused: Bool
 
     var body: some View {
         let text = shell.drafts[space.id] ?? ""
-        let tooLong = text.utf8.count > 32_000
+        let tooLong = text.utf8.count > ChatShell.maxBytes
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let canSend = shell.canSend(space.id)
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message \(ChatText.line(space.displayName))", text: Binding(
+            if shell.replyThread[space.id] != nil {
+                HStack(spacing: 6) {
+                    Label("Replying in thread", systemImage: "arrowshape.turn.up.left")
+                    Spacer(minLength: 4)
+                    Button { shell.replyThread[space.id] = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .help("Send as a new message")
+                        .accessibilityLabel("Send as a new message")
+                        .accessibilityIdentifier("chatPanel.replyThread.cancel")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("chatPanel.replyThread")
+            }
+            HStack(alignment: .bottom, spacing: 6) {
+                Button {
+                    focused = true
+                    // The palette types into the field that has the focus.
+                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                } label: {
+                    Image(systemName: "face.smiling").font(.system(size: 15))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Emoji")
+                .accessibilityLabel("Emoji")
+                .accessibilityIdentifier("chatPanel.emoji")
+                TextField(space.historyOff ? "History is off" : "History is on", text: Binding(
                     get: { shell.drafts[space.id] ?? "" },
                     set: { shell.drafts[space.id] = $0 }), axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
+                    .focused($focused)
                     .onSubmit { send(disabled: tooLong || empty) }
+                    .accessibilityLabel("Message \(ChatText.line(space.displayName))")
                     .accessibilityIdentifier("chatPanel.compose")
                 Button { send(disabled: tooLong || empty) } label: {
-                    Image(systemName: "paperplane.fill")
+                    Image(systemName: "paperplane.fill").font(.system(size: 14))
                 }
                 .buttonStyle(.borderless)
-                .disabled(!shell.canSend || tooLong || empty)
-                .help(shell.canSend ? "Send" : "Sending comes in a later version")
-                .accessibilityLabel("Send")
+                .foregroundStyle(canSend && !empty && !tooLong ? Color.accentColor : Color.secondary)
+                .disabled(!canSend || tooLong || empty)
+                .help(canSend ? "Send message" : shell.sendOffReason(space.id))
+                .accessibilityLabel("Send message")
                 .accessibilityIdentifier("chatPanel.send")
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color.secondary.opacity(0.12)))
             if tooLong {
                 Text("Message too long").font(.caption).foregroundStyle(.red)
+                    .padding(.horizontal, 12)
             }
         }
         .padding(10)
+        .onChange(of: shell.composeFocusRequest) {
+            focused = true
+            // Focusing selects all: typing would replace the quote.
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+            }
+        }
     }
 
     private func send(disabled: Bool) {
-        guard shell.canSend, !disabled else { return }
+        guard shell.canSend(space.id), !disabled else { return }
         let id = space.id
         Task { await shell.send(id) }
     }

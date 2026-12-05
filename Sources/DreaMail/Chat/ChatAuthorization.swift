@@ -20,6 +20,13 @@ enum ChatScope {
     /// Sensitive. A DM has no name of its own on a personal account
     /// (§6.4): it takes its other member's.
     static let membershipsReadOnly = prefix + "chat.memberships.readonly"
+    /// spaces.messages.create: sending only. Sensitive. Not `chat.messages`, which also edits and deletes
+    /// (DEC-141).
+    static let messagesCreate = prefix + "chat.messages.create"
+    /// spaces.messages.reactions.*: reading, adding and removing
+    /// reactions. Sensitive. Asked now for the reactions PR,
+    /// so the owner consents once (DEC-141).
+    static let messagesReactions = prefix + "chat.messages.reactions"
 
     /// What PR 1 asked for: list and count only. A grant with no more
     /// than this must be given again (`ChatGrant.canReadMessages`).
@@ -27,9 +34,14 @@ enum ChatScope {
 
     /// What the read-only Chat (PR 3) asks for: the conversations, their
     /// messages, the members that name a DM, and the read state, read and
-    /// marked. Sending (`chat.messages.create`) comes with PR 4, with a
-    /// new consent (installed apps cannot extend a grant).
+    /// marked.
     static let read = [spacesReadOnly, messagesReadOnly, membershipsReadOnly, readState]
+
+    /// What the consent asks for since sending (DEC-141): reading, plus
+    /// sending and reactions. A grant from before lacks the last two and
+    /// keeps reading; the panel asks to reconnect (installed apps cannot
+    /// extend a grant).
+    static let consent = read + [messagesCreate, messagesReactions]
 
     /// Asked for with the Chat scopes so the grant can be checked against
     /// the account it is for. Non-sensitive; already part of the Gmail
@@ -71,6 +83,15 @@ struct ChatGrant: Equatable, Sendable {
     /// updateSpaceReadState. Without it a conversation is marked read on
     /// this Mac only (§7).
     var canMarkRead: Bool { scopes.contains(ChatScope.readState) }
+
+    /// spaces.messages.create.
+    var canSend: Bool { scopes.contains(ChatScope.messagesCreate) }
+
+    /// Granted before sending and reactions (or unticked): reading works,
+    /// a new consent gives the rest.
+    var lacksWriteScopes: Bool {
+        !scopes.isSuperset(of: [ChatScope.messagesCreate, ChatScope.messagesReactions])
+    }
 }
 
 /// Who the Chat consent was given by: the address, checked against the
@@ -131,7 +152,7 @@ enum ChatAuthorization {
                         steps: Steps) async throws -> ChatConnection {
         guard enabled else { throw ChatError.switchedOff }
         guard ChatFeatures.isOffered(accountId: accountId) else { throw ChatError.notOffered }
-        let tokens = try await steps.authorize(ChatScope.read + [ChatScope.identity], accountId)
+        let tokens = try await steps.authorize(ChatScope.consent + [ChatScope.identity], accountId)
         let user = try await steps.signedInUser(tokens.accessToken)
         guard user.email.caseInsensitiveCompare(accountId) == .orderedSame else {
             throw ChatError.wrongAccount

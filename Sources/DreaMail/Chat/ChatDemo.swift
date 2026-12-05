@@ -75,9 +75,11 @@ enum ChatDemo {
             ],
             key("spaces/demoBooks"): [
                 ChatMessageItem(id: "k1", senderName: "Eli", isOwn: false, created: ago(60 * 27),
-                                text: "Vote for the **next title**", syntax: .markdown),
+                                text: "Vote for the **next title**", syntax: .markdown,
+                                threadName: "spaces/demoBooks/threads/k1"),
                 ChatMessageItem(id: "k2", senderName: "Eli", isOwn: false, created: ago(60 * 26),
-                                text: "Next title in the thread", threadReply: true),
+                                text: "Next title in the thread", threadReply: true,
+                                threadName: "spaces/demoBooks/threads/k1"),
             ],
             key("spaces/demoGus", secondAccount): [
                 ChatMessageItem(id: "u1", senderName: "Gus", isOwn: false, created: ago(15),
@@ -86,17 +88,21 @@ enum ChatDemo {
         ]
     }
 
-    /// The fake `spaces.messages.create`: echoes the text back, as Google
-    /// returns the created message. Refuses anything else.
+    /// The fake `spaces.messages.create`: echoes the message back, named
+    /// from its `messageId`, as Google returns the created message.
+    /// Refuses anything else.
     static let transport = ChatTransport { request in
         guard request.httpMethod == "POST", let url = request.url,
-              url.host == "chat.googleapis.com", url.path.hasSuffix("/messages"),
+              url.host == "chat.googleapis.com", url.path.hasPrefix("/v1/"), url.path.hasSuffix("/messages"),
+              let messageId = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                  .queryItems?.first(where: { $0.name == "messageId" })?.value,
               let body = request.httpBody,
-              let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              let text = json["text"] as? String else {
+              var json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              json["text"] is String else {
             throw ChatError.badResponse
         }
-        let reply = try JSONSerialization.data(withJSONObject: ["text": text])
+        json["name"] = String(url.path.dropFirst("/v1/".count)) + "/" + messageId
+        let reply = try JSONSerialization.data(withJSONObject: json)
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
         return (reply, response)
     }
