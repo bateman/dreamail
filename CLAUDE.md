@@ -63,6 +63,13 @@ of trains, and so do branches allowed to edit the shared documents
   pushes only as `git push [-u] origin <branch>`, with nothing after the
   branch name (e.g. `git push -u origin fix/xyz`): a hook approves that
   form alone, and any other form asks for permission again.
+- Before every push a session runs `make precheck` and pushes only when it
+  exits 0. It catches on Linux, in seconds, what a macOS round would find
+  30 minutes later: a test using a type its target does not compile, and
+  the source rules some unit tests enforce (`scripts/precheck.py`).
+- When "Unit tests & build" fails, CI cancels the rest of the run: that
+  job's failures are enough for the round. The rule "all failures at once"
+  applies to the UI jobs.
 - When at least 2 branches wait, the orchestrator builds `ci/train-N` from
   `origin/main` by merging their heads, without rebasing, in the order it
   chooses: CI and test fixes first, and a branch built on another branch of
