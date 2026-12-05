@@ -89,11 +89,22 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         row.click()
         let more = app.toolbars.descendants(matching: .any).matching(identifier: "toolbar.more").firstMatch
         XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More")
+        // A menu item of the toolbar is a pop-up button inside the toolbar
+        // item: its own frame can be the inner control (30×28 in runs
+        // 47499090787 and before, whatever the label), while a plain button's
+        // is the whole item (38×52). Measure the same thing for both: the
+        // largest element of the item, found by the identifier or the name.
+        let item = app.toolbars.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'toolbar.more' OR label == 'More'"))
+        let frames = (0..<item.count).map { item.element(boundBy: $0).frame }
+        let moreFrame = frames.max { $0.width * $0.height < $1.width * $1.height } ?? more.frame
         for name in ["Label", "Delete"] {
             let neighbour = app.toolbars.buttons[name]
             XCTAssertTrue(neighbour.exists, name)
-            XCTAssertEqual(more.frame.width, neighbour.frame.width, accuracy: 1, "width as \(name)")
-            XCTAssertEqual(more.frame.height, neighbour.frame.height, accuracy: 1, "height as \(name)")
+            XCTAssertEqual(moreFrame.width, neighbour.frame.width, accuracy: 1,
+                           "width as \(name); More frames \(frames), neighbour \(neighbour.frame)")
+            XCTAssertEqual(moreFrame.height, neighbour.frame.height, accuracy: 1,
+                           "height as \(name); More frames \(frames), neighbour \(neighbour.frame)")
         }
         keep("More button", more)
         more.click()
