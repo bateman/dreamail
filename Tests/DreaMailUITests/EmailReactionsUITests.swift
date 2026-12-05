@@ -185,8 +185,9 @@ final class EmailReactionsUITests: XCTestCase {
         screenshot(app, "t7 emoji grid")
         let search = element(app, "reactionPicker.search")
         XCTAssertTrue(search.exists, "a search field at the top")
-        search.click()
-        search.typeText("face with open mouth")
+        // Typed with no click first: the search takes the keys at once.
+        app.typeText("face with open mouth")
+        XCTAssertEqual(search.value as? String, "face with open mouth", "the keys reach the search")
         let found = app.descendants(matching: .any).matching(identifier: "reactionPicker.emoji")
             .matching(NSPredicate(format: "label == %@", "face with open mouth")).firstMatch
         XCTAssertTrue(found.appears(timeout: 5), "search by name finds 😮")

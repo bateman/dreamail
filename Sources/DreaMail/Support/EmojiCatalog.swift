@@ -44,7 +44,9 @@ enum EmojiCatalog {
         }
     }
 
+    /// Case and accents ignored; the names' ’ matches a typed '.
     private static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .replacingOccurrences(of: "\u{2019}", with: "'")
     }
 }

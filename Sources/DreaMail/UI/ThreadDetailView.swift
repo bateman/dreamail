@@ -2839,6 +2839,7 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageHeaderReaction")
         .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
             ReactionPicker(onPick: react)
+                .environment(store)
         }
     }
 
@@ -4077,10 +4078,10 @@ private extension View {
 /// full picker, in the app (`EmojiGridPicker`).
 private struct ReactionPicker: View {
     let onPick: (String) -> Void
-    @State private var showsAll = false
+    @Environment(MailStore.self) private var store
 
     var body: some View {
-        if showsAll {
+        if store.reactionSearch != nil {
             EmojiGridPicker(onPick: onPick)
         } else {
             quickReactions
@@ -4104,7 +4105,7 @@ private struct ReactionPicker: View {
                 .accessibilityIdentifier("reactionPicker.quick")
             }
             Button {
-                showsAll = true
+                store.reactionSearch = ""
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 14, weight: .medium))
@@ -4126,28 +4127,35 @@ private struct ReactionPicker: View {
 
 /// Gmail's full emoji picker: a search field over every emoji, grouped by
 /// category under Gmail's headings (`EmojiCatalog`). A click sends the
-/// emoji as the reaction, as a quick one.
+/// emoji as the reaction, as a quick one. The query is
+/// `MailStore.reactionSearch`: the key monitor types into it when the
+/// popover does not hold the keyboard focus.
 private struct EmojiGridPicker: View {
     let onPick: (String) -> Void
-    @State private var query = ""
+    @Environment(MailStore.self) private var store
     @FocusState private var searchFocused: Bool
+
+    private var query: Binding<String> {
+        Binding(get: { store.reactionSearch ?? "" }, set: { store.reactionSearch = $0 })
+    }
 
     private static let columns = Array(repeating: GridItem(.fixed(32), spacing: 2), count: 9)
 
     var body: some View {
         VStack(spacing: 6) {
-            TextField("Search emoji", text: $query)
+            TextField("Search emoji", text: query)
                 .textFieldStyle(.roundedBorder)
                 .focused($searchFocused)
                 .accessibilityIdentifier("reactionPicker.search")
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6, pinnedViews: .sectionHeaders) {
-                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let text = query.wrappedValue
+                    if text.trimmingCharacters(in: .whitespaces).isEmpty {
                         ForEach(EmojiCatalog.groups) { group in
                             section(group.title, group.emoji)
                         }
                     } else {
-                        let found = EmojiCatalog.search(query)
+                        let found = EmojiCatalog.search(text)
                         if found.isEmpty {
                             Text("No emoji found")
                                 .foregroundStyle(.secondary)
@@ -4162,7 +4170,8 @@ private struct EmojiGridPicker: View {
             .accessibilityIdentifier("reactionPicker.grid")
         }
         .padding(8)
-        .frame(width: 9 * 34 + 16, height: 340)
+        // Room for a legacy scroll bar ("Show scroll bars: Always").
+        .frame(width: 9 * 34 + 32, height: 340)
         .onAppear { searchFocused = true }
     }
 

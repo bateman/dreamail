@@ -338,7 +338,9 @@ final class EmailReactionTests: XCTestCase {
     }
 
     func testEmojiSearchMatchesEveryWordOfTheName() {
-        XCTAssertEqual(EmojiCatalog.search("face with open mouth").map(\.emoji).first, "😮")
+        XCTAssertEqual(EmojiCatalog.search("face with open mouth").map(\.emoji), ["🫢", "😮", "😦"],
+                       "every word, in catalog order")
+        XCTAssertTrue(EmojiCatalog.search("men's room").contains { $0.emoji == "🚹" }, "a typed apostrophe")
         XCTAssertTrue(EmojiCatalog.search("  OPEN   mouth ").contains { $0.emoji == "😮" })
         XCTAssertTrue(EmojiCatalog.search("pinata").contains { $0.emoji == "🪅" }, "accents ignored")
         XCTAssertEqual(EmojiCatalog.search(""), [])

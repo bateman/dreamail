@@ -599,7 +599,13 @@ final class MailStore {
     /// The message whose "Add reaction" picker is open, nil when none. Kept
     /// here so the mailbox's key monitor closes it on Esc: the popover does
     /// not take the keyboard focus, so Esc reaches the main window.
-    var reactionPickerMessageId: String?
+    var reactionPickerMessageId: String? {
+        didSet { if reactionPickerMessageId != oldValue { reactionSearch = nil } }
+    }
+    /// The search of the picker's full emoji grid (DEC-139), nil while the
+    /// grid is not shown. Here for the same reason: the key monitor types
+    /// into it when the popover does not hold the keyboard focus.
+    var reactionSearch: String?
     var undoAction: UndoAction? { UndoToast.visible(mailbox: triageUndo, send: sendWindow?.undo) }
     var editingView: SavedView?
     var editingAccountLabels = false
