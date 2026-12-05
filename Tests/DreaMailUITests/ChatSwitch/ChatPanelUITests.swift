@@ -247,6 +247,28 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-reaction-chips-toggled")
     }
 
+    /// A Drive rich link shows as a chip with the Drive icon and the link;
+    /// a bare URL in the text is a link that shows its host.
+    func testRichLinkChipAndBareLink() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        let chip = element(app, "chatPanel.richLink.drive")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the Drive chip shows")
+        XCTAssertTrue(chip.label.hasPrefix("Drive file, "), chip.label)
+        XCTAssertTrue(chip.label.contains("docs.google.com"), "the link: \(chip.label)")
+        XCTAssertTrue(panel(app).frame.contains(chip.frame), "inside the card")
+        attachScreenshot(app, "chat-rich-link-chip")
+        element(app, "chatPanel.back").click()
+        element(app, "chatPanel.row.spaces/demoTrip").click()
+        let bare = showing(app, "travel.example.com")
+        XCTAssertTrue(bare.waitForExistence(timeout: 5), "the message with a bare URL shows")
+        XCTAssertTrue(bare.label.contains("https://travel.example.com/trip_2027/tickets"), bare.label)
+        XCTAssertTrue(app.links["https://travel.example.com/trip_2027/tickets"].waitForExistence(timeout: 3)
+                      || bare.links.firstMatch.exists, "the URL is a link")
+        attachScreenshot(app, "chat-bare-link")
+    }
+
     /// Many reactions wrap onto more lines inside the card, never clipped.
     func testManyReactionChipsWrapInsideTheCard() {
         let app = launch()

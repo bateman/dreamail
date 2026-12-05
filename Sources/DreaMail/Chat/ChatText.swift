@@ -377,6 +377,21 @@ enum ChatMarkup {
                         continue
                     }
                 }
+                // A bare address (`https://…`, `www.…`), as Google Chat shows
+                // it: a link, and never styled inside (`_` in a path).
+                if style.isDisjoint(with: .code), links < ChatMarkup.maxLinks,
+                   i == start || text[i - 1].isWhitespace, "hHwW".contains(c) {
+                    let token = String(text[i...].prefix { !$0.isWhitespace && $0 != "<" && $0 != ">" }.prefix(ChatMarkup.maxLinkSpan))
+                    if let found = PlainTextLinks.links(in: token).first, found.range.location == 0,
+                       ["http", "https"].contains(found.url.scheme?.lowercased() ?? ""),
+                       let display = ChatLinkRule.display(url: found.url.absoluteString, text: nil) {
+                        emitPlain()
+                        links += 1
+                        out.append(.link(display))
+                        i += (token as NSString).substring(with: found.range).count
+                        continue
+                    }
+                }
                 for (index, (token, tokenStyle)) in delims.enumerated() {
                     let end = i + token.count
                     guard has(token, in: text, at: i) else { continue }

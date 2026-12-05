@@ -57,6 +57,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var threadName: String?
     /// Google's counts (the demo's own); `mine` only where known.
     var reactions: [ChatReaction] = []
+    /// Drive, Meet, Calendar, Chat and Gmail links, shown as chips.
+    var richLinks: [ChatRichLink] = []
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
