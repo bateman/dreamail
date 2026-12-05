@@ -2472,6 +2472,8 @@ private struct ModelPriceRow: View {
         guard let i = LLMPricing.parsePrice(input), let o = LLMPricing.parsePrice(output) else { return nil }
         return LLMPrice(inputPerMTok: i, outputPerMTok: o)
     }
+    /// This model's own row (override, else shipped default), not an inherited prefix price.
+    private var stored: LLMPrice? { LLMPricing.loadOverrides()[key] ?? LLMPricing.shippedDefaults()[key] }
     private var current: LLMPrice? { LLMPricing.price(model: model, overrides: LLMPricing.loadOverrides()) }
 
     var body: some View {
@@ -2483,7 +2485,7 @@ private struct ModelPriceRow: View {
             TextField("Out", text: $output).frame(width: 64)
                 .accessibilityLabel("\(model) output price per million tokens")
             Button("Save") { save() }
-                .disabled(parsed == nil || parsed == current)
+                .disabled(parsed == nil || parsed == stored)
             Button("Reset") { reset() }
                 .disabled(!overridden)
         }

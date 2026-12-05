@@ -187,4 +187,25 @@ final class LLMPricingTests: XCTestCase {
         var unknown = row; unknown.model = "mystery"
         XCTAssertNil(LLMUsageLog.summarize(rows: [unknown], since: since, overrides: [:]).first?.estimatedUSD)
     }
+
+    func testBroadOverrideDoesNotRepriceMoreSpecificDefaults() {
+        let overrides = ["gpt-5": LLMPrice(inputPerMTok: 7, outputPerMTok: 8)]
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5-mini", overrides: overrides),
+                       LLMPrice(inputPerMTok: 0.25, outputPerMTok: 2))
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5-2026-01-01", overrides: overrides),
+                       LLMPrice(inputPerMTok: 7, outputPerMTok: 8))
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5", overrides: overrides),
+                       LLMPrice(inputPerMTok: 7, outputPerMTok: 8))
+        let exact = ["gpt-5-mini": LLMPrice(inputPerMTok: 1, outputPerMTok: 1)]
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5-mini", overrides: exact),
+                       LLMPrice(inputPerMTok: 1, outputPerMTok: 1))
+    }
+
+    func testParsePriceRejectsNonDecimalForms() {
+        for bad in ["0x10", "1e2", "1.2.3", "1,2,3", "+1", "1_0", "."] {
+            XCTAssertNil(LLMPricing.parsePrice(bad), bad)
+        }
+        XCTAssertEqual(LLMPricing.parsePrice("5."), 5)
+        XCTAssertEqual(LLMPricing.parsePrice(".5"), 0.5)
+    }
 }
