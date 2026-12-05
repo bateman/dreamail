@@ -2780,8 +2780,7 @@ struct MessageCard: View {
 
     /// The synced reactions plus the ones sent in this session.
     private var shownReactions: [EmailReaction.Reaction] {
-        EmailReaction.merged(reactions, local: store.localReactions[message.id] ?? [],
-                             ownAddresses: store.ownEmailAddresses)
+        EmailReaction.merged(reactions, local: store.localReactions[message.id] ?? [])
     }
 
     /// Why this message takes no reaction, nil when it does.
@@ -2789,15 +2788,14 @@ struct MessageCard: View {
         EmailReaction.unavailable(
             message, accountId: message.accountId, ownAddresses: store.ownEmailAddresses,
             openPGP: pgpCandidate || pgpReading != nil,
-            ownReactionCount: EmailReaction.ownCount(shownReactions,
-                                                     ownAddresses: store.ownEmailAddresses))
+            ownReactionCount: EmailReaction.ownCount(shownReactions))
     }
 
     /// Sends `emoji`, unless the user already reacted with it.
     private func react(_ emoji: String) {
         reactionPickerShown = false
         guard reactionUnavailable == nil else { return }
-        let chips = EmailReaction.chips(shownReactions, ownAddresses: store.ownEmailAddresses)
+        let chips = EmailReaction.chips(shownReactions)
         guard !chips.contains(where: { $0.emoji == emoji && $0.includesOwn }) else { return }
         store.addReaction(emoji, to: message)
     }
@@ -2836,9 +2834,13 @@ struct MessageCard: View {
     /// its count; hovering names who reacted. A chip the user is not in adds
     /// the same reaction, as in Gmail; a reaction is never taken back.
     private var reactionChips: some View {
-        let chips = EmailReaction.chips(shownReactions, ownAddresses: store.ownEmailAddresses)
+        let chips = EmailReaction.chips(shownReactions)
         let canReact = reactionUnavailable == nil
-        return HStack(spacing: 6) {
+        // Wraps: a conversation can carry many reactions (at most
+        // `EmailReaction.maxChips` chips).
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 52 * fontScale), spacing: 6,
+                                            alignment: .leading)],
+                         alignment: .leading, spacing: 6) {
             ForEach(chips) { chip in
                 let names = reactorNames(chip)
                 Button {
@@ -2869,13 +2871,13 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageReactions")
     }
 
-    /// "You, Sarah Chen": who reacted with a chip's emoji, the user first.
+    /// "You, Sarah Chen": who reacted with a chip's emoji, the user first;
+    /// past ten names, "and N others".
     private func reactorNames(_ chip: EmailReaction.Chip) -> String {
-        let own = Set(store.ownEmailAddresses.map { $0.lowercased() })
-        let others = chip.reactors.filter {
-            !own.contains(MessageParser.emailAddress($0).lowercased())
-        }.map { store.participantDisplayName(fromHeader: $0) }
-        return ((chip.includesOwn ? ["You"] : []) + others).joined(separator: ", ")
+        let names = (chip.includesOwn ? ["You"] : [])
+            + chip.reactors.prefix(10).map { store.participantDisplayName(fromHeader: $0) }
+        let rest = chip.reactors.count - min(chip.reactors.count, 10)
+        return names.joined(separator: ", ") + (rest > 0 ? " and \(rest) others" : "")
     }
 
     /// After the open message's date, as in Gmail on the web: star, reply,

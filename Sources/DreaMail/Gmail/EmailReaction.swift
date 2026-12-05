@@ -47,21 +47,35 @@ enum EmailReaction {
     /// (Unicode TS #51), and shown as an emoji: never a digit, a letter, a
     /// control character or markup.
     static func isSingleEmoji(_ text: String) -> Bool {
-        let scalars = text.unicodeScalars
+        let scalars = Array(text.unicodeScalars)
         guard text.count == 1, text.utf8.count <= maxEmojiBytes,
               scalars.count <= maxEmojiScalars, let first = scalars.first else { return false }
-        for scalar in scalars {
+        // A keycap: one of 0-9 # *, the emoji selector, the keycap mark.
+        if scalars.count == 3, "0123456789#*".unicodeScalars.contains(first),
+           scalars[1].value == 0xFE0F, scalars[2].value == 0x20E3 { return true }
+        // Tag characters only in a tag flag: 🏴, tags, then the cancel tag.
+        let tags = scalars.indices.filter { (0xE0020...0xE007F).contains(scalars[$0].value) }
+        if !tags.isEmpty {
+            guard first.value == 0x1F3F4, tags == Array(1..<scalars.count),
+                  scalars.last?.value == 0xE007F, scalars.count >= 4 else { return false }
+            return true
+        }
+        for (index, scalar) in scalars.enumerated() {
             switch scalar.value {
-            case 0x200D, 0xFE0F, 0x20E3, 0xE0020...0xE007F: continue
+            case 0x200D:
+                guard index > 0, index < scalars.count - 1 else { return false }
+            case 0xFE0F:
+                // Right after an emoji, never a selector of its own.
+                guard index > 0, scalars[index - 1].properties.isEmoji else { return false }
             default:
-                guard scalar.properties.isEmoji else { return false }
+                // Digits, # and * are "emoji" only inside a keycap.
+                guard scalar.properties.isEmoji,
+                      !"0123456789#*".unicodeScalars.contains(scalar) else { return false }
             }
         }
         if first.properties.isEmojiPresentation { return true }
-        // Text-default emoji (❤, ☺, keycaps) need the emoji selector or
-        // the keycap mark to be shown as emoji.
-        return first.properties.isEmoji
-            && scalars.contains { $0.value == 0xFE0F || $0.value == 0x20E3 }
+        // Text-default emoji (❤, ☺) need the emoji selector to show as emoji.
+        return scalars.count > 1 && scalars[1].value == 0xFE0F
     }
 
     /// The single message ID of an `In-Reply-To` value (`<id@host>`), or nil
@@ -119,16 +133,19 @@ enum EmailReaction {
         let emoji: String
         let fromHeader: String
         let date: Date
+        /// Sent by the user: the message carries Gmail's SENT label (a From
+        /// alone can be forged), or it was sent in this session.
+        var isOwn = false
     }
 
     /// One chip under a message: an emoji, how many reacted with it and who.
     struct Chip: Equatable, Identifiable {
         var id: String { emoji }
         let emoji: String
-        /// The `From` of each person who reacted, earliest first, each once.
+        /// Everyone else who reacted with it, earliest first, each once.
         let reactors: [String]
         let includesOwn: Bool
-        var count: Int { reactors.count }
+        var count: Int { reactors.count + (includesOwn ? 1 : 0) }
     }
 
     /// The conversation without its reaction messages, and the reactions by
@@ -137,53 +154,68 @@ enum EmailReaction {
     /// not synced) is shown as an ordinary message. Order is kept.
     static func split(_ messages: [Message]) -> (shown: [Message], reactions: [String: [Reaction]]) {
         var targetByMessageId: [String: String] = [:]
-        for message in messages where message.reactionEmoji == nil {
+        for message in messages where !isReaction(message) {
             let key = message.messageIdHeader.trimmingCharacters(in: .whitespaces)
             if !key.isEmpty, targetByMessageId[key] == nil { targetByMessageId[key] = message.id }
         }
         var shown: [Message] = []
         var reactions: [String: [Reaction]] = [:]
         for message in messages {
-            guard let emoji = message.reactionEmoji, let to = message.reactionTo,
+            guard isReaction(message), let emoji = message.reactionEmoji,
+                  let to = message.reactionTo,
                   let target = targetByMessageId[to], target != message.id else {
                 shown.append(message)
                 continue
             }
             reactions[target, default: []].append(Reaction(
                 messageId: message.id, emoji: emoji,
-                fromHeader: message.fromHeader, date: message.date))
+                fromHeader: message.fromHeader, date: message.date,
+                isOwn: message.labelIds.split(separator: " ").contains("SENT")))
         }
         return (shown, reactions)
     }
 
+    /// A reaction carries nothing else worth showing: a message with a
+    /// reaction part and attachments stays an ordinary message, so no file
+    /// is hidden behind a chip.
+    private static func isReaction(_ message: Message) -> Bool {
+        message.reactionEmoji != nil && !message.hasAttachment
+    }
+
     /// The chips under one message: one per emoji, in the order the emoji
     /// first came, each person counted once per emoji.
-    static func chips(_ reactions: [Reaction], ownAddresses: Set<String>) -> [Chip] {
-        let own = Set(ownAddresses.map { $0.lowercased() })
+    /// The user's own reactions are counted once per emoji, apart from
+    /// anyone else's (who are told apart by address); `reactors` lists the
+    /// others. At most `maxChips` chips.
+    static let maxChips = 20
+
+    static func chips(_ reactions: [Reaction]) -> [Chip] {
         var order: [String] = []
         var reactors: [String: [String]] = [:]
         var seen: [String: Set<String>] = [:]
+        var own: Set<String> = []
         for reaction in reactions.sorted(by: { $0.date < $1.date }) {
+            if reactors[reaction.emoji] == nil {
+                guard order.count < maxChips else { continue }
+                order.append(reaction.emoji)
+                reactors[reaction.emoji] = []
+            }
+            if reaction.isOwn {
+                own.insert(reaction.emoji)
+                continue
+            }
             let address = MessageParser.emailAddress(reaction.fromHeader).lowercased()
-            if reactors[reaction.emoji] == nil { order.append(reaction.emoji) }
             guard seen[reaction.emoji, default: []].insert(address).inserted else { continue }
             reactors[reaction.emoji, default: []].append(reaction.fromHeader)
         }
         return order.map { emoji in
-            let list = reactors[emoji] ?? []
-            return Chip(emoji: emoji, reactors: list,
-                        includesOwn: list.contains {
-                            own.contains(MessageParser.emailAddress($0).lowercased())
-                        })
+            Chip(emoji: emoji, reactors: reactors[emoji] ?? [], includesOwn: own.contains(emoji))
         }
     }
 
     /// How many reactions the user sent to one message.
-    static func ownCount(_ reactions: [Reaction], ownAddresses: Set<String>) -> Int {
-        let own = Set(ownAddresses.map { $0.lowercased() })
-        return reactions.filter {
-            own.contains(MessageParser.emailAddress($0.fromHeader).lowercased())
-        }.count
+    static func ownCount(_ reactions: [Reaction]) -> Int {
+        reactions.filter(\.isOwn).count
     }
 
     // MARK: - Sending
@@ -268,12 +300,8 @@ enum EmailReaction {
 
     /// The reaction sent in this session, merged into the synced ones:
     /// kept until Gmail's copy of it (the same emoji from the user) syncs.
-    static func merged(_ synced: [Reaction], local: [Reaction],
-                       ownAddresses: Set<String>) -> [Reaction] {
-        let own = Set(ownAddresses.map { $0.lowercased() })
-        let ownEmoji = Set(synced.filter {
-            own.contains(MessageParser.emailAddress($0.fromHeader).lowercased())
-        }.map(\.emoji))
+    static func merged(_ synced: [Reaction], local: [Reaction]) -> [Reaction] {
+        let ownEmoji = Set(synced.filter(\.isOwn).map(\.emoji))
         return synced + local.filter { !ownEmoji.contains($0.emoji) }
     }
 

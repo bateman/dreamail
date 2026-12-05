@@ -31,7 +31,8 @@ final class EmailReactionTests: XCTestCase {
     }
 
     func testAnythingButOneEmojiIsRefused() {
-        for emoji in ["", " ", "👍👍", "👍 ", "a", "1", "#", "❤", "<b>x</b>", "👍\u{0301}",
+        for emoji in ["", " ", "👍👍", "👍 ", "a", "1", "#", "❤", "<b>x</b>", "👍\u{0301}", "1\u{FE0F}", "#\u{FE0F}", "👍\u{20E3}",
+                      "👍\u{E0067}\u{E007F}", "🏴\u{E0067}", "\u{1F3F4}\u{E007F}x",
                       "\u{202E}👍", "\u{0007}", "👍\u{FE0E}x", "\u{200D}", "\u{FE0F}"] {
             XCTAssertNil(EmailReaction.emoji(fromJSON: EmailReaction.json(emoji: emoji)),
                          emoji.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
@@ -161,24 +162,53 @@ final class EmailReactionTests: XCTestCase {
                        "a reaction whose message is not in the conversation stays a message")
         let reactions = try? XCTUnwrap(split.reactions["\(account):a"])
         XCTAssertEqual(reactions?.count, 4)
-        let chips = EmailReaction.chips(reactions ?? [], ownAddresses: [account])
+        let chips = EmailReaction.chips(reactions ?? [])
         XCTAssertEqual(chips.map(\.emoji), ["🎉", "👍"], "in the order they came")
         XCTAssertEqual(chips.map(\.count), [2, 1], "each person once per emoji")
         XCTAssertEqual(chips.map(\.includesOwn), [true, false])
-        XCTAssertEqual(EmailReaction.ownCount(reactions ?? [], ownAddresses: [account]), 1)
+        XCTAssertEqual(EmailReaction.ownCount(reactions ?? []), 1)
+        XCTAssertEqual(chips.first?.reactors, ["Sarah <sarah@example.com>"], "the others")
+    }
+
+    /// Only Gmail's SENT label makes a reaction the user's: a From with the
+    /// user's address, sent by someone else, is not "You".
+    func testForgedOwnFromIsNotTheUser() {
+        let messages = [
+            message("a"),
+            message("f", from: "Alex <you@example.com>", hour: 1, reaction: ("👍", "<a@example.com>")),
+        ]
+        let reactions = EmailReaction.split(messages).reactions["\(account):a"] ?? []
+        XCTAssertEqual(EmailReaction.ownCount(reactions), 0)
+        XCTAssertEqual(EmailReaction.chips(reactions).map(\.includesOwn), [false])
+    }
+
+    func testReactionWithAnAttachmentStaysAMessage() {
+        var withFile = message("r", from: "Sarah <sarah@example.com>", hour: 1,
+                               reaction: ("👍", "<a@example.com>"))
+        withFile.hasAttachment = true
+        XCTAssertEqual(EmailReaction.split([message("a"), withFile]).shown.map(\.gmailId), ["a", "r"])
+    }
+
+    func testChipsAreCapped() {
+        let emoji = ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊",
+                     "😇", "🥰", "😍", "🤩", "😘", "😗", "😚", "😙", "😋", "😛"]
+        let reactions = emoji.enumerated().map { index, value in
+            EmailReaction.Reaction(messageId: "r\(index)", emoji: value,
+                                   fromHeader: "P <p\(index)@example.com>",
+                                   date: base.addingTimeInterval(Double(index)))
+        }
+        XCTAssertEqual(EmailReaction.chips(reactions).count, EmailReaction.maxChips)
     }
 
     func testLocalReactionShowsUntilItsCopySyncs() {
         let local = EmailReaction.Reaction(messageId: "local:1", emoji: "👍",
-                                           fromHeader: "Alex <you@example.com>", date: base)
+                                           fromHeader: "Alex <you@example.com>", date: base, isOwn: true)
         let sarah = EmailReaction.Reaction(messageId: "r1", emoji: "👍",
                                            fromHeader: "Sarah <sarah@example.com>", date: base)
-        XCTAssertEqual(EmailReaction.merged([sarah], local: [local], ownAddresses: [account]),
-                       [sarah, local])
+        XCTAssertEqual(EmailReaction.merged([sarah], local: [local]), [sarah, local])
         let synced = EmailReaction.Reaction(messageId: "r2", emoji: "👍",
-                                            fromHeader: "Alex <you@example.com>", date: base)
-        XCTAssertEqual(EmailReaction.merged([sarah, synced], local: [local], ownAddresses: [account]),
-                       [sarah, synced])
+                                            fromHeader: "Alex <you@example.com>", date: base, isOwn: true)
+        XCTAssertEqual(EmailReaction.merged([sarah, synced], local: [local]), [sarah, synced])
     }
 
     // MARK: - When the user may react

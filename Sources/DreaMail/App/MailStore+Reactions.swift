@@ -20,7 +20,7 @@ extension MailStore {
         // One reaction per emoji: one already waiting is not sent twice.
         if localReactions[message.id]?.contains(where: { $0.emoji == emoji }) == true { return }
         let local = EmailReaction.Reaction(messageId: "local:\(UUID().uuidString)", emoji: emoji,
-                                           fromHeader: from, date: Date())
+                                           fromHeader: from, date: Date(), isOwn: true)
         localReactions[message.id, default: []].append(local)
         offerUndo("Reaction sent") { [weak self] in
             self?.dropLocalReaction(local, of: message.id)
