@@ -233,6 +233,7 @@ struct ThreadDetailToolbar: ViewModifier {
                     // keyboard (read, snooze) plus spam / open-in-Gmail. Always
                     // multi-item so the chevron never looks like a one-action menu.
                     Menu {
+                        Group {
                         // Hide when only one non-draft message (drafts are excluded
                         // from the package — counting them would falsely enable this).
                         if ForwardComposer.forwardableMessages(messages).count > 1,
@@ -357,9 +358,17 @@ struct ThreadDetailToolbar: ViewModifier {
                         } label: {
                             Label("Open in Gmail", systemImage: "safari")
                         }
+                        }
+                        // macOS menus draw a Label's icon only with this.
+                        .labelStyle(.titleAndIcon)
                     } label: {
+                        // Gmail's "⋮": the message header's More uses the same
+                        // rotated "ellipsis" (ThreadDetailView), no chevron.
                         Label("More", systemImage: "ellipsis")
+                            .rotationEffect(.degrees(90))
                     }
+                    .menuIndicator(.hidden)
+                    .accessibilityIdentifier("toolbar.more")
                     .help("More actions")
                 }
             }
