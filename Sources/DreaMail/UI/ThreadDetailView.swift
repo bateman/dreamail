@@ -4093,7 +4093,7 @@ private struct ReactionPicker: View {
 
     private var quickReactions: some View {
         HStack(spacing: 4) {
-            ForEach(MailStore.quickReactions, id: \.self) { emoji in
+            ForEach(EmojiCatalog.quickReactions, id: \.self) { emoji in
                 Button {
                     onPick(emoji)
                 } label: {

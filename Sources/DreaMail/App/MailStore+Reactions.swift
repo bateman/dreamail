@@ -1,11 +1,6 @@
 import Foundation
 
 extension MailStore {
-    /// Gmail's quick reactions in the picker, in a fixed order: Gmail's
-    /// help documents no ordering by recent use. The "+" after them opens
-    /// the system's emoji picker for any other.
-    static let quickReactions = ["👍", "❤️", "🎉", "😂", "😮", "🙏"]
-
     /// Reacts to `message` with `emoji` (DEC-133), as Gmail: shown at once
     /// with Undo, and sent once the undo-send window ends. The caller has
     /// checked `EmailReaction.unavailable`. A reaction cannot be taken back

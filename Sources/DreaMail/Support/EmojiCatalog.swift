@@ -18,6 +18,11 @@ enum EmojiCatalog {
         let emoji: [Emoji]
     }
 
+    /// Gmail's quick reactions in the picker, in a fixed order: Gmail's
+    /// help documents no ordering by recent use. The "+" after them opens
+    /// the full grid for any other.
+    static let quickReactions = ["👍", "❤️", "🎉", "😂", "😮", "🙏"]
+
     static let groupTitles = ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity",
                               "Travel & Places", "Objects", "Symbols", "Flags"]
 

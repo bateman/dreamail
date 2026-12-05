@@ -334,7 +334,7 @@ final class EmailReactionTests: XCTestCase {
                            "no skin-tone variant: \(item.name)")
         }
         XCTAssertTrue(EmojiCatalog.groups[7].emoji.contains { $0.name == "flag: Italy" })
-        XCTAssertTrue(MailStore.quickReactions.allSatisfy { quick in all.contains { $0.emoji == quick } })
+        XCTAssertTrue(EmojiCatalog.quickReactions.allSatisfy { quick in all.contains { $0.emoji == quick } })
     }
 
     func testEmojiSearchMatchesEveryWordOfTheName() {
