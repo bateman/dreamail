@@ -130,7 +130,10 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(15)
         repeat {
             more.click()
-            opened = UITestWait.until(2) { !menuRow("Copy as Markdown").frame.isEmpty }
+            opened = UITestWait.until(2) {
+                let r = menuRow("Copy as Markdown")
+                return r.exists && !r.frame.isEmpty
+            }
             if !opened { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
         } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
