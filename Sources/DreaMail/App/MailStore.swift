@@ -2450,6 +2450,7 @@ struct ComposeRequest: Identifiable {
         // surface a user reaches (`c`, type a name), and the mine runs on a
         // pool reader, so nothing below waits on it.
         rebuildContacts()
+        loadPeopleContacts()
         // Baseline before polling: every unread thread already in the cache
         // would otherwise look new and fire a notification.
         await seedUnreadBaseline()
@@ -2575,7 +2576,7 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    // MARK: - Contacts (derived from synced mail; no extra Google scopes)
+    // MARK: - Contacts (mined from synced mail; Google contacts in MailStore+ContactsAccess)
 
     /// UI-facing contact type (stable path for AddressField / search).
     typealias Contact = ContactMiner.Contact
@@ -3022,8 +3023,12 @@ struct ComposeRequest: Identifiable {
         // shows up in perf logs while typing `/`, this is the jank source (not FTS).
         // Call only from onChange / explicit refresh, never from a SwiftUI
         // computed `body` path (that re-runs on every layout pass).
+        // Saved and other Google contacts join the mined ones (DEC-145);
+        // without a Contacts consent both lists are empty.
+        let people = peopleContacts
         return PerfMetrics.measure(.searchContacts, meta: "qLen=\(q.count)") {
-            ContactMiner.suggestions(from: contacts, matching: q, limit: 6)
+            ContactSuggestions.suggestions(saved: people.saved, mined: contacts, other: people.other,
+                                           matching: q, excluding: ownEmailAddresses, limit: 6)
         }
     }
 
