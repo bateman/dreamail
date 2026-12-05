@@ -4133,7 +4133,7 @@ private struct ReactionPicker: View {
 /// emoji as the reaction, as a quick one. The query is
 /// `MailStore.reactionSearch`: the key monitor types into it when the
 /// popover does not hold the keyboard focus.
-private struct EmojiGridPicker: View {
+struct EmojiGridPicker: View {
     let onPick: (String) -> Void
     @Environment(MailStore.self) private var store
     @FocusState private var searchFocused: Bool

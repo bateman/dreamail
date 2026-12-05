@@ -76,6 +76,8 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     /// `spaces/{space}/threads/{thread}`: Reply in a named space answers
     /// in it (v89; nil in rows read before).
     var threadName: String? = nil
+    /// Google's count per emoji (v90; stored as JSON, nil without any).
+    var reactions: [ChatReaction]? = nil
 }
 
 enum ChatStore {
@@ -143,6 +145,13 @@ enum ChatStore {
     static func addThreadColumn(_ db: Database) throws {
         try db.alter(table: ChatMessageRecord.databaseTableName) { t in
             t.add(column: "threadName", .text)
+        }
+    }
+
+    /// v90: each message's reaction counts.
+    static func addReactionsColumn(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "reactions", .text)
         }
     }
 
@@ -324,7 +333,8 @@ enum ChatStore {
             created: created, updated: updated.flatMap { $0 > created ? $0 : nil },
             text: ChatText.body(message.text ?? ""), placeholder: placeholder,
             threadReply: message.threadReply == true, mentionsMe: mentionsMe,
-            threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil })
+            threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil },
+            reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 })
     }
 
     // MARK: Purges
@@ -443,6 +453,7 @@ enum ChatStore {
                 isOwn: own, created: record.created, text: record.text,
                 edited: record.updated != nil, placeholder: record.placeholder,
                 threadReply: record.threadReply, threadName: record.threadName,
+                reactions: record.reactions ?? [],
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }
@@ -485,6 +496,24 @@ enum ChatStore {
         }
         if let name = record.senderDisplayName, !name.isEmpty { return name }
         return "Someone"
+    }
+
+    /// The names the cache knows for `users`: a member's, else one a
+    /// message gave its sender. Who reacted (§10.4).
+    static func displayNames(_ db: Database, accountId: String, users: [String]) throws -> [String: String] {
+        var out: [String: String] = [:]
+        let members = try ChatMemberRecord
+            .filter(Column("accountId") == accountId && users.contains(Column("userName"))).fetchAll(db)
+        for member in members where !member.displayName.isEmpty { out[member.userName] = member.displayName }
+        let senders = try ChatMessageRecord
+            .filter(Column("accountId") == accountId && users.contains(Column("senderName"))
+                    && Column("senderDisplayName") != nil).fetchAll(db)
+        for record in senders {
+            guard let user = record.senderName, out[user] == nil,
+                  let name = record.senderDisplayName, !name.isEmpty else { continue }
+            out[user] = name
+        }
+        return out
     }
 
     /// "Ada: text", "You: text", one plain line.

@@ -12,6 +12,8 @@ import XCTest
 /// - A conversation opens in the panel, with Back to the list; Send in the
 ///   demo echoes the message. The compose field (history placeholder,
 ///   Return, Shift+Return) and the hover bar's Reply.
+/// - Reactions: chips with counts that toggle the user's own, the hover
+///   bar's quick reactions and its "+" emoji grid.
 /// - Full screen and back.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
@@ -223,6 +225,85 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(sent.waitForExistence(timeout: 5), "the reply was sent")
         XCTAssertTrue(sent.label.contains("Vote for the next title"), "with the quote: \(sent.label)")
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
+    }
+
+    /// Reactions under a message as chips with their counts, the user's own
+    /// marked; a click on a chip adds or takes off the user's.
+    func testReactionChipsToggle() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBooks").click()
+        let thumbs = element(app, "chatPanel.reaction.👍")
+        XCTAssertTrue(thumbs.waitForExistence(timeout: 5), "the demo's reactions show")
+        XCTAssertTrue(thumbs.label.hasPrefix("👍 3, your reaction"), thumbs.label)
+        XCTAssertTrue(thumbs.label.contains("You, Eli, Fay"), "who reacted: \(thumbs.label)")
+        let party = element(app, "chatPanel.reaction.🎉")
+        XCTAssertTrue(party.label.hasPrefix("🎉 1:"), party.label)
+        attachScreenshot(app, "chat-reaction-chips")
+        thumbs.click()
+        XCTAssertTrue(thumbs.label.hasPrefix("👍 2:"), "the user's own taken off: \(thumbs.label)")
+        party.click()
+        XCTAssertTrue(party.label.hasPrefix("🎉 2, your reaction"), "the user's added: \(party.label)")
+        attachScreenshot(app, "chat-reaction-chips-toggled")
+    }
+
+    /// Many reactions wrap onto more lines inside the card, never clipped.
+    func testManyReactionChipsWrapInsideTheCard() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoTrip").click()
+        let last = element(app, "chatPanel.reaction.😀")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        let card = panel(app).frame
+        let chips = element(app, "chatPanel.reactions")
+            .descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chatPanel.reaction."))
+            .allElementsBoundByIndex
+        XCTAssertEqual(chips.count, 13)
+        for chip in chips {
+            XCTAssertTrue(card.contains(chip.frame), "\(chip.identifier) \(chip.frame) inside \(card)")
+        }
+        XCTAssertGreaterThan(Set(chips.map { $0.frame.minY.rounded() }).count, 1, "more than one line")
+        attachScreenshot(app, "chat-reaction-chips-wrapped")
+    }
+
+    /// The hover bar's quick reactions add one under the message; clicking
+    /// it again takes it off. Its "+" opens the emoji grid with search.
+    func testHoverBarQuickReactionsAndPicker() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let meeting = showing(app, "Meeting at")
+        XCTAssertTrue(meeting.waitForExistence(timeout: 5))
+        meeting.hover()
+        let quick = app.descendants(matching: .any).matching(identifier: "chatPanel.quickReaction")
+        XCTAssertTrue(quick.firstMatch.waitForExistence(timeout: 5), "the hover bar shows quick reactions")
+        XCTAssertEqual(quick.count, 3)
+        XCTAssertEqual(quick.firstMatch.label, "React with 👍", "Google Chat's defaults before any use")
+        XCTAssertTrue(element(app, "chatPanel.addReaction").exists)
+        attachScreenshot(app, "chat-hover-quick-reactions")
+        quick.firstMatch.click()
+        let chip = element(app, "chatPanel.reaction.👍")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the reaction shows under the message")
+        XCTAssertTrue(chip.label.hasPrefix("👍 1, your reaction"), chip.label)
+        meeting.hover()
+        quick.firstMatch.click()
+        XCTAssertTrue(waitGone(chip), "clicking the user's own reaction took it off")
+
+        meeting.hover()
+        element(app, "chatPanel.addReaction").click()
+        let grid = element(app, "reactionPicker.grid")
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), "the + opens the emoji grid")
+        app.typeText("face with open mouth")
+        let found = app.descendants(matching: .any).matching(identifier: "reactionPicker.emoji")
+            .matching(NSPredicate(format: "label == %@", "face with open mouth")).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "the search finds 😮")
+        attachScreenshot(app, "chat-reaction-picker-search")
+        found.click()
+        XCTAssertTrue(waitGone(grid), "picking closes the picker")
+        let wow = element(app, "chatPanel.reaction.😮")
+        XCTAssertTrue(wow.waitForExistence(timeout: 5), "the picked emoji shows under the message")
+        XCTAssertTrue(wow.label.hasPrefix("😮 1, your reaction"), wow.label)
+        attachScreenshot(app, "chat-reaction-picked")
     }
 
     func testFullScreenAndBack() {
