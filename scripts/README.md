@@ -40,3 +40,10 @@ The exported JSONL contains full message bodies; treat it like the mailbox.
   then deletes them (`make docs-collect`); `--check` only validates them
   (`make docs-check`, and CI). Format in `docs/pending/README.md`. Tests:
   `scripts/tests/test_collect_docs.py`.
+
+## Pre-push check
+
+- `precheck.py` — `make precheck`, run by every session before a push and by
+  CI's "Shared docs" job: test-target membership from `project.yml`, the
+  source rules some unit tests enforce (read from those tests), and the docs,
+  workflow and shared-docs checks. Tests: `scripts/tests/test_precheck.py`.

@@ -63,6 +63,13 @@ of trains, and so do branches allowed to edit the shared documents
   pushes only as `git push [-u] origin <branch>`, with nothing after the
   branch name (e.g. `git push -u origin fix/xyz`): a hook approves that
   form alone, and any other form asks for permission again.
+- Before every push a session runs `make precheck` and pushes only when it
+  exits 0. It catches on Linux, in seconds, what a macOS round would find
+  30 minutes later: a test using a type its target does not compile, and
+  the source rules some unit tests enforce (`scripts/precheck.py`).
+- When "Unit tests & build" fails, CI cancels the rest of the run: that
+  job's failures are enough for the round. The rule "all failures at once"
+  applies to the UI jobs.
 - When at least 2 branches wait, the orchestrator builds `ci/train-N` from
   `origin/main` by merging their heads, without rebasing, in the order it
   chooses: CI and test fixes first, and a branch built on another branch of
@@ -90,6 +97,25 @@ of trains, and so do branches allowed to edit the shared documents
 - Before opening any pull request, the orchestrator checks whether another pull request's CI is running. If one is, it opens nothing alone: it cancels that run and builds a train with both branches.
 - Changes to documents only (plans, analyses, decisions) collect on one branch and reach `main` once, not one pull request each: every merge to `main` starts a CI run.
 - When more branches are expected within about half an hour, the orchestrator waits and puts them in the same train.
+
+## Process: local orchestrator on the owner's Mac
+
+- The orchestration can move to a Claude Code session on the owner's Mac,
+  only when the owner starts it (typically at night). The cloud
+  orchestrator never asks to attach a computer, never asks for repository
+  trust and never messages sessions on the Mac.
+- The handoff goes through a file, not through messages between sessions:
+  the orchestrator handing over writes the state (open pull requests and
+  branches with their heads, trains, sessions, pending manual checks, rules
+  in force) and the owner passes it on; the way back works the same.
+- Only one orchestrator at a time: whoever handed over does not push, merge
+  or start sessions until the file comes back.
+- On the Mac the parallel work runs as sub-agents in separate git
+  worktrees. Before every push: `make test`, the UI tests touched by the
+  change, `make checks` and `make precheck`; push only with everything
+  green locally. Then the same trains, tiers, reviews and CI on GitHub.
+- Screenshots and checks only with the demo inbox, never with the owner's
+  real accounts.
 
 ## Product default: do as Gmail does
 
