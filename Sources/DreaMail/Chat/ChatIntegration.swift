@@ -93,6 +93,9 @@ final class ChatIntegration {
     /// The conversation open in the panel: its messages are kept loaded.
     @ObservationIgnored var openKey: (accountId: String, space: String)?
     @ObservationIgnored var syncTask: Task<Void, Never>?
+    /// The panel's memory of an account (drafts, unsent messages, who
+    /// reacted) goes with it: set by `ChatShell`.
+    @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
     let now: @MainActor () -> Date
 
@@ -184,6 +187,7 @@ final class ChatIntegration {
     /// The Keychain token goes with the account purge.
     func forget(accountId: String) async {
         generation[accountId, default: 0] += 1
+        onForget?(accountId)
         connected.remove(accountId)
         needingConsent.remove(accountId)
         needingUpgrade.remove(accountId)
@@ -208,6 +212,12 @@ final class ChatIntegration {
     /// Sending is on for the account: connected, with `chat.messages.create`.
     func canSend(_ accountId: String) -> Bool {
         status(for: accountId) == .connected && grants[accountId]?.canSend == true
+    }
+
+    /// Reactions are on for the account: connected, with
+    /// `chat.messages.reactions`. Without it they show read-only.
+    func canReact(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.canReact == true
     }
 
     /// Connected before sending and reactions (or with them unticked):

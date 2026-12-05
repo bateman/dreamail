@@ -369,6 +369,98 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(ChatMarkup.plain(ChatMarkup.parse("a\n* b")), "a b", "the one-line reading stays")
     }
 
+    // MARK: - Reactions
+
+    func testQuickReactionsAreTheMostUsedThenTheDefaults() {
+        XCTAssertEqual(ChatReactions.quick(usage: [:]), ChatReactions.defaults)
+        XCTAssertEqual(ChatReactions.quick(usage: ["🎉": 2]), ["🎉", "👍", "❤️"])
+        XCTAssertEqual(ChatReactions.quick(usage: ["🎉": 2, "🙏": 5, "👍": 1, "😮": 2]), ["🙏", "🎉", "😮"],
+                       "by count, ties in a fixed order")
+        XCTAssertEqual(ChatReactions.quick(usage: ["❤️": 1, "x": 9, "🎉": 0]), ["❤️", "👍", "😂"],
+                       "no default twice; not emoji and unused left out")
+    }
+
+    func testToggledAddsAndTakesOffTheUsersOwn() {
+        let start = [ChatReaction(emoji: "👍", count: 2), ChatReaction(emoji: "🎉", count: 1, mine: true)]
+        XCTAssertEqual(ChatReactions.toggled(start, "👍"),
+                       [ChatReaction(emoji: "👍", count: 3, mine: true), ChatReaction(emoji: "🎉", count: 1, mine: true)])
+        XCTAssertEqual(ChatReactions.toggled(start, "🎉"), [ChatReaction(emoji: "👍", count: 2)], "the last one goes")
+        XCTAssertEqual(ChatReactions.toggled(start, "😂").last, ChatReaction(emoji: "😂", count: 1, mine: true))
+        XCTAssertEqual(ChatReactions.toggled(ChatReactions.toggled(start, "👍"), "👍"), start)
+    }
+
+    func testFromListKeepsTheSummaryCountsWhenPagesFollow() {
+        let list = [GChatReaction(name: nil, user: GChatUser(name: "users/1", displayName: nil, type: nil),
+                                  emoji: GChatEmoji(unicode: "👍"))]
+        let more = ChatReactions.fromList(list, more: true, summary: [ChatReaction(emoji: "👍", count: 250)],
+                                          me: "users/1", names: [:])
+        XCTAssertEqual(more.reactions, [ChatReaction(emoji: "👍", count: 250, mine: true)])
+        XCTAssertEqual(ChatReactions.tooltip(names: more.names["👍"] ?? [], count: 250), "You and 249 others")
+        let gone = ChatReactions.fromList([], more: false, summary: [ChatReaction(emoji: "👍", count: 1)],
+                                          me: "users/1", names: [:])
+        XCTAssertTrue(gone.reactions.isEmpty, "taken off since the last poll")
+        XCTAssertEqual(ChatReactions.tooltip(names: ["Ada", "Bo"], count: 2), "Ada, Bo")
+        XCTAssertEqual(ChatReactions.tooltip(names: [], count: 1), "1 person")
+    }
+
+    /// A reaction shows at once and goes through the fake transport;
+    /// clicking the user's own takes it off.
+    func testReactionToggleIsOptimisticAndCountsUsage() async throws {
+        let net = FlakyTransport()
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        let k1 = try XCTUnwrap(shell.messages[books]?.first { $0.id == "k1" })
+        XCTAssertEqual(shell.reactions(of: k1), [ChatReaction(emoji: "👍", count: 3, mine: true),
+                                                 ChatReaction(emoji: "🎉", count: 1)])
+        XCTAssertEqual(shell.reactionTooltip(shell.reactions(of: k1)[0], of: k1), "You, Eli, Fay")
+
+        await shell.toggleReaction("🎉", on: k1, in: books)
+        XCTAssertEqual(shell.reactions(of: k1).last, ChatReaction(emoji: "🎉", count: 2, mine: true))
+        XCTAssertEqual(shell.reactionTooltip(shell.reactions(of: k1).last!, of: k1), "You, Eli")
+        XCTAssertEqual(shell.reactionUsage, ["🎉": 1])
+        XCTAssertEqual(shell.quickReactions.first, "🎉")
+        let create = try XCTUnwrap(net.requests.last)
+        XCTAssertEqual(create.httpMethod, "POST")
+        XCTAssertEqual(create.url?.path, "/v1/spaces/demoBooks/messages/k1/reactions")
+
+        await shell.toggleReaction("👍", on: k1, in: books)
+        XCTAssertEqual(shell.reactions(of: k1).first, ChatReaction(emoji: "👍", count: 2))
+        XCTAssertEqual(net.requests.last?.httpMethod, "DELETE")
+        XCTAssertNil(shell.reactionNotice[books])
+    }
+
+    /// Google refusing: the change goes back, with a notice.
+    func testReactionFailureRollsBackWithANotice() async throws {
+        let net = FlakyTransport()
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        let b1 = try XCTUnwrap(shell.messages[ChatDemo.account + "|spaces/demoBo"]?.first { $0.id == "b1" })
+        let bo = ChatDemo.account + "|spaces/demoBo"
+        net.failing = true
+        await shell.toggleReaction("👍", on: b1, in: bo)
+        XCTAssertEqual(shell.reactions(of: b1), [], "rolled back")
+        XCTAssertEqual(shell.reactionNotice[bo], "Couldn't add the reaction. Try again.")
+        XCTAssertEqual(shell.reactionUsage, [:], "a failed reaction is not counted")
+
+        let k1 = try XCTUnwrap(shell.messages[books]?.first { $0.id == "k1" })
+        await shell.toggleReaction("👍", on: k1, in: books)
+        XCTAssertEqual(shell.reactions(of: k1).first, ChatReaction(emoji: "👍", count: 3, mine: true))
+        XCTAssertEqual(shell.reactionNotice[books], "Couldn't remove the reaction. Try again.")
+
+        net.failing = false
+        await shell.toggleReaction("👍", on: b1, in: bo)
+        XCTAssertEqual(shell.reactions(of: b1), [ChatReaction(emoji: "👍", count: 1, mine: true)])
+        XCTAssertNil(shell.reactionNotice[bo], "a reaction that worked clears the notice")
+    }
+
+    /// No transport, no reactions: shown, not changed.
+    func testReactionsAreReadOnlyWithoutAWay() async {
+        let shell = ChatShell(demo: false)
+        XCTAssertFalse(shell.canReact("any"))
+        let message = ChatMessageItem(id: "spaces/A/messages/1", senderName: "Ada", isOwn: false, created: Date(),
+                                      text: "x", reactions: [ChatReaction(emoji: "👍", count: 1)])
+        await shell.toggleReaction("👍", on: message, in: "any")
+        XCTAssertEqual(shell.reactions(of: message), message.reactions)
+    }
+
     func testSendRefusesAMalformedSpaceName() async {
         let sent = await ChatShell.post(text: "hi", space: "spaces/a/../../x", messageId: "client-1",
                                         transport: ChatDemo.transport)
