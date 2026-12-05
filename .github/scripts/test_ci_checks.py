@@ -234,6 +234,25 @@ class CheckWorkflowsTests(TempFiles):
         self.assertEqual(sorted(n.strip() for n in needs[1].split(",")), sorted(jobs))
         self.assertIn('.result == "success" or .result == "skipped"', body)
 
+    def test_a_unit_failure_cancels_the_run(self):
+        # Fail fast: without a status function GitHub adds success() and the
+        # job would never run; without it in ci-result's needs, its result
+        # would not count.
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text().split("\njobs:\n", 1)[1]
+        jobs = {m["id"]: m["body"] for m in re.finditer(
+            r"^  (?P<id>[A-Za-z0-9_-]+):(?:[ \t]+#.*)?\n(?P<body>(?:^(?: {4}.*|\s*)\n)+)", text, re.M)}
+        body = jobs["stop-on-unit-failure"]
+        self.assertIn("    needs: test\n", body)
+        self.assertIn("    if: ${{ failure() && needs.test.result == 'failure' }}\n", body)
+        self.assertRegex(body, r"(?m)^    permissions:\n      actions: write$")
+        self.assertNotIn("checkout", body)
+        self.assertIn('actions/runs/$RUN_ID/cancel"', body)
+        self.assertIn("RUN_ID: ${{ github.run_id }}", body)
+        # The UI jobs do not wait for the unit job.
+        for job in ("ui-test", "ui-test-calendar", "ui-test-chat"):
+            self.assertIn("    needs: changes\n", jobs[job], job)
+        self.assertRegex(jobs["ci-result"], r"(?m)^    needs: \[.*\bstop-on-unit-failure\b.*\]$")
+
     def test_main_reports_and_exits_nonzero(self):
         path = self.write("bad.yml", "on: [push]\njobs: {}\n")
         out = io.StringIO()

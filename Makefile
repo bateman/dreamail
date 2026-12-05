@@ -19,6 +19,10 @@
 #                  tests of the scripts (`make script-tests`), shellcheck
 #                  (`make shellcheck`) and the pending doc fragments
 #                  (`make docs-check`). No Xcode needed.
+#   make precheck  before every push from a session: the unit-test target's
+#                  membership, the source rules some unit tests enforce, and
+#                  the docs, workflow and shared-docs checks, in seconds on
+#                  Linux (scripts/precheck.py). Push only when it passes.
 #   make docs-collect  fold the docs/pending/ fragments into CHANGELOG.md,
 #                  the plan and the decision register (consolidation PR).
 #   make release   build Release, zip the app, publish a GitHub release
@@ -555,6 +559,15 @@ clean:
 checks: script-tests shellcheck docs-check
 	python3 .github/scripts/check-workflows.py
 	python3 .github/scripts/check-package-pins.py
+
+# What the macOS CI round would otherwise find 30 minutes later: a test using
+# a type its target does not compile, and the source rules that unit tests
+# check by reading the sources (each rule names the test it mirrors). Also
+# runs docs-check, check-workflows.py and check-shared-docs.py. CI runs it in
+# the "Shared docs" job.
+.PHONY: precheck
+precheck:
+	python3 scripts/precheck.py
 
 # Pull requests write their plan rows, C-nn checks, changelog entry and
 # DEC/version rows to docs/pending/<branch-with-dashes>.md, never to the

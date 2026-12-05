@@ -25,9 +25,10 @@ permissions:
 # passed, not with the commit before the push (see the `changes` job), so
 # the commits of a cancelled run are still judged. Manual runs on main and
 # runs on tags (a release) get a group of their own (`run:` and the run id)
-# and are never cancelled: `make release` and the Integrate dreamail-openpgp
-# workflow wait for them. No branch name can hold a colon, so no branch can
-# share either group. A group with `cancel-in-progress: false` would not do:
+# and are never cancelled by a newer run (only by `stop-on-unit-failure`
+# after a unit failure, which `run-ci.sh` reads as red): `make release` and
+# the Integrate dreamail-openpgp workflow wait for them. No branch name can
+# hold a colon, so no branch can share either group. A group with `cancel-in-progress: false` would not do:
 # a newer pending run still replaces an older pending one in the same group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'push:main' || (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('run:{0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
@@ -92,6 +93,16 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || '' }}
           BRANCH: ${{ github.head_ref }}
         run: python3 .github/scripts/check-shared-docs.py "$BASE" "$BRANCH"
+
+      # The check the sessions run before every push (`make precheck`): a
+      # unit test using a type its target does not compile, and the source
+      # rules some unit tests enforce, read from those tests. Here too, so
+      # the script and the tests cannot drift apart unnoticed.
+      - name: Precheck
+        # --source: this job already runs the docs check above and
+        # "Workflow hardening" the workflow check; the checkout has no
+        # origin/main for the shared-docs part.
+        run: python3 scripts/precheck.py --source
 
   # Whether the macOS jobs below have anything to do: not when every changed
   # file is documentation that neither the build nor a test reads
@@ -231,6 +242,34 @@ jobs:
         with:
           path: build/dd.noindex
           key: dd-${{ runner.os }}-${{ steps.cache-key.outputs.xcode }}-${{ hashFiles('project.yml') }}-${{ github.sha }}
+
+  # Fail fast: when "Unit tests & build" fails (a compile error or a unit
+  # test), cancel the run instead of letting the UI jobs run on for ~25
+  # minutes: that job's failures are enough for the round. The UI jobs do
+  # not wait for the unit job (no `needs: test`), so a green run takes no
+  # longer. A separate job rather than a step of `test`: the write token
+  # never shares a runner with the build and the tests, which run the
+  # branch's code, and this job checks nothing out. `CI result` runs on
+  # cancel too (`always()`) and stays red: `test` failed and the UI jobs
+  # end cancelled. A pull request from a fork gets a read-only token: the
+  # cancel fails there, and the run is red anyway.
+  stop-on-unit-failure:
+    name: Stop the run after a unit failure
+    needs: test
+    if: ${{ failure() && needs.test.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          echo "::error::Unit tests & build failed: cancelling the UI jobs of this run"
+          gh api -X POST "repos/$GH_REPO/actions/runs/$RUN_ID/cancel"
 
   ui-test:
     # The suite in parallel shards, each on its own runner. The matrix is
@@ -644,7 +683,7 @@ jobs:
   # A failed, cancelled or timed-out job fails it.
   ci-result:
     name: CI result
-    needs: [workflow-hardening, shared-docs, changes, test, ui-test, ui-test-calendar, ui-test-chat]
+    needs: [workflow-hardening, shared-docs, changes, test, stop-on-unit-failure, ui-test, ui-test-calendar, ui-test-chat]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
