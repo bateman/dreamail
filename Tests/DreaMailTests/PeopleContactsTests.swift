@@ -125,6 +125,25 @@ final class PeopleContactsTests: XCTestCase {
         XCTAssertEqual(outcome.nextSyncToken, "S3")
     }
 
+    func testAnyBadRequestOnAnIncrementalSyncFallsBackToOneFullSync() async throws {
+        let stub = PeopleStub { request, _ in
+            Self.query(request)["syncToken"] != nil
+                ? (400, Data(#"{"error":{"code":400,"status":"INVALID_ARGUMENT"}}"#.utf8))
+                : (200, Self.page(.other, [], sync: "S4"))
+        }
+        let outcome = try await PeopleClient.sync(.other, syncToken: "BAD", accessToken: { "AT" }, send: stub.send)
+        XCTAssertTrue(outcome.full)
+        XCTAssertEqual(outcome.nextSyncToken, "S4")
+        let count = await stub.requests.count
+        XCTAssertEqual(count, 2)
+        let full = PeopleStub { _, _ in (400, Data()) }
+        await assertThrows(.http(400, reason: nil)) {
+            _ = try await PeopleClient.sync(.other, syncToken: nil, accessToken: { "AT" }, send: full.send)
+        }
+        let fullCount = await full.requests.count
+        XCTAssertEqual(fullCount, 1, "a full sync's 400 is not retried")
+    }
+
     func testErrorsAreClassifiedWithoutTheBody() {
         XCTAssertEqual(ContactsError.classify(status: 429, body: Data(), retryAfterHeader: "30"),
                        .rateLimited(retryAfter: 30))
@@ -235,6 +254,46 @@ final class PeopleContactsTests: XCTestCase {
         XCTAssertEqual(count, 2, "no request without consent")
     }
 
+    func testDisconnectDuringASyncWritesNothingBack() async throws {
+        let db = try Self.database()
+        let stub = Self.twoContactStub()
+        let contacts = Self.integration(db, stub: stub)
+        _ = try await contacts.connect(accountId: Self.account)
+        await stub.gate.close()
+        let running = Task { await contacts.sync(accountId: Self.account) }
+        await Self.waitForRequests(stub, count: 3)
+        try await contacts.disconnect(accountId: Self.account)
+        await stub.gate.open()
+        await running.value
+        let rowCount = try await Self.rows(db)
+        XCTAssertEqual(rowCount, 0)
+        XCTAssertEqual(contacts.saved, [])
+        XCTAssertEqual(contacts.other, [])
+        XCTAssertEqual(contacts.status(for: Self.account), .notConnected)
+    }
+
+    func testReconnectDuringASyncRunsItsFirstSyncAfterwards() async throws {
+        let db = try Self.database()
+        let stub = Self.twoContactStub()
+        let contacts = Self.integration(db, stub: stub)
+        _ = try await contacts.connect(accountId: Self.account)
+        await stub.gate.close()
+        let running = Task { await contacts.sync(accountId: Self.account) }
+        await Self.waitForRequests(stub, count: 3)
+        let reconnected = try await contacts.connect(accountId: Self.account)
+        XCTAssertTrue(reconnected)
+        var rowCount = try await Self.rows(db)
+        XCTAssertEqual(rowCount, 0, "the reconnect cleared the rows; its sync waits for the running one")
+        await stub.gate.open()
+        await running.value
+        let syncTokens = await stub.requests.map { Self.query($0)["syncToken"] }
+        XCTAssertEqual(syncTokens, [nil, nil, "S", nil, nil],
+                       "the old sync's answer is dropped, then the reconnect's full sync runs")
+        rowCount = try await Self.rows(db)
+        XCTAssertEqual(rowCount, 2)
+        XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
+    }
+
     func testBackoffDoublesToAnHourAndHonoursRetryAfter() {
         XCTAssertEqual(ContactsIntegration.backoff(retryAfter: nil, failuresInARow: 1), 60)
         XCTAssertEqual(ContactsIntegration.backoff(retryAfter: nil, failuresInARow: 3), 240)
@@ -275,7 +334,7 @@ final class PeopleContactsTests: XCTestCase {
                                     outcome: PeopleSyncOutcome(full: true, upserts: [
                                         PeopleEntry(resourceName: "people/c1", name: "", addresses: ["a@example.com"],
                                                     photoURL: nil, starred: false)],
-                                                               removed: [], nextSyncToken: "S"), at: Date())
+                                                               removed: [], nextSyncToken: "S"))
         }
         rowCount = try await Self.rows(db)
         XCTAssertEqual(rowCount, 0)
@@ -297,18 +356,30 @@ final class PeopleContactsTests: XCTestCase {
     func testSavedFirstThenMinedThenOther() {
         let mined = [ContactMiner.Contact(name: "Pat Mined", email: "pat@example.com", weight: 9),
                      ContactMiner.Contact(name: "", email: "sam@example.com", weight: 7),
-                     ContactMiner.Contact(name: "", email: "robin@example.com", weight: 2)]
+                     ContactMiner.Contact(name: "", email: "robin@example.com", weight: 2),
+                     ContactMiner.Contact(name: "Quinn Mined", email: "quinn@example.com", weight: 1)]
         let saved = [PeopleContact(name: "Robin Saved", email: "robin@example.com", source: .saved, starred: false),
                      PeopleContact(name: "Sam Saved", email: "sam@example.com", source: .saved, starred: false),
                      PeopleContact(name: "Ann Starred", email: "ann@example.com", source: .saved, starred: true),
-                     PeopleContact(name: "Me", email: "me@example.com", source: .saved, starred: true)]
+                     PeopleContact(name: "Me", email: "me@example.com", source: .saved, starred: true),
+                     PeopleContact(name: "", email: "quinn@example.com", source: .saved, starred: false)]
         let other = [PeopleContact(name: "", email: "pat@example.com", source: .other, starred: false),
                      PeopleContact(name: "Olive", email: "olive@example.com", source: .other, starred: false)]
         let all = ContactSuggestions.suggestions(saved: saved, mined: mined, other: other, matching: "example",
                                                  excluding: ["me@example.com"])
         XCTAssertEqual(all.map(\.email), ["ann@example.com", "sam@example.com", "robin@example.com",
-                                          "pat@example.com", "olive@example.com"])
+                                          "quinn@example.com", "pat@example.com", "olive@example.com"])
         XCTAssertEqual(all[1].name, "Sam Saved", "the saved name wins")
+        XCTAssertEqual(all[3].name, "Quinn Mined", "a saved contact without a name takes the mined one")
+        let ties = [PeopleContact(name: "", email: "a@tie.example", source: .saved, starred: false),
+                    PeopleContact(name: "bob", email: "b@tie.example", source: .saved, starred: false),
+                    PeopleContact(name: "Alice", email: "c@tie.example", source: .saved, starred: false),
+                    PeopleContact(name: "Ann 10", email: "d@tie.example", source: .saved, starred: false),
+                    PeopleContact(name: "Ann 9", email: "e@tie.example", source: .saved, starred: false)]
+        XCTAssertEqual(ContactSuggestions.suggestions(saved: ties, mined: [], other: [], matching: "tie",
+                                                      limit: 10).map(\.email),
+                       ["c@tie.example", "e@tie.example", "d@tie.example", "b@tie.example", "a@tie.example"],
+                       "by name as Finder sorts, empty names last")
         XCTAssertEqual(ContactSuggestions.suggestions(saved: saved, mined: mined, other: other,
                                                       matching: "OLI").map(\.email), ["olive@example.com"])
         XCTAssertEqual(ContactSuggestions.suggestions(saved: saved, mined: mined, other: other,
@@ -346,18 +417,49 @@ final class PeopleContactsTests: XCTestCase {
         init(_ value: T) { self.value = value }
     }
 
+    /// Holds requests while closed.
+    actor Gate {
+        private var closed = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        func close() { closed = true }
+        func open() {
+            closed = false
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+        func pass() async {
+            guard closed else { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
     actor PeopleStub {
         private(set) var requests: [URLRequest] = []
         let answer: @Sendable (URLRequest, Int) -> (Int, Data)
+        let gate = Gate()
         init(_ answer: @escaping @Sendable (URLRequest, Int) -> (Int, Data)) { self.answer = answer }
 
-        func handle(_ request: URLRequest) -> (Data, URLResponse) {
+        func handle(_ request: URLRequest) async -> (Data, URLResponse) {
             requests.append(request)
-            let (status, body) = answer(request, requests.count)
+            let n = requests.count
+            await gate.pass()
+            let (status, body) = answer(request, n)
             return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
 
         nonisolated var send: PeopleClient.Send { { await self.handle($0) } }
+    }
+
+    nonisolated static func twoContactStub() -> PeopleStub {
+        PeopleStub { request, _ in
+            request.url!.path.hasSuffix("/otherContacts")
+                ? (200, page(.other, [person("otherContacts/o1", "olive@example.com")], sync: "O"))
+                : (200, page(.saved, [person("people/c1", "sam@example.com")], sync: "S"))
+        }
+    }
+
+    static func waitForRequests(_ stub: PeopleStub, count: Int) async {
+        while await stub.requests.count < count { await Task.yield() }
     }
 
     nonisolated static func query(_ request: URLRequest) -> [String: String] {

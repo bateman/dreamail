@@ -63,6 +63,9 @@ final class ContactsIntegration {
     @ObservationIgnored private(set) var pausedUntil: [String: Date] = [:]
     @ObservationIgnored private var failuresInARow: [String: Int] = [:]
     @ObservationIgnored private var syncing: Set<String> = []
+    /// Asked to sync while one ran (a reconnect's first sync): one more
+    /// pass when it ends.
+    @ObservationIgnored private var syncAgain: Set<String> = []
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
     @ObservationIgnored private var generation: [String: Int] = [:]
@@ -140,7 +143,8 @@ final class ContactsIntegration {
         pausedUntil[accountId] = nil
         failuresInARow[accountId] = nil
         lastSync[accountId] = nil
-        syncing.remove(accountId)
+        // A running sync ends on its own: the generation keeps its results out.
+        syncAgain.remove(accountId)
         await reload()
     }
 
@@ -154,10 +158,21 @@ final class ContactsIntegration {
     }
 
     /// One account's sources, each from its sync token (full without one,
-    /// or when Google says it expired).
+    /// or when Google says it expired). Asked while one runs, it runs once
+    /// more after it.
     func sync(accountId: String) async {
-        guard let grant = grants[accountId], !needingConsent.contains(accountId),
-              !syncing.contains(accountId) else { return }
+        guard grants[accountId] != nil else { return }
+        guard !syncing.contains(accountId) else {
+            syncAgain.insert(accountId)
+            return
+        }
+        repeat {
+            await syncOnce(accountId: accountId)
+        } while syncAgain.remove(accountId) != nil
+    }
+
+    private func syncOnce(accountId: String) async {
+        guard let grant = grants[accountId], !needingConsent.contains(accountId) else { return }
         if let paused = pausedUntil[accountId], paused > now() { return }
         syncing.insert(accountId)
         defer { syncing.remove(accountId) }
@@ -174,9 +189,8 @@ final class ContactsIntegration {
                                                           accessToken: { try await tokens.token() },
                                                           send: deps.send)
                 guard generation[accountId, default: 0] == started else { return }
-                let at = now()
                 try await db.write {
-                    try ContactsStore.apply($0, accountId: accountId, source: source, outcome: outcome, at: at)
+                    try ContactsStore.apply($0, accountId: accountId, source: source, outcome: outcome)
                 }
             }
             failuresInARow[accountId] = nil

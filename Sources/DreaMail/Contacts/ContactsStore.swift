@@ -17,7 +17,6 @@ struct ContactAccountRecord: Codable, FetchableRecord, PersistableRecord, Equata
     var scopes: String
     var savedSyncToken: String?
     var otherSyncToken: String?
-    var syncedAt: Date?
 }
 
 struct ContactRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
@@ -31,8 +30,6 @@ struct ContactRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Se
     var addresses: String
     var photoURL: String?
     var starred: Bool
-    /// When this Mac last wrote the row.
-    var updated: Date
 }
 
 enum ContactsStore {
@@ -42,7 +39,6 @@ enum ContactsStore {
             t.column("scopes", .text).notNull()
             t.column("savedSyncToken", .text)
             t.column("otherSyncToken", .text)
-            t.column("syncedAt", .datetime)
         }
         try db.create(table: ContactRecord.databaseTableName) { t in
             t.column("accountId", .text).notNull()
@@ -53,7 +49,6 @@ enum ContactsStore {
             t.column("addresses", .text).notNull()
             t.column("photoURL", .text)
             t.column("starred", .boolean).notNull()
-            t.column("updated", .datetime).notNull()
             t.primaryKey(["accountId", "resourceName"])
         }
     }
@@ -80,7 +75,7 @@ enum ContactsStore {
     /// Writes one source's sync. Nothing when the account is no longer
     /// connected (disconnected or removed meanwhile).
     static func apply(_ db: Database, accountId: String, source: ContactSource,
-                      outcome: PeopleSyncOutcome, at now: Date) throws {
+                      outcome: PeopleSyncOutcome) throws {
         guard var account = try ContactAccountRecord.fetchOne(db, key: accountId) else { return }
         if outcome.full {
             try db.execute(sql: "DELETE FROM contact WHERE accountId = ? AND source = ?",
@@ -93,13 +88,12 @@ enum ContactsStore {
         for entry in outcome.upserts {
             try ContactRecord(accountId: accountId, resourceName: entry.resourceName, source: source,
                               name: entry.name, addresses: entry.addresses.joined(separator: "\n"),
-                              photoURL: entry.photoURL, starred: entry.starred, updated: now).save(db)
+                              photoURL: entry.photoURL, starred: entry.starred).save(db)
         }
         switch source {
         case .saved: account.savedSyncToken = outcome.nextSyncToken
         case .other: account.otherSyncToken = outcome.nextSyncToken
         }
-        account.syncedAt = now
         try account.update(db)
     }
 

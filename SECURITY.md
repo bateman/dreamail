@@ -234,7 +234,9 @@ it belongs to that same account. Without it nothing reaches the People API
   contact's resource name, name, addresses, photo URL and starred flag, plus
   the grant and the People API sync tokens. Deleted on disconnect and with
   the account, under the rules below.
-- **Never** in logs, the AI context, MCP tools or mail search.
+- **Shown** only as address suggestions (compose fields and the contact
+  suggestions of the search panel). **Never** in logs, the AI context, MCP
+  tools or the search index.
 - **No revocation at Google**, as for Calendar: disconnecting deletes the
   token and the contacts here only.
 

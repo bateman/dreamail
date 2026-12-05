@@ -5,9 +5,8 @@ import Foundation
 /// "Other contacts". No directory scope.
 enum ContactsScope {
     static let prefix = "https://www.googleapis.com/auth/"
-    /// Every Contacts scope starts with this; nothing else is kept in a grant.
-    static let contactsPrefix = prefix + "contacts"
-    /// people.connections.list (and, later, editing).
+    /// people.connections.list (and, later, editing). Every Contacts scope
+    /// starts with it; nothing else is kept in a grant.
     static let contacts = prefix + "contacts"
     /// Also accepted by people.connections.list; never asked for, only
     /// recognised.
@@ -31,7 +30,7 @@ struct ContactsGrant: Equatable, Sendable {
     let scopes: Set<String>
 
     init(scopes: Set<String>) {
-        self.scopes = scopes.filter { $0.hasPrefix(ContactsScope.contactsPrefix) }
+        self.scopes = scopes.filter { $0.hasPrefix(ContactsScope.contacts) }
     }
 
     /// The token response's space-separated `scope` field.

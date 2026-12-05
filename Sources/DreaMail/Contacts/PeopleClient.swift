@@ -105,14 +105,16 @@ enum PeopleClient {
     }
 
     /// One source, from `syncToken` (incremental) or from nothing (full).
-    /// An expired token falls back to a full sync, once.
+    /// An expired token, or any other 400 on the incremental call, falls
+    /// back to a full sync, once.
     static func sync(_ source: ContactSource, syncToken: String?,
                      accessToken: @Sendable () async throws -> String,
                      send: Send) async throws -> PeopleSyncOutcome {
         if let syncToken {
             do {
                 return try await pages(source, syncToken: syncToken, accessToken: accessToken, send: send)
-            } catch ContactsError.expiredSyncToken {}
+            } catch ContactsError.expiredSyncToken {
+            } catch ContactsError.http(400, _) {}
         }
         return try await pages(source, syncToken: nil, accessToken: accessToken, send: send)
     }

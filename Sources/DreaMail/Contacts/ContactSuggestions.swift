@@ -6,6 +6,17 @@ struct PeopleContact: Equatable, Sendable {
     var email: String
     var source: ContactSource
     var starred: Bool
+    /// `name` lowercased once, off the main thread (`ContactsStore.contacts`),
+    /// so matching while typing does not lowercase every contact.
+    var nameKey: String
+
+    init(name: String, email: String, source: ContactSource, starred: Bool) {
+        self.name = name
+        self.email = email
+        self.source = source
+        self.starred = starred
+        nameKey = name.lowercased()
+    }
 }
 
 /// Completion over every source (DEC-145): saved contacts first (starred
@@ -19,27 +30,52 @@ enum ContactSuggestions {
                             limit: Int = 6) -> [ContactMiner.Contact] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty, limit > 0 else { return [] }
-        func matches(_ name: String, _ email: String) -> Bool {
-            email.contains(q) || (!name.isEmpty && name.lowercased().contains(q))
+        func matches(_ contact: PeopleContact) -> Bool {
+            contact.email.contains(q) || contact.nameKey.contains(q)
         }
-        let minedMatches = mined.filter { matches($0.name, $0.email) }
-        let weights = Dictionary(minedMatches.map { ($0.email, $0.weight) }, uniquingKeysWith: max)
-        let savedMatches = saved.filter { matches($0.name, $0.email) }.sorted {
-            let a = (s: $0.starred ? 1 : 0, w: weights[$0.email] ?? 0)
-            let b = (s: $1.starred ? 1 : 0, w: weights[$1.email] ?? 0)
-            return a.s != b.s ? a.s > b.s : a.w != b.w ? a.w > b.w : $0.name < $1.name
-        }
-        let ordered = savedMatches.map { ContactMiner.Contact(name: $0.name, email: $0.email,
-                                                              weight: weights[$0.email] ?? 0) }
-            + minedMatches
-            + other.filter { matches($0.name, $0.email) }
-                .map { ContactMiner.Contact(name: $0.name, email: $0.email, weight: 0) }
         var seen = ownAddresses
         var out: [ContactMiner.Contact] = []
-        for contact in ordered where seen.insert(contact.email).inserted {
+
+        // Every saved match is needed to rank them; the mined list is read
+        // once, by address only, for their weight and a name they lack.
+        let savedMatches = saved.filter(matches)
+        if !savedMatches.isEmpty {
+            let wanted = Set(savedMatches.map(\.email))
+            var minedByEmail: [String: ContactMiner.Contact] = [:]
+            for contact in mined where wanted.contains(contact.email) { minedByEmail[contact.email] = contact }
+            let ranked = savedMatches.map { contact -> (PeopleContact, String, Int) in
+                let mine = minedByEmail[contact.email]
+                return (contact, contact.name.isEmpty ? mine?.name ?? "" : contact.name, mine?.weight ?? 0)
+            }.sorted(by: savedOrder)
+            for (contact, name, weight) in ranked where seen.insert(contact.email).inserted {
+                out.append(ContactMiner.Contact(name: name, email: contact.email, weight: weight))
+                if out.count == limit { return out }
+            }
+        }
+        // Mined and other contacts are already in order: stop at the limit.
+        for contact in mined where !seen.contains(contact.email) {
+            guard contact.email.contains(q) || (!contact.name.isEmpty && contact.name.lowercased().contains(q))
+            else { continue }
+            seen.insert(contact.email)
             out.append(contact)
-            if out.count == limit { break }
+            if out.count == limit { return out }
+        }
+        for contact in other where !seen.contains(contact.email) && matches(contact) {
+            seen.insert(contact.email)
+            out.append(ContactMiner.Contact(name: contact.name, email: contact.email, weight: 0))
+            if out.count == limit { return out }
         }
         return out
+    }
+
+    /// Starred first, then the heavier mail weight, then by name (empty
+    /// names last), then by address.
+    private static func savedOrder(_ a: (PeopleContact, String, Int), _ b: (PeopleContact, String, Int)) -> Bool {
+        if a.0.starred != b.0.starred { return a.0.starred }
+        if a.2 != b.2 { return a.2 > b.2 }
+        if a.1.isEmpty != b.1.isEmpty { return !a.1.isEmpty }
+        let byName = a.1.localizedStandardCompare(b.1)
+        if byName != .orderedSame { return byName == .orderedAscending }
+        return a.0.email < b.0.email
     }
 }
