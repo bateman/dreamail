@@ -246,3 +246,30 @@ extension View {
         toolbarBackgroundVisibility(hidden ? .hidden : .automatic, for: .windowToolbar)
     }
 }
+
+/// Gmail web's hover on an icon button: a round grey background under the
+/// icon while the pointer is over it. None on a disabled control, which
+/// keeps its tooltip. Apply it inside `.disabled(_:)`, so it sees the state.
+struct HoverCircle: ViewModifier {
+    let diameter: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                Circle()
+                    .fill(Color.primary.opacity(0.1))
+                    .frame(width: diameter, height: diameter)
+                    .opacity(hovering && isEnabled ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
+extension View {
+    func hoverCircle(diameter: CGFloat) -> some View {
+        modifier(HoverCircle(diameter: diameter))
+    }
+}

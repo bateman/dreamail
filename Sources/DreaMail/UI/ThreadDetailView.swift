@@ -2156,6 +2156,9 @@ struct MessageCard: View {
     @State private var menuSheet: MenuSheet?
     // Full FROM/TO/CC rows ("Show more"); compact by default.
     @State private var recipientsExpanded = false
+    /// Bumped by the reaction picker's "+": arms the receiver of the
+    /// system's emoji picker (`EmojiPaletteReceiver`).
+    @State private var emojiPaletteRequest = 0
     /// Last height the HTML body reported for this card; nil until the
     /// first report (see `MessageBodyHeight`).
     @State private var measuredHTMLHeight: CGFloat?
@@ -2784,7 +2787,8 @@ struct MessageCard: View {
     /// Why this message takes no reaction, nil when it does.
     private var reactionUnavailable: EmailReaction.Unavailable? {
         EmailReaction.unavailable(
-            message, accountId: message.accountId, ownAddresses: store.ownEmailAddresses,
+            message, accountId: message.accountId,
+            ownAddresses: store.ownAddresses(ofAccount: message.accountId),
             openPGP: pgpCandidate || pgpReading != nil,
             ownReactionCount: EmailReaction.ownCount(shownReactions))
     }
@@ -2830,14 +2834,29 @@ struct MessageCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
+        .hoverCircle(diameter: headerHoverDiameter)
         .disabled(unavailable != nil)
         .help(unavailable?.help ?? "Add reaction")
         .accessibilityLabel("Add reaction")
         .accessibilityHint(unavailable?.help ?? "")
         .accessibilityIdentifier("messageHeaderReaction")
         .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
-            ReactionPicker(onPick: react)
+            ReactionPicker(onPick: react) {
+                store.reactionPickerMessageId = nil
+                emojiPaletteRequest += 1
+            }
         }
+        .background {
+            EmojiPaletteReceiver(request: emojiPaletteRequest, onEmoji: react)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Gmail's round hover background: as wide as a control and the gap
+    /// after it, so neighbouring circles never overlap.
+    private var headerHoverDiameter: CGFloat {
+        metrics.headerControlSize + metrics.headerControlSpacing - 2
     }
 
     /// The reactions at the bottom of the message, one chip per emoji with
@@ -2902,6 +2921,7 @@ struct MessageCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .hoverCircle(diameter: headerHoverDiameter)
                 .help(isStarred ? "Starred" : "Not starred")
                 .accessibilityLabel(isStarred ? "Unstar this message" : "Star this message")
                 .accessibilityIdentifier("messageHeaderStar")
@@ -2915,6 +2935,7 @@ struct MessageCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
+            .hoverCircle(diameter: headerHoverDiameter)
             .help("Reply (\(store.keyBindings.displayKey(for: .reply)))")
             .accessibilityLabel("Reply")
             .accessibilityIdentifier("messageHeaderReply")
@@ -2927,6 +2948,7 @@ struct MessageCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
+                .hoverCircle(diameter: headerHoverDiameter)
                 .help("Reply all (\(store.keyBindings.displayKey(for: .replyAll)))")
                 .accessibilityLabel("Reply all")
                 .accessibilityIdentifier("messageHeaderReplyAll")
@@ -2944,6 +2966,7 @@ struct MessageCard: View {
             .menuIndicator(.hidden)
             .foregroundStyle(.secondary)
             .frame(width: metrics.headerControlSize)
+            .hoverCircle(diameter: headerHoverDiameter)
             .help("More")
             .accessibilityLabel("More")
             .accessibilityIdentifier("messageHeaderMore")
@@ -4060,52 +4083,45 @@ private extension View {
     }
 }
 
-/// The emoji picker of "Add reaction" (DEC-133): Gmail's quick reactions,
-/// then "More emoji", which opens the system's emoji picker into a field
-/// that takes exactly one emoji.
+/// The emoji picker of "Add reaction" (DEC-133), as Gmail's: the quick
+/// reactions, then a round "+" that opens the system's emoji picker
+/// (`onMore`); the emoji chosen there is sent as the reaction.
 private struct ReactionPicker: View {
     let onPick: (String) -> Void
-    @State private var typed = ""
-    @FocusState private var fieldFocused: Bool
+    let onMore: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(MailStore.quickReactions, id: \.self) { emoji in
-                    Button {
-                        onPick(emoji)
-                    } label: {
-                        Text(verbatim: emoji)
-                            .font(.system(size: 22))
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(emoji)
-                    .accessibilityIdentifier("reactionPicker.quick")
+        HStack(spacing: 4) {
+            ForEach(MailStore.quickReactions, id: \.self) { emoji in
+                Button {
+                    onPick(emoji)
+                } label: {
+                    Text(verbatim: emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .hoverCircle(diameter: 34)
+                .help(emoji)
+                .accessibilityLabel(emoji)
+                .accessibilityIdentifier("reactionPicker.quick")
             }
-            HStack(spacing: 6) {
-                TextField("Emoji", text: $typed)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 70)
-                    .focused($fieldFocused)
-                    .accessibilityIdentifier("reactionPicker.field")
-                Button("More emoji…") {
-                    fieldFocused = true
-                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
-                }
-                .accessibilityIdentifier("reactionPicker.more")
+            Button(action: onMore) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.secondary.opacity(0.12), in: Circle())
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
             }
+            .buttonStyle(.plain)
+            .hoverCircle(diameter: 34)
+            .help("More emoji")
+            .accessibilityLabel("More emoji")
+            .accessibilityIdentifier("reactionPicker.more")
         }
-        .padding(10)
-        .onChange(of: typed) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            if EmailReaction.isSingleEmoji(trimmed) {
-                onPick(trimmed)
-            }
-            typed = ""
-        }
+        .padding(8)
     }
 }

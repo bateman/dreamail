@@ -1,8 +1,9 @@
 import Foundation
 
 extension MailStore {
-    /// Gmail's quick reactions in the picker; "More emoji" opens the
-    /// system's picker for any other.
+    /// Gmail's quick reactions in the picker, in a fixed order: Gmail's
+    /// help documents no ordering by recent use. The "+" after them opens
+    /// the system's emoji picker for any other.
     static let quickReactions = ["👍", "❤️", "🎉", "😂", "😮", "🙏"]
 
     /// Reacts to `message` with `emoji` (DEC-133), as Gmail: shown at once
@@ -15,8 +16,10 @@ extension MailStore {
             showNotice("Sending is disabled in the demo inbox")
             return
         }
-        let from = fromHeader(accountId: message.accountId, fromEmail: "")
-        let own = ownEmailAddresses
+        // As a reply in Gmail: from the address the message reached.
+        let own = ownAddresses(ofAccount: message.accountId)
+        let from = fromHeader(accountId: message.accountId,
+                              fromEmail: DeliveredAddress.replyFromEmail(for: message, ownEmails: own) ?? "")
         // One reaction per emoji: one already waiting is not sent twice.
         if localReactions[message.id]?.contains(where: { $0.emoji == emoji }) == true { return }
         let local = EmailReaction.Reaction(messageId: "local:\(UUID().uuidString)", emoji: emoji,
@@ -26,7 +29,7 @@ extension MailStore {
             self?.dropLocalReaction(local, of: message.id)
         }
         let raw = EmailReaction.outgoing(emoji: emoji, reactingTo: message, from: from,
-                                         ownAddresses: own,
+                                         accountId: message.accountId, ownAddresses: own,
                                          messageId: MIMEBuilder.makeMessageID())
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.undoSendWindow))
@@ -40,6 +43,15 @@ extension MailStore {
             }
             await self.deliverReaction(raw, local: local, to: message)
         }
+    }
+
+    /// The addresses of one mailbox: its own and its send-as aliases. A
+    /// reaction is about this account only: another linked account is just
+    /// another person to it.
+    func ownAddresses(ofAccount accountId: String) -> Set<String> {
+        Set([accountId.lowercased()] + sendIdentities
+            .filter { $0.accountId.caseInsensitiveCompare(accountId) == .orderedSame }
+            .map { $0.email.lowercased() })
     }
 
     private func deliverReaction(_ raw: Data, local: EmailReaction.Reaction, to message: Message) async {

@@ -115,7 +115,7 @@ final class EmailReactionTests: XCTestCase {
         var count = 0
         let raw = EmailReaction.outgoing(
             emoji: "🎉", reactingTo: message("a", cc: "Sarah <sarah@example.com>"),
-            from: "Alex Rivera <you@example.com>", ownAddresses: [account],
+            from: "Alex Rivera <you@example.com>", accountId: account, ownAddresses: [account],
             messageId: "<new@example.com>", boundary: { count += 1; return "B\(count)" })
         let text = try XCTUnwrap(String(data: raw, encoding: .utf8))
         XCTAssertTrue(text.contains("\r\nTo: marcus@example.com\r\n"), text)
@@ -232,8 +232,7 @@ final class EmailReactionTests: XCTestCase {
         let many = (1...20).map { "p\($0)@example.com" }.joined(separator: ", ")
         XCTAssertNil(unavailable(message("a", to: "you@example.com, " + (1...19).map { "p\($0)@example.com" }.joined(separator: ", "))))
         XCTAssertEqual(unavailable(message("a", to: "you@example.com, " + many)), .tooManyRecipients)
-        XCTAssertEqual(unavailable(message("a", to: "undisclosed-recipients:;")), .notInToOrCc)
-        XCTAssertEqual(unavailable(message("a", to: "alias@example.com")), .alias)
+        XCTAssertEqual(unavailable(message("a", to: "undisclosed-recipients:;")), .bcc)
         var replyTo = message("a")
         replyTo.replyToHeader = "Desk <desk@example.com>"
         XCTAssertEqual(unavailable(replyTo), .replyToDiffers)
@@ -251,6 +250,71 @@ final class EmailReactionTests: XCTestCase {
         var noId = message("a")
         noId.messageIdHeader = ""
         XCTAssertEqual(unavailable(noId), .noMessageId)
+    }
+
+    /// Gmail's help: "You're in BCC" blocks a reaction, mail sent to an
+    /// alias or forwarded to the account does not.
+    func testAliasAndForwardedMailTakeAReaction() {
+        XCTAssertNil(unavailable(message("a", to: "Alex <alias@example.com>")),
+                     "sent to a send-as alias")
+        var forwarded = message("a", to: "Alex <alex@forward.example>", cc: "sarah@example.com")
+        forwarded.deliveredTo = "you@example.com, alex@forward.example"
+        XCTAssertNil(unavailable(forwarded), "a forward through an address in To")
+        var bcc = message("a", to: "sarah@example.com")
+        bcc.deliveredTo = "you@example.com"
+        XCTAssertEqual(unavailable(bcc), .bcc, "a Bcc copy names none of the hops")
+        var bccViaForward = message("a", to: "undisclosed-recipients:;")
+        bccViaForward.deliveredTo = "you@example.com, alex@forward.example"
+        XCTAssertEqual(unavailable(bccViaForward), .bcc, "a Bcc to the forwarding address")
+    }
+
+    /// Gmail's help: "The email comes from an alias" blocks a reaction; the
+    /// account's own messages take one.
+    func testOwnMessages() {
+        XCTAssertNil(unavailable(message("a", from: "Alex <YOU@example.com>", to: "marcus@example.com")))
+        XCTAssertEqual(unavailable(message("a", from: "Alex <alias@example.com>", to: "marcus@example.com")),
+                       .fromAlias)
+        XCTAssertEqual(unavailable(message("a", from: "Alex <alias@example.com>", to: "you@example.com")),
+                       .fromAlias)
+    }
+
+    // MARK: - Who the reaction goes to
+
+    private func recipients(_ m: Message, own: Set<String> = ["alias@example.com"]) -> ReplyRecipients.Result {
+        EmailReaction.recipients(reactingTo: m, accountId: account, ownAddresses: own)
+    }
+
+    func testReactionGoesToTheSenderAndEveryoneElse() {
+        XCTAssertEqual(recipients(message("a", to: "you@example.com, Pat <pat@example.com>",
+                                          cc: "sarah@example.com, alias@example.com")),
+                       .init(to: ["marcus@example.com"], cc: ["pat@example.com", "sarah@example.com"]))
+        XCTAssertEqual(recipients(message("a", to: "alias@example.com")),
+                       .init(to: ["marcus@example.com"], cc: []), "sent to an alias")
+    }
+
+    func testOwnMessageReactionGoesToItsRecipients() {
+        XCTAssertEqual(recipients(message("a", from: "Alex <you@example.com>",
+                                          to: "Marcus <marcus@example.com>", cc: "sarah@example.com")),
+                       .init(to: ["marcus@example.com"], cc: ["sarah@example.com"]))
+    }
+
+    /// Another linked account is just another person: its message gets the
+    /// reaction, whatever the app's other mailboxes.
+    func testSenderIsNeverLeftOut() {
+        let other = message("a", from: "Alex at work <alex@work.example>", to: "you@example.com, pat@example.com")
+        XCTAssertEqual(recipients(other).to, ["alex@work.example"])
+        // Even when the set handed in wrongly holds the sender.
+        XCTAssertEqual(recipients(other, own: ["alex@work.example"]).to,
+                       ["alex@work.example", "pat@example.com"])
+    }
+
+    func testOutgoingReactionToAnAliasSenderNamesTheSender() throws {
+        let raw = EmailReaction.outgoing(
+            emoji: "👍", reactingTo: message("a", from: "Alex <alias@example.com>", to: "marcus@example.com"),
+            from: "Alex <you@example.com>", accountId: account, ownAddresses: ["alias@example.com"],
+            messageId: "<new@example.com>")
+        let text = try XCTUnwrap(String(data: raw, encoding: .utf8))
+        XCTAssertTrue(text.contains("\r\nTo: alias@example.com, marcus@example.com\r\n"), text)
     }
 
     // MARK: - Parser, list and reading pane (app code)

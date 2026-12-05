@@ -4,7 +4,9 @@ import XCTest
 /// three reaction messages (Sarah 🎉 and 👍, the user 🎉). They are not
 /// shown as messages: their emoji sit under Marcus's message, grouped
 /// with a count. "Add reaction" sits between the star and Reply and opens
-/// the picker. Demo t10 reached the user in Bcc: no reaction there.
+/// the picker: the quick reactions and a round "+" for the system's emoji
+/// picker. The header's icons show Gmail's round background on hover.
+/// Demo t10 reached the user in Bcc: no reaction there.
 final class EmailReactionsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -61,7 +63,9 @@ final class EmailReactionsUITests: XCTestCase {
         let steps: [(String, (XCUIApplication) -> Void)] = [
             ("Add reaction sits between the star and Reply", stepButtonBetweenStarAndReply),
             ("Reactions show under the message, not as messages", stepReactionsUnderTheMessage),
-            ("The picker offers the quick reactions and more", stepPickerOpens),
+            ("Hover shows Gmail's round background and the tooltip", stepHoverShowsTheCircle),
+            ("The picker offers the quick reactions and a round +", stepPickerOpens),
+            ("The + sends the emoji of the system's picker", stepPlusSendsTheChosenEmoji),
             ("No reaction where the user is in Bcc", stepBccHasNoReaction),
         ]
         for (name, step) in steps {
@@ -115,10 +119,58 @@ final class EmailReactionsUITests: XCTestCase {
         let quick = app.descendants(matching: .any).matching(identifier: "reactionPicker.quick")
         XCTAssertTrue(quick.firstMatch.appears(timeout: 5), "the picker opens")
         XCTAssertEqual(quick.allElementsBoundByIndex.map(\.label), ["👍", "❤️", "🎉", "😂", "😮", "🙏"])
-        XCTAssertTrue(element(app, "reactionPicker.more").exists, "the system's picker is one click away")
+        let more = element(app, "reactionPicker.more")
+        XCTAssertTrue(more.exists, "the system's picker is one click away")
+        XCTAssertEqual(more.label, "More emoji")
+        XCTAssertFalse(app.textFields.matching(identifier: "reactionPicker.field").firstMatch.exists,
+                       "no text field, as in Gmail")
+        let lastQuick = quick.allElementsBoundByIndex.last?.frame ?? .zero
+        XCTAssertGreaterThan(more.frame.minX, lastQuick.maxX, "the + comes after the quick reactions")
+        XCTAssertEqual(more.frame.midY, lastQuick.midY, accuracy: 2, "on their line")
         screenshot(app, "t7 reaction picker")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(quick.firstMatch.waitForNonExistence(timeout: 5), "Esc closes the picker")
+    }
+
+    /// Gmail web: a round grey background under the icon while the pointer
+    /// is over it, and the "Add reaction" tooltip.
+    private func stepHoverShowsTheCircle(_ app: XCUIApplication) {
+        open(app, "t7")
+        let button = element(app, "messageHeaderReaction")
+        XCTAssertTrue(button.appears(timeout: 5))
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+        let idle = button.screenshot().pngRepresentation
+        button.hover()
+        let tag = app.descendants(matching: .helpTag).firstMatch
+        XCTAssertTrue(tag.appears(timeout: 5), "the tooltip shows")
+        print("EmailReactions: hover tooltip \(tag.label) \(String(describing: tag.value))")
+        XCTAssertNotEqual(button.screenshot().pngRepresentation, idle,
+                          "the hover background is drawn under the icon")
+        screenshot(app, "t7 Add reaction hovered")
+        let reply = element(app, "messageHeaderReply")
+        let replyIdle = reply.screenshot().pngRepresentation
+        reply.hover()
+        XCTAssertNotEqual(reply.screenshot().pngRepresentation, replyIdle,
+                          "the header's other buttons share the hover")
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).hover()
+    }
+
+    /// The emoji the system's picker types reaches the reaction: the demo
+    /// inbox sends nothing and says so, which proves the emoji got there.
+    /// Under UI tests the system's picker is not opened (a system window
+    /// that outlives the app); the test types the emoji as it would.
+    private func stepPlusSendsTheChosenEmoji(_ app: XCUIApplication) {
+        open(app, "t7")
+        element(app, "messageHeaderReaction").click()
+        let more = element(app, "reactionPicker.more")
+        XCTAssertTrue(more.appears(timeout: 5))
+        screenshot(app, "t7 reaction picker with the round +")
+        more.click()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5), "the + closes Gmail's picker")
+        Thread.sleep(forTimeInterval: 0.5)
+        app.typeText("😮")
+        let notice = app.staticTexts["Sending is disabled in the demo inbox"]
+        XCTAssertTrue(notice.appears(timeout: 5), "the chosen emoji goes to Add reaction")
     }
 
     private func stepBccHasNoReaction(_ app: XCUIApplication) {
