@@ -321,7 +321,9 @@ extension ThreadDetailToolbar {
         rows.append(.init(title: "Save as Markdown…", symbol: "square.and.arrow.down") {
             model.actions?.saveMarkdown()
         })
-        rows.append(.init(title: "Copy Gmail link", symbol: ThreadRowMenuItem.copyLink.symbol) {
+        // Tooltip as `.help(_:shortcut:)` wrote it (`AppShortcut.help`).
+        rows.append(.init(title: "Copy Gmail link", symbol: ThreadRowMenuItem.copyLink.symbol,
+                          tip: "Copy Gmail link (\(AppShortcut.copyLink.glyphs))") {
             store.copyThreadLink(thread)
         })
         rows.append(.divider)
