@@ -4,8 +4,8 @@ import XCTest
 /// three reaction messages (Sarah 🎉 and 👍, the user 🎉). They are not
 /// shown as messages: their emoji sit under Marcus's message, grouped
 /// with a count. "Add reaction" sits between the star and Reply and opens
-/// the picker: the quick reactions and a round "+" for the system's emoji
-/// picker. The header's icons show Gmail's round background on hover.
+/// the picker: the quick reactions and a round "+" for Gmail's full emoji
+/// picker, in the app. The header's icons show Gmail's round background on hover.
 /// Demo t10 reached the user in Bcc: no reaction there.
 final class EmailReactionsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
@@ -65,7 +65,7 @@ final class EmailReactionsUITests: XCTestCase {
             ("Reactions show under the message, not as messages", stepReactionsUnderTheMessage),
             ("Hover shows Gmail's round background and the tooltip", stepHoverShowsTheCircle),
             ("The picker offers the quick reactions and a round +", stepPickerOpens),
-            ("The + sends the emoji of the system's picker", stepPlusSendsTheChosenEmoji),
+            ("The + opens Gmail's emoji grid and sends the emoji picked", stepPlusOpensTheEmojiGrid),
             ("No reaction where the user is in Bcc", stepBccHasNoReaction),
         ]
         for (name, step) in steps {
@@ -165,24 +165,36 @@ final class EmailReactionsUITests: XCTestCase {
         return false
     }
 
-    /// The emoji the system's picker types reaches the reaction: the demo
-    /// inbox sends nothing and says so, which proves the emoji got there.
-    /// Under UI tests the system's picker is not opened (a system window
-    /// that outlives the app); the test types the emoji as it would.
-    private func stepPlusSendsTheChosenEmoji(_ app: XCUIApplication) {
+    /// Gmail's "+" opens Gmail's own emoji picker, in the page: every emoji
+    /// under Gmail's category headings, with a search field. A click sends
+    /// it; the demo inbox sends nothing and says so, which proves the
+    /// emoji reached Add reaction.
+    private func stepPlusOpensTheEmojiGrid(_ app: XCUIApplication) {
         open(app, "t7")
         element(app, "messageHeaderReaction").click()
         let more = element(app, "reactionPicker.more")
         XCTAssertTrue(more.appears(timeout: 5))
-        screenshot(app, "t7 reaction picker with the round +")
         more.click()
-        XCTAssertTrue(more.waitForNonExistence(timeout: 5), "the + closes Gmail's picker")
-        // The receiver takes the focus once the popover is gone and holds
-        // it for two checks 0.1 s apart.
-        Thread.sleep(forTimeInterval: 1.0)
-        app.typeText("😮")
+        let grid = element(app, "reactionPicker.grid")
+        XCTAssertTrue(grid.appears(timeout: 5), "the + opens the emoji grid")
+        let headings = app.descendants(matching: .any).matching(identifier: "reactionPicker.heading")
+        XCTAssertTrue(headings.firstMatch.appears(timeout: 5))
+        XCTAssertEqual(headings.firstMatch.label, "Smileys & People", "Gmail's first category")
+        XCTAssertGreaterThan(app.descendants(matching: .any)
+            .matching(identifier: "reactionPicker.emoji").count, 9, "a grid of emoji")
+        screenshot(app, "t7 emoji grid")
+        let search = element(app, "reactionPicker.search")
+        XCTAssertTrue(search.exists, "a search field at the top")
+        search.click()
+        search.typeText("face with open mouth")
+        let found = app.descendants(matching: .any).matching(identifier: "reactionPicker.emoji")
+            .matching(NSPredicate(format: "label == %@", "face with open mouth")).firstMatch
+        XCTAssertTrue(found.appears(timeout: 5), "search by name finds 😮")
+        screenshot(app, "t7 emoji grid search")
+        found.click()
+        XCTAssertTrue(grid.waitForNonExistence(timeout: 5), "picking closes the picker")
         let notice = app.staticTexts["Sending is disabled in the demo inbox"]
-        XCTAssertTrue(notice.appears(timeout: 5), "the chosen emoji goes to Add reaction")
+        XCTAssertTrue(notice.appears(timeout: 5), "the emoji goes to Add reaction")
     }
 
     private func stepBccHasNoReaction(_ app: XCUIApplication) {

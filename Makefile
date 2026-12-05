@@ -100,7 +100,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check
+.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -566,6 +566,13 @@ docs-collect:
 
 docs-check:
 	python3 scripts/collect_docs.py --check
+
+# Regenerate the reaction emoji picker's list (DEC-139) from Unicode's
+# emoji-test.txt, downloaded by hand from
+# https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt
+emoji-catalog:
+	@test -n "$(EMOJI_TEST)" || { echo "usage: make emoji-catalog EMOJI_TEST=path/to/emoji-test.txt"; exit 1; }
+	python3 scripts/gen_emoji_catalog.py "$(EMOJI_TEST)"
 
 # Unit tests of the Python scripts: the CI guards in .github/scripts and the
 # MCP helpers in scripts/. The helpers run with HOME in the git-ignored build

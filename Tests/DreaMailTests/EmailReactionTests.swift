@@ -317,6 +317,34 @@ final class EmailReactionTests: XCTestCase {
         XCTAssertTrue(text.contains("\r\nTo: alias@example.com, marcus@example.com\r\n"), text)
     }
 
+    // MARK: - Gmail's full emoji picker (DEC-139)
+
+    func testEmojiCatalogHasGmailsCategoriesAndOnlySendableEmoji() {
+        XCTAssertEqual(EmojiCatalog.groups.map(\.title),
+                       ["Smileys & People", "Animals & Nature", "Food & Drink", "Activity",
+                        "Travel & Places", "Objects", "Symbols", "Flags"])
+        XCTAssertTrue(EmojiCatalog.groups.allSatisfy { !$0.emoji.isEmpty })
+        let all = EmojiCatalog.groups.flatMap(\.emoji)
+        XCTAssertGreaterThan(all.count, 1_800)
+        XCTAssertEqual(Set(all.map(\.emoji)).count, all.count, "each emoji once")
+        XCTAssertEqual(all.first?.emoji, "😀")
+        for item in all {
+            XCTAssertTrue(EmailReaction.isSingleEmoji(item.emoji), "\(item.name) is sendable")
+            XCTAssertFalse(item.emoji.unicodeScalars.contains { (0x1F3FB...0x1F3FF).contains($0.value) },
+                           "no skin-tone variant: \(item.name)")
+        }
+        XCTAssertTrue(EmojiCatalog.groups[7].emoji.contains { $0.name == "flag: Italy" })
+        XCTAssertTrue(MailStore.quickReactions.allSatisfy { quick in all.contains { $0.emoji == quick } })
+    }
+
+    func testEmojiSearchMatchesEveryWordOfTheName() {
+        XCTAssertEqual(EmojiCatalog.search("face with open mouth").map(\.emoji).first, "😮")
+        XCTAssertTrue(EmojiCatalog.search("  OPEN   mouth ").contains { $0.emoji == "😮" })
+        XCTAssertTrue(EmojiCatalog.search("pinata").contains { $0.emoji == "🪅" }, "accents ignored")
+        XCTAssertEqual(EmojiCatalog.search(""), [])
+        XCTAssertEqual(EmojiCatalog.search("no such emoji name"), [])
+    }
+
     // MARK: - Parser, list and reading pane (app code)
 
     func testParserRecordsAReactionOnlyWithOneInReplyTo() throws {

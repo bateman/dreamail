@@ -2156,9 +2156,6 @@ struct MessageCard: View {
     @State private var menuSheet: MenuSheet?
     // Full FROM/TO/CC rows ("Show more"); compact by default.
     @State private var recipientsExpanded = false
-    /// Bumped by the reaction picker's "+": arms the receiver of the
-    /// system's emoji picker (`EmojiPaletteReceiver`).
-    @State private var emojiPaletteRequest = 0
     /// Last height the HTML body reported for this card; nil until the
     /// first report (see `MessageBodyHeight`).
     @State private var measuredHTMLHeight: CGFloat?
@@ -2841,15 +2838,7 @@ struct MessageCard: View {
         .accessibilityHint(unavailable?.help ?? "")
         .accessibilityIdentifier("messageHeaderReaction")
         .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
-            ReactionPicker(onPick: react) {
-                store.reactionPickerMessageId = nil
-                emojiPaletteRequest += 1
-            }
-        }
-        .background {
-            EmojiPaletteReceiver(request: emojiPaletteRequest, onEmoji: react)
-                .frame(width: 1, height: 1)
-                .allowsHitTesting(false)
+            ReactionPicker(onPick: react)
         }
     }
 
@@ -4083,14 +4072,22 @@ private extension View {
     }
 }
 
-/// The emoji picker of "Add reaction" (DEC-133), as Gmail's: the quick
-/// reactions, then a round "+" that opens the system's emoji picker
-/// (`onMore`); the emoji chosen there is sent as the reaction.
+/// The emoji picker of "Add reaction" (DEC-133, DEC-139), as Gmail's: the
+/// quick reactions, then a round "+" that turns the popover into Gmail's
+/// full picker, in the app (`EmojiGridPicker`).
 private struct ReactionPicker: View {
     let onPick: (String) -> Void
-    let onMore: () -> Void
+    @State private var showsAll = false
 
     var body: some View {
+        if showsAll {
+            EmojiGridPicker(onPick: onPick)
+        } else {
+            quickReactions
+        }
+    }
+
+    private var quickReactions: some View {
         HStack(spacing: 4) {
             ForEach(MailStore.quickReactions, id: \.self) { emoji in
                 Button {
@@ -4103,11 +4100,12 @@ private struct ReactionPicker: View {
                 }
                 .buttonStyle(.plain)
                 .hoverCircle(diameter: 34)
-                .help(emoji)
                 .accessibilityLabel(emoji)
                 .accessibilityIdentifier("reactionPicker.quick")
             }
-            Button(action: onMore) {
+            Button {
+                showsAll = true
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -4123,5 +4121,79 @@ private struct ReactionPicker: View {
             .accessibilityIdentifier("reactionPicker.more")
         }
         .padding(8)
+    }
+}
+
+/// Gmail's full emoji picker: a search field over every emoji, grouped by
+/// category under Gmail's headings (`EmojiCatalog`). A click sends the
+/// emoji as the reaction, as a quick one.
+private struct EmojiGridPicker: View {
+    let onPick: (String) -> Void
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private static let columns = Array(repeating: GridItem(.fixed(32), spacing: 2), count: 9)
+
+    var body: some View {
+        VStack(spacing: 6) {
+            TextField("Search emoji", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .accessibilityIdentifier("reactionPicker.search")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6, pinnedViews: .sectionHeaders) {
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        ForEach(EmojiCatalog.groups) { group in
+                            section(group.title, group.emoji)
+                        }
+                    } else {
+                        let found = EmojiCatalog.search(query)
+                        if found.isEmpty {
+                            Text("No emoji found")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 20)
+                        } else {
+                            section("Search results", found)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("reactionPicker.grid")
+        }
+        .padding(8)
+        .frame(width: 9 * 34 + 16, height: 340)
+        .onAppear { searchFocused = true }
+    }
+
+    private func section(_ title: String, _ emoji: [EmojiCatalog.Emoji]) -> some View {
+        Section {
+            LazyVGrid(columns: Self.columns, spacing: 2) {
+                ForEach(emoji) { item in
+                    Button {
+                        onPick(item.emoji)
+                    } label: {
+                        Text(verbatim: item.emoji)
+                            .font(.system(size: 22))
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverCircle(diameter: 34)
+                    .help(item.name)
+                    .accessibilityLabel(item.name)
+                    .accessibilityIdentifier("reactionPicker.emoji")
+                }
+            }
+        } header: {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                .background(.background)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("reactionPicker.heading")
+        }
     }
 }

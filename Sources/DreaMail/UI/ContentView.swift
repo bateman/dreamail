@@ -1400,13 +1400,6 @@ private extension ContentView {
             guard let store else { return event }
             // Settings is capturing a key for rebinding — don't run shortcuts.
             if store.keyBindings.capturing { return event }
-            // The reaction picker's "+" (DEC-139): an emoji goes to the
-            // armed receiver of the system's emoji picker; any other key
-            // disarms it and runs as usual.
-            if let receiver = event.window?.firstResponder as? EmojiInputView,
-               receiver.takes(event) {
-                return event
-            }
             // Any sheet or alert is up (new label, Organize Labels, filter,
             // signature, default-mail prompt, label menu dialogs, the "l"
             // picker's "Create new"...): its keys, Esc included, belong to
