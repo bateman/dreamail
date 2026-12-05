@@ -182,6 +182,10 @@ final class EmailReactionsUITests: XCTestCase {
         XCTAssertEqual(headings.firstMatch.label, "Smileys & People", "Gmail's first category")
         XCTAssertGreaterThan(app.descendants(matching: .any)
             .matching(identifier: "reactionPicker.emoji").count, 9, "a grid of emoji")
+        // The right-hand column stays clear of the vertical scroll bar.
+        let emoji = app.descendants(matching: .any).matching(identifier: "reactionPicker.emoji")
+        let rightmost = (0..<9).map { emoji.element(boundBy: $0).frame.maxX }.max() ?? 0
+        XCTAssertLessThanOrEqual(rightmost, grid.frame.maxX - 12, "no emoji under the scroll bar")
         screenshot(app, "t7 emoji grid")
         let search = element(app, "reactionPicker.search")
         XCTAssertTrue(search.exists, "a search field at the top")
