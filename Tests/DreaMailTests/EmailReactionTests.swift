@@ -268,14 +268,28 @@ final class EmailReactionTests: XCTestCase {
         XCTAssertEqual(unavailable(bccViaForward), .bcc, "a Bcc to the forwarding address")
     }
 
-    /// Gmail's help: "The email comes from an alias" blocks a reaction; the
-    /// account's own messages take one.
+    /// The account's own messages take a reaction, and so does one sent
+    /// from an alias: Gmail web allows it (DEC-140, correcting DEC-139).
     func testOwnMessages() {
         XCTAssertNil(unavailable(message("a", from: "Alex <YOU@example.com>", to: "marcus@example.com")))
-        XCTAssertEqual(unavailable(message("a", from: "Alex <alias@example.com>", to: "marcus@example.com")),
-                       .fromAlias)
-        XCTAssertEqual(unavailable(message("a", from: "Alex <alias@example.com>", to: "you@example.com")),
-                       .fromAlias)
+        let sent = "SENT INBOX"
+        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "marcus@example.com",
+                                         labels: sent)))
+        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "you@example.com")))
+        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "alex@other.example",
+                                         labels: sent)),
+                     "from an alias to another address of the user")
+    }
+
+    /// Without Gmail's SENT label a message from an alias (shared with
+    /// others, or forged) takes everyone else's checks: a Bcc copy stays
+    /// blocked, so a reaction never reveals the Bcc.
+    func testAliasMessageNotSentByTheUserKeepsTheChecks() {
+        XCTAssertEqual(unavailable(message("a", from: "Sales <alias@example.com>", to: "client@example.com")),
+                       .bcc)
+        var replyTo = message("a", from: "Sales <alias@example.com>", to: "you@example.com")
+        replyTo.replyToHeader = "desk@example.com"
+        XCTAssertEqual(unavailable(replyTo), .replyToDiffers)
     }
 
     // MARK: - Who the reaction goes to
@@ -296,6 +310,22 @@ final class EmailReactionTests: XCTestCase {
         XCTAssertEqual(recipients(message("a", from: "Alex <you@example.com>",
                                           to: "Marcus <marcus@example.com>", cc: "sarah@example.com")),
                        .init(to: ["marcus@example.com"], cc: ["sarah@example.com"]))
+    }
+
+    /// As Reply all: a message from an alias has the alias in To, then its
+    /// recipients, each once; one from the account itself goes to its
+    /// recipients only.
+    func testReactionToAnAliasMessageHoldsTheAlias() {
+        let toOther = message("a", from: "Alex <alias@example.com>", to: "Alex <alex@other.example>")
+        XCTAssertEqual(recipients(toOther), .init(to: ["alias@example.com", "alex@other.example"], cc: []))
+        let toAll = message("a", from: "Alex <alias@example.com>", to: "alex@other.example, ALIAS@example.com",
+                            cc: "sarah@example.com, alex@other.example")
+        XCTAssertEqual(recipients(toAll), .init(to: ["alias@example.com", "alex@other.example"],
+                                                cc: ["sarah@example.com"]))
+        XCTAssertEqual(recipients(message("a", from: "Alex <alias@example.com>", to: "you@example.com")),
+                       .init(to: ["alias@example.com"], cc: []), "to the account itself")
+        XCTAssertEqual(recipients(message("a", from: "Alex <you@example.com>", to: "alex@other.example")),
+                       .init(to: ["alex@other.example"], cc: []), "the account's own message")
     }
 
     /// Another linked account is just another person: its message gets the
