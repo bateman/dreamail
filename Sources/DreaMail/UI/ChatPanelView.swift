@@ -357,7 +357,8 @@ private struct ChatRow: View {
 
     @ViewBuilder private var avatar: some View {
         if space.kind == .directMessage {
-            AccountAvatarView(name: ChatText.line(space.displayName), key: space.name,
+            // Keyed by the person: the same initial color as in their messages.
+            AccountAvatarView(name: ChatText.line(space.displayName), key: space.dmUser ?? space.name,
                               size: 32, photo: photo, decorative: true)
         } else {
             Image(systemName: space.kind == .space ? "number" : "person.2.fill")
