@@ -201,6 +201,17 @@ final class SidebarToggleUITests: XCTestCase {
             }
         }
         XCTAssertFalse(others.isEmpty, "\(state): other toolbar items to compare with")
+        // The view's title, and so the glyph before it, comes after the
+        // button. The glyph is hidden from accessibility: with three panes it
+        // came first and pushed the button 56 pt from the window buttons (CI
+        // run 47451220214), which the gap check above catches.
+        let title = window.staticTexts.matching(NSPredicate(format: "label == 'Inbox' OR value == 'Inbox'"))
+            .allElementsBoundByIndex.first { $0.exists && abs($0.frame.midY - lights.midY) < 20 }
+        XCTAssertNotNil(title, "\(state): the view's title in the toolbar")
+        if let title {
+            XCTAssertGreaterThanOrEqual(title.frame.minX, button.maxX,
+                                        "\(state): the title must come after the button (title \(title.frame))")
+        }
         XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
     }
 

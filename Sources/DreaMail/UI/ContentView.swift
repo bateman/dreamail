@@ -415,13 +415,14 @@ struct ContentView: View {
         .toolbar {
             // Our own sidebar toggle: the system one (removed on the sidebar
             // column, `sidebarColumn`) has a fixed tooltip without ⌃⌘S.
-            // Sidebar hidden: here, at the leading edge of the first visible
-            // column, right after the window buttons, where the system
-            // toggle sits in that state. Sidebar shown: at the trailing edge
-            // of the sidebar column (`sidebarColumn`); as a root item it
-            // went to the list column, beside the view's title (owner's
-            // report after #232).
-            if layoutMode != .threadFocus, sidebarHidden {
+            // Sidebar hidden, a conversation in place of the list (compact):
+            // here, at the leading edge, right after the window buttons,
+            // where the system toggle sits in that state. With the list
+            // shown it is the list column's first item (`listColumnWithSearch`).
+            // Sidebar shown: at the trailing edge of the sidebar column
+            // (`sidebarColumn`); as a root item it went to the list column,
+            // beside the view's title (owner's report after #232).
+            if layoutMode == .compactDetail, sidebarHidden {
                 // No shared capsule: it painted over the rail's top band
                 // (TopBandSeamUITests).
                 ToolbarItem(placement: .navigation) { sidebarToggleButton }
@@ -1162,6 +1163,32 @@ struct ContentView: View {
             trailingButtons: layoutMode == .list ? paneButtons : nil,
             fillsColumn: layoutMode == .threePane))
             .background(ToolbarSeparatorHider().accessibilityHidden(true))
+            .toolbar {
+                // Sidebar hidden: the column's first item, right after the
+                // window buttons. In the same builder as the glyph, so it
+                // comes first by declaration order: as a root item it came
+                // after the glyph with three panes (CI run 47451220214).
+                if sidebarHidden {
+                    ToolbarItem(placement: .navigation) { sidebarToggleButton }
+                        .pmHideSharedBackground()
+                }
+                // View glyph next to the title: the filled form, as on the
+                // selected sidebar row, in the same neutral tint. Shared
+                // glass is hidden so it stays a bare icon: no capsule, no
+                // scroll-edge flicker with the detail nav trio. Thread lists
+                // only, as before (not Scheduled or Outbox).
+                if store.selectedView != .scheduled, store.selectedView != .outbox {
+                    ToolbarItem(placement: .navigation) {
+                        // While searching, no folder stays as context (as
+                        // Gmail web): the search covers all mail except Trash
+                        // and Spam.
+                        Image(systemName: store.isSearchActive ? "magnifyingglass" : store.selectedView.selectedIcon)
+                            .foregroundStyle(.mailIcon(selected: false))
+                            .accessibilityHidden(true)
+                    }
+                    .pmHideSharedBackground()
+                }
+            }
     }
 
     @ViewBuilder

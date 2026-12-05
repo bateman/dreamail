@@ -95,8 +95,16 @@ final class AppShortcutTooltipTests: XCTestCase {
                                   + "                    ToolbarSpacer(.flexible)\n"
                                   + "                    ToolbarItem { sidebarToggleButton }\n"),
                       "shown, the button is the sidebar column's trailing item")
-        XCTAssertTrue(ui.contains("if layoutMode != .threadFocus, sidebarHidden {\n"),
-                      "hidden, the root toolbar shows it instead: one button at a time")
+        XCTAssertTrue(ui.contains("if layoutMode == .compactDetail, sidebarHidden {\n"),
+                      "hidden, a conversation in place of the list: the root toolbar shows it")
+        // Hidden, the list shown: the list column's first item, declared
+        // before the view glyph in the same builder.
+        let column = try XCTUnwrap(ui.range(of: "private var listColumnWithSearch: some View {"))
+        let rest = ui[column.upperBound...]
+        let button = try XCTUnwrap(rest.range(of: "if sidebarHidden {\n"
+                                              + "                    ToolbarItem(placement: .navigation) { sidebarToggleButton }"))
+        let glyph = try XCTUnwrap(rest.range(of: "store.selectedView.selectedIcon"))
+        XCTAssertLessThan(button.lowerBound, glyph.lowerBound, "the button before the view glyph")
         XCTAssertTrue(ui.contains("            .toolbar(removing: .sidebarToggle)\n"
                                   + "            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)"),
                       "the sidebar column drops the system toggle, the column width outermost")
