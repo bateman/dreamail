@@ -83,10 +83,10 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         let app = launch()
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
-        let row = app.descendants(matching: .any)
+        let threadRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
-        XCTAssertTrue(row.appears(timeout: 10))
-        row.click()
+        XCTAssertTrue(threadRow.appears(timeout: 10))
+        threadRow.click()
         // More is a toolbar button as its neighbours (it opens an NSMenu).
         let more = app.toolbars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More button")
@@ -118,7 +118,7 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         // items of the same names (Snooze, Move to…). A closed menu's items
         // have an empty frame (run 47507985966: "Move to…" read as
         // `menuAction:` with an empty frame), so take the one on screen.
-        func row(_ name: String) -> XCUIElement {
+        func menuRow(_ name: String) -> XCUIElement {
             let all = app.menuItems.matching(NSPredicate(
                 format: "label == %@ OR title == %@", name, name))
             return all.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? all.firstMatch
@@ -130,7 +130,7 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         let deadline = Date().addingTimeInterval(15)
         repeat {
             more.click()
-            opened = UITestWait.until(2) { !row("Copy as Markdown").frame.isEmpty }
+            opened = UITestWait.until(2) { !menuRow("Copy as Markdown").frame.isEmpty }
             if !opened { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
         } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
@@ -148,7 +148,7 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         // icons the titles start at the item's edge, each after its own words.
         var titleStarts: [String: CGFloat] = [:]
         for name in names {
-            let item = row(name)
+            let item = menuRow(name)
             XCTAssertTrue(item.exists && !item.frame.isEmpty, "\(name) is in the menu")
             let runs = inkRuns(item).filter { $0.lowerBound >= 4 }
             XCTAssertGreaterThanOrEqual(runs.count, 2, "\(name): an icon, then the title; marks at \(runs)")
