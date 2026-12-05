@@ -233,6 +233,7 @@ struct ThreadDetailToolbar: ViewModifier {
                     // keyboard (read, snooze) plus spam / open-in-Gmail. Always
                     // multi-item so the chevron never looks like a one-action menu.
                     Menu {
+                        Group {
                         // Hide when only one non-draft message (drafts are excluded
                         // from the package — counting them would falsely enable this).
                         if ForwardComposer.forwardableMessages(messages).count > 1,
@@ -357,11 +358,42 @@ struct ThreadDetailToolbar: ViewModifier {
                         } label: {
                             Label("Open in Gmail", systemImage: "safari")
                         }
+                        }
+                        // macOS menus draw a Label's icon only with this.
+                        .labelStyle(.titleAndIcon)
                     } label: {
-                        Label("More", systemImage: "ellipsis")
+                        // Gmail's "⋮", no chevron. Only the image is rotated (a
+                        // ready-made template image, as `LabelMenuButton`): a
+                        // rotated view made the button a custom view of 30×28,
+                        // not the toolbar item of its neighbours.
+                        Label { Text("More") } icon: { Image(nsImage: VerticalEllipsis.image) }
                     }
+                    .menuIndicator(.hidden)
+                    .accessibilityIdentifier("toolbar.more")
                     .help("More actions")
                 }
             }
     }
+}
+
+/// The "ellipsis" symbol turned a quarter, as a template image the toolbar
+/// tints and sizes like its other symbols.
+enum VerticalEllipsis {
+    static let image: NSImage = {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) else { return NSImage() }
+        let size = NSSize(width: symbol.size.height, height: symbol.size.width)
+        let turned = NSImage(size: size, flipped: false) { rect in
+            let t = NSAffineTransform()
+            t.translateX(by: rect.midX, yBy: rect.midY)
+            t.rotate(byDegrees: 90)
+            t.concat()
+            symbol.draw(in: NSRect(x: -symbol.size.width / 2, y: -symbol.size.height / 2,
+                                   width: symbol.size.width, height: symbol.size.height))
+            return true
+        }
+        turned.isTemplate = true
+        return turned
+    }()
 }
