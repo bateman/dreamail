@@ -103,7 +103,7 @@ final class AppShortcutTooltipTests: XCTestCase {
         let rest = ui[column.upperBound...]
         let button = try XCTUnwrap(rest.range(of: "if sidebarHidden {\n"
                                               + "                    ToolbarItem(placement: .navigation) { sidebarToggleButton }"))
-        let glyph = try XCTUnwrap(rest.range(of: "store.selectedView.selectedIcon"))
+        let glyph = try XCTUnwrap(rest.range(of: "ListFolderGlyph()"))
         XCTAssertLessThan(button.lowerBound, glyph.lowerBound, "the button before the view glyph")
         XCTAssertTrue(ui.contains("            .toolbar(removing: .sidebarToggle)\n"
                                   + "            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)"),

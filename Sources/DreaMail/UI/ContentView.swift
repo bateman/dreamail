@@ -1172,21 +1172,13 @@ struct ContentView: View {
                     ToolbarItem(placement: .navigation) { sidebarToggleButton }
                         .pmHideSharedBackground()
                 }
-                // View glyph next to the title: the filled form, as on the
-                // selected sidebar row, in the same neutral tint. Shared
-                // glass is hidden so it stays a bare icon: no capsule, no
-                // scroll-edge flicker with the detail nav trio. Thread lists
-                // only, as before (not Scheduled or Outbox).
+                // The view glyph next to the title (`ListFolderGlyph`).
+                // Shared glass is hidden so it stays a bare icon: no capsule,
+                // no scroll-edge flicker with the detail nav trio. Thread
+                // lists only, as before (not Scheduled or Outbox).
                 if store.selectedView != .scheduled, store.selectedView != .outbox {
-                    ToolbarItem(placement: .navigation) {
-                        // While searching, no folder stays as context (as
-                        // Gmail web): the search covers all mail except Trash
-                        // and Spam.
-                        Image(systemName: store.isSearchActive ? "magnifyingglass" : store.selectedView.selectedIcon)
-                            .foregroundStyle(.mailIcon(selected: false))
-                            .accessibilityHidden(true)
-                    }
-                    .pmHideSharedBackground()
+                    ToolbarItem(placement: .navigation) { ListFolderGlyph() }
+                        .pmHideSharedBackground()
                 }
             }
     }

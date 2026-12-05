@@ -504,6 +504,21 @@ struct ThreadListView: View {
     private var multiSelectBar: some View { SelectionBar() }
 }
 
+/// The view glyph next to the list column's title: the filled form, as on
+/// the selected sidebar row, in the same neutral tint. ContentView declares
+/// it (`listColumnWithSearch`), after the sidebar button in the same toolbar.
+struct ListFolderGlyph: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        // While searching, no folder stays as context (as Gmail web): the
+        // search covers all mail except Trash and Spam.
+        Image(systemName: store.isSearchActive ? "magnifyingglass" : store.selectedView.selectedIcon)
+            .foregroundStyle(.mailIcon(selected: false))
+            .accessibilityHidden(true)
+    }
+}
+
 /// The bulk bar above the list while rows are checked: "N selected", "esc to
 /// clear", the actions (`SelectionBarState.actions`, Gmail's order) and the
 /// close button. When the column is too narrow the hint goes first, then the
