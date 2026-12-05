@@ -280,18 +280,19 @@ final class ChatPanelUITests: XCTestCase {
         openPanel(app)
         element(app, "chatPanel.row.spaces/demoCy").click()
         XCTAssertTrue(element(app, "chatPanel.images").waitForExistence(timeout: 5), "the image grid shows")
-        let tiles = app.descendants(matching: .any).matching(identifier: "chatPanel.image")
+        let tiles = app.buttons.matching(identifier: "chatPanel.image")
         XCTAssertEqual(tiles.count, 2, "two thumbnails")
         let first = tiles.element(boundBy: 0), second = tiles.element(boundBy: 1)
         for tile in [first, second] {
             let shown = NSPredicate(format: "value == %@", "Shown")
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: tile)],
                                           timeout: 10), .completed, "the thumbnail loaded: \(tile.label)")
-            XCTAssertTrue(panel(app).frame.contains(tile.frame), "inside the card")
         }
-        XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 1, "side by side")
-        XCTAssertEqual(first.frame.size.width, second.frame.size.width, accuracy: 1)
-        XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX + 1)
+        let card = panel(app).frame, a = first.frame, b = second.frame
+        XCTAssertTrue(card.contains(a) && card.contains(b), "inside the card: \(card) \(a) \(b)")
+        XCTAssertEqual(a.minY, b.minY, accuracy: 1, "side by side")
+        XCTAssertEqual(a.width, b.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(a.maxX, b.minX + 1, "\(a) \(b)")
         XCTAssertEqual(first.label, "Image, lake.png")
 
         let file = element(app, "chatPanel.file")
@@ -304,9 +305,10 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-images-and-files")
 
         first.click()
-        let viewer = app.windows.matching(NSPredicate(format: "title CONTAINS %@", "lake.png")).firstMatch
+        // The system panel names itself, not the file.
+        let viewer = app.windows.matching(NSPredicate(format: "title == %@", "Quick Look")).firstMatch
         XCTAssertTrue(viewer.waitForExistence(timeout: 10), "Quick Look shows the image")
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let shot = XCTAttachment(screenshot: viewer.screenshot())
         shot.name = "chat-image-viewer"
         shot.lifetime = .keepAlways
         add(shot)

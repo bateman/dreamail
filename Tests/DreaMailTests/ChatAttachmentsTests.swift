@@ -1,4 +1,6 @@
 import GRDB
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 /// Google Chat images and files (DEC-144): decoding, the media.download
@@ -26,7 +28,8 @@ final class ChatAttachmentsTests: XCTestCase {
        "attachmentDataRef":{"resourceName":"../../etc"}},
       {"contentName":"odd.bin","source":"SOURCE_UNSPECIFIED"}
      ],
-     "attachedGifs":[{"uri":"https://media.example.com/cat.gif"},{"uri":"http://media.example.com/dog.gif"}]}
+     "attachedGifs":[{"uri":"https://media.example.com/cat.gif"},{"uri":"http://media.example.com/dog.gif"},
+                     {"uri":"https://media.example.com/cat.gif"}]}
     """#
 
     private func decoded() throws -> GChatMessage {
@@ -148,6 +151,30 @@ final class ChatAttachmentsTests: XCTestCase {
                      "a PDF is no image")
         let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#.utf8)
         XCTAssertNil(ChatAttachments.thumbnail(svg))
+        // Only signatures the rule names reach ImageIO: a TIFF does not;
+        // HEIC, as iPhones send, does.
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
+        let cg = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        func encode(_ type: UTType) -> Data? {
+            let out = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
+            CGImageDestinationAddImage(dest, cg, nil)
+            return CGImageDestinationFinalize(dest) ? out as Data : nil
+        }
+        XCTAssertNil(ChatAttachments.thumbnail(try XCTUnwrap(encode(.tiff))), "TIFF refused")
+        if let heic = encode(.heic) {
+            XCTAssertNotNil(ChatAttachments.thumbnail(heic), "HEIC accepted")
+        }
+    }
+
+    func testARiskyNameIsNeverAnImage() throws {
+        let json = #"""
+        {"name":"spaces/A/messages/2","createTime":"2026-12-01T10:00:00Z","attachment":[
+         {"contentName":"run.command","contentType":"image/png","source":"UPLOADED_CONTENT",
+          "attachmentDataRef":{"resourceName":"spaces/A/attachments/R"}}]}
+        """#
+        let message = try JSONDecoder().decode(GChatMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(ChatAttachments.extract(message).attachments.map(\.kind), [.file], "its card warns first")
     }
 
     /// A message with an image, cached.

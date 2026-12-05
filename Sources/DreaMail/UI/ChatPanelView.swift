@@ -596,8 +596,12 @@ private struct ChatPanelMessageRow: View {
                     .frame(maxWidth: side, maxHeight: side * 0.75, alignment: .leading)
                     .clipShape(shape)
             } else {
-                Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: side, height: side).clipShape(shape)
+                // An overlay hidden from accessibility: the filled image is
+                // wider than the tile, and its frame must not be the tile's.
+                Color.clear.frame(width: side, height: side)
+                    .overlay(Image(nsImage: image).resizable().scaledToFill().accessibilityHidden(true))
+                    .clipShape(shape)
+                    .contentShape(shape)
             }
         } else {
             shape.fill(Color.secondary.opacity(0.12))

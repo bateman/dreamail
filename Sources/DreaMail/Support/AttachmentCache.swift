@@ -96,7 +96,8 @@ enum AttachmentCache {
             try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ancestor.path)
             ancestor.deleteLastPathComponent()
         }
-        try data.write(to: url, options: .atomic)
+        // Off the main actor: a Chat file can be 200 MB.
+        try await Task.detached(priority: .userInitiated) { try data.write(to: url, options: .atomic) }.value
         // Owner-only before the file leaves our hands. A same-user process
         // could still swap bytes between this validation and LaunchServices'
         // open (inherent temp-file race); user-only perms plus the quarantine

@@ -57,7 +57,9 @@ enum ChatAttachments {
             case "UPLOADED_CONTENT":
                 item = attachment.attachmentDataRef?.resourceName
                     .flatMap { (try? ChatClient.mediaRequest(resourceName: $0, maxBytes: 1)) != nil ? $0 : nil }
-                    .map { ChatAttachment(kind: isImageType(type) ? .image : .file,
+                    // A risky name stays a file: its card warns before opening.
+                    .map { ChatAttachment(kind: isImageType(type) && !MessageParser.isRiskyAttachmentFilename(name)
+                                            ? .image : .file,
                                           name: name.isEmpty ? "Attachment" : name, contentType: type, ref: $0) }
             case "DRIVE_FILE":
                 item = attachment.driveDataRef?.driveFileId
@@ -67,6 +69,8 @@ enum ChatAttachments {
             default:
                 item = nil
             }
+            // The same file twice shows once (the views key on it).
+            if let item, out.contains(item) { continue }
             if let item, out.count < maxPerMessage {
                 out.append(item)
             } else {
@@ -75,7 +79,8 @@ enum ChatAttachments {
         }
         for gif in message.attachedGifs ?? [] {
             guard out.count < maxPerMessage, let uri = gif.uri, let url = URL(string: uri),
-                  RemoteImageFetchPolicy.isAllowedRequestURL(url) else { continue }
+                  RemoteImageFetchPolicy.isAllowedRequestURL(url),
+                  !out.contains(where: { $0.ref == url.absoluteString }) else { continue }
             out.append(ChatAttachment(kind: .gif, name: "GIF", contentType: "image/gif", ref: url.absoluteString))
         }
         return (out, others)
@@ -113,22 +118,40 @@ enum ChatAttachments {
         return ext.isEmpty ? "File" : ext.uppercased() + " file"
     }
 
+    /// Pixels a thumbnail is made from at most (a full decode of a larger
+    /// image would take hundreds of MB).
+    static let maxPixels = 25_000_000
+
+    /// JPEG, PNG, GIF and WebP by their signature (the remote-image rule),
+    /// and HEIC/HEIF, which iPhones send, by its `ftyp` brand.
+    static func magicType(_ data: Data) -> String? {
+        if let type = RemoteImageFetchPolicy.magicType(data) { return type }
+        let b = [UInt8](data.prefix(12))
+        guard b.count == 12, b[4..<8].elementsEqual(Array("ftyp".utf8)) else { return nil }
+        let brand = String(decoding: b[8..<12], as: UTF8.self)
+        return ["heic", "heix", "heim", "heis", "mif1", "msf1"].contains(brand) ? UTType.heic.identifier : nil
+    }
+
     /// The bytes a thumbnail is made of, checked and re-encoded: ImageIO must
     /// read them as an image of sane size (`RemoteImageFetchPolicy`'s
     /// limits, read from the header before any decode), downscaled to
     /// `side` pixels. JPEG, or PNG where there is transparency. Nil for
     /// anything else. Call off the main actor.
     static func thumbnail(_ data: Data, side: Int = thumbnailSide) -> (data: Data, mimeType: String)? {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        // Only the formats the leading bytes declare reach ImageIO, and
+        // ImageIO must agree: a sender's file never picks another decoder.
+        guard let declared = magicType(data) else { return nil }
+        let options = [kCGImageSourceShouldCache: false,
+                       kCGImageSourceTypeIdentifierHint: declared] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options),
               let typeId = CGImageSourceGetType(source) as String?,
-              let type = UTType(typeId), type.conforms(to: .image), !type.conforms(to: .svg),
+              typeId == declared || (declared == UTType.heic.identifier && typeId == UTType.heif.identifier),
               let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0,
               max(width, height) <= RemoteImageFetchPolicy.maxDimension,
-              width * height <= RemoteImageFetchPolicy.maxPixels else { return nil }
+              width * height <= maxPixels else { return nil }
         let thumbOptions = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                             kCGImageSourceCreateThumbnailWithTransform: true,
                             kCGImageSourceShouldCacheImmediately: true,

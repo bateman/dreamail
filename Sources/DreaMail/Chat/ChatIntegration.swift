@@ -294,6 +294,7 @@ final class ChatIntegration {
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
+            _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:
             skipRound(accountId)

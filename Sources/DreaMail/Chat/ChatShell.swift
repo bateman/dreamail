@@ -260,6 +260,8 @@ final class ChatShell {
     /// The images shown, by `imageKey`; in memory only (the cache keeps
     /// them on disk, encrypted).
     var images: [String: NSImage] = [:]
+    /// When an image last failed to load, by `imageKey`.
+    @ObservationIgnored var failedImages: [String: Date] = [:]
     /// How often the user reacted with each emoji here: the hover bar's
     /// quick reactions. Kept in the defaults, except in the demo.
     var reactionUsage: [String: Int] {
@@ -329,6 +331,7 @@ final class ChatShell {
         reactionNotice = reactionNotice.filter { !mine($0.key) }
         reactionDetails = [:]
         images = [:]
+        failedImages = [:]
     }
 
     var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
@@ -694,7 +697,10 @@ extension ChatShell {
 
 extension ChatShell {
     /// Images kept in memory at most; past it they are read again.
-    static let maxShownImages = 300
+    static let maxShownImages = 60
+    /// An image that failed is not asked for again before this: a refused
+    /// or too large one would be downloaded each time its row shows.
+    static let imageRetryAfter: TimeInterval = 300
 
     static func imageKey(_ message: ChatMessageItem, _ attachment: ChatAttachment) -> String {
         message.id + "|" + attachment.ref
@@ -705,7 +711,9 @@ extension ChatShell {
     /// transport.
     func loadImage(_ attachment: ChatAttachment, of message: ChatMessageItem, in id: String) async {
         let key = Self.imageKey(message, attachment)
-        guard attachment.isImage, images[key] == nil, let space = space(id) else { return }
+        guard attachment.isImage, images[key] == nil,
+              Date().timeIntervalSince(failedImages[key] ?? .distantPast) > Self.imageRetryAfter,
+              let space = space(id) else { return }
         let name = ChatReactions.messageName(message.id, space: space.name)
         var data: Data?
         if let integration {
@@ -715,7 +723,10 @@ extension ChatShell {
                                                       transport: transport) {
             data = await Task.detached(priority: .utility) { ChatAttachments.thumbnail(raw)?.data }.value
         }
-        guard let data, let image = NSImage(data: data) else { return }
+        guard let data, let image = NSImage(data: data) else {
+            if !Task.isCancelled { failedImages[key] = Date() }
+            return
+        }
         // shortcut: drops them all past the cap; an LRU if scrolling long
         // conversations ever shows it.
         if images.count >= Self.maxShownImages { images = [:] }
