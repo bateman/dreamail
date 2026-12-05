@@ -57,7 +57,8 @@ def strip_swift(text: str, keep_strings: bool = False) -> str:
 
     Newlines are kept, so offsets map to the same line numbers. Handles
     `//`, nested `/* */`, "…", multi-line \"\"\"…\"\"\" and raw #"…"#
-    literals. Interpolations inside strings go with the string.
+    literals. Interpolations stay code: `"\\(a == "X" ? b : c)"` keeps `a`, `b`
+    and `c` and blanks "X".
     """
     out: list[str] = []
     i, n = 0, len(text)
@@ -87,32 +88,76 @@ def strip_swift(text: str, keep_strings: bool = False) -> str:
             hashes = 0
             while i + hashes < n and text[i + hashes] == "#":
                 hashes += 1
-            start = i + hashes
-            if start >= n or text[start] != '"':
-                out.append(text[i:start] if hashes else c)
-                i = start if hashes else i + 1
+            if i + hashes >= n or text[i + hashes] != '"':
+                out.append(text[i:i + hashes] if hashes else c)
+                i = i + hashes if hashes else i + 1
                 continue
-            triple = text.startswith('"""', start)
-            quote = '"""' if triple else '"'
-            closing = quote + "#" * hashes
-            j = start + len(quote)
-            while j < n:
-                if text[j] == "\\" and not hashes:
-                    j += 2
-                    continue
-                if text.startswith(closing, j):
-                    j += len(closing)
-                    break
-                if text[j] == "\n" and not triple:
-                    break
-                j += 1
-            literal = text[i:j]
-            out.append(literal if keep_strings else blank(literal))
+            j, spans = _string_end(text, i)
+            # The literal's text is blanked; its interpolations are code.
+            seg = i
+            for a, b in spans:
+                out.append(text[seg:a] if keep_strings else blank(text[seg:a]))
+                out.append(strip_swift(text[a:b], keep_strings))
+                seg = b
+            out.append(text[seg:j] if keep_strings else blank(text[seg:j]))
             i = j
         else:
             out.append(c)
             i += 1
     return "".join(out)
+
+
+def _string_end(text: str, i: int) -> tuple[int, list[tuple[int, int]]]:
+    """The end of the string literal starting at I (its `#`s or quote), and
+    the spans of its top-level `\\( … )` interpolations (inside the parens)."""
+    n = len(text)
+    hashes = 0
+    while text[i + hashes] == "#":
+        hashes += 1
+    start = i + hashes
+    triple = text.startswith('"""', start)
+    quote = '"""' if triple else '"'
+    closing = quote + "#" * hashes
+    escape = "\\" + "#" * hashes
+    spans: list[tuple[int, int]] = []
+    j = start + len(quote)
+    while j < n:
+        if text.startswith(escape, j):
+            k = j + len(escape)
+            if k < n and text[k] == "(":
+                close = _paren_end(text, k + 1)
+                spans.append((k + 1, close))
+                j = close + 1
+            else:
+                j = k + 1
+            continue
+        if text.startswith(closing, j):
+            return j + len(closing), spans
+        if text[j] == "\n" and not triple:
+            break
+        j += 1
+    return j, spans
+
+
+def _paren_end(text: str, j: int) -> int:
+    """The index of the `)` closing an interpolation whose code starts at J;
+    strings inside it are skipped whole."""
+    depth, n = 1, len(text)
+    while j < n:
+        c = text[j]
+        if c == '"' or (c == "#" and text[j:].lstrip("#").startswith('"')):
+            j, _ = _string_end(text, j)
+            continue
+        if c == "\n":
+            return j  # an interpolation never spans lines in a one-line string
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if not depth:
+                return j
+        j += 1
+    return n
 
 
 STRING_LITERAL = re.compile(r'#"(.*?)"#|"((?:[^"\\\n]|\\.)*)"')

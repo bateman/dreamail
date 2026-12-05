@@ -75,6 +75,15 @@ class StripTests(unittest.TestCase):
         code = precheck.strip_swift('let a = ["x", #"y\\b"#] // "z"\n', keep_strings=True)
         self.assertEqual(precheck.literals(code), ["x", "y\\b"])
 
+    def test_interpolations_are_code_and_their_strings_are_not(self):
+        # A real pattern (SidebarToggleUITests): the inner "Show Sidebar" is
+        # a string, not the type `Sidebar`.
+        code = precheck.strip_swift('let t = "\\(label == "Show Sidebar" ? Foo.a : "b") x" + Bar\n')
+        self.assertNotIn("Sidebar", code)
+        for name in ("label", "Foo.a", "Bar"):
+            self.assertIn(name, code)
+        self.assertNotIn("x", code.replace("Bar", ""))
+
     def test_escaped_quote_does_not_end_the_string(self):
         self.assertNotIn("Leak", precheck.strip_swift('let a = "say \\"Leak\\" now"\n'))
 

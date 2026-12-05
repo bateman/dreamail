@@ -25,9 +25,10 @@ permissions:
 # passed, not with the commit before the push (see the `changes` job), so
 # the commits of a cancelled run are still judged. Manual runs on main and
 # runs on tags (a release) get a group of their own (`run:` and the run id)
-# and are never cancelled: `make release` and the Integrate dreamail-openpgp
-# workflow wait for them. No branch name can hold a colon, so no branch can
-# share either group. A group with `cancel-in-progress: false` would not do:
+# and are never cancelled by a newer run (only by `stop-on-unit-failure`
+# after a unit failure, which `run-ci.sh` reads as red): `make release` and
+# the Integrate dreamail-openpgp workflow wait for them. No branch name can
+# hold a colon, so no branch can share either group. A group with `cancel-in-progress: false` would not do:
 # a newer pending run still replaces an older pending one in the same group.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'push:main' || (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && format('run:{0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && format('pr:{0}', github.event.pull_request.number) || github.head_ref || github.ref_name }}
@@ -98,7 +99,10 @@ jobs:
       # rules some unit tests enforce, read from those tests. Here too, so
       # the script and the tests cannot drift apart unnoticed.
       - name: Precheck
-        run: make precheck
+        # --source: this job already runs the docs check above and
+        # "Workflow hardening" the workflow check; the checkout has no
+        # origin/main for the shared-docs part.
+        run: python3 scripts/precheck.py --source
 
   # Whether the macOS jobs below have anything to do: not when every changed
   # file is documentation that neither the build nor a test reads
