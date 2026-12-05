@@ -117,7 +117,12 @@ final class CalendarPanelGmailParityUITests: XCTestCase {
             runs.append(CGFloat(x) / scale...CGFloat(end + 1) / scale)
             x = probe
         }
-        return runs
+        // A mark on the item's left edge is the menu's border, not a glyph:
+        // the first item's frame takes in the menu's rounded top corner, and
+        // on some runners that edge was inked at x = 0, so "Open" read as
+        // that edge, then its icon as the title (main, run 47454361930:
+        // marks at 0, 17, 36; the other items at 17, 36).
+        return runs.filter { $0.lowerBound >= 2 }
     }
 
     /// An invitation on the primary calendar: Open, Edit event, Remove
