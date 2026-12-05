@@ -2139,6 +2139,24 @@ struct AISettings: View {
                 }
 
                 Section {
+                    let models = LLMPricing.editableModels(
+                        providers: providers,
+                        assignments: LLMTask.allCases.map { LLMProviderStore.assignment(for: $0) })
+                    if models.isEmpty {
+                        Text("Models from your own API keys appear here.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(models, id: \.self) { model in
+                        ModelPriceRow(model: model) { loadUsage() }
+                    }
+                } header: {
+                    Text("Model prices")
+                } footer: {
+                    Text("US dollars per million tokens. Defaults are shipped with the app and can drift: set your provider's current price to keep Usage accurate.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
                     Toggle("Auto-sort new mail", isOn: $autoClassify)
                     if autoClassify, triageSendsOffDevice {
                         Text("Auto-sort is on, but Triage uses a hosted model. New mail is not sent there. Pick a local model for Triage, or turn auto-sort off.")
@@ -2437,6 +2455,68 @@ struct AISettings: View {
                 LLMTaskAssignment(providerID: fallback.id, model: fallback.defaultModel),
                 for: task)
         }
+    }
+}
+
+/// One row of the price editor: input and output price per million tokens,
+/// saved through `LLMPricing.saveOverrides`; Reset returns to the default.
+private struct ModelPriceRow: View {
+    let model: String
+    let onChange: () -> Void
+    @State private var input = ""
+    @State private var output = ""
+    @State private var overridden = false
+
+    private var key: String { LLMPricing.matchKey(model: model) }
+    private var parsed: LLMPrice? {
+        guard let i = LLMPricing.parsePrice(input), let o = LLMPricing.parsePrice(output) else { return nil }
+        return LLMPrice(inputPerMTok: i, outputPerMTok: o)
+    }
+    /// This model's own row (override, else shipped default), not an inherited prefix price.
+    private var stored: LLMPrice? { LLMPricing.loadOverrides()[key] ?? LLMPricing.shippedDefaults()[key] }
+    private var current: LLMPrice? { LLMPricing.price(model: model, overrides: LLMPricing.loadOverrides()) }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(model).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            TextField("In", text: $input).frame(width: 64)
+                .accessibilityLabel("\(model) input price per million tokens")
+            TextField("Out", text: $output).frame(width: 64)
+                .accessibilityLabel("\(model) output price per million tokens")
+            Button("Save") { save() }
+                .disabled(parsed == nil || parsed == stored)
+            Button("Reset") { reset() }
+                .disabled(!overridden)
+        }
+        .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        overridden = LLMPricing.loadOverrides()[key] != nil
+        let price = current
+        input = price.map { Self.text($0.inputPerMTok) } ?? ""
+        output = price.map { Self.text($0.outputPerMTok) } ?? ""
+    }
+
+    private func save() {
+        guard let parsed else { return }
+        var overrides = LLMPricing.loadOverrides()
+        overrides[key] = parsed
+        LLMPricing.saveOverrides(overrides)
+        load(); onChange()
+    }
+
+    private func reset() {
+        var overrides = LLMPricing.loadOverrides()
+        overrides[key] = nil
+        LLMPricing.saveOverrides(overrides)
+        load(); onChange()
+    }
+
+    private static func text(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...4)).grouping(.never))
     }
 }
 
