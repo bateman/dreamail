@@ -502,7 +502,8 @@ private struct ChatPanelMessageRow: View {
                 Button("Copy text") { Self.copy(blocks, message) }
                     .accessibilityIdentifier("chatPanel.copyText")
             } label: {
-                Image(systemName: "ellipsis").rotationEffect(.degrees(90))
+                // Pre-turned: a borderless Menu drops a rotation effect.
+                Image(nsImage: VerticalEllipsis.image)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
