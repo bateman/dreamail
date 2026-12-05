@@ -89,22 +89,25 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         row.click()
         let more = app.toolbars.descendants(matching: .any).matching(identifier: "toolbar.more").firstMatch
         XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More")
-        // A menu item of the toolbar is a pop-up button inside the toolbar
-        // item: its own frame can be the inner control (30×28 in runs
-        // 47499090787 and before, whatever the label), while a plain button's
-        // is the whole item (38×52). Measure the same thing for both: the
-        // largest element of the item, found by the identifier or the name.
-        let item = app.toolbars.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == 'toolbar.more' OR label == 'More'"))
-        let frames = (0..<item.count).map { item.element(boundBy: $0).frame }
-        let moreFrame = frames.max { $0.width * $0.height < $1.width * $1.height } ?? more.frame
+        // Label and Delete are read as `app.toolbars.buttons[name]`: read More
+        // the same way when the toolbar exposes it as a button; otherwise the
+        // element with its identifier, and the failure prints what was found
+        // (type and frame), since a menu item of a toolbar may expose only
+        // the control inside the item (30×28 in run 47499090787).
+        let asButton = app.toolbars.buttons["More"]
+        let moreItem = asButton.exists ? asButton : more
+        let moreFrame = moreItem.frame
+        let found = "More is a \(moreItem.elementType.rawValue) \(moreFrame); " +
+            app.toolbars.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == 'toolbar.more' OR label == 'More'")).allElementsBoundByIndex
+                .map { "\($0.elementType.rawValue) \($0.frame)" }.joined(separator: ", ")
         for name in ["Label", "Delete"] {
             let neighbour = app.toolbars.buttons[name]
             XCTAssertTrue(neighbour.exists, name)
             XCTAssertEqual(moreFrame.width, neighbour.frame.width, accuracy: 1,
-                           "width as \(name); More frames \(frames), neighbour \(neighbour.frame)")
+                           "width as \(name) \(neighbour.frame); \(found)")
             XCTAssertEqual(moreFrame.height, neighbour.frame.height, accuracy: 1,
-                           "height as \(name); More frames \(frames), neighbour \(neighbour.frame)")
+                           "height as \(name) \(neighbour.frame); \(found)")
         }
         keep("More button", more)
         more.click()
