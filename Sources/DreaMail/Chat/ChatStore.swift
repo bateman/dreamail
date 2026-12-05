@@ -73,6 +73,9 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     var threadReply: Bool
     /// An @mention of the account's user.
     var mentionsMe: Bool
+    /// `spaces/{space}/threads/{thread}`: Reply in a named space answers
+    /// in it (v89; nil in rows read before).
+    var threadName: String? = nil
 }
 
 enum ChatStore {
@@ -134,6 +137,23 @@ enum ChatStore {
         }
         try db.create(index: "googleChatMessage_space_created", on: ChatMessageRecord.databaseTableName,
                       columns: ["accountId", "spaceName", "created"])
+    }
+
+    /// v89: each message's thread, for replies in named spaces.
+    static func addThreadColumn(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "threadName", .text)
+        }
+    }
+
+    /// A message just sent, from Google's answer, so it shows before the
+    /// next poll. Nothing when the conversation is no longer cached.
+    static func saveSent(_ db: Database, accountId: String, space: String, message: GChatMessage,
+                         userName: String?) throws {
+        guard message.name.hasPrefix(space + "/messages/"),
+              try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil,
+              let record = record(message, accountId: accountId, space: space, userName: userName) else { return }
+        try record.save(db)
     }
 
     // MARK: Connection
@@ -303,7 +323,8 @@ enum ChatStore {
             senderDisplayName: message.sender?.displayName.map { ChatText.line($0) },
             created: created, updated: updated.flatMap { $0 > created ? $0 : nil },
             text: ChatText.body(message.text ?? ""), placeholder: placeholder,
-            threadReply: message.threadReply == true, mentionsMe: mentionsMe)
+            threadReply: message.threadReply == true, mentionsMe: mentionsMe,
+            threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil })
     }
 
     // MARK: Purges
@@ -421,7 +442,7 @@ enum ChatStore {
                 id: record.name, senderName: own ? "You" : senderName(record, members: members),
                 isOwn: own, created: record.created, text: record.text,
                 edited: record.updated != nil, placeholder: record.placeholder,
-                threadReply: record.threadReply,
+                threadReply: record.threadReply, threadName: record.threadName,
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }

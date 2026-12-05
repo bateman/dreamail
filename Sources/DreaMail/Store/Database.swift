@@ -3232,6 +3232,11 @@ final class AppDatabase: @unchecked Sendable {
                 t.add(column: "reactionTo", .text)
             }
         }
+        // v89: each cached Chat message's thread, so Reply in a named space
+        // answers in it (DEC-141). Rows read before keep nil until polled.
+        m.registerMigration("v89") { db in
+            try ChatStore.addThreadColumn(db)
+        }
         return m
     }
 }
