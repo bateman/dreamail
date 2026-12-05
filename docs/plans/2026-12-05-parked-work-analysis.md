@@ -406,3 +406,10 @@ Needed only for K2 (contacts). C1 and C4 need nothing new, because `chat.message
 - **Train 4:** A2 and A3.
 
 C3 waits for Q1(c). About 12–15 CI rounds in all, counting one retry for each Standard PR.
+
+## Owner's decisions (5 December 2026)
+
+1. Chat (changes DEC-121): yes to images and files from Google's API, yes to senders' photos, and yes to web link previews fetched by the Mac.
+2. AI in distributed builds (DEC-011): not decided now; the app is still for internal use, far from distribution.
+3. Contacts: yes to `contacts.readonly` + `contacts.other.readonly` with a separate per-account consent, and contacts stay out of AI and MCP.
+4. `directory.readonly`: no.
