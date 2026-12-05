@@ -592,6 +592,10 @@ final class MailStore {
     /// can choose inline vs floating without reading UserDefaults itself.
     var readingPaneHiddenForCompose = false
     var triageUndo: UndoAction?
+    /// Emoji reactions sent in this session, by the local id of the message
+    /// they react to: shown at once, until Gmail's copy syncs
+    /// (`EmailReaction.merged`), and dropped on Undo or a failed send.
+    var localReactions: [String: [EmailReaction.Reaction]] = [:]
     var undoAction: UndoAction? { UndoToast.visible(mailbox: triageUndo, send: sendWindow?.undo) }
     var editingView: SavedView?
     var editingAccountLabels = false

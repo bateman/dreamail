@@ -116,6 +116,13 @@ enum MessageParser {
                 .joined(separator: ", "),
             precedence: header("Precedence")
         )
+        // An emoji reaction (`EmailReaction`): a valid reaction part and a
+        // single message ID in In-Reply-To, else an ordinary message.
+        if let inReplyTo = EmailReaction.singleMessageId(header("In-Reply-To")),
+           let emoji = EmailReaction.emoji(in: g.payload) {
+            message.reactionEmoji = emoji
+            message.reactionTo = inReplyTo
+        }
         // A draft gets back its recipients that are not addresses, as Gmail
         // keeps its red chips (`DraftRecipients`). Drafts only.
         let kept = header(DraftRecipients.headerName)
@@ -1497,6 +1504,10 @@ enum MIMEBuilder {
         var bodyText: String
         var bodyHTML: String?
         var attachments: [Attachment] = []
+        /// An emoji reaction's JSON (`EmailReaction.json`): its part goes
+        /// between the text/plain and text/html parts, as Google advises.
+        /// Needs `bodyHTML`.
+        var reactionJSON: Data? = nil
     }
 
     static func build(from: String, to: String, cc: String = "", bcc: String = "",
@@ -1595,10 +1606,21 @@ enum MIMEBuilder {
             guard let bodyHTML = content.bodyHTML, let alt else {
                 return bodyPart("text/plain", content.bodyText)
             }
-            return ["Content-Type: multipart/alternative; boundary=\"\(alt)\"", "",
-                    "--\(alt)"] + bodyPart("text/plain", content.bodyText)
-                + ["--\(alt)"] + bodyPart("text/html", bodyHTML)
-                + ["--\(alt)--"]
+            let reaction: [String] = content.reactionJSON.map {
+                ["--\(alt)",
+                 "Content-Type: \(EmailReaction.mimeType); charset=UTF-8",
+                 "Content-Transfer-Encoding: base64",
+                 "",
+                 base64($0)]
+            } ?? []
+            var lines = ["Content-Type: multipart/alternative; boundary=\"\(alt)\"", "",
+                         "--\(alt)"]
+            lines += bodyPart("text/plain", content.bodyText)
+            lines += reaction
+            lines += ["--\(alt)"]
+            lines += bodyPart("text/html", bodyHTML)
+            lines += ["--\(alt)--"]
+            return lines
         }
 
         guard let mixed else { return bodyLines() }
