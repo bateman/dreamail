@@ -41,6 +41,8 @@ final class ChatIntegration {
         var refresh: ChatTokenSource.Refresh
         /// Deletes the account's Chat refresh token; the Keychain status.
         var deleteRefreshToken: @Sendable (_ accountId: String) -> OSStatus
+        /// GIFs' hosts, under the remote-image rules (DEC-144).
+        var gifTransport: RemoteImageTransport = .live
 
         static let live = Dependencies(
             enabled: ChatFeatures.isEnabled,
@@ -97,6 +99,9 @@ final class ChatIntegration {
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
+    /// Attachment downloads in flight (`maxMediaReads`).
+    @ObservationIgnored var mediaReads = 0
+    @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
@@ -207,6 +212,9 @@ final class ChatIntegration {
         if deps.enabled {
             try? await deps.database().write { try ChatStore.forget($0, accountId: accountId) }
         }
+        // The copies of files opened from Chat (the images went with the
+        // cache rows).
+        _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
     }
 
     /// Sending is on for the account: connected, with `chat.messages.create`.
@@ -287,6 +295,7 @@ final class ChatIntegration {
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
+            _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:
             skipRound(accountId)
