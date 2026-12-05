@@ -315,6 +315,9 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(shell.messages[ada]?.count, before + 1, "retried, not duplicated")
         let ids = net.requests.compactMap { ChatStubTransport.query($0, "messageId") }
         XCTAssertEqual(ids, [failed.id, failed.id], "a retry reuses the message id")
+        let requestIds = net.requests.compactMap { ChatStubTransport.query($0, "requestId") }
+        XCTAssertEqual(requestIds, [failed.id, failed.id],
+                       "and the request id: Google returns a message it already has")
         XCTAssertEqual(shell.space(ada)?.preview, "You: Hello")
     }
 
@@ -351,6 +354,19 @@ final class ChatShellTests: XCTestCase {
         XCTAssertNil(shell.replyThread[ada], "no thread outside named spaces")
         await shell.send(ada)
         XCTAssertNil(ChatStubTransport.query(try XCTUnwrap(net.requests.last), "messageReplyOption"))
+    }
+
+    /// Reply and Copy text keep each line: paragraphs, bullets and code
+    /// each on their own quoted line.
+    func testQuoteKeepsLineBreaks() {
+        let shell = ChatShell(demo: true)
+        let message = ChatMessageItem(id: "m", senderName: "Ada", isOwn: false, created: Date(),
+                                      text: "First *line*\nsecond line\n* a bullet\n```\nx = 1\n```\nLast")
+        shell.reply(to: message, in: ada)
+        XCTAssertEqual(shell.drafts[ada],
+                       "> First line\n> second line\n> a bullet\n> x = 1\n> Last\n")
+        XCTAssertEqual(ChatMarkup.plain(ChatMarkup.parse("a\n* b\nc"), lines: true), "a\nb\nc")
+        XCTAssertEqual(ChatMarkup.plain(ChatMarkup.parse("a\n* b")), "a b", "the one-line reading stays")
     }
 
     func testSendRefusesAMalformedSpaceName() async {

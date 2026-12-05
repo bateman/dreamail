@@ -365,6 +365,15 @@ final class ChatShell {
         return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)
     }
 
+    /// Why the send arrow is off: a grant that cannot send, or not known
+    /// yet (before the first token refresh, offline).
+    func sendOffReason(_ id: String) -> String {
+        if let integration, let space = space(id), integration.needsSendScope(space.accountId) {
+            return "Reconnect Google Chat in Settings → Accounts to send messages"
+        }
+        return "Sending is not available right now"
+    }
+
     /// The demo sends; a real account needs `chat.messages.create`.
     func canSend(_ id: String) -> Bool {
         guard let integration else { return transport != nil }
@@ -405,8 +414,8 @@ final class ChatShell {
         await deliver(id, messageId: messageId)
     }
 
-    /// Retry on a message not sent: the same id, so Google never posts it
-    /// twice.
+    /// Retry on a message not sent: the same ids, so a message Google
+    /// already has (its answer was lost) comes back, not posted twice.
     func retry(_ id: String, messageId: String) async {
         guard canSend(id),
               let index = outbox[id]?.firstIndex(where: { $0.id == messageId && $0.state == .failed }) else { return }
@@ -417,25 +426,14 @@ final class ChatShell {
     private func deliver(_ id: String, messageId: String) async {
         guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
         var sentName: String?
-        var alreadySent = false
         if let integration {
-            do {
-                sentName = try await integration.send(space.key, text: item.text, thread: item.threadName,
-                                                      messageId: messageId)
-            } catch ChatError.http(409, _) {
-                // A retry of a message Google has (the first answer was lost).
-                alreadySent = true
-            } catch {}
+            sentName = try? await integration.send(space.key, text: item.text, thread: item.threadName,
+                                                   messageId: messageId)
         } else if let transport {
             sentName = await Self.post(text: item.text, space: space.name, thread: item.threadName,
                                        messageId: messageId, transport: transport)
         }
         guard let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) else { return }
-        if alreadySent {
-            outbox[id]?.remove(at: index)
-            integration?.pollNow()
-            return
-        }
         guard let sentName else {
             outbox[id]?[index].state = .failed
             return
@@ -456,7 +454,7 @@ final class ChatShell {
     /// message's thread (Google answers in threads only there).
     func reply(to message: ChatMessageItem, in id: String) {
         let plain = message.text.isEmpty ? (message.placeholder ?? "")
-            : ChatMarkup.plain(ChatMarkup.parse(message.text, syntax: message.syntax))
+            : ChatMarkup.plain(ChatMarkup.parse(message.text, syntax: message.syntax), lines: true)
         let quote = plain.split(separator: "\n", omittingEmptySubsequences: false)
             .map { "> " + $0 }.joined(separator: "\n")
         drafts[id] = quote + "\n" + (drafts[id] ?? "")

@@ -397,13 +397,14 @@ final class ChatConnectTests: XCTestCase {
         let dm = try ChatClient.createParts(space: "spaces/AB", text: "Hi *there*\nline 2", thread: nil,
                                             messageId: "client-0a1-b2")
         XCTAssertEqual(dm.path, "/spaces/AB/messages")
-        XCTAssertEqual(dm.query, ["messageId": "client-0a1-b2"], "no reply option without a thread")
+        XCTAssertEqual(dm.query, ["messageId": "client-0a1-b2", "requestId": "client-0a1-b2"],
+                       "no reply option without a thread")
         XCTAssertEqual(try JSONSerialization.jsonObject(with: dm.body) as? [String: String],
                        ["text": "Hi *there*\nline 2"])
 
         let reply = try ChatClient.createParts(space: "spaces/AB", text: "ok", thread: "spaces/AB/threads/T_1-x",
                                                messageId: "client-1")
-        XCTAssertEqual(reply.query, ["messageId": "client-1",
+        XCTAssertEqual(reply.query, ["messageId": "client-1", "requestId": "client-1",
                                      "messageReplyOption": "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"])
         let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
         XCTAssertEqual(body["text"] as? String, "ok")
@@ -453,9 +454,12 @@ final class ChatConnectTests: XCTestCase {
         let h = try Harness()
         h.grantedScope = ChatScope.read.joined(separator: " ")
         try h.connectedAccount()
+        XCTAssertFalse(h.chat.needsSendScope(Self.account), "no grant known before the first refresh")
+        XCTAssertFalse(h.chat.canSend(Self.account))
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .connected)
         XCTAssertTrue(h.chat.needsWriteScopes(Self.account))
+        XCTAssertTrue(h.chat.needsSendScope(Self.account))
         XCTAssertFalse(h.chat.canSend(Self.account))
         XCTAssertEqual(h.net.requests.first?.url?.path, "/v1/spaces", "still reads")
         await assertError(.notGranted) {
@@ -471,6 +475,15 @@ final class ChatConnectTests: XCTestCase {
         await full.chat.refresh(accountId: Self.account)
         XCTAssertFalse(full.chat.needsWriteScopes(Self.account))
         XCTAssertTrue(full.chat.canSend(Self.account))
+
+        // Reactions unticked: Settings offers to reconnect, the panel does not.
+        let noReactions = try Harness()
+        noReactions.grantedScope = (ChatScope.read + [ChatScope.messagesCreate]).joined(separator: " ")
+        try noReactions.connectedAccount()
+        await noReactions.chat.refresh(accountId: Self.account)
+        XCTAssertTrue(noReactions.chat.needsWriteScopes(Self.account))
+        XCTAssertFalse(noReactions.chat.needsSendScope(Self.account))
+        XCTAssertTrue(noReactions.chat.canSend(Self.account))
     }
 
     /// Sent: Google's copy goes into the cache at once. A 429: the send

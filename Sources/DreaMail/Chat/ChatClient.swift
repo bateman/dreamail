@@ -356,8 +356,8 @@ actor ChatClient {
     }
 
     /// Sends `text` to a space (spaces.messages.create), as a reply in
-    /// `thread` when given. With the same `messageId` (`client-…`) a retry
-    /// of a message Google already has fails with 409: never posted twice.
+    /// `thread` when given. `messageId` is also the `requestId`: a retry of
+    /// a message Google already has returns it, not a second one.
     func create(space: String, text: String, thread: String?, messageId: String) async throws -> GChatMessage {
         guard grant.canSend else { throw ChatError.notGranted }
         let parts = try Self.createParts(space: space, text: text, thread: thread, messageId: messageId)
@@ -371,7 +371,7 @@ actor ChatClient {
     static func createParts(space: String, text: String, thread: String?,
                             messageId: String) throws -> (path: String, query: [String: String], body: Data) {
         guard isSpaceName(space), isClientMessageId(messageId) else { throw ChatError.badResponse }
-        var query = ["messageId": messageId]
+        var query = ["messageId": messageId, "requestId": messageId]
         var message: [String: Any] = ["text": text]
         if let thread {
             guard isThreadName(thread, in: space) else { throw ChatError.badResponse }

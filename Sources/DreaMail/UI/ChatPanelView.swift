@@ -520,7 +520,7 @@ private struct ChatPanelMessageRow: View {
 
     /// The text as read, without the markup's characters.
     static func copy(_ blocks: [ChatMarkup.Block], _ message: ChatMessageItem) {
-        let text = blocks.isEmpty ? (message.placeholder ?? "") : ChatMarkup.plain(blocks)
+        let text = blocks.isEmpty ? (message.placeholder ?? "") : ChatMarkup.plain(blocks, lines: true)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
@@ -661,7 +661,7 @@ private struct ChatPanelNotices: View {
                 out.append("Reconnect Google Chat for \(id) in Settings → Accounts to show its conversations.")
             case .unavailable: out.append("Google Chat isn't available for \(id).")
             default:
-                if integration.needsWriteScopes(id) {
+                if integration.needsSendScope(id) {
                     out.append("Reconnect Google Chat for \(id) in Settings → Accounts to send messages.")
                 }
                 if let failure = integration.failures[id] { out.append(failure) }
@@ -733,8 +733,7 @@ private struct ChatComposeBox: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(canSend && !empty && !tooLong ? Color.accentColor : Color.secondary)
                 .disabled(!canSend || tooLong || empty)
-                .help(canSend ? "Send message"
-                              : "Reconnect Google Chat in Settings → Accounts to send messages")
+                .help(canSend ? "Send message" : shell.sendOffReason(space.id))
                 .accessibilityLabel("Send message")
                 .accessibilityIdentifier("chatPanel.send")
             }

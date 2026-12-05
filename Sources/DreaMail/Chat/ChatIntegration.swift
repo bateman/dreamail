@@ -64,7 +64,7 @@ final class ChatIntegration {
     private(set) var connecting: Set<String> = []
     /// Each account's grant as the last poll found it: whether it sends,
     /// and whether a new consent would add sending or reactions (DEC-141).
-    var grants: [String: ChatGrant] = [:]
+    private(set) var grants: [String: ChatGrant] = [:]
 
     /// The cached conversations of the connected accounts, as the list
     /// shows them.
@@ -211,10 +211,20 @@ final class ChatIntegration {
     }
 
     /// Connected before sending and reactions (or with them unticked):
-    /// reading goes on; the panel and Settings offer to reconnect.
+    /// reading goes on; Settings offers to reconnect.
     func needsWriteScopes(_ accountId: String) -> Bool {
         status(for: accountId) == .connected && grants[accountId]?.lacksWriteScopes == true
     }
+
+    /// The known grant cannot send: the panel asks to reconnect. Unknown
+    /// until the first token refresh (only the refresh token is stored, not
+    /// its scopes): nothing is asked then.
+    func needsSendScope(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.canSend == false
+    }
+
+    /// The grant a token refresh named (polls, `ChatSync`).
+    func noteGrant(_ grant: ChatGrant, accountId: String) { grants[accountId] = grant }
 
     // MARK: What the views read
 

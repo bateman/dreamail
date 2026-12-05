@@ -184,7 +184,7 @@ extension ChatIntegration {
         do {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
-            grants[accountId] = grant
+            noteGrant(grant, accountId: accountId)
             let account = try await db.read { try ChatStore.account($0, accountId: accountId) }
             guard isCurrent(accountId, started) else { return }
             // The PR 1 consent, or a token from before the cache: a new
