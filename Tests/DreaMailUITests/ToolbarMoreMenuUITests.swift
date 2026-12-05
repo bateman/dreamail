@@ -87,37 +87,26 @@ final class ToolbarMoreMenuUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'")).firstMatch
         XCTAssertTrue(row.appears(timeout: 10))
         row.click()
-        let more = app.toolbars.descendants(matching: .any).matching(identifier: "toolbar.more").firstMatch
-        XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More")
-        // Label and Delete are read as `app.toolbars.buttons[name]`: read More
-        // the same way when the toolbar exposes it as a button; otherwise the
-        // element with its identifier, and the failure prints what was found
-        // (type and frame), since a menu item of a toolbar may expose only
-        // the control inside the item (30×28 in run 47499090787).
-        let asButton = app.toolbars.buttons["More"]
-        let moreItem = asButton.exists ? asButton : more
-        let moreFrame = moreItem.frame
-        let found = "More is a \(moreItem.elementType.rawValue) \(moreFrame); " +
-            app.toolbars.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier == 'toolbar.more' OR label == 'More'")).allElementsBoundByIndex
-                .map { "\($0.elementType.rawValue) \($0.frame)" }.joined(separator: ", ")
+        // More is a toolbar button as its neighbours (it opens an NSMenu).
+        let more = app.toolbars.buttons["More"]
+        XCTAssertTrue(more.appears(timeout: 10), "the toolbar's More button")
+        let found = "More is a \(more.elementType.rawValue) \(more.frame)"
         for name in ["Label", "Delete"] {
             let neighbour = app.toolbars.buttons[name]
             XCTAssertTrue(neighbour.exists, name)
-            XCTAssertEqual(moreFrame.width, neighbour.frame.width, accuracy: 1,
+            XCTAssertEqual(more.frame.width, neighbour.frame.width, accuracy: 1,
                            "width as \(name) \(neighbour.frame); \(found)")
-            XCTAssertEqual(moreFrame.height, neighbour.frame.height, accuracy: 1,
+            XCTAssertEqual(more.frame.height, neighbour.frame.height, accuracy: 1,
                            "height as \(name) \(neighbour.frame); \(found)")
         }
         keep("More button", more)
         more.click()
         let names = ["Copy as Markdown", "Save as Markdown…", "Copy Gmail link", "Snooze",
                      "Move to…", "Open in Gmail"]
-        // The menu is the button's own child: the menu bar has items of the
-        // same names (Mute, Snooze…), so `app.menuItems[name]` is ambiguous.
-        let menu = more.menus.firstMatch
+        // The pop-up is an app menu: the menu bar has items of the same names
+        // (Mute, Snooze…), so take the menu that holds "Copy as Markdown".
+        let menu = app.menus.containing(NSPredicate(format: "label == 'Copy as Markdown'")).firstMatch
         XCTAssertTrue(menu.appears(timeout: 5), "the menu opened")
-        XCTAssertTrue(menu.menuItems["Snooze"].appears(timeout: 5))
         keep("More menu", menu)
         for name in names {
             let item = menu.menuItems[name]
