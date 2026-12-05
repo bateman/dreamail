@@ -184,6 +184,7 @@ extension ChatIntegration {
         do {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
+            noteGrant(grant, accountId: accountId)
             let account = try await db.read { try ChatStore.account($0, accountId: accountId) }
             guard isCurrent(accountId, started) else { return }
             // The PR 1 consent, or a token from before the cache: a new
@@ -377,8 +378,47 @@ extension ChatIntegration {
         "Couldn't mark the conversation as read in Google Chat. " + message(for: error)
     }
 
-    /// A rate limit or a lost grant during a mark-read counts as for a
-    /// poll; other failures keep the mark-read message.
+    // MARK: Sending
+
+    /// Sends a message (§10.5) and puts Google's copy in the cache; the
+    /// created message's name. Throws what failed: the panel keeps the
+    /// message as not sent. While the account is paused (a 429 or failures
+    /// in a row) nothing is sent: the backoff holds for writes too.
+    func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String) async throws -> String {
+        let accountId = key.accountId
+        guard status(for: accountId) == .connected else { throw ChatError.notGranted }
+        guard !isPaused(accountId) else { throw ChatError.rateLimited(retryAfter: nil) }
+        let started = generation[accountId, default: 0]
+        let tokens = tokenSource(accountId)
+        let grant: ChatGrant
+        do {
+            grant = try await tokens.currentGrant()
+        } catch {
+            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
+            throw error
+        }
+        // A grant without sending is no lost grant: reading goes on.
+        guard grant.canSend else { throw ChatError.notGranted }
+        let sent: GChatMessage
+        do {
+            sent = try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
+                .create(space: key.space, text: text, thread: thread, messageId: messageId)
+        } catch {
+            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
+            throw error
+        }
+        guard isCurrent(accountId, started) else { return sent.name }
+        // Sent: a cache write that fails only delays it to the next poll.
+        try? await deps.database().write { db in
+            try ChatStore.saveSent(db, accountId: accountId, space: key.space, message: sent,
+                                   userName: ChatStore.account(db, accountId: accountId)?.userName)
+        }
+        await reload()
+        return sent.name
+    }
+
+    /// A rate limit or a lost grant during a mark-read or a send counts as
+    /// for a poll; other failures keep their own message.
     private func noteFailureQuietly(_ error: Error, accountId: String) async {
         switch error as? ChatError {
         case .notGranted?, .rateLimited?: await noteFailure(error, accountId: accountId)

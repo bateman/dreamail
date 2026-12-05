@@ -10,7 +10,8 @@ import XCTest
 /// - The panel opens and closes (button, ⌥⌘J, Esc) as a card: the mail
 ///   columns and their dividers do not move, and stay usable.
 /// - A conversation opens in the panel, with Back to the list; Send in the
-///   demo echoes the message.
+///   demo echoes the message. The compose field (history placeholder,
+///   Return, Shift+Return) and the hover bar's Reply.
 /// - Full screen and back.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
@@ -162,6 +163,66 @@ final class ChatPanelUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(panel(app)), "the second Esc closed the panel")
+    }
+
+    /// Google Chat's compose field: the history placeholder, the emoji
+    /// button, the send arrow off while empty; Shift+Return adds a line,
+    /// Return sends.
+    func testComposeFieldReturnAndShiftReturn() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        XCTAssertEqual(box.placeholderValue, "History is off", "Bo's DM has history off")
+        XCTAssertTrue(element(app, "chatPanel.emoji").exists)
+        let send = element(app, "chatPanel.send")
+        XCTAssertFalse(send.isEnabled, "the send arrow is off while the field is empty")
+        attachScreenshot(app, "chat-compose-empty")
+        box.click()
+        box.typeText("First line")
+        XCTAssertTrue(send.isEnabled)
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: .shift)
+        box.typeText("Second line")
+        XCTAssertEqual(box.value as? String, "First line\nSecond line", "Shift+Return added a line, sent nothing")
+        XCTAssertFalse(showing(app, "First line").exists)
+        attachScreenshot(app, "chat-compose-two-lines")
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(showing(app, "Second line").waitForExistence(timeout: 5), "Return sent the message")
+        XCTAssertEqual(box.value as? String ?? "", "", "the field emptied")
+        attachScreenshot(app, "chat-compose-sent")
+
+        element(app, "chatPanel.back").click()
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        let ada = element(app, "chatPanel.compose")
+        XCTAssertTrue(ada.waitForExistence(timeout: 5))
+        XCTAssertEqual(ada.placeholderValue, "History is on")
+    }
+
+    /// The hover bar's Reply quotes the message into the field; in a named
+    /// space it also answers in the message's thread.
+    func testHoverReplyQuotesTheMessage() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBooks").click()
+        let vote = showing(app, "Vote for the next title")
+        XCTAssertTrue(vote.waitForExistence(timeout: 5))
+        vote.hover()
+        let reply = element(app, "chatPanel.reply")
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), "the hover bar shows Reply")
+        XCTAssertTrue(element(app, "chatPanel.more").exists, "and ⋮")
+        attachScreenshot(app, "chat-hover-bar")
+        reply.click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertEqual(box.value as? String, "> Vote for the next title\n", "the message is quoted")
+        XCTAssertTrue(element(app, "chatPanel.replyThread").waitForExistence(timeout: 5),
+                      "a reply in the thread of a named space")
+        attachScreenshot(app, "chat-reply-quoted")
+        box.typeText("Agreed\r")
+        let sent = showing(app, "Agreed")
+        XCTAssertTrue(sent.waitForExistence(timeout: 5), "the reply was sent")
+        XCTAssertTrue(sent.label.contains("Vote for the next title"), "with the quote: \(sent.label)")
+        XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
     }
 
     func testFullScreenAndBack() {
