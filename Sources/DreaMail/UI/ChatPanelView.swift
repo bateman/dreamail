@@ -529,10 +529,11 @@ private struct ChatPanelMessageRow: View {
 
     /// One chip per emoji with its count, the user's own highlighted; a
     /// click adds or takes off the user's; hovering names who reacted.
-    /// Read-only without the reactions permission.
+    /// Read-only without the reactions permission. They wrap onto more
+    /// lines in a narrow card, as in Google Chat.
     private func chips(_ reactions: [ChatReaction]) -> some View {
         let canReact = shell.canReact(spaceId)
-        return HStack(spacing: 4) {
+        return ChipFlow(spacing: 4) {
             ForEach(reactions, id: \.emoji) { reaction in
                 let names = shell.reactionTooltip(reaction, of: message)
                 Button { react(reaction.emoji) } label: {
@@ -713,6 +714,41 @@ private struct ChatPanelMessageRow: View {
                 .background(RoundedRectangle(cornerRadius: PMRadius.sm)
                     .fill(Color.secondary.opacity(0.12)))
         }
+    }
+}
+
+/// Subviews left to right at their own size, onto a new line when the
+/// next one does not fit the proposed width.
+private struct ChipFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = Self.frames(subviews, width: proposal.width ?? .infinity, spacing: spacing)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, Self.frames(subviews, width: bounds.width, spacing: spacing)) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private static func frames(_ subviews: Subviews, width: CGFloat, spacing: CGFloat) -> [CGRect] {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return frames
     }
 }
 

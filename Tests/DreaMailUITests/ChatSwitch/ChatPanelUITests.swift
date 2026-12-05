@@ -247,6 +247,25 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-reaction-chips-toggled")
     }
 
+    /// Many reactions wrap onto more lines inside the card, never clipped.
+    func testManyReactionChipsWrapInsideTheCard() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoTrip").click()
+        let last = element(app, "chatPanel.reaction.😀")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        let card = panel(app).frame
+        let chips = element(app, "chatPanel.reactions")
+            .descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chatPanel.reaction."))
+            .allElementsBoundByIndex
+        XCTAssertEqual(chips.count, 13)
+        for chip in chips {
+            XCTAssertTrue(card.contains(chip.frame), "\(chip.identifier) \(chip.frame) inside \(card)")
+        }
+        XCTAssertGreaterThan(Set(chips.map { $0.frame.minY.rounded() }).count, 1, "more than one line")
+        attachScreenshot(app, "chat-reaction-chips-wrapped")
+    }
+
     /// The hover bar's quick reactions add one under the message; clicking
     /// it again takes it off. Its "+" opens the emoji grid with search.
     func testHoverBarQuickReactionsAndPicker() {

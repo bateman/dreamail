@@ -103,6 +103,9 @@ enum ChatDemo {
         "a2": [("👍", ["You"])],
         "g2": [("😂", ["Dee", "Hal"])],
         "k1": [("👍", ["You", "Eli", "Fay"]), ("🎉", ["Eli"])],
+        // More chips than one line of the card holds: they wrap.
+        "t2": ["🎉", "✈️", "🚆", "👍", "❤️", "😂", "🙌", "🔥", "💯", "👏", "😮", "🙏"].map { (emoji: $0, names: ["Ada"]) }
+            + [(emoji: "😀", names: ["Ada", "Bo", "You"])],
     ]
 
     /// The fake `spaces.messages.create`: echoes the message back, named
