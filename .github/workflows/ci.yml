@@ -325,6 +325,12 @@ jobs:
         # the restored DerivedData (which holds main's unit-test results).
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test WARNINGS_AS_ERRORS=1 UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
 
@@ -437,6 +443,12 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test UI_CALENDAR=1 WARNINGS_AS_ERRORS=1 \
             UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
@@ -525,6 +537,12 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test UI_CHAT=1 WARNINGS_AS_ERRORS=1 \
             UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
