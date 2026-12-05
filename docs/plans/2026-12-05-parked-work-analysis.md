@@ -406,3 +406,11 @@ Needed only for K2 (contacts). C1 and C4 need nothing new, because `chat.message
 - **Train 4:** A2 and A3.
 
 C3 waits for Q1(c). About 12–15 CI rounds in all, counting one retry for each Standard PR.
+
+## Owner's decisions (5 December 2026)
+
+1. Chat (changes DEC-121): yes to images and files from Google's API, yes to senders' photos, and yes to web link previews fetched by the Mac.
+2. AI in distributed builds (DEC-011): not decided now; the app is still for internal use, far from distribution.
+3. Contacts: yes to `contacts.readonly` + `contacts.other.readonly` with a separate per-account consent, and contacts stay out of AI and MCP.
+4. `directory.readonly`: no.
+5. AI suggestions and rewrites follow the conversation's language and register: they write in the language of the thread (e.g. Italian "Caro/Cara/Cari/Care" with the right gender and number, English "Dear") and match its tone, friendlier or more formal, from the thread and the owner's past messages to the same recipients. This applies to Help me write, in-line suggestions and Rewrite/Shorten/Tone, and needs tests on Italian and English threads in both registers.
