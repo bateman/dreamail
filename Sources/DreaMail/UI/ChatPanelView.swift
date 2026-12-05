@@ -506,6 +506,7 @@ private struct ChatPanelMessageRow: View {
         let reactions = shell.reactions(of: message)
         VStack(alignment: .leading, spacing: 2) {
             content(blocks)
+            ForEach(message.richLinks, id: \.uri) { richLink($0) }
             if !reactions.isEmpty { chips(reactions) }
             if message.state == .failed {
                 Button("Retry", action: onRetry)
@@ -525,6 +526,37 @@ private struct ChatPanelMessageRow: View {
         .onHover { hovering = $0 }
         // Who reacted and the user's own: read when the counts show.
         .task(id: message.reactions) { await shell.loadReactions(of: message, in: spaceId) }
+    }
+
+    /// A Google object linked in the message, as Google Chat's chip: the
+    /// object type's icon, its name and the link. No title (the API gives
+    /// none, and nothing is fetched). A click opens it in the browser, through
+    /// the panel's link rule.
+    @ViewBuilder
+    private func richLink(_ link: ChatRichLink) -> some View {
+        if let shown = ChatLinkRule.display(url: link.uri, text: nil) {
+            Link(destination: shown.url) {
+                HStack(spacing: 8) {
+                    Image(systemName: link.kind.symbol)
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(link.kind.title).font(.callout.weight(.medium))
+                        Text(shown.text).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: PMRadius.sm))
+                .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+            .help(shown.url.absoluteString)
+            .accessibilityLabel("\(link.kind.title), \(shown.text)")
+            .accessibilityIdentifier("chatPanel.richLink.\(link.kind.rawValue)")
+        }
     }
 
     /// One chip per emoji with its count, the user's own highlighted; a
@@ -602,7 +634,7 @@ private struct ChatPanelMessageRow: View {
             .accessibilityLabel("Reply")
             .accessibilityIdentifier("chatPanel.reply")
             Menu {
-                Button("Copy text") { Self.copy(blocks, message) }
+                Button("Copy text") { Self.copy(message) }
                     .accessibilityIdentifier("chatPanel.copyText")
             } label: {
                 // Pre-turned: a borderless Menu drops a rotation effect.
@@ -622,10 +654,9 @@ private struct ChatPanelMessageRow: View {
     }
 
     /// The text as read, without the markup's characters.
-    static func copy(_ blocks: [ChatMarkup.Block], _ message: ChatMessageItem) {
-        let text = blocks.isEmpty ? (message.placeholder ?? "") : ChatMarkup.plain(blocks, lines: true)
+    static func copy(_ message: ChatMessageItem) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(message.copyText, forType: .string)
     }
 
     private func content(_ blocks: [ChatMarkup.Block]) -> some View {
@@ -671,7 +702,7 @@ private struct ChatPanelMessageRow: View {
         .accessibilityIdentifier("chatPanel.message.\(message.id)")
         // The hover bar's actions, for VoiceOver and the keyboard.
         .accessibilityAction(named: "Reply", onReply)
-        .accessibilityAction(named: "Copy text") { Self.copy(blocks, message) }
+        .accessibilityAction(named: "Copy text") { Self.copy(message) }
         .accessibilityActions {
             if message.state == .sent, shell.canReact(spaceId) {
                 ForEach(shell.quickReactions, id: \.self) { emoji in

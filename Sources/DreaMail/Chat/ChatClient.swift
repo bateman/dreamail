@@ -251,6 +251,15 @@ struct GChatMessage: Decodable, Sendable {
     struct Annotation: Decodable, Sendable {
         let type: String?
         let userMention: Mention?
+        /// UTF-16 code units into `text`; 0 for Workspace chips.
+        let startIndex: Int?
+        let length: Int?
+        let richLinkMetadata: RichLink?
+    }
+    struct RichLink: Decodable, Sendable {
+        let uri: String?
+        /// `DRIVE_FILE`, `CHAT_SPACE`, `GMAIL_MESSAGE`, `MEET_SPACE`, `CALENDAR_EVENT`.
+        let richLinkType: String?
     }
     struct Mention: Decodable, Sendable {
         let user: GChatUser?

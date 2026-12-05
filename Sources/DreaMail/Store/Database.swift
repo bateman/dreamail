@@ -3241,6 +3241,10 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v90") { db in
             try ChatStore.addReactionsColumn(db)
         }
+        // v91: each cached Chat message's rich links (DEC-143).
+        m.registerMigration("v91") { db in
+            try ChatStore.addRichLinksColumn(db)
+        }
         return m
     }
 }
