@@ -386,26 +386,9 @@ extension ChatIntegration {
     /// in a row) nothing is sent: the backoff holds for writes too.
     func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String) async throws -> String {
         let accountId = key.accountId
-        guard status(for: accountId) == .connected else { throw ChatError.notGranted }
-        guard !isPaused(accountId) else { throw ChatError.rateLimited(retryAfter: nil) }
         let started = generation[accountId, default: 0]
-        let tokens = tokenSource(accountId)
-        let grant: ChatGrant
-        do {
-            grant = try await tokens.currentGrant()
-        } catch {
-            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
-            throw error
-        }
-        // A grant without sending is no lost grant: reading goes on.
-        guard grant.canSend else { throw ChatError.notGranted }
-        let sent: GChatMessage
-        do {
-            sent = try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-                .create(space: key.space, text: text, thread: thread, messageId: messageId)
-        } catch {
-            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
-            throw error
+        let sent = try await withClient(key, allowed: \.canSend) {
+            try await $0.create(space: key.space, text: text, thread: thread, messageId: messageId)
         }
         guard isCurrent(accountId, started) else { return sent.name }
         // Sent: a cache write that fails only delays it to the next poll.
@@ -417,8 +400,79 @@ extension ChatIntegration {
         return sent.name
     }
 
-    /// A rate limit or a lost grant during a mark-read or a send counts as
-    /// for a poll; other failures keep their own message.
+    // MARK: Reactions
+
+    /// Adds the user's `emoji` to a message, or takes it off: its name
+    /// comes from reactions.list filtered on the emoji and the user. Throws
+    /// what failed; the panel rolls its change back (DEC-142).
+    func react(_ key: ChatSpaceItem.Key, message: String, emoji: String, add: Bool) async throws {
+        guard message.hasPrefix(key.space + "/messages/") else { throw ChatError.badResponse }
+        if add {
+            _ = try await withClient(key, allowed: \.canReact) {
+                try await $0.addReaction(message: message, emoji: emoji)
+            }
+            return
+        }
+        let accountId = key.accountId
+        guard let me = try await deps.database().read({ try ChatStore.account($0, accountId: accountId)?.userName })
+        else { throw ChatError.badResponse }
+        let filter = try ChatClient.reactionFilter(emoji: emoji, user: me)
+        try await withClient(key, allowed: \.canReact) { client in
+            // One normally; a page of them at most.
+            // Only what the filter asked for, whatever the server answers.
+            for reaction in try await client.reactions(message: message, filter: filter).reactions
+            where reaction.user?.name == me && reaction.emoji?.unicode == emoji {
+                if let name = reaction.name, name.hasPrefix(message + "/reactions/") {
+                    try await client.deleteReaction(name)
+                }
+            }
+        }
+    }
+
+    /// Who reacted to a message (reactions.list's first page), named from
+    /// the cache, with the user's own reactions; read on demand only.
+    func reactions(_ key: ChatSpaceItem.Key, message: String,
+                   summary: [ChatReaction]) async throws -> (reactions: [ChatReaction], names: [String: [String]]) {
+        guard message.hasPrefix(key.space + "/messages/") else { throw ChatError.badResponse }
+        let page = try await withClient(key, allowed: \.canReadReactions) { try await $0.reactions(message: message) }
+        let users = Array(Set(page.reactions.compactMap { $0.user?.name }))
+        let accountId = key.accountId
+        let known = try await deps.database().read { db in
+            (try ChatStore.account(db, accountId: accountId)?.userName,
+             try ChatStore.displayNames(db, accountId: accountId, users: users))
+        }
+        return ChatReactions.fromList(page.reactions, more: page.more, summary: summary, me: known.0, names: known.1)
+    }
+
+    /// One write or on-demand read for a connected account, with a grant
+    /// that `allowed`. While the account is paused (a 429 or failures in a
+    /// row) nothing is sent: the backoff holds for these too. A grant
+    /// without the scope is no lost grant: reading goes on.
+    private func withClient<T: Sendable>(_ key: ChatSpaceItem.Key, allowed: (ChatGrant) -> Bool,
+                                         _ call: (ChatClient) async throws -> T) async throws -> T {
+        let accountId = key.accountId
+        guard status(for: accountId) == .connected else { throw ChatError.notGranted }
+        guard !isPaused(accountId) else { throw ChatError.rateLimited(retryAfter: nil) }
+        let started = generation[accountId, default: 0]
+        let tokens = tokenSource(accountId)
+        let grant: ChatGrant
+        do {
+            grant = try await tokens.currentGrant()
+        } catch {
+            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
+            throw error
+        }
+        guard allowed(grant) else { throw ChatError.notGranted }
+        do {
+            return try await call(ChatClient(grant: grant, tokens: tokens, transport: deps.transport))
+        } catch {
+            if isCurrent(accountId, started) { await noteFailureQuietly(error, accountId: accountId) }
+            throw error
+        }
+    }
+
+    /// A rate limit or a lost grant during a mark-read, a send or a
+    /// reaction counts as for a poll; other failures keep their own message.
     private func noteFailureQuietly(_ error: Error, accountId: String) async {
         switch error as? ChatError {
         case .notGranted?, .rateLimited?: await noteFailure(error, accountId: accountId)

@@ -87,6 +87,12 @@ struct ChatGrant: Equatable, Sendable {
     /// spaces.messages.create.
     var canSend: Bool { scopes.contains(ChatScope.messagesCreate) }
 
+    /// spaces.messages.reactions create and delete.
+    var canReact: Bool { scopes.contains(ChatScope.messagesReactions) }
+
+    /// spaces.messages.reactions.list: who reacted. Either scope covers it.
+    var canReadReactions: Bool { canReact || canReadMessages }
+
     /// Granted before sending and reactions (or unticked): reading works,
     /// a new consent gives the rest.
     var lacksWriteScopes: Bool {
