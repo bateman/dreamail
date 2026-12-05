@@ -47,6 +47,12 @@ struct ChatAccountSettings: View {
             EmptyView()
         case .notConnected:
             Text("Not connected").font(.caption).foregroundStyle(.secondary)
+        case .connected where chat.needsWriteScopes(accountId):
+            Label("Needs new permissions", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .help("Sending messages and reactions need more permissions than this connection gave. Reading goes on; reconnect to give them.")
         case .connected:
             Text("Connected").font(.caption).foregroundStyle(.secondary)
         case .needsConsent:
@@ -82,6 +88,14 @@ struct ChatAccountSettings: View {
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.chat.connect")
+        case .connected where chat.needsWriteScopes(accountId):
+            Button(busy ? "Connecting…" : "Reconnect…") {
+                Task { await store.connectChat(accountId: accountId) }
+            }
+            .disabled(busy)
+            .accessibilityIdentifier("settings.chat.reconnect")
+            Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
+                .disabled(busy)
         case .connected, .unavailable:
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)

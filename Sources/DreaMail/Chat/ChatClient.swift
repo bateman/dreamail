@@ -235,12 +235,17 @@ struct GChatMessage: Decodable, Sendable {
     let lastUpdateTime: String?
     let text: String?
     let threadReply: Bool?
+    /// `spaces/{space}/threads/{thread}`: where a reply goes.
+    var thread: Thread? = nil
     let annotations: [Annotation]?
     let attachment: [Attachment]?
     let cardsV2: [Card]?
     /// Present when the message was deleted (`showDeleted`).
     let deletionMetadata: Deletion?
 
+    struct Thread: Decodable, Sendable {
+        let name: String?
+    }
     struct Annotation: Decodable, Sendable {
         let type: String?
         let userMention: Mention?
@@ -348,6 +353,46 @@ actor ChatClient {
         let body = try JSONSerialization.data(withJSONObject: ["lastReadTime": time])
         let _: GChatSpaceReadState = try await send("PATCH", "/users/me/\(space)/spaceReadState",
                                                     query: ["updateMask": "lastReadTime"], body: body)
+    }
+
+    /// Sends `text` to a space (spaces.messages.create), as a reply in
+    /// `thread` when given. With the same `messageId` (`client-…`) a retry
+    /// of a message Google already has fails with 409: never posted twice.
+    func create(space: String, text: String, thread: String?, messageId: String) async throws -> GChatMessage {
+        guard grant.canSend else { throw ChatError.notGranted }
+        let parts = try Self.createParts(space: space, text: text, thread: thread, messageId: messageId)
+        return try await send("POST", parts.path, query: parts.query, body: parts.body)
+    }
+
+    /// The create request's path, query and body. Pure, for the tests and
+    /// the demo. Refuses names that are not Google's before they go into a
+    /// path or a body. Google takes `messageReplyOption` in named spaces
+    /// only: elsewhere the caller passes no thread.
+    static func createParts(space: String, text: String, thread: String?,
+                            messageId: String) throws -> (path: String, query: [String: String], body: Data) {
+        guard isSpaceName(space), isClientMessageId(messageId) else { throw ChatError.badResponse }
+        var query = ["messageId": messageId]
+        var message: [String: Any] = ["text": text]
+        if let thread {
+            guard isThreadName(thread, in: space) else { throw ChatError.badResponse }
+            message["thread"] = ["name": thread]
+            query["messageReplyOption"] = "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"
+        }
+        return ("/\(space)/messages", query, try JSONSerialization.data(withJSONObject: message))
+    }
+
+    /// Google's rule for `messageId`: `client-`, then lowercase letters,
+    /// digits and `-`, 63 characters at most.
+    static func isClientMessageId(_ id: String) -> Bool {
+        id.hasPrefix("client-") && id.count <= 63
+            && id.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+    }
+
+    /// `{space}/threads/{id}`, the id made of a space id's characters.
+    static func isThreadName(_ name: String, in space: String) -> Bool {
+        let prefix = space + "/threads/"
+        guard name.hasPrefix(prefix) else { return false }
+        return isSpaceName("spaces/" + name.dropFirst(prefix.count))
     }
 
     // MARK: Requests

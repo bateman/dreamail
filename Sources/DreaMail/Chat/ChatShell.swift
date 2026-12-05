@@ -53,6 +53,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     /// "Attachment: report.pdf".
     var placeholder: String?
     var threadReply = false
+    /// `spaces/{space}/threads/{thread}`, when known.
+    var threadName: String?
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
@@ -205,7 +207,7 @@ enum ChatPanelKeys {
 /// `ChatDemo`'s fictional conversations, in memory, and sends through
 /// `ChatDemo.transport`, a fake that echoes. Otherwise the conversations
 /// are those of the connected accounts, from `ChatIntegration` (its cache
-/// and polling); Send is off until PR 4.
+/// and polling), and Send needs `chat.messages.create` (DEC-141).
 @MainActor
 @Observable
 final class ChatShell {
@@ -225,6 +227,13 @@ final class ChatShell {
     }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
+    /// Messages sending, not sent, or sent and not yet in the cache, per
+    /// conversation; in memory only.
+    var outbox: [String: [ChatMessageItem]] = [:]
+    /// The thread Reply chose, per conversation (named spaces only).
+    var replyThread: [String: String] = [:]
+    /// Bumped by Reply: the compose box takes the focus.
+    var composeFocusRequest = 0
     private var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     /// The real conversations; nil in the demo and in tests.
@@ -248,12 +257,13 @@ final class ChatShell {
     /// The 1 s dwell before an opened conversation is marked read.
     @ObservationIgnored private var markReadTask: Task<Void, Never>?
 
-    init(demo: Bool, integration: ChatIntegration? = nil, now: Date = AppClock.now) {
+    init(demo: Bool, integration: ChatIntegration? = nil, now: Date = AppClock.now,
+         demoTransport: ChatTransport = ChatDemo.transport) {
         self.integration = demo ? nil : integration
         if demo {
             demoSpaces = ChatDemo.spaces(now: now)
             demoMessages = ChatDemo.messages(now: now)
-            transport = ChatDemo.transport
+            transport = demoTransport
         } else {
             demoSpaces = []
             demoMessages = [:]
@@ -262,7 +272,15 @@ final class ChatShell {
     }
 
     var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
-    var messages: [String: [ChatMessageItem]] { integration?.messages ?? demoMessages }
+    /// The cached (or demo) messages, then the outbox's not yet among them.
+    var messages: [String: [ChatMessageItem]] {
+        var all = integration?.messages ?? demoMessages
+        for (id, items) in outbox {
+            let known = Set((all[id] ?? []).map(\.id))
+            all[id, default: []] += items.filter { !known.contains($0.id) }
+        }
+        return all
+    }
 
     /// The rail button: with the switch on, in the demo, or with a personal
     /// account (§10.1); never with the switch off.
@@ -347,7 +365,11 @@ final class ChatShell {
         return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)
     }
 
-    var canSend: Bool { transport != nil }
+    /// The demo sends; a real account needs `chat.messages.create`.
+    func canSend(_ id: String) -> Bool {
+        guard let integration else { return transport != nil }
+        return space(id).map { integration.canSend($0.accountId) } ?? false
+    }
 
     /// "Open in Google Chat" (§10.4): built from the space id, never taken
     /// from the server, and only for an id of letters, digits, `_` and `-`.
@@ -365,49 +387,99 @@ final class ChatShell {
             && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
     }
 
-    /// Sends the conversation's draft: shown at once as "Sending…", then as
-    /// the transport returns it. `client-` message id as §10.5.
+    /// Google's limit on a message's text.
+    static let maxBytes = 32_000
+
+    /// Sends the conversation's draft: shown at once as "Sending…", in the
+    /// thread Reply chose; on failure it stays, "Not sent", with Retry.
+    /// `client-` message id as §10.5.
     func send(_ id: String) async {
         let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let transport, !text.isEmpty, text.utf8.count <= 32_000,
-              let space = self.space(id) else { return }
+        guard canSend(id), !text.isEmpty, text.utf8.count <= Self.maxBytes, space(id) != nil else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
-        let local = ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
-                                    created: Date(), text: text, state: .sending)
-        demoMessages[id, default: []].append(local)
-        let result = await Self.post(text: text, space: space.name, messageId: messageId,
-                                     transport: transport)
-        guard let index = demoMessages[id]?.firstIndex(where: { $0.id == messageId }) else { return }
-        if let sent = result {
-            demoMessages[id]?[index].text = sent
-            demoMessages[id]?[index].state = .sent
-            if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
-                demoSpaces[at].lastActive = Date()
-                demoSpaces[at].preview = "You: " + ChatText.line(sent)
-            }
-        } else {
-            demoMessages[id]?[index].state = .failed
+        let thread = replyThread.removeValue(forKey: id)
+        outbox[id, default: []].append(ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
+                                                       created: Date(), text: text, threadName: thread,
+                                                       state: .sending))
+        await deliver(id, messageId: messageId)
+    }
+
+    /// Retry on a message not sent: the same id, so Google never posts it
+    /// twice.
+    func retry(_ id: String, messageId: String) async {
+        guard canSend(id),
+              let index = outbox[id]?.firstIndex(where: { $0.id == messageId && $0.state == .failed }) else { return }
+        outbox[id]?[index].state = .sending
+        await deliver(id, messageId: messageId)
+    }
+
+    private func deliver(_ id: String, messageId: String) async {
+        guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
+        var sentName: String?
+        var alreadySent = false
+        if let integration {
+            do {
+                sentName = try await integration.send(space.key, text: item.text, thread: item.threadName,
+                                                      messageId: messageId)
+            } catch ChatError.http(409, _) {
+                // A retry of a message Google has (the first answer was lost).
+                alreadySent = true
+            } catch {}
+        } else if let transport {
+            sentName = await Self.post(text: item.text, space: space.name, thread: item.threadName,
+                                       messageId: messageId, transport: transport)
+        }
+        guard let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) else { return }
+        if alreadySent {
+            outbox[id]?.remove(at: index)
+            integration?.pollNow()
+            return
+        }
+        guard let sentName else {
+            outbox[id]?[index].state = .failed
+            return
+        }
+        outbox[id]?[index] = ChatMessageItem(id: sentName, senderName: "You", isOwn: true, created: item.created,
+                                             text: item.text, threadName: item.threadName)
+        if let integration {
+            let cached = Set((integration.messages[id] ?? []).map(\.id))
+            outbox[id]?.removeAll { $0.state == .sent && cached.contains($0.id) }
+        } else if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
+            demoSpaces[at].lastActive = Date()
+            demoSpaces[at].preview = "You: " + ChatText.line(item.text)
         }
     }
 
-    /// `spaces.messages.create` through the given transport. The text the
-    /// server returns, or nil on any failure.
-    nonisolated static func post(text: String, space: String, messageId: String,
+    /// Reply on a message: its text quoted into the box (`> ` lines, as
+    /// plain-text mail quotes), and in a named space the reply goes in the
+    /// message's thread (Google answers in threads only there).
+    func reply(to message: ChatMessageItem, in id: String) {
+        let plain = message.text.isEmpty ? (message.placeholder ?? "")
+            : ChatMarkup.plain(ChatMarkup.parse(message.text, syntax: message.syntax))
+        let quote = plain.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { "> " + $0 }.joined(separator: "\n")
+        drafts[id] = quote + "\n" + (drafts[id] ?? "")
+        if space(id)?.kind == .space, let thread = message.threadName {
+            replyThread[id] = thread
+        }
+        composeFocusRequest += 1
+    }
+
+    /// `spaces.messages.create` through the given transport (the demo's):
+    /// the created message's name, or nil on any failure.
+    nonisolated static func post(text: String, space: String, thread: String? = nil, messageId: String,
                                  transport: ChatTransport) async -> String? {
-        guard isValidSpaceName(space) else { return nil }
-        var components = URLComponents(string: ChatClient.base + "/" + space + "/messages")
-        components?.queryItems = [URLQueryItem(name: "messageId", value: messageId)]
-        guard let url = components?.url,
-              let body = try? JSONSerialization.data(withJSONObject: ["text": text]) else { return nil }
+        guard let parts = try? ChatClient.createParts(space: space, text: text, thread: thread,
+                                                      messageId: messageId),
+              let url = try? ChatClient.url(path: parts.path, query: parts.query) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
+        request.httpBody = parts.body
         guard let reply = try? await transport.data(request),
               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: reply.0) as? [String: Any],
-              let sent = json["text"] as? String else { return nil }
-        return sent
+              let sent = try? JSONDecoder().decode(GChatMessage.self, from: reply.0) else { return nil }
+        return sent.name
     }
 }

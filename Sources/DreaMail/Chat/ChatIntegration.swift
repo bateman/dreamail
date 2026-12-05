@@ -62,6 +62,9 @@ final class ChatIntegration {
     private(set) var refused: [String: String] = [:]
     /// Accounts whose Chat consent is open in the browser.
     private(set) var connecting: Set<String> = []
+    /// Each account's grant as the last poll found it: whether it sends,
+    /// and whether a new consent would add sending or reactions (DEC-141).
+    var grants: [String: ChatGrant] = [:]
 
     /// The cached conversations of the connected accounts, as the list
     /// shows them.
@@ -141,6 +144,7 @@ final class ChatIntegration {
         // A new token source, not an await on the old one: nothing may run
         // between the generation check and marking the account connected.
         tokenSources[accountId] = nil
+        grants[accountId] = connection.grant
         connected.insert(accountId)
         needingConsent.remove(accountId)
         needingUpgrade.remove(accountId)
@@ -188,6 +192,7 @@ final class ChatIntegration {
         failuresInARow[accountId] = nil
         failures[accountId] = nil
         polledAt[accountId] = nil
+        grants[accountId] = nil
         refreshing.remove(accountId)
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
@@ -198,6 +203,17 @@ final class ChatIntegration {
         if deps.enabled {
             try? await deps.database().write { try ChatStore.forget($0, accountId: accountId) }
         }
+    }
+
+    /// Sending is on for the account: connected, with `chat.messages.create`.
+    func canSend(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.canSend == true
+    }
+
+    /// Connected before sending and reactions (or with them unticked):
+    /// reading goes on; the panel and Settings offer to reconnect.
+    func needsWriteScopes(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.lacksWriteScopes == true
     }
 
     // MARK: What the views read

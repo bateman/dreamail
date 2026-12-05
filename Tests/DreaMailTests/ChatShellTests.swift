@@ -269,6 +269,90 @@ final class ChatShellTests: XCTestCase {
         }
     }
 
+    // MARK: - Sending
+
+    /// A demo transport that fails while `failing`, and records requests.
+    final class FlakyTransport: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _failing = false
+        private var _requests: [URLRequest] = []
+        var failing: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return _failing }
+            set { lock.lock(); _failing = newValue; lock.unlock() }
+        }
+        var requests: [URLRequest] { lock.lock(); defer { lock.unlock() }; return _requests }
+        var transport: ChatTransport {
+            ChatTransport { [self] request in
+                lock.lock(); _requests.append(request); let fail = _failing; lock.unlock()
+                if fail { throw URLError(.notConnectedToInternet) }
+                return try await ChatDemo.transport.data(request)
+            }
+        }
+    }
+
+    private let ada = ChatDemo.account + "|spaces/demoAda"
+    private let books = ChatDemo.account + "|spaces/demoBooks"
+
+    func testSendShowsAtOnceAndFailureKeepsItWithRetry() async throws {
+        let net = FlakyTransport()
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        let before = shell.messages[ada]?.count ?? 0
+        net.failing = true
+        shell.drafts[ada] = "  Hello  "
+        await shell.send(ada)
+        XCTAssertNil(shell.drafts[ada], "the box empties at once")
+        let failed = try XCTUnwrap(shell.messages[ada]?.last)
+        XCTAssertEqual(shell.messages[ada]?.count, before + 1)
+        XCTAssertEqual(failed.text, "Hello")
+        XCTAssertEqual(failed.state, .failed, "kept, marked as not sent")
+        XCTAssertTrue(failed.isOwn)
+
+        net.failing = false
+        await shell.retry(ada, messageId: failed.id)
+        let sent = try XCTUnwrap(shell.messages[ada]?.last)
+        XCTAssertEqual(sent.state, .sent)
+        XCTAssertEqual(sent.id, "spaces/demoAda/messages/" + failed.id, "Google's name replaces the client id")
+        XCTAssertEqual(shell.messages[ada]?.count, before + 1, "retried, not duplicated")
+        let ids = net.requests.compactMap { ChatStubTransport.query($0, "messageId") }
+        XCTAssertEqual(ids, [failed.id, failed.id], "a retry reuses the message id")
+        XCTAssertEqual(shell.space(ada)?.preview, "You: Hello")
+    }
+
+    func testEmptyOrTooLongIsNotSent() async {
+        let net = FlakyTransport()
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        shell.drafts[ada] = " \n "
+        await shell.send(ada)
+        shell.drafts[ada] = String(repeating: "a", count: ChatShell.maxBytes + 1)
+        await shell.send(ada)
+        XCTAssertTrue(net.requests.isEmpty)
+    }
+
+    /// Reply quotes the message; in a named space the reply goes in its
+    /// thread, in a DM it is a new message.
+    func testReplyQuotesAndAnswersInTheThreadOfANamedSpace() async throws {
+        let net = FlakyTransport()
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        let vote = try XCTUnwrap(shell.messages[books]?.first { $0.id == "k1" })
+        shell.drafts[books] = "agreed"
+        shell.reply(to: vote, in: books)
+        XCTAssertEqual(shell.drafts[books], "> Vote for the next title\nagreed")
+        XCTAssertEqual(shell.replyThread[books], "spaces/demoBooks/threads/k1")
+        await shell.send(books)
+        let request = try XCTUnwrap(net.requests.last)
+        XCTAssertEqual(ChatStubTransport.query(request, "messageReplyOption"), "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD")
+        let body = try XCTUnwrap(request.httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        XCTAssertEqual(body["thread"] as? [String: String], ["name": "spaces/demoBooks/threads/k1"])
+        XCTAssertNil(shell.replyThread[books], "the next message is a new one")
+
+        let draft = try XCTUnwrap(shell.messages[ada]?.first { $0.id == "a1" })
+        shell.reply(to: draft, in: ada)
+        XCTAssertEqual(shell.drafts[ada], "> Could you send the report when it is ready?\n")
+        XCTAssertNil(shell.replyThread[ada], "no thread outside named spaces")
+        await shell.send(ada)
+        XCTAssertNil(ChatStubTransport.query(try XCTUnwrap(net.requests.last), "messageReplyOption"))
+    }
+
     func testSendRefusesAMalformedSpaceName() async {
         let sent = await ChatShell.post(text: "hi", space: "spaces/a/../../x", messageId: "client-1",
                                         transport: ChatDemo.transport)
@@ -360,7 +444,8 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(shell.messages[id]?.count, before + 1)
         XCTAssertEqual(last?.text, "Hello *there*")
         XCTAssertEqual(last?.state, .sent)
-        XCTAssertTrue(last?.id.hasPrefix("client-") ?? false)
+        XCTAssertTrue(last?.id.hasPrefix("spaces/demoBo/messages/client-") ?? false,
+                      "Google's name, from the client- message id")
         XCTAssertNil(shell.drafts[id], "the box empties")
     }
 
