@@ -20,6 +20,8 @@ enum ContactMiner {
         var fromHeader: String
         var toHeader: String
         var ccHeader: String
+        /// Only the user's own sent mail carries one; received mail never does.
+        var bccHeader: String = ""
         var labelIds: String
     }
 
@@ -109,7 +111,7 @@ enum ContactMiner {
     }
 
     /// Merge `messages` into `weights`. Returns the max rowid seen (0 if empty).
-    /// Sent mail (`labelIds` contains `SENT`) counts +5; everything else +1.
+    /// Sent mail (`labelIds` contains `SENT`) counts +5, Bcc included; everything else +1.
     /// Prefers From-header names over To/Cc, then longer usable names (rejecting
     /// glued typo prefixes). Skips own addresses and junk tokens. Email-shaped
     /// "names" are stored as empty so ranking stays clean.
@@ -125,11 +127,13 @@ enum ContactMiner {
             // A draft keeps entries that are not addresses (`DraftRecipients`):
             // they must not become suggestions.
             let isDraft = msg.labelIds.split(separator: " ").contains("DRAFT")
-            let headers: [(String, Bool)] = [
+            var headers: [(String, Bool)] = [
                 (msg.fromHeader, true),
                 (msg.toHeader, false),
                 (msg.ccHeader, false),
             ]
+            // Gmail suggests people the user blind-copied; weigh them like To/Cc.
+            if isSent { headers.append((msg.bccHeader, false)) }
             for (header, isFrom) in headers {
                 for piece in MessageParser.splitAddresses(header) {
                     let email = MessageParser.emailAddress(piece).lowercased()

@@ -5,9 +5,41 @@ final class ContactMinerTests: XCTestCase {
                      from: String = "",
                      to: String = "",
                      cc: String = "",
+                     bcc: String = "",
                      labels: String = "INBOX") -> ContactMiner.MessageHeaders {
         ContactMiner.MessageHeaders(rowid: rowid, fromHeader: from,
-                                    toHeader: to, ccHeader: cc, labelIds: labels)
+                                    toHeader: to, ccHeader: cc, bccHeader: bcc,
+                                    labelIds: labels)
+    }
+
+    func testBccOnSentMailIsMinedWithSentWeight() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "Me <me@x.com>", to: "a@x.com",
+                           cc: "c@x.com", bcc: "Quinn Hart <q@x.com>, r@x.com",
+                           labels: "SENT")],
+            into: &weights, excluding: ["me@x.com"])
+        XCTAssertEqual(weights["q@x.com"]?.weight, 5)
+        XCTAssertEqual(weights["q@x.com"]?.name, "Quinn Hart")
+        XCTAssertEqual(weights["r@x.com"]?.weight, 5)
+        XCTAssertEqual(weights["a@x.com"]?.weight, 5)
+        XCTAssertEqual(weights["c@x.com"]?.weight, 5)
+    }
+
+    func testBccOnMailThatIsNotSentIsIgnored() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "a@x.com", bcc: "q@x.com", labels: "INBOX")],
+            into: &weights, excluding: [])
+        XCTAssertNil(weights["q@x.com"])
+    }
+
+    func testBccOnSentTrashIsSkipped() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, bcc: "t@x.com", labels: "SENT TRASH")],
+            into: &weights, excluding: [])
+        XCTAssertNil(weights["t@x.com"])
     }
 
     private func contact(_ email: String, name: String = "", weight: Int = 1) -> ContactMiner.Contact {
