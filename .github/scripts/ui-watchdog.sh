@@ -68,6 +68,9 @@ bounded 30 ioreg -l -w0 -r -c IOGPU > "$out/gpu-registry.txt" 2>&1
 if [ -f "$out/WindowServer-spindump.txt" ] && is_deadlock "$out/WindowServer-spindump.txt"; then
     echo "::error::WindowServer is deadlocked in the paravirtual GPU driver (deleteHostResourceID): no app can start on this runner any more. UI tests stopped; diagnostics in the ui-test-failure artifact, WindowServer folder. Re-run the job."
     pkill -TERM -x xcodebuild
+    # Its test runner is stuck too: if TERM is not enough, KILL.
+    sleep 30
+    pkill -KILL -x xcodebuild || true
 else
     echo "ui-watchdog: no WindowServer deadlock in the dump; the tests go on"
 fi
