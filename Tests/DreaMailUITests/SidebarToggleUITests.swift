@@ -138,7 +138,81 @@ final class SidebarToggleUITests: XCTestCase {
 
         let ours = app.buttons["sidebarToggle"].firstMatch
         XCTAssertEqual(ours.label, label, state)
+        checkPlacement(app, ours, state: state, sidebarShown: label == "Hide Sidebar")
         XCTAssertTrue(helpTagAppears(over: ours, in: app, record: state), "\(state): no help tag on hover")
+    }
+
+    /// The button sits where the system toggle sat before #232: with the
+    /// sidebar shown, at the trailing edge of the sidebar column, against
+    /// the divider; hidden, right after the window buttons. Always on the
+    /// window buttons' row and before every other toolbar item. After #232
+    /// it sat in the list column, beside the view's title.
+    private func checkPlacement(_ app: XCUIApplication, _ ours: XCUIElement,
+                                state: String, sidebarShown: Bool) {
+        let window = app.windows.firstMatch
+        // The green button is `FullScreenWindow` when the window can go full
+        // screen, `ZoomWindow` otherwise (CI run 47443521061): the lights are
+        // whichever of the window buttons exist.
+        let lights = [XCUIIdentifierCloseWindow, XCUIIdentifierMinimizeWindow,
+                      XCUIIdentifierZoomWindow, XCUIIdentifierFullScreenWindow]
+            .map { window.buttons[$0] }
+            .filter { $0.exists && !$0.frame.isEmpty }
+            .map(\.frame)
+            .reduce(CGRect.null) { $0.union($1) }
+        XCTAssertFalse(lights.isNull, "\(state): the window buttons")
+        let button = ours.frame
+        XCTAssertEqual(button.width, 44, accuracy: 1, "\(state): 44 pt wide")
+        XCTAssertLessThan(abs(button.midY - lights.midY), 20, "\(state): on the window buttons' row")
+        if sidebarShown {
+            // The sidebar column ends at the first divider.
+            let divider = window.splitters.allElementsBoundByIndex
+                .filter { $0.exists && $0.frame.width < 20 }
+                .min { $0.frame.minX < $1.frame.minX }
+            XCTAssertNotNil(divider, "\(state): the sidebar's divider")
+            if let edge = divider?.frame.minX {
+                XCTAssertTrue((0...16).contains(edge - button.maxX),
+                              "\(state): the button must end within 16 pt of the sidebar column's "
+                              + "right edge (edge \(edge), button \(button))")
+            }
+        } else {
+            let gap = button.minX - lights.maxX
+            XCTAssertTrue((0...40).contains(gap),
+                          "\(state): the button must start within 40 pt after the window buttons "
+                          + "(lights \(lights), button \(button), gap \(gap))")
+        }
+
+        // Every other item of the toolbar starts after it.
+        let types: [XCUIElement.ElementType] = [.button, .staticText, .textField, .searchField,
+                                                .popUpButton, .menuButton, .checkBox, .segmentedControl]
+        let windowButtons: Set<String> = [XCUIIdentifierCloseWindow, XCUIIdentifierMinimizeWindow,
+                                          XCUIIdentifierZoomWindow, XCUIIdentifierFullScreenWindow]
+        var others: [String] = []
+        var before: [String] = []
+        for toolbar in window.toolbars.allElementsBoundByIndex {
+            for type in types {
+                for item in toolbar.descendants(matching: type).allElementsBoundByIndex {
+                    guard item.exists, !item.frame.isEmpty,
+                          item.identifier != "sidebarToggle",
+                          !windowButtons.contains(item.identifier) else { continue }
+                    let name = "\(item.identifier)|\(item.label)|\(item.frame)"
+                    others.append(name)
+                    if item.frame.minX < button.maxX - 1 { before.append(name) }
+                }
+            }
+        }
+        XCTAssertFalse(others.isEmpty, "\(state): other toolbar items to compare with")
+        // The view's title, and so the glyph before it, comes after the
+        // button. The glyph is hidden from accessibility: with three panes it
+        // came first and pushed the button 56 pt from the window buttons (CI
+        // run 47451220214), which the gap check above catches.
+        let title = window.staticTexts.matching(NSPredicate(format: "label == 'Inbox' OR value == 'Inbox'"))
+            .allElementsBoundByIndex.first { $0.exists && abs($0.frame.midY - lights.midY) < 20 }
+        XCTAssertNotNil(title, "\(state): the view's title in the toolbar")
+        if let title {
+            XCTAssertGreaterThanOrEqual(title.frame.minX, button.maxX,
+                                        "\(state): the title must come after the button (title \(title.frame))")
+        }
+        XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
     }
 
     /// Hovers `button` and waits for a help tag; keeps a screenshot of the
