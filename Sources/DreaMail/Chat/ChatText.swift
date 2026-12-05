@@ -477,8 +477,9 @@ enum ChatMarkup {
     }
 
     /// The text without formatting, links with their host: the preview line
-    /// and VoiceOver's reading of a message.
-    static func plain(_ blocks: [Block]) -> String {
+    /// and VoiceOver's reading of a message, on one line; with `lines`,
+    /// one line per block (Reply's quote, Copy text).
+    static func plain(_ blocks: [Block], lines: Bool = false) -> String {
         blocks.map { block -> String in
             switch block {
             case .code(let text): return text
@@ -491,6 +492,6 @@ enum ChatMarkup {
                     }
                 }.joined()
             }
-        }.joined(separator: " ")
+        }.joined(separator: lines ? "\n" : " ")
     }
 }

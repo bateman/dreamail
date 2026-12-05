@@ -148,10 +148,9 @@ final class ChatConnectTests: XCTestCase {
 
     // MARK: - Consent and grant
 
-    /// PR 3 asks for the read scopes only (DEC-117 without
-    /// `chat.messages.create`, which comes with sending): never
+    /// The read scopes, then sending and reactions (DEC-141): never
     /// `chat.messages`, which also edits and deletes.
-    func testConsentAsksForTheReadScopesAndIdentityOnly() async throws {
+    func testConsentAsksForReadSendReactionsAndIdentityOnly() async throws {
         let steps = ChatStubSteps()
         let connection = try await ChatAuthorization.request(accountId: Self.account, enabled: true,
                                                              steps: steps.steps)
@@ -160,13 +159,33 @@ final class ChatConnectTests: XCTestCase {
             "https://www.googleapis.com/auth/chat.messages.readonly",
             "https://www.googleapis.com/auth/chat.memberships.readonly",
             "https://www.googleapis.com/auth/chat.users.readstate",
+            "https://www.googleapis.com/auth/chat.messages.create",
+            "https://www.googleapis.com/auth/chat.messages.reactions",
             "https://www.googleapis.com/auth/userinfo.email",
         ])
         XCTAssertEqual(steps.calls, ["authorize:\(Self.account)", "userinfo", "save:\(Self.account)"])
         let grant = connection.grant
         XCTAssertTrue(grant.canListSpaces && grant.canReadMessages && grant.canReadMembers)
         XCTAssertTrue(grant.canReadReadState && grant.canMarkRead)
+        XCTAssertTrue(grant.canSend)
+        XCTAssertFalse(grant.lacksWriteScopes)
         XCTAssertEqual(connection.userName, "users/123")
+    }
+
+    /// A grant from before sending reads on, and says a new consent would
+    /// add sending and reactions; unticking either does the same.
+    func testWriteScopeCheck() {
+        let before = ChatGrant(grantedScopeField: ChatScope.read.joined(separator: " "))
+        XCTAssertTrue(before.canReadMessages)
+        XCTAssertFalse(before.canSend)
+        XCTAssertTrue(before.lacksWriteScopes)
+        let noReactions = ChatGrant(scopes: Set(ChatScope.read + [ChatScope.messagesCreate]))
+        XCTAssertTrue(noReactions.canSend)
+        XCTAssertTrue(noReactions.lacksWriteScopes)
+        let all = ChatGrant(scopes: Set(ChatScope.consent))
+        XCTAssertTrue(all.canSend)
+        XCTAssertFalse(all.lacksWriteScopes)
+        XCTAssertFalse(ChatScope.consent.contains(ChatScope.prefix + "chat.messages"))
     }
 
     func testOnlyADigitIdBecomesAChatUserName() {
@@ -370,6 +389,131 @@ final class ChatConnectTests: XCTestCase {
             await assertError(.badResponse) { try await full.markRead(space: bad, at: "x") }
         }
         XCTAssertEqual(net.requests.count, 3)
+    }
+
+    // MARK: - Sending
+
+    func testCreateRequestParts() throws {
+        let dm = try ChatClient.createParts(space: "spaces/AB", text: "Hi *there*\nline 2", thread: nil,
+                                            messageId: "client-0a1-b2")
+        XCTAssertEqual(dm.path, "/spaces/AB/messages")
+        XCTAssertEqual(dm.query, ["messageId": "client-0a1-b2", "requestId": "client-0a1-b2"],
+                       "no reply option without a thread")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: dm.body) as? [String: String],
+                       ["text": "Hi *there*\nline 2"])
+
+        let reply = try ChatClient.createParts(space: "spaces/AB", text: "ok", thread: "spaces/AB/threads/T_1-x",
+                                               messageId: "client-1")
+        XCTAssertEqual(reply.query, ["messageId": "client-1", "requestId": "client-1",
+                                     "messageReplyOption": "REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD"])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
+        XCTAssertEqual(body["text"] as? String, "ok")
+        XCTAssertEqual(body["thread"] as? [String: String], ["name": "spaces/AB/threads/T_1-x"])
+
+        for (space, thread, id) in [("spaces/a/../b", nil, "client-1"), ("users/me", nil, "client-1"),
+                                    ("spaces/AB", "spaces/CD/threads/T", "client-1"),
+                                    ("spaces/AB", "spaces/AB/threads/../x", "client-1"),
+                                    ("spaces/AB", "spaces/AB/threads/", "client-1"),
+                                    ("spaces/AB", nil, "custom-1"), ("spaces/AB", nil, "client-ABC"),
+                                    ("spaces/AB", nil, "client-" + String(repeating: "a", count: 57))]
+            as [(String, String?, String)] {
+            XCTAssertThrowsError(try ChatClient.createParts(space: space, text: "x", thread: thread, messageId: id),
+                                 "\(space) \(thread ?? "-") \(id)")
+        }
+        XCTAssertNoThrow(try ChatClient.createParts(space: "spaces/AB", text: "x", thread: nil,
+                                                    messageId: "client-" + String(repeating: "a", count: 56)))
+    }
+
+    func testCreateIsAPostWithTheTokenAndNeedsTheScope() async throws {
+        let net = ChatStubTransport()
+        net.respond = { _, _ in
+            (200, #"{"name":"spaces/AB/messages/client-1","createTime":"2026-12-01T10:00:00Z","text":"hi"}"#, [:])
+        }
+        let sent = try await client(net, grant: ChatScope.consent.joined(separator: " "))
+            .create(space: "spaces/AB", text: "hi", thread: nil, messageId: "client-1")
+        XCTAssertEqual(sent.name, "spaces/AB/messages/client-1")
+        let request = try XCTUnwrap(net.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.host, "chat.googleapis.com")
+        XCTAssertEqual(request.url?.path, "/v1/spaces/AB/messages")
+        XCTAssertEqual(ChatStubTransport.query(request, "messageId"), "client-1")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer access-not-real")
+
+        let readOnly = client(net, grant: ChatScope.read.joined(separator: " "))
+        await assertError(.notGranted) {
+            _ = try await readOnly.create(space: "spaces/AB", text: "hi", thread: nil, messageId: "client-2")
+        }
+        XCTAssertEqual(net.requests.count, 1, "nothing sent without chat.messages.create")
+    }
+
+    /// Connected before sending: reading goes on, Send is off, and the
+    /// panel and Settings ask to reconnect.
+    @MainActor
+    func testGrantWithoutSendingKeepsReadingAndAsksToReconnect() async throws {
+        let h = try Harness()
+        h.grantedScope = ChatScope.read.joined(separator: " ")
+        try h.connectedAccount()
+        XCTAssertFalse(h.chat.needsSendScope(Self.account), "no grant known before the first refresh")
+        XCTAssertFalse(h.chat.canSend(Self.account))
+        await h.chat.refresh(accountId: Self.account)
+        XCTAssertEqual(h.chat.status(for: Self.account), .connected)
+        XCTAssertTrue(h.chat.needsWriteScopes(Self.account))
+        XCTAssertTrue(h.chat.needsSendScope(Self.account))
+        XCTAssertFalse(h.chat.canSend(Self.account))
+        XCTAssertEqual(h.net.requests.first?.url?.path, "/v1/spaces", "still reads")
+        await assertError(.notGranted) {
+            _ = try await h.chat.send(.init(accountId: Self.account, space: "spaces/OLD"), text: "hi",
+                                      thread: nil, messageId: "client-1")
+        }
+        XCTAssertFalse(h.net.requests.contains { $0.httpMethod == "POST" })
+        XCTAssertEqual(h.chat.status(for: Self.account), .connected, "a grant without sending is not a lost one")
+
+        let full = try Harness()
+        full.grantedScope = ChatScope.consent.joined(separator: " ")
+        try full.connectedAccount()
+        await full.chat.refresh(accountId: Self.account)
+        XCTAssertFalse(full.chat.needsWriteScopes(Self.account))
+        XCTAssertTrue(full.chat.canSend(Self.account))
+
+        // Reactions unticked: Settings offers to reconnect, the panel does not.
+        let noReactions = try Harness()
+        noReactions.grantedScope = (ChatScope.read + [ChatScope.messagesCreate]).joined(separator: " ")
+        try noReactions.connectedAccount()
+        await noReactions.chat.refresh(accountId: Self.account)
+        XCTAssertTrue(noReactions.chat.needsWriteScopes(Self.account))
+        XCTAssertFalse(noReactions.chat.needsSendScope(Self.account))
+        XCTAssertTrue(noReactions.chat.canSend(Self.account))
+    }
+
+    /// Sent: Google's copy goes into the cache at once. A 429: the send
+    /// fails, the account backs off, and nothing is sent while it does.
+    @MainActor
+    func testSendSavesGoogleCopyAndA429BacksOff() async throws {
+        let h = try Harness()
+        h.grantedScope = ChatScope.consent.joined(separator: " ")
+        try h.connectedAccount()
+        try h.seedSpace()
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/OLD")
+        h.net.respond = { _, _ in
+            (200, #"{"name":"spaces/OLD/messages/client-1","sender":{"name":"users/1"},"createTime":"2026-12-01T12:00:00Z","text":"hi","thread":{"name":"spaces/OLD/threads/t1"}}"#, [:])
+        }
+        let name = try await h.chat.send(key, text: "hi", thread: nil, messageId: "client-1")
+        XCTAssertEqual(name, "spaces/OLD/messages/client-1")
+        let saved = try await h.db.read { try ChatMessageRecord.fetchOne($0, key: ["accountId": Self.account, "name": name]) }
+        XCTAssertEqual(saved?.text, "hi")
+        XCTAssertEqual(saved?.threadName, "spaces/OLD/threads/t1")
+
+        h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
+        await assertError(.rateLimited(retryAfter: 30)) {
+            _ = try await h.chat.send(key, text: "again", thread: nil, messageId: "client-2")
+        }
+        XCTAssertTrue(h.chat.isPaused(Self.account))
+        let count = h.net.requests.count
+        await assertError(.rateLimited(retryAfter: nil)) {
+            _ = try await h.chat.send(key, text: "again", thread: nil, messageId: "client-2")
+        }
+        XCTAssertEqual(h.net.requests.count, count, "nothing sent while backing off")
     }
 
     func test401RefreshesOnceThenMeansNotGranted() async {
@@ -820,7 +964,7 @@ final class ChatStubSteps: @unchecked Sendable {
     private let lock = NSLock()
     private var log: [String] = []
     var email = ChatConnectTests.account
-    var grantedScopes: String? = ChatScope.read.joined(separator: " ") + " " + ChatScope.identity
+    var grantedScopes: String? = ChatScope.consent.joined(separator: " ") + " " + ChatScope.identity
     /// Runs while the browser consent is "open".
     var onAuthorize: (@Sendable () async -> Void)?
     private(set) var askedScopes: [String] = []
