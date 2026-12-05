@@ -2784,7 +2784,8 @@ struct MessageCard: View {
     /// Why this message takes no reaction, nil when it does.
     private var reactionUnavailable: EmailReaction.Unavailable? {
         EmailReaction.unavailable(
-            message, accountId: message.accountId, ownAddresses: store.ownEmailAddresses,
+            message, accountId: message.accountId,
+            ownAddresses: store.ownAddresses(ofAccount: message.accountId),
             openPGP: pgpCandidate || pgpReading != nil,
             ownReactionCount: EmailReaction.ownCount(shownReactions))
     }
@@ -2830,6 +2831,7 @@ struct MessageCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(.secondary)
+        .hoverCircle(diameter: headerHoverDiameter)
         .disabled(unavailable != nil)
         .help(unavailable?.help ?? "Add reaction")
         .accessibilityLabel("Add reaction")
@@ -2837,7 +2839,17 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageHeaderReaction")
         .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
             ReactionPicker(onPick: react)
+                .environment(store)
+                // However the popover goes (its message gone, a click
+                // elsewhere), its search stops taking the keys.
+                .onDisappear { store.reactionSearch = nil }
         }
+    }
+
+    /// Gmail's round hover background: as wide as a control and the gap
+    /// after it, so neighbouring circles never overlap.
+    private var headerHoverDiameter: CGFloat {
+        metrics.headerControlSize + metrics.headerControlSpacing - 2
     }
 
     /// The reactions at the bottom of the message, one chip per emoji with
@@ -2902,6 +2914,7 @@ struct MessageCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .hoverCircle(diameter: headerHoverDiameter)
                 .help(isStarred ? "Starred" : "Not starred")
                 .accessibilityLabel(isStarred ? "Unstar this message" : "Star this message")
                 .accessibilityIdentifier("messageHeaderStar")
@@ -2915,6 +2928,7 @@ struct MessageCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
+            .hoverCircle(diameter: headerHoverDiameter)
             .help("Reply (\(store.keyBindings.displayKey(for: .reply)))")
             .accessibilityLabel("Reply")
             .accessibilityIdentifier("messageHeaderReply")
@@ -2927,6 +2941,7 @@ struct MessageCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
+                .hoverCircle(diameter: headerHoverDiameter)
                 .help("Reply all (\(store.keyBindings.displayKey(for: .replyAll)))")
                 .accessibilityLabel("Reply all")
                 .accessibilityIdentifier("messageHeaderReplyAll")
@@ -2944,6 +2959,7 @@ struct MessageCard: View {
             .menuIndicator(.hidden)
             .foregroundStyle(.secondary)
             .frame(width: metrics.headerControlSize)
+            .hoverCircle(diameter: headerHoverDiameter)
             .help("More")
             .accessibilityLabel("More")
             .accessibilityIdentifier("messageHeaderMore")
@@ -4060,52 +4076,136 @@ private extension View {
     }
 }
 
-/// The emoji picker of "Add reaction" (DEC-133): Gmail's quick reactions,
-/// then "More emoji", which opens the system's emoji picker into a field
-/// that takes exactly one emoji.
+/// The emoji picker of "Add reaction" (DEC-133, DEC-139), as Gmail's: the
+/// quick reactions, then a round "+" that turns the popover into Gmail's
+/// full picker, in the app (`EmojiGridPicker`).
 private struct ReactionPicker: View {
     let onPick: (String) -> Void
-    @State private var typed = ""
-    @FocusState private var fieldFocused: Bool
+    @Environment(MailStore.self) private var store
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(MailStore.quickReactions, id: \.self) { emoji in
+        if store.reactionSearch != nil {
+            EmojiGridPicker(onPick: onPick)
+        } else {
+            quickReactions
+        }
+    }
+
+    private var quickReactions: some View {
+        HStack(spacing: 4) {
+            ForEach(EmojiCatalog.quickReactions, id: \.self) { emoji in
+                Button {
+                    onPick(emoji)
+                } label: {
+                    Text(verbatim: emoji)
+                        .font(.system(size: 22))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverCircle(diameter: 34)
+                .accessibilityLabel(emoji)
+                .accessibilityIdentifier("reactionPicker.quick")
+            }
+            Button {
+                store.reactionSearch = ""
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color.secondary.opacity(0.12), in: Circle())
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .hoverCircle(diameter: 34)
+            .help("More emoji")
+            .accessibilityLabel("More emoji")
+            .accessibilityIdentifier("reactionPicker.more")
+        }
+        .padding(8)
+    }
+}
+
+/// Gmail's full emoji picker: a search field over every emoji, grouped by
+/// category under Gmail's headings (`EmojiCatalog`). A click sends the
+/// emoji as the reaction, as a quick one. The query is
+/// `MailStore.reactionSearch`: the key monitor types into it when the
+/// popover does not hold the keyboard focus.
+private struct EmojiGridPicker: View {
+    let onPick: (String) -> Void
+    @Environment(MailStore.self) private var store
+    @FocusState private var searchFocused: Bool
+
+    private var query: Binding<String> {
+        Binding(get: { store.reactionSearch ?? "" }, set: { store.reactionSearch = $0 })
+    }
+
+    private static let columns = Array(repeating: GridItem(.fixed(32), spacing: 2), count: 9)
+
+    var body: some View {
+        VStack(spacing: 6) {
+            TextField("Search emoji", text: query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .accessibilityIdentifier("reactionPicker.search")
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6, pinnedViews: .sectionHeaders) {
+                    let text = query.wrappedValue
+                    if text.trimmingCharacters(in: .whitespaces).isEmpty {
+                        ForEach(EmojiCatalog.groups) { group in
+                            section(group.title, group.emoji)
+                        }
+                    } else {
+                        let found = EmojiCatalog.search(text)
+                        if found.isEmpty {
+                            Text("No emoji found")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 20)
+                        } else {
+                            section("Search results", found)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("reactionPicker.grid")
+        }
+        .padding(8)
+        // Room for a legacy scroll bar ("Show scroll bars: Always").
+        .frame(width: 9 * 34 + 32, height: 340)
+        .onAppear { searchFocused = true }
+    }
+
+    private func section(_ title: String, _ emoji: [EmojiCatalog.Emoji]) -> some View {
+        Section {
+            LazyVGrid(columns: Self.columns, spacing: 2) {
+                ForEach(emoji) { item in
                     Button {
-                        onPick(emoji)
+                        onPick(item.emoji)
                     } label: {
-                        Text(verbatim: emoji)
+                        Text(verbatim: item.emoji)
                             .font(.system(size: 22))
                             .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(emoji)
-                    .accessibilityIdentifier("reactionPicker.quick")
+                    .hoverCircle(diameter: 34)
+                    .help(item.name)
+                    .accessibilityLabel(item.name)
+                    .accessibilityIdentifier("reactionPicker.emoji")
                 }
             }
-            HStack(spacing: 6) {
-                TextField("Emoji", text: $typed)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 70)
-                    .focused($fieldFocused)
-                    .accessibilityIdentifier("reactionPicker.field")
-                Button("More emoji…") {
-                    fieldFocused = true
-                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
-                }
-                .accessibilityIdentifier("reactionPicker.more")
-            }
-        }
-        .padding(10)
-        .onChange(of: typed) { _, value in
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            if EmailReaction.isSingleEmoji(trimmed) {
-                onPick(trimmed)
-            }
-            typed = ""
+        } header: {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                .background(.background)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("reactionPicker.heading")
         }
     }
 }

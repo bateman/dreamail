@@ -223,13 +223,19 @@ enum EmailReaction {
     // MARK: - Sending
 
     /// Why a message offers no reaction (the button is disabled and its
-    /// tooltip says why, as Gmail's).
+    /// tooltip says why, as Gmail's). The limits of Gmail's help ("Reply to
+    /// emails with emoji reactions", "Unable to send emoji reactions") and
+    /// of Google's format page, plus DreaMail's own rule on encrypted or signed mail.
     enum Unavailable: Equatable {
         case noMessageId
         case mailingList
         case tooManyRecipients
-        case notInToOrCc
-        case alias
+        /// "You're in BCC": the mail reached the account through no address
+        /// named in To or Cc.
+        case bcc
+        /// "The email comes from an alias": sent from one of the account's
+        /// send-as addresses, not from its own Gmail address.
+        case fromAlias
         case replyToDiffers
         case tooManyReactions
         case openPGP
@@ -239,8 +245,8 @@ enum EmailReaction {
             case .noMessageId: return "You can't react to this message"
             case .mailingList: return "You can't react to messages sent to a group or a mailing list"
             case .tooManyRecipients: return "You can't react to messages sent to more than \(EmailReaction.maxRecipients) recipients"
-            case .notInToOrCc: return "You can't react to messages where you're in Bcc"
-            case .alias: return "You can't react to messages sent to one of your aliases"
+            case .bcc: return "You can't react to messages where you're in Bcc"
+            case .fromAlias: return "You can't react to messages sent from one of your aliases"
             case .replyToDiffers: return "You can't react because the sender set a different reply-to address"
             case .tooManyReactions: return "You can't send more than \(EmailReaction.maxReactionsPerUser) reactions to the same message"
             case .openPGP: return "You can't react to encrypted or signed messages"
@@ -248,11 +254,18 @@ enum EmailReaction {
         }
     }
 
-    /// Whether the user may react to `message`, by Google's limits plus
-    /// DreaMail's own (DEC-133: never on encrypted or signed mail). `accountId` is the
-    /// mailbox's own address, `ownAddresses` it and its send-as aliases.
-    /// The user's own messages skip the checks about the user as a
-    /// recipient (Bcc, alias, Reply-To).
+    /// Whether the user may react to `message`, by Gmail's limits plus
+    /// DreaMail's own (DEC-133: never on encrypted or signed mail).
+    /// `accountId` is the mailbox's own address, `ownAddresses` its send-as
+    /// aliases (it too may be in the set).
+    ///
+    /// As Gmail, mail sent to one of the account's aliases, or to an address
+    /// that forwards to the account, takes a reaction: only a Bcc copy does
+    /// not. A copy counts as addressed to the user when To or Cc names one
+    /// of the account's addresses, or an address of its `Delivered-To`
+    /// chain (the hop a forward went through). The user's own messages
+    /// (sent from the account's address) skip the recipient checks; one
+    /// sent from an alias takes no reaction, as in Gmail.
     static func unavailable(_ message: Message, accountId: String, ownAddresses: Set<String>,
                             openPGP: Bool, ownReactionCount: Int) -> Unavailable? {
         if openPGP || message.isEncrypted == true || message.isPGPMIME == true { return .openPGP }
@@ -263,12 +276,13 @@ enum EmailReaction {
         }
         let recipients = addresses(message.toHeader + "," + message.ccHeader)
         if Set(recipients).count > maxRecipients { return .tooManyRecipients }
-        let own = Set(ownAddresses.map { $0.lowercased() }).union([accountId.lowercased()])
+        let account = accountId.lowercased()
+        let own = Set(ownAddresses.map { $0.lowercased() }).union([account])
         let sender = MessageParser.emailAddress(message.fromHeader).lowercased()
-        if !own.contains(sender) {
-            if !recipients.contains(accountId.lowercased()) {
-                return recipients.contains(where: own.contains) ? .alias : .notInToOrCc
-            }
+        if sender != account {
+            if own.contains(sender) { return .fromAlias }
+            let reached = own.union(DeliveredAddress.chainAddresses(message.deliveredTo))
+            if !recipients.contains(where: reached.contains) { return .bcc }
             let replyTo = Set(addresses(message.replyToHeader ?? ""))
             if !replyTo.isEmpty, replyTo != [sender] { return .replyToDiffers }
         }
@@ -307,19 +321,37 @@ enum EmailReaction {
         return synced + local.filter { !ownEmoji.contains($0.emoji) }
     }
 
-    /// The whole reaction message to `message`: a reply to everyone Reply
-    /// all would answer, in its conversation, with the reaction part
-    /// between its text and HTML fallbacks. `from` is the sender's From.
+    /// Who a reaction to `message` goes to: everyone Reply all would
+    /// answer. `ownAddresses` are the account's addresses (its own and its
+    /// send-as aliases), never another account's. The sender is always
+    /// in To unless it is the account itself (the user's own message, which
+    /// goes to its recipients), so a reaction never leaves out who wrote.
+    static func recipients(reactingTo message: Message, accountId: String,
+                           ownAddresses: Set<String>) -> ReplyRecipients.Result {
+        let own = Set(ownAddresses.map { $0.lowercased() }).union([accountId.lowercased()])
+        var result = ReplyRecipients.compute(for: message, ownAddresses: own, replyAll: true)
+        let sender = MessageParser.emailAddress(message.fromHeader)
+        let named = Set((result.to + result.cc).map { $0.lowercased() })
+        if sender.lowercased() != accountId.lowercased(), sender.contains("@"),
+           !named.contains(sender.lowercased()) {
+            result = ReplyRecipients.Result(to: [sender] + result.to, cc: result.cc)
+        }
+        return result
+    }
+
+    /// The whole reaction message to `message`: a reply to `recipients`, in
+    /// its conversation, with the reaction part between its text and HTML
+    /// fallbacks. `from` is the sender's From.
     static func outgoing(emoji: String, reactingTo message: Message, from: String,
-                         ownAddresses: Set<String>, messageId: String,
+                         accountId: String, ownAddresses: Set<String>, messageId: String,
                          boundary: () -> String = MIMEBuilder.newBoundary) -> Data {
-        let recipients = ReplyRecipients.compute(for: message, ownAddresses: ownAddresses,
-                                                 replyAll: true)
+        let addressees = recipients(reactingTo: message, accountId: accountId,
+                                    ownAddresses: ownAddresses)
         let name = MessageParser.displayName(fromHeader: from)
         let envelope = MIMEBuilder.Envelope(
             from: from,
-            to: recipients.to.joined(separator: ", "),
-            cc: recipients.cc.joined(separator: ", "),
+            to: addressees.to.joined(separator: ", "),
+            cc: addressees.cc.joined(separator: ", "),
             subject: subject(replyingTo: message.subject),
             inReplyTo: message.messageIdHeader,
             references: message.referencesHeader,
