@@ -87,6 +87,35 @@ enum LLMPricing {
         }
     }
 
+    /// Upper bound for an edited price, USD per million tokens. Catches typos
+    /// (an extra zero, a pasted token count), not real prices.
+    static let maxEditablePrice = 1000.0
+
+    /// Parses an edited price field: a finite number from 0 to `maxEditablePrice`.
+    static func parsePrice(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(trimmed), value.isFinite,
+              value >= 0, value <= maxEditablePrice else { return nil }
+        return value
+    }
+
+    /// Models the editor lists: the models of keyed providers (their default,
+    /// fetched list and per-task picks), de-duplicated by match key, sorted.
+    /// Subscription providers and the built-in Ollama have no dollar price.
+    static func editableModels(providers: [LLMProviderConfig],
+                               assignments: [LLMTaskAssignment]) -> [String] {
+        var byKey: [String: String] = [:]
+        for provider in providers
+        where provider.authMode == .apiKey && provider.id != LLMProviderStore.builtInOllamaID {
+            let assigned = assignments.filter { $0.providerID == provider.id }.map(\.model)
+            for model in [provider.defaultModel] + (provider.models ?? []) + assigned {
+                let key = matchKey(model: model)
+                if !key.isEmpty { byKey[key] = byKey[key] ?? model }
+            }
+        }
+        return byKey.values.sorted { matchKey(model: $0) < matchKey(model: $1) }
+    }
+
     static func cost(usage: LLMUsage, price: LLMPrice) -> Double {
         let input = Double(usage.promptTokens) * price.inputPerMTok
             + Double(usage.cacheCreationInputTokens) * price.inputPerMTok * 1.25

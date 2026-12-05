@@ -126,4 +126,65 @@ final class LLMPricingTests: XCTestCase {
         LLMPricing.saveOverrides(overrides, to: defaults)
         XCTAssertEqual(LLMPricing.loadOverrides(from: defaults), overrides)
     }
+
+    func testOverrideResetFallsBackToDefault() {
+        let defaults = UserDefaults(suiteName: "LLMPricingResetTests")!
+        defaults.removePersistentDomain(forName: "LLMPricingResetTests")
+        let key = LLMPricing.matchKey(model: "GPT-5-Mini")
+        LLMPricing.saveOverrides([key: LLMPrice(inputPerMTok: 9, outputPerMTok: 9)], to: defaults)
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5-mini", overrides: LLMPricing.loadOverrides(from: defaults))?.inputPerMTok, 9)
+        var overrides = LLMPricing.loadOverrides(from: defaults)
+        overrides[key] = nil
+        LLMPricing.saveOverrides(overrides, to: defaults)
+        XCTAssertEqual(LLMPricing.price(model: "gpt-5-mini", overrides: LLMPricing.loadOverrides(from: defaults)),
+                       LLMPrice(inputPerMTok: 0.25, outputPerMTok: 2))
+    }
+
+    func testParsePriceValidation() {
+        XCTAssertEqual(LLMPricing.parsePrice(" 1,25 "), 1.25)
+        XCTAssertEqual(LLMPricing.parsePrice("0"), 0)
+        XCTAssertEqual(LLMPricing.parsePrice("1000"), 1000)
+        XCTAssertNil(LLMPricing.parsePrice("1000.01"))
+        XCTAssertNil(LLMPricing.parsePrice("-1"))
+        XCTAssertNil(LLMPricing.parsePrice("abc"))
+        XCTAssertNil(LLMPricing.parsePrice(""))
+        XCTAssertNil(LLMPricing.parsePrice("nan"))
+        XCTAssertNil(LLMPricing.parsePrice("inf"))
+    }
+
+    func testEditableModelsListsKeyedProvidersOnly() {
+        let keyed = LLMProviderConfig(id: UUID(), kind: .openAICompatible, label: "Grok",
+                                      baseURL: "https://api.x.ai/v1",
+                                      defaultModel: "grok-4.6", authMode: .apiKey)
+        var withList = keyed
+        withList.models = ["Grok-4.6", "grok-4-fast"]
+        let oauth = LLMProviderConfig(id: UUID(), kind: .anthropic, label: "Claude",
+                                      baseURL: "https://api.anthropic.com",
+                                      defaultModel: "claude-sonnet-5", authMode: .oauth(.claude))
+        let assigned = LLMTaskAssignment(providerID: keyed.id, model: "grok-4.1-fast")
+        let models = LLMPricing.editableModels(
+            providers: [LLMProviderStore.builtInOllama(), withList, oauth], assignments: [assigned])
+        XCTAssertEqual(models, ["grok-4-fast", "grok-4.1-fast", "grok-4.6"])
+    }
+
+    func testCostRoundingZeroAndUnknownModel() {
+        let price = LLMPrice(inputPerMTok: 3, outputPerMTok: 15)
+        XCTAssertEqual(LLMPricing.cost(usage: LLMUsage(promptTokens: 0, completionTokens: 0), price: price), 0)
+        XCTAssertEqual(LLMPricing.formatUSD(0), "$0.0000")
+        // 1 input token at $3/Mtok: 0.000003, shown with four decimals.
+        let tiny = LLMPricing.cost(usage: LLMUsage(promptTokens: 1, completionTokens: 0), price: price)
+        XCTAssertEqual(LLMPricing.formatUSD(tiny), "$0.0000")
+        XCTAssertEqual(LLMPricing.formatUSD(0.0081), "$0.0081")
+        XCTAssertEqual(LLMPricing.formatUSD(1.005 + 0.0001), "$1.01")
+        // An edited price changes the 30-day spend; an unknown model gives no figure.
+        let row = LLMUsageRow(id: UUID().uuidString, task: LLMTask.drafts.rawValue,
+                              providerID: "p", model: "gpt-5-mini",
+                              promptTokens: 1_000_000, completionTokens: 0, createdAt: Date())
+        let since = Date().addingTimeInterval(-60)
+        XCTAssertEqual(LLMUsageLog.summarize(rows: [row], since: since, overrides: [:]).first?.estimatedUSD ?? -1, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(LLMUsageLog.summarize(rows: [row], since: since,
+                                             overrides: ["gpt-5-mini": LLMPrice(inputPerMTok: 1, outputPerMTok: 0)]).first?.estimatedUSD ?? -1, 1, accuracy: 1e-9)
+        var unknown = row; unknown.model = "mystery"
+        XCTAssertNil(LLMUsageLog.summarize(rows: [unknown], since: since, overrides: [:]).first?.estimatedUSD)
+    }
 }
