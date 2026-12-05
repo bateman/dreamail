@@ -260,9 +260,11 @@ enum EmailReaction {
     /// not. A copy counts as addressed to the user when To or Cc names one
     /// of the account's addresses, or an address of its `Delivered-To`
     /// chain (the hop a forward went through). The user's own messages,
-    /// sent from the account's address or from one of its aliases, skip
-    /// the recipient checks: Gmail web lets the user react to a message
-    /// sent from an alias (DEC-140, correcting DEC-139).
+    /// sent from the account's address, or from one of its aliases with
+    /// Gmail's SENT label, skip the recipient checks: Gmail web lets the
+    /// user react to a message sent from an alias (DEC-140, correcting
+    /// DEC-139). Without SENT, a message from an alias (shared or forged)
+    /// takes the checks of anyone else's.
     static func unavailable(_ message: Message, accountId: String, ownAddresses: Set<String>,
                             openPGP: Bool, ownReactionCount: Int) -> Unavailable? {
         if openPGP || message.isEncrypted == true || message.isPGPMIME == true { return .openPGP }
@@ -276,7 +278,11 @@ enum EmailReaction {
         let account = accountId.lowercased()
         let own = Set(ownAddresses.map { $0.lowercased() }).union([account])
         let sender = MessageParser.emailAddress(message.fromHeader).lowercased()
-        if !own.contains(sender) {
+        // An alias may be shared, and a From can be forged: a message from an
+        // alias is the user's own only when Gmail filed it as sent.
+        let mine = sender == account
+            || (own.contains(sender) && message.labelIds.split(separator: " ").contains("SENT"))
+        if !mine {
             let reached = own.union(DeliveredAddress.chainAddresses(message.deliveredTo))
             if !recipients.contains(where: reached.contains) { return .bcc }
             let replyTo = Set(addresses(message.replyToHeader ?? ""))

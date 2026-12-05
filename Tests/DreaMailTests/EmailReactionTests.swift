@@ -272,10 +272,24 @@ final class EmailReactionTests: XCTestCase {
     /// from an alias: Gmail web allows it (DEC-140, correcting DEC-139).
     func testOwnMessages() {
         XCTAssertNil(unavailable(message("a", from: "Alex <YOU@example.com>", to: "marcus@example.com")))
-        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "marcus@example.com")))
+        let sent = "SENT INBOX"
+        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "marcus@example.com",
+                                         labels: sent)))
         XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "you@example.com")))
-        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "alex@other.example")),
+        XCTAssertNil(unavailable(message("a", from: "Alex <alias@example.com>", to: "alex@other.example",
+                                         labels: sent)),
                      "from an alias to another address of the user")
+    }
+
+    /// Without Gmail's SENT label a message from an alias (shared with
+    /// others, or forged) takes everyone else's checks: a Bcc copy stays
+    /// blocked, so a reaction never reveals the Bcc.
+    func testAliasMessageNotSentByTheUserKeepsTheChecks() {
+        XCTAssertEqual(unavailable(message("a", from: "Sales <alias@example.com>", to: "client@example.com")),
+                       .bcc)
+        var replyTo = message("a", from: "Sales <alias@example.com>", to: "you@example.com")
+        replyTo.replyToHeader = "desk@example.com"
+        XCTAssertEqual(unavailable(replyTo), .replyToDiffers)
     }
 
     // MARK: - Who the reaction goes to
