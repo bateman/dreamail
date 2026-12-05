@@ -596,6 +596,10 @@ final class MailStore {
     /// they react to: shown at once, until Gmail's copy syncs
     /// (`EmailReaction.merged`), and dropped on Undo or a failed send.
     var localReactions: [String: [EmailReaction.Reaction]] = [:]
+    /// The message whose "Add reaction" picker is open, nil when none. Kept
+    /// here so the mailbox's key monitor closes it on Esc: the popover does
+    /// not take the keyboard focus, so Esc reaches the main window.
+    var reactionPickerMessageId: String?
     var undoAction: UndoAction? { UndoToast.visible(mailbox: triageUndo, send: sendWindow?.undo) }
     var editingView: SavedView?
     var editingAccountLabels = false

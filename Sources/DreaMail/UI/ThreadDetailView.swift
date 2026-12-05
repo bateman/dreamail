@@ -2154,8 +2154,6 @@ struct MessageCard: View {
         }
     }
     @State private var menuSheet: MenuSheet?
-    /// The emoji picker of "Add reaction" is open.
-    @State private var reactionPickerShown = false
     // Full FROM/TO/CC rows ("Show more"); compact by default.
     @State private var recipientsExpanded = false
     /// Last height the HTML body reported for this card; nil until the
@@ -2791,9 +2789,21 @@ struct MessageCard: View {
             ownReactionCount: EmailReaction.ownCount(shownReactions))
     }
 
+    /// The picker of this message is open (`MailStore.reactionPickerMessageId`).
+    private var reactionPickerShown: Binding<Bool> {
+        Binding(get: { store.reactionPickerMessageId == message.id },
+                set: { shown in
+                    if shown {
+                        store.reactionPickerMessageId = message.id
+                    } else if store.reactionPickerMessageId == message.id {
+                        store.reactionPickerMessageId = nil
+                    }
+                })
+    }
+
     /// Sends `emoji`, unless the user already reacted with it.
     private func react(_ emoji: String) {
-        reactionPickerShown = false
+        store.reactionPickerMessageId = nil
         guard reactionUnavailable == nil else { return }
         let chips = EmailReaction.chips(shownReactions)
         guard !chips.contains(where: { $0.emoji == emoji && $0.includesOwn }) else { return }
@@ -2806,7 +2816,7 @@ struct MessageCard: View {
     private var reactionButton: some View {
         let unavailable = reactionUnavailable
         return Button {
-            reactionPickerShown = true
+            store.reactionPickerMessageId = message.id
         } label: {
             Image(systemName: "face.smiling")
                 .overlay(alignment: .topTrailing) {
@@ -2825,7 +2835,7 @@ struct MessageCard: View {
         .accessibilityLabel("Add reaction")
         .accessibilityHint(unavailable?.help ?? "")
         .accessibilityIdentifier("messageHeaderReaction")
-        .popover(isPresented: $reactionPickerShown, arrowEdge: .bottom) {
+        .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
             ReactionPicker(onPick: react)
         }
     }
