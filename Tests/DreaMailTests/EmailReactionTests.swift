@@ -317,7 +317,7 @@ final class EmailReactionTests: XCTestCase {
             message("r1", from: "Sarah <sarah@example.com>", hour: 1, reaction: ("🎉", "<a@example.com>")),
         ])
         let payload = try q.read {
-            try ThreadDetailCache.fetchPayload(threadId: "\(self.account):t1", db: $0)
+            try ThreadDetailRepository.fetchPayload(threadId: "\(self.account):t1", db: $0)
         }
         XCTAssertEqual(payload.messages.map(\.gmailId), ["a"])
         XCTAssertEqual(payload.reactionsByMessageId["\(account):a"]?.map(\.emoji), ["🎉"])
