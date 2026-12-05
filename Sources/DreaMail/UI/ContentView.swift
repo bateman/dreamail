@@ -1436,6 +1436,13 @@ private extension ContentView {
             // The Calendar panel's keys: Escape while its popover is up,
             // Return and Space on its selected event (the last click there).
             if store.calendarPanelOwnsKey(event) { return event }
+            // The "Add reaction" picker: Esc closes it. Its popover does not
+            // take the keyboard focus, so the event comes from the main
+            // window and would walk the mailbox's Esc ladder instead.
+            if event.keyCode == 53, store.reactionPickerMessageId != nil {
+                store.reactionPickerMessageId = nil
+                return nil
+            }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {

@@ -393,6 +393,26 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # The emoji reactions' screenshots (DEC-133), kept by the test on the
+      # fictional demo inbox, for the review of a green run.
+      - name: Export the email reactions screenshots
+        if: success()
+        run: |
+          mkdir -p "$RUNNER_TEMP/email-reactions"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" \
+            --output-path "$RUNNER_TEMP/email-reactions" \
+            --test-id "EmailReactionsUITests/testEmailReactions()" \
+            || echo "no email reactions screenshots in this shard"
+
+      - name: Upload the email reactions screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: email-reactions-screenshots-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/email-reactions
+          retention-days: 7
+          if-no-files-found: ignore
+
       # Only on failure, for seven days: the result bundle (logs,
       # screenshots, the hang or crash XCTest saw) and DreaMail's own crash,
       # hang and spin reports. The suite runs the fictional demo inbox only
