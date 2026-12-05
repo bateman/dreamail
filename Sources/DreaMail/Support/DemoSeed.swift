@@ -217,6 +217,7 @@ enum DemoSeed {
                             m.threadId += "-x\(i)"
                             m.date = m.date.addingTimeInterval(-Double(i) * 7200)
                             m.messageIdHeader = "<x\(i)-\(m.messageIdHeader.dropFirst())"
+                            m.reactionTo = m.reactionTo.map { "<x\(i)-\($0.dropFirst())" }
                             extra.append(m)
                         }
                     }
@@ -595,6 +596,31 @@ enum DemoSeed {
                 + "Accept or decline this invitation: \(reviewInvitationURL)\n\n"
                 + "Contact \(reviewContactAddress) if you need assistance.\n\nEditorial Office",
             hoursAgo: 100, unread: false, html: reviewInvitationHTML)
+
+        // Emoji reactions to the t7 introduction (DEC-133): Sarah and the
+        // user with 🎉, Sarah with 👍 too. Shown under Marcus's message,
+        // never as messages, and they leave the row as it was (read, one
+        // message). Added last so the ids above stay as they were.
+        if let intro = out.first(where: { $0.threadId == "\(account):t7" }) {
+            let reactions: [(from: String, emoji: String, hoursAgo: Double, sent: Bool)] = [
+                ("Sarah Chen <sarah@northwind.example>", "🎉", 25.5, false),
+                ("Alex Rivera <\(account)>", "🎉", 25, true),
+                ("Sarah Chen <sarah@northwind.example>", "👍", 24.5, false),
+            ]
+            for reaction in reactions {
+                let name = MessageParser.displayName(fromHeader: reaction.from)
+                add("t7", from: reaction.from, subject: "Re: \(intro.subject)",
+                    snippet: "\(reaction.emoji) \(name) reacted to your message",
+                    body: EmailReaction.fallbackText(emoji: reaction.emoji, senderName: name),
+                    hoursAgo: reaction.hoursAgo, unread: false,
+                    to: "Marcus Bell <marcus@brightloop.io>",
+                    cc: reaction.sent ? "Sarah Chen <sarah@northwind.example>"
+                        : "Alex Rivera <\(account)>",
+                    sent: reaction.sent)
+                out[out.count - 1].reactionEmoji = reaction.emoji
+                out[out.count - 1].reactionTo = intro.messageIdHeader
+            }
+        }
 
         return out
     }

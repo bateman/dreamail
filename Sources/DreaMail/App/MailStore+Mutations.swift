@@ -833,7 +833,9 @@ extension MailStore {
         }
     }
 
-    func offerUndo(_ label: String, undo: @escaping () -> Void) {
+    /// Returns the toast's id, for a caller that ends it early.
+    @discardableResult
+    func offerUndo(_ label: String, undo: @escaping () -> Void) -> UUID {
         let id = UUID()
         triageUndo = UndoAction(id: id, label: label) { [weak self] in
             guard let self, self.triageUndo?.id == id else { return }
@@ -851,6 +853,7 @@ extension MailStore {
                 self.undoTimer = nil
             }
         }
+        return id
     }
 
     /// Display order used for neighbor / multi-select range (list layout when

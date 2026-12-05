@@ -401,6 +401,9 @@ struct ThreadDetailPayload: Equatable {
     /// live conversation only): the pane's "N deleted messages" line. No
     /// message of theirs is in this payload (`DeletedMessagesInConversation`).
     var deletedSummary: DeletedMessagesSummary?
+    /// The conversation's emoji reactions, left out of `messages`, by the
+    /// local id of the message they react to (`EmailReaction.split`).
+    var reactionsByMessageId: [String: [EmailReaction.Reaction]] = [:]
 
     func suppressingDrafts(_ suppressedIds: Set<String>) -> ThreadDetailPayload {
         guard !suppressedIds.isEmpty else { return self }
@@ -420,7 +423,10 @@ struct ThreadDetailPayload: Equatable {
             remoteInlineByMessageId: remoteInlineByMessageId.filter {
                 visibleIds.contains($0.key)
             },
-            deletedSummary: deletedSummary)
+            deletedSummary: deletedSummary,
+            reactionsByMessageId: reactionsByMessageId.filter {
+                visibleIds.contains($0.key)
+            })
     }
 }
 
@@ -884,7 +890,8 @@ actor ThreadDetailRepository {
                        '' AS bodyText, NULL AS bodyHTML,
                        messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
                        senderAuth, replyToHeader, deliveredTo, isEncrypted, isPGPMIME,
-                       listUnsubscribe, listUnsubscribePost, precedence
+                       listUnsubscribe, listUnsubscribePost, precedence,
+                       reactionEmoji, reactionTo
                 FROM message
                 WHERE threadId = ?
                 ORDER BY date
@@ -901,6 +908,9 @@ actor ThreadDetailRepository {
         messages = trashView
             ? TrashedMessages.inTrashView(messages, threadInTrash: threadInTrash)
             : TrashedMessages.shown(messages, threadInTrash: threadInTrash)
+        // Reactions show under the message they react to, not as messages.
+        let split = EmailReaction.split(messages)
+        messages = split.shown
 
         // First frame expands the newest sent message (and, in a starred
         // conversation, the cards it opens on: `ThreadRefresh.hydratedOnOpen`).
@@ -937,7 +947,8 @@ actor ThreadDetailRepository {
             messages: messages,
             attachmentsByMessageId: Dictionary(grouping: attachments, by: \.messageId),
             bodyPrepByMessageId: [:],
-            deletedSummary: deletedSummary)
+            deletedSummary: deletedSummary,
+            reactionsByMessageId: split.reactions)
     }
 
     /// Bodies rebuilt from persistently cached `cid:` images: the stored

@@ -189,6 +189,12 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// message is worth checking without a `signature.asc` row. Nil = not
     /// recorded (rows from before v79, or a build with OpenPGP off).
     var isPGPMIME: Bool? = nil
+    /// An emoji reaction's emoji (v88; `EmailReaction`), checked by the
+    /// parser; nil for every other message and for rows from before v88.
+    var reactionEmoji: String? = nil
+    /// The message ID the reaction answers (its single `In-Reply-To`), set
+    /// with `reactionEmoji` only.
+    var reactionTo: String? = nil
     /// The snippet of an encrypted message (set by `MessageParser`).
     static let encryptedSnippet = "Encrypted message"
 }
@@ -3217,6 +3223,14 @@ final class AppDatabase: @unchecked Sendable {
         // The cached events are read again.
         m.registerMigration("v87") { db in
             try CalendarPanelStore.addSettingsColumns(db)
+        }
+        // v88: emoji reactions (DEC-133). Rows synced before keep nil and
+        // stay ordinary messages until read again in full.
+        m.registerMigration("v88") { db in
+            try db.alter(table: "message") { t in
+                t.add(column: "reactionEmoji", .text)
+                t.add(column: "reactionTo", .text)
+            }
         }
         return m
     }
