@@ -21,3 +21,12 @@ Both PRs are Standard tier (sending, network, OAuth scopes): ponytail-review ful
 - Under each message, reactions grouped with their count; on hover, who reacted.
 - Hover bar: three quick reactions (the most used emoji) and the smiley with "+" that opens the picker. Clicking one's own reaction removes it.
 - UI tests on the hover bar and the reactions shown, keepAlways screenshots.
+
+## Other parked work (owner's list, 5 December 2026)
+
+Each item is a separate PR, to be scoped with the owner before it starts.
+
+- **Chat: link previews and images.** Messages show link previews (image, title, site) and inline images, as Google Chat does.
+- **Chat: senders' profile photos.** Each message group shows the sender's avatar, as Google Chat does.
+- **Contacts.** Address completion should offer every address Gmail collects, including "Other contacts" (Gmail's auto-saved addresses; likely the People API with `contacts.other.readonly`, to be checked). A Contacts view opens from an icon in the rail, next to Settings and Chat.
+- **AI through an API.** Smart compose and autocomplete as Gmail's paid tier offers ("Help me write", in-line suggestions), backed by a model API; first tested with an Anthropic API key. Check first what the app already has: `docs/plans/2026-08-12-ask-mish-byom-design.md` and the existing AI features.
