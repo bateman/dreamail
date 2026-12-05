@@ -325,6 +325,12 @@ jobs:
         # the restored DerivedData (which holds main's unit-test results).
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test WARNINGS_AS_ERRORS=1 UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
 
@@ -362,6 +368,28 @@ jobs:
         with:
           name: sidebar-toolbar-screenshots-shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/sidebar-toolbar
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # The same for the thread rows ThreadRowWrappingUITests keeps (wide
+      # and narrow list, with and without hover).
+      - name: Export the thread list screenshots
+        if: success()
+        run: |
+          for test in testWideListKeepsOneLine testNarrowListWrapsOntoThreeLines; do
+            mkdir -p "$RUNNER_TEMP/thread-list/$test"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui-tests.xcresult" \
+              --output-path "$RUNNER_TEMP/thread-list/$test" \
+              --test-id "ThreadRowWrappingUITests/$test()" \
+              || echo "no $test screenshots in this shard"
+          done
+
+      - name: Upload the thread list screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thread-list-screenshots-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/thread-list
           retention-days: 7
           if-no-files-found: ignore
 
@@ -437,6 +465,12 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test UI_CALENDAR=1 WARNINGS_AS_ERRORS=1 \
             UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
@@ -525,6 +559,12 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
           make ui-test UI_CHAT=1 WARNINGS_AS_ERRORS=1 \
             UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
