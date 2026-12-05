@@ -2840,6 +2840,9 @@ struct MessageCard: View {
         .popover(isPresented: reactionPickerShown, arrowEdge: .bottom) {
             ReactionPicker(onPick: react)
                 .environment(store)
+                // However the popover goes (its message gone, a click
+                // elsewhere), its search stops taking the keys.
+                .onDisappear { store.reactionSearch = nil }
         }
     }
 
