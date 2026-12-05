@@ -187,9 +187,7 @@ final class ComposeTabFocusUITests: XCTestCase {
         _ = openCompose(app)
 
         app.typeText("quinn")
-        let suggestion = app.buttons.matching(NSPredicate(
-            format: "identifier == 'addressSuggestion.To.quinn@example.com' "
-                + "OR label CONTAINS 'quinn@example.com'")).firstMatch
+        let suggestion = app.buttons["addressSuggestion.To.quinn@example.com"]
         XCTAssertTrue(suggestion.appears(timeout: 10),
                       "a Bcc-only recipient of sent mail should be suggested")
     }
