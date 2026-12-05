@@ -283,7 +283,7 @@ final class ChatShellTests: XCTestCase {
         var requests: [URLRequest] { lock.lock(); defer { lock.unlock() }; return _requests }
         var transport: ChatTransport {
             ChatTransport { [self] request in
-                lock.lock(); _requests.append(request); let fail = _failing; lock.unlock()
+                let fail = lock.withLock { _requests.append(request); return _failing }
                 if fail { throw URLError(.notConnectedToInternet) }
                 return try await ChatDemo.transport.data(request)
             }
