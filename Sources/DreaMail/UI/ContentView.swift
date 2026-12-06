@@ -1493,6 +1493,13 @@ private extension ContentView {
             if ChatFeatures.isEnabled {
                 let shell = ChatShell.shared
                 let responder = event.window?.firstResponder
+                // ⌘V of an image or files in the compose box: chips.
+                if event.charactersIgnoringModifiers == "v",
+                   event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                   shell.composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
+                   shell.canSend(id), shell.attach(pasteboard: .general, to: id) {
+                    return nil
+                }
                 switch ChatPanelKeys.route(
                     keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift),
                     command: event.modifierFlags.contains(.command),

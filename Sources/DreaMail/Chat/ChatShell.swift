@@ -269,8 +269,11 @@ enum ChatPanelKeys {
 @MainActor
 @Observable
 final class ChatShell {
-    static let shared = ChatShell(demo: DemoSeed.isActive,
-                                  integration: DemoSeed.isActive ? nil : .shared)
+    static let shared: ChatShell = {
+        // Copies of files attached in a previous run.
+        ChatUpload.sweep()
+        return ChatShell(demo: DemoSeed.isActive, integration: DemoSeed.isActive ? nil : .shared)
+    }()
 
     var panelShown = false {
         didSet {
@@ -298,6 +301,17 @@ final class ChatShell {
     /// Messages sending, not sent, or sent and not yet in the cache, per
     /// conversation; in memory only.
     var outbox: [String: [ChatMessageItem]] = [:]
+    /// Files attached in the compose box, per conversation; in memory only.
+    var uploads: [String: [ChatUpload]] = [:]
+    /// The compose field has the focus: where ⌘V attaches files.
+    @ObservationIgnored var composeFocused = false
+    /// Conversations whose Send is uploading its files.
+    var uploadingSend: Set<String> = []
+    /// Each running upload, by chip: removing the chip cancels it.
+    @ObservationIgnored var uploadTasks: [UUID: Task<Result<GChatAttachmentRef, Error>, Never>] = [:]
+    /// The uploaded files of a message in the outbox, by message id: what
+    /// Retry sends again.
+    @ObservationIgnored var outboxRefs: [String: [GChatAttachmentRef]] = [:]
     /// The thread Reply chose, per conversation (named spaces only).
     var replyThread: [String: String] = [:]
     /// Bumped by Reply: the compose box takes the focus.
@@ -377,6 +391,33 @@ final class ChatShell {
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
         self.integration?.onForget = { [weak self] in self?.forget(accountId: $0) }
+        self.integration?.onRefusal = { [weak self] in self?.dropFiles(accountId: $0) }
+    }
+
+    /// Google refused the account (DEC-119): its files leave the Mac and
+    /// memory (uploads cancelled, copies deleted, uploaded references and
+    /// thumbnails dropped), but typed text, the chips' names and unsent
+    /// messages stay, as a draft does in Google Chat; reconnecting fixes the
+    /// account. A chip without its file cannot be sent and says why.
+    func dropFiles(accountId: String) {
+        let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        for (key, files) in uploads where mine(key) {
+            uploads[key] = files.map { file in
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+                images[Self.uploadKey(file.id)] = nil
+                var dropped = file
+                dropped.file = nil
+                dropped.state = .failed("Reconnect Google Chat in Settings, then attach it again")
+                return dropped
+            }
+        }
+        for (key, items) in outbox where mine(key) {
+            for item in items {
+                outboxRefs[item.id] = nil
+                for shown in item.attachments { images[Self.imageKey(item, shown)] = nil }
+            }
+        }
     }
 
     /// An account disconnected or removed: what the panel kept of it in
@@ -385,7 +426,15 @@ final class ChatShell {
     func forget(accountId: String) {
         let mine = { (key: String) in key.hasPrefix(accountId + "|") }
         drafts = drafts.filter { !mine($0.key) }
+        for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
+        for (key, files) in uploads where mine(key) {
+            for file in files {
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+            }
+        }
+        uploads = uploads.filter { !mine($0.key) }
         replyThread = replyThread.filter { !mine($0.key) }
         mentionPicks = mentionPicks.filter { !mine($0.key) }
         if let open = mention?.spaceId, mine(open) { mention = nil }
@@ -537,17 +586,41 @@ final class ChatShell {
     /// Sends the conversation's draft: shown at once as "Sending…", in the
     /// thread Reply chose; on failure it stays, "Not sent", with Retry.
     /// `client-` message id as §10.5.
+    /// With files attached, they upload first (their chips show the
+    /// progress); if one fails, nothing is posted and the text and the
+    /// chips stay, the failure on its chip.
     func send(_ id: String) async {
-        let text = wireText(id).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend(id), !text.isEmpty, text.utf8.count <= Self.maxBytes, space(id) != nil else { return }
+        func draft() -> String { wireText(id).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard canSend(id), space(id) != nil, !uploadingSend.contains(id), draft().utf8.count <= Self.maxBytes,
+              !draft().isEmpty || !(uploads[id] ?? []).isEmpty else { return }
+        if !(uploads[id] ?? []).isEmpty {
+            uploadingSend.insert(id)
+            // Again for files attached while the others uploaded.
+            repeat { await uploadAll(id) } while space(id) != nil
+                && uploads[id]?.contains { $0.state == .waiting } == true
+            uploadingSend.remove(id)
+        }
+        // Read again: typed or removed while the files uploaded.
+        let text = draft(), files = uploads[id] ?? []
+        guard canSend(id), text.utf8.count <= Self.maxBytes, !text.isEmpty || !files.isEmpty,
+              files.allSatisfy({ $0.ref != nil }) else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
         mentionPicks[id] = nil
         if mention?.spaceId == id { mention = nil }
+        uploads[id] = nil
         let thread = replyThread.removeValue(forKey: id)
-        outbox[id, default: []].append(ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
-                                                       created: Date(), text: text, threadName: thread,
-                                                       state: .sending))
+        var item = ChatMessageItem(id: messageId, senderName: "You", isOwn: true, created: Date(), text: text,
+                                   threadName: thread, state: .sending)
+        item.attachments = files.compactMap(\.attachment)
+        // Google has the files: the copies and the chips' thumbnails go.
+        for file in files {
+            file.discard()
+            let image = images.removeValue(forKey: Self.uploadKey(file.id))
+            if let shown = file.attachment, let image { images[Self.imageKey(item, shown)] = image }
+        }
+        outboxRefs[messageId] = files.compactMap(\.ref)
+        outbox[id, default: []].append(item)
         await deliver(id, messageId: messageId)
     }
 
@@ -562,28 +635,41 @@ final class ChatShell {
 
     private func deliver(_ id: String, messageId: String) async {
         guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
+        // Its files were dropped (Google refused the account): never post the
+        // text without them.
+        if !item.attachments.isEmpty, outboxRefs[messageId] == nil, item.state != .sent {
+            if let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) { outbox[id]?[index].state = .failed }
+            return
+        }
         var sentName: String?
+        let refs = outboxRefs[messageId] ?? []
         if let integration {
             sentName = try? await integration.send(space.key, text: item.text, thread: item.threadName,
-                                                   messageId: messageId)
+                                                   messageId: messageId, attachments: refs)
         } else if let transport {
             sentName = await Self.post(text: item.text, space: space.name, thread: item.threadName,
-                                       messageId: messageId, transport: transport)
+                                       messageId: messageId, attachments: refs, transport: transport)
         }
         guard let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) else { return }
         guard let sentName else {
             outbox[id]?[index].state = .failed
             return
         }
-        outbox[id]?[index] = ChatMessageItem(id: sentName, senderName: "You", isOwn: true, created: item.created,
-                                             text: item.text, threadName: item.threadName)
+        outboxRefs[messageId] = nil
+        var sent = ChatMessageItem(id: sentName, senderName: "You", isOwn: true, created: item.created,
+                                   text: item.text, threadName: item.threadName)
+        sent.attachments = item.attachments
+        for shown in item.attachments {
+            images[Self.imageKey(sent, shown)] = images.removeValue(forKey: Self.imageKey(item, shown))
+        }
+        outbox[id]?[index] = sent
         if let integration {
             let cached = Set((integration.messages[id] ?? []).map(\.id))
             outbox[id]?.removeAll { $0.state == .sent && cached.contains($0.id) }
         } else if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
             demoSpaces[at].lastActive = Date()
-            demoSpaces[at].preview = "You: " + ChatText.line(
-                ChatMarkup.plain(ChatMarkup.parse(item.text, name: { self.mentionName(id, user: $0) })))
+            demoSpaces[at].preview = "You: " + ChatText.line(item.text.isEmpty ? item.attachments.first?.name ?? ""
+                : ChatMarkup.plain(ChatMarkup.parse(item.text, name: { self.mentionName(id, user: $0) })))
             demoSentText = item.text
         }
     }
@@ -605,9 +691,9 @@ final class ChatShell {
     /// `spaces.messages.create` through the given transport (the demo's):
     /// the created message's name, or nil on any failure.
     nonisolated static func post(text: String, space: String, thread: String? = nil, messageId: String,
-                                 transport: ChatTransport) async -> String? {
+                                 attachments: [GChatAttachmentRef] = [], transport: ChatTransport) async -> String? {
         guard let parts = try? ChatClient.createParts(space: space, text: text, thread: thread,
-                                                      messageId: messageId),
+                                                      messageId: messageId, attachments: attachments),
               let url = try? ChatClient.url(path: parts.path, query: parts.query) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
