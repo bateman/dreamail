@@ -612,6 +612,8 @@ jobs:
       - name: Install xcodegen
         run: bash .github/scripts/install-xcodegen.sh
 
+      # UI_CHAT=1 also turns the AI switch on and runs the AISwitch classes
+      # (Help me write, with the UI-test build's fake model): one runner.
       - name: Run the Chat UI tests
         # Under the job's limit: a hung test fails this step, not the
         # whole job, so the failure diagnostics below still run.

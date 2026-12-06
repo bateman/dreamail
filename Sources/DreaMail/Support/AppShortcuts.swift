@@ -25,12 +25,14 @@ enum AppShortcut: Equatable {
     case sidebar
     case signOpenPGP
     case encryptOpenPGP
+    /// ⌥H: Polish the draft (Help me write), as Gmail.
+    case polish
 
     /// One of each, for tests that walk the table.
     static let all: [AppShortcut] = [
         .settings, .account(1), .compose, .syncAll, .commandReturn,
         .focusConversation, .sideBySide, .copyLink, .snippets, .readingPane,
-        .askAI, .calendar, .chat, .sidebar, .signOpenPGP, .encryptOpenPGP,
+        .askAI, .calendar, .chat, .sidebar, .signOpenPGP, .encryptOpenPGP, .polish,
     ]
 
     var key: KeyEquivalent {
@@ -49,6 +51,7 @@ enum AppShortcut: Equatable {
         case .sidebar: return "s"
         case .signOpenPGP: return "s"
         case .encryptOpenPGP: return "e"
+        case .polish: return "h"
         }
     }
 
@@ -57,6 +60,7 @@ enum AppShortcut: Equatable {
         case .sideBySide: return [.command, .shift]
         case .syncAll: return [.command, .shift]
         case .sidebar: return [.control, .command]
+        case .polish: return .option
         case .readingPane, .askAI, .calendar, .chat, .signOpenPGP, .encryptOpenPGP:
             return [.command, .option]
         default: return .command
