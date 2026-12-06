@@ -413,6 +413,7 @@ final class ChatShell {
                 demoSpaces[index].unread = false
                 demoSpaces[index].mentioned = false
             }
+            if UserDefaults.standard.bool(forKey: Self.demoIncomingKey) { demoPoll(id) }
             return
         }
         markReadTask?.cancel()
@@ -441,6 +442,33 @@ final class ChatShell {
     }
 
     func back() { openedId = nil }
+
+    /// UI tests (`-chatDemoIncoming YES`): the demo's open conversation is
+    /// polled at the real cadence (DEC-152), and its first poll brings
+    /// `ChatDemo.incoming`, as a message arriving on Google would.
+    static let demoIncomingKey = "chatDemoIncoming"
+
+    private func demoPoll(_ id: String) {
+        guard let incoming = ChatDemo.incoming(id, now: Date()) else { return }
+        Task { [weak self] in
+            var waited: TimeInterval = 0
+            while let self, self.openedId == id {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                waited += 0.5
+                guard let period = ChatPolling.openInterval(
+                    panelShown: self.panelShown, appActive: NSApp?.isActive ?? false,
+                    lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled), waited >= period else { continue }
+                if !(self.demoMessages[id] ?? []).contains(where: { $0.id == incoming.id }) {
+                    self.demoMessages[id, default: []].append(incoming)
+                    if let at = self.demoSpaces.firstIndex(where: { $0.id == id }) {
+                        self.demoSpaces[at].lastActive = incoming.created
+                        self.demoSpaces[at].preview = incoming.senderName + ": " + incoming.text
+                    }
+                }
+                return
+            }
+        }
+    }
 
     /// What the polling reads of the panel at each tick.
     var openSpace: ChatSpaceItem.Key? {

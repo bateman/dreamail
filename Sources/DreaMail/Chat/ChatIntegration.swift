@@ -269,11 +269,16 @@ final class ChatIntegration {
                  open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) })
         }
         guard let read else { return }
-        spaces = read.0.filter { connected.contains($0.accountId) }
-        polledAt = Dictionary(read.1.compactMap { row in row.polledAt.map { (row.accountId, $0) } },
-                              uniquingKeysWith: { a, _ in a })
+        // Set only when changed: the open conversation is read every 3 s,
+        // and a read that changed nothing must not redraw the panel.
+        let listed = read.0.filter { connected.contains($0.accountId) }
+        if spaces != listed { spaces = listed }
+        let polled = Dictionary(read.1.compactMap { row in row.polledAt.map { (row.accountId, $0) } },
+                                uniquingKeysWith: { a, _ in a })
+        if polledAt != polled { polledAt = polled }
         if let open, let list = read.2, openKey.map({ $0 == open }) == true {
-            messages = [open.accountId + "|" + open.space: list]
+            let shown = [open.accountId + "|" + open.space: list]
+            if messages != shown { messages = shown }
         }
         if !avatarsLoaded { await loadAvatars() }
     }
