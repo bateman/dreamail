@@ -52,6 +52,16 @@ enum ChatDemo {
         }
     }
 
+    /// Whom the @mention list offers, by space; the user left out.
+    static let members: [String: [ChatMember]] = {
+        func m(_ first: String) -> ChatMember { ChatMember(user: "users/demo" + first, name: first + " Example") }
+        return ["spaces/demoAda": [m("Ada")], "spaces/demoBo": [m("Bo")], "spaces/demoCy": [m("Cy")],
+                "spaces/demoFay": [m("Fay")], "spaces/demoGus": [m("Gus")],
+                "spaces/demoTrip": [m("Ada"), m("Bo"), m("Cy")],
+                "spaces/demoGarden": [m("Ada"), m("Dee"), m("Eli"), m("Hal")],
+                "spaces/demoBooks": [m("Bo"), m("Eli"), m("Fay")]]
+    }()
+
     /// The demo's people with a photo, drawn here (never the network), by
     /// "account|users/{id}". Bo, Dee and Fay have none: initials.
     static func avatars() -> [String: Data] {
