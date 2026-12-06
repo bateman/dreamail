@@ -4,6 +4,38 @@ import UniformTypeIdentifiers
 
 // MARK: - Rail button
 
+/// Gmail Chat's icon buttons: a round tinted background under the pointer.
+/// Applied to a control's label, so the lit circle is also its click area.
+private struct ChatHoverCircle: ViewModifier {
+    let size: CGFloat
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: size, height: size)
+            .background(Circle().fill(Color.accentColor.opacity(hovering && enabled ? 0.15 : 0)))
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+    }
+}
+
+/// The segments of Gmail Chat's split Send: the field's light rounded
+/// background, as the label, so the whole pill takes the click.
+private struct ChatSendPill: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(width: 36, height: 38)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color.secondary.opacity(0.12)))
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+private extension View {
+    func chatHoverCircle(size: CGFloat = 30) -> some View { modifier(ChatHoverCircle(size: size)) }
+    func chatSendPill() -> some View { modifier(ChatSendPill()) }
+}
+
 /// The Chat button in the account rail, directly above the gear (§10.1):
 /// opens and closes the Chat panel, with the unread indicator. A plain
 /// glyph drawn as the gear is (owner's decision of 3 December 2026): the
@@ -69,6 +101,7 @@ struct ChatPanelView: View {
     let frame: ChatPanelLayout.Frame
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
+    @State private var infoShown = false
 
     var body: some View {
         if frame.collapsed { collapsedBar } else { card }
@@ -169,7 +202,19 @@ struct ChatPanelView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .accessibilityIdentifier("chatPanel.title")
+            if let opened {
+                iconButton("info.circle", help: "Conversation info", id: "chatPanel.info") {
+                    infoShown.toggle()
+                }
+                .popover(isPresented: $infoShown, arrowEdge: .bottom) { infoPopover(opened) }
+                .onChange(of: opened.id) { infoShown = false }
+            }
             Spacer(minLength: 0)
+            if let opened, let url = ChatShell.webURL(spaceName: opened.name, kind: opened.kind) {
+                iconButton("arrow.up.right.square", help: "Open in Google Chat", id: "chatPanel.openInChat") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
             iconButton(shell.fullScreen ? "arrow.down.right.and.arrow.up.left"
                                         : "arrow.up.left.and.arrow.down.right",
                        help: shell.fullScreen ? "Exit full screen" : "Full screen",
@@ -182,6 +227,23 @@ struct ChatPanelView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
+    }
+
+    /// Gmail's Chat "details": the kind, the member count and the history setting.
+    private func infoPopover(_ space: ChatSpaceItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(space.kind.title).font(.headline)
+            if let count = space.memberCount, space.kind != .directMessage {
+                Text("\(count) members")
+            }
+            Text(space.historyOff ? "History is off. Messages are deleted after 24 hours" : "History is on")
+                .foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(width: 240, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.infoPopover")
     }
 
     private func iconButton(_ symbol: String, help: String, id: String,
@@ -394,8 +456,6 @@ struct ChatConversationView: View {
     var body: some View {
         let messages = shell.messages[space.id] ?? []
         VStack(spacing: 0) {
-            info
-            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
@@ -457,27 +517,6 @@ struct ChatConversationView: View {
 
     private func scrollToEnd(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
         if let last = messages.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-    }
-
-    private var info: some View {
-        HStack(spacing: 6) {
-            Text(space.kind.title)
-            if let count = space.memberCount, space.kind != .directMessage {
-                Text("· \(count) members")
-            }
-            if space.historyOff {
-                Text("· History is off. Messages are deleted after 24 hours")
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            if let url = ChatShell.webURL(spaceName: space.name, kind: space.kind) {
-                Link("Open in Google Chat", destination: url)
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
     }
 
     static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
@@ -550,6 +589,7 @@ private struct ChatPanelMessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background((hovering || pickerShown.wrappedValue) && !isEditing ? Color.primary.opacity(0.05) : .clear)
         .contentShape(Rectangle())
         // Google Chat's hover bar: quick reactions and the picker, Reply,
         // and ⋮ with what needs nothing new. Kept while its picker is open.
@@ -818,7 +858,7 @@ private struct ChatPanelMessageRow: View {
             if shell.canReact(spaceId) {
                 ForEach(shell.quickReactions, id: \.self) { emoji in
                     Button { react(emoji) } label: {
-                        Text(verbatim: emoji).frame(width: 24, height: 22).contentShape(Rectangle())
+                        Text(verbatim: emoji).chatHoverCircle(size: 26)
                     }
                     .help("React with \(emoji)")
                     .accessibilityLabel("React with \(emoji)")
@@ -833,8 +873,7 @@ private struct ChatPanelMessageRow: View {
                                 .background(Color(nsColor: .windowBackgroundColor), in: Circle())
                                 .offset(x: 3, y: -3)
                         }
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
+                        .chatHoverCircle(size: 26)
                 }
                 .help("Add reaction")
                 .accessibilityLabel("Add reaction")
@@ -846,8 +885,7 @@ private struct ChatPanelMessageRow: View {
                 }
             }
             Button(action: onReply) {
-                Image(systemName: "arrowshape.turn.up.left").frame(width: 24, height: 22)
-                    .contentShape(Rectangle())
+                Image(systemName: "arrowshape.turn.up.left").chatHoverCircle(size: 26)
             }
             .help("Reply")
             .accessibilityLabel("Reply")
@@ -875,16 +913,17 @@ private struct ChatPanelMessageRow: View {
                 .labelStyle(.titleAndIcon)
             } label: {
                 // Pre-turned: a borderless Menu drops a rotation effect.
-                Image(nsImage: VerticalEllipsis.image)
+                Image(nsImage: VerticalEllipsis.image).chatHoverCircle(size: 26)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .frame(width: 24, height: 22)
+            .fixedSize()
             .help("More options")
             .accessibilityLabel("More options")
             .accessibilityIdentifier("chatPanel.more")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .padding(2)
         .background(RoundedRectangle(cornerRadius: PMRadius.sm).fill(Color(nsColor: .windowBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
@@ -1102,19 +1141,23 @@ private struct ChatPanelNotices: View {
     @ViewBuilder
     private func content(_ lines: [String]) -> some View {
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).lineLimit(2)
+            // One stack: inside TimelineView two sibling views were laid
+            // over each other, and the divider crossed the text.
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).lineLimit(2)
+                    }
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chatPanel.notice")
+                Divider()
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("chatPanel.notice")
-            Divider()
         }
     }
 
@@ -1147,8 +1190,10 @@ private struct ChatPanelNotices: View {
 
 // MARK: - Compose box
 
-/// Google Chat's compose field: a pill with the emoji button, the text
-/// ("History is on" / "History is off" until typed) and the send arrow.
+/// Gmail Chat's compose bar: a pill holding the text ("History is on" /
+/// "History is off" until typed), Formatting, Emoji and Upload; to its
+/// right the split Send, a schedule caret and the send arrow, each in its
+/// own pill.
 /// Return sends, Shift+Return adds a line (the key monitor inserts it,
 /// `ChatPanelKeys.newLine`). After Reply in a named space, a line says the
 /// message goes in the thread, with a way out.
@@ -1190,69 +1235,73 @@ private struct ChatComposeBox: View {
             }
             if shell.formatBarShown { formatBar }
             HStack(alignment: .bottom, spacing: 6) {
-                // Google Chat web's "+": only what the API can send.
-                Menu {
-                    Button("Upload from computer") { picking = true }
-                        .accessibilityIdentifier("chatPanel.upload.fromComputer")
-                } label: {
-                    Image(systemName: "plus.circle").font(.system(size: 15))
+                HStack(alignment: .center, spacing: 2) {
+                    TextField(space.historyOff ? "History is off" : "History is on", text: Binding(
+                        get: { shell.drafts[space.id] ?? "" },
+                        set: { shell.drafts[space.id] = $0 }), axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...6)
+                        .focused($focused)
+                        .onSubmit { send(disabled: tooLong || empty) }
+                        .accessibilityLabel("Message \(ChatText.line(space.displayName))")
+                        .accessibilityIdentifier("chatPanel.compose")
+                    Button { shell.formatBarShown.toggle() } label: {
+                        Image(systemName: "textformat").font(.system(size: 14))
+                            .foregroundStyle(shell.formatBarShown ? Color.accentColor : Color.secondary)
+                            .chatHoverCircle()
+                    }
+                    .buttonStyle(.plain)
+                    .help(shell.formatBarShown ? "Hide formatting options" : "Show formatting options")
+                    .accessibilityLabel("Formatting options")
+                    .accessibilityValue(shell.formatBarShown ? "shown" : "hidden")
+                    .accessibilityIdentifier("chatPanel.formatToggle")
+                    Button {
+                        focused = true
+                        // The palette types into the field that has the focus.
+                        DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                    } label: {
+                        Image(systemName: "face.smiling").font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .chatHoverCircle()
+                    }
+                    .buttonStyle(.plain)
+                    .help("Emoji")
+                    .accessibilityLabel("Emoji")
+                    .accessibilityIdentifier("chatPanel.emoji")
+                    // Upload, as Gmail's Chat: only what the API can send.
+                    Menu {
+                        Button("Upload from computer") { picking = true }
+                            .accessibilityIdentifier("chatPanel.upload.fromComputer")
+                    } label: {
+                        Image(systemName: "tray.and.arrow.up").font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .chatHoverCircle()
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(!canSend)
+                    .help("Upload from computer")
+                    .accessibilityLabel("Add attachment")
+                    .accessibilityIdentifier("chatPanel.add")
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .foregroundStyle(.secondary)
-                .disabled(!canSend)
-                .help("Upload from computer")
-                .accessibilityLabel("Add attachment")
-                .accessibilityIdentifier("chatPanel.add")
-                Button {
-                    focused = true
-                    // The palette types into the field that has the focus.
-                    DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
-                } label: {
-                    Image(systemName: "face.smiling").font(.system(size: 15))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Emoji")
-                .accessibilityLabel("Emoji")
-                .accessibilityIdentifier("chatPanel.emoji")
-                Button { shell.formatBarShown.toggle() } label: {
-                    Image(systemName: "textformat").font(.system(size: 14))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(shell.formatBarShown ? Color.accentColor : Color.secondary)
-                .help(shell.formatBarShown ? "Hide formatting options" : "Show formatting options")
-                .accessibilityLabel("Formatting options")
-                .accessibilityValue(shell.formatBarShown ? "shown" : "hidden")
-                .accessibilityIdentifier("chatPanel.formatToggle")
-                TextField(space.historyOff ? "History is off" : "History is on", text: Binding(
-                    get: { shell.drafts[space.id] ?? "" },
-                    set: { shell.drafts[space.id] = $0 }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .onSubmit { send(disabled: tooLong || empty) }
-                    .accessibilityLabel("Message \(ChatText.line(space.displayName))")
-                    .accessibilityIdentifier("chatPanel.compose")
-                Button { send(disabled: tooLong || empty) } label: {
-                    Image(systemName: "paperplane.fill").font(.system(size: 14))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(canSend && !empty && !tooLong ? Color.accentColor : Color.secondary)
-                .disabled(!canSend || tooLong || empty)
-                .help(canSend ? "Send message" : shell.sendOffReason(space.id))
-                .accessibilityLabel("Send message")
-                .accessibilityIdentifier("chatPanel.send")
-                // Google Chat web's menu beside Send.
+                .padding(.leading, 14)
+                .padding(.trailing, 6)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 18).fill(Color.secondary.opacity(0.12)))
+                // Gmail Chat's split button: the caret opens the schedule menu, the arrow sends.
                 let scheduleOff = shell.scheduleOffReason(space.id)
                 Menu {
                     Button("Schedule send") { scheduling = true }
                         .accessibilityIdentifier("chatPanel.scheduleSend")
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .chatSendPill()
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(scheduleOff != nil || tooLong
@@ -1260,10 +1309,17 @@ private struct ChatComposeBox: View {
                 .help(scheduleOff ?? "More send options")
                 .accessibilityLabel("More send options")
                 .accessibilityIdentifier("chatPanel.sendOptions")
+                Button { send(disabled: tooLong || empty) } label: {
+                    Image(systemName: "paperplane.fill").font(.system(size: 14))
+                        .foregroundStyle(canSend && !empty && !tooLong ? Color.accentColor : Color.secondary)
+                        .chatSendPill()
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend || tooLong || empty)
+                .help(canSend ? "Send message" : shell.sendOffReason(space.id))
+                .accessibilityLabel("Send message")
+                .accessibilityIdentifier("chatPanel.send")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 18).fill(Color.secondary.opacity(0.12)))
             if tooLong {
                 Text("Message too long").font(.caption).foregroundStyle(.red)
                     .padding(.horizontal, 12)
