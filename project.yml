@@ -183,6 +183,7 @@ targets:
       - path: Sources/DreaMail/Auth
       - path: Sources/DreaMail/Calendar
       - path: Sources/DreaMail/Chat
+      - path: Sources/DreaMail/Contacts
       # OpenPGP groundwork (step 4B): structure, rules and the engine seam.
       - path: Sources/DreaMail/PGP
       - path: Sources/DreaMail/MCP
