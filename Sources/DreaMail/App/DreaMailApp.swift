@@ -75,7 +75,14 @@ enum AboutPanel {
                              range: NSRange(location: 0, length: credits.length))
 
         NSApplication.shared.activate(ignoringOtherApps: true)
-        NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
+        let info = Bundle.main.infoDictionary
+        NSApplication.shared.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+            // Shown as "Version 0.7.0 (build 1234 · abc1234, 6 Dec 2026)".
+            .version: BuildIdentity.text(build: info?["CFBundleVersion"] as? String,
+                                         commit: info?["DreaMailCommit"] as? String,
+                                         commitDate: info?["DreaMailCommitDate"] as? String),
+        ])
     }
 }
 

@@ -48,6 +48,14 @@ PROJECT = DreaMail.xcodeproj
 # other target would silently make this "0.4.4 1.0" and take the whole release
 # down at the ditto step.
 VERSION = $(shell awk '/MARKETING_VERSION:/ {print $$2; exit}' project.yml)
+# Build identity shown in About (DEC-159), set before signing: build number =
+# commit count of HEAD, plus its short hash and commit date. A shallow clone
+# counts wrong, so it passes 0 (unknown); without git only the defaults in
+# Config/Signing.xcconfig remain. Never fails the build.
+BUILD_NUMBER = $(or $(if $(filter false,$(shell git rev-parse --is-shallow-repository 2>/dev/null)),$(shell git rev-list --count HEAD 2>/dev/null)),0)
+BUILD_ID_FLAGS = DREAMAIL_BUILD_NUMBER=$(BUILD_NUMBER) \
+	DREAMAIL_COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null) \
+	DREAMAIL_COMMIT_DATE=$(shell git log -1 --format=%ct 2>/dev/null)
 # Derived data path — the .noindex suffix keeps every product out of Spotlight.
 DD = build/dd.noindex
 # Pin arch so xcodebuild doesn't warn about multiple matching destinations
@@ -385,7 +393,7 @@ ui-test: gen
 build: gen
 	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Debug \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet $(DEBUG_SIGN_FLAGS) \
-		$(WARNING_FLAGS)
+		$(WARNING_FLAGS) $(BUILD_ID_FLAGS)
 
 # Build the test app and launch it in place — the "let me look at my change"
 # verb. Launches the real-account Debug app by default (isolated data, needs a
@@ -428,7 +436,7 @@ INSTALL_SPEED_FLAGS = ONLY_ACTIVE_ARCH=YES SWIFT_COMPILATION_MODE=incremental
 install: gen require-stable-signing
 	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet \
-		$(INSTALL_SPEED_FLAGS) $(INSTALL_SIGN_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS)
+		$(INSTALL_SPEED_FLAGS) $(INSTALL_SIGN_FLAGS) $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS)
 	$(call check_relauncher,$(RELEASE_APP))
 	$(call check_ai_switch,$(RELEASE_APP))
 	$(call check_pgp_switch,$(RELEASE_APP))
@@ -523,11 +531,11 @@ release: require-pushed test ui-test-ci
 		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
 			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
 			CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM=$(TEAM) \
-			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
+			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
 	else \
 		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
 			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
-			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
+			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
 	fi
 	# Notarize and staple (Developer ID builds only): the in-app updater and
 	# Gatekeeper both reject un-notarized Developer ID builds. One-time setup:
