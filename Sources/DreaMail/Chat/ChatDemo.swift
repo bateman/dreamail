@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// Fictional conversations for the demo inbox and the UI tests
@@ -195,14 +196,43 @@ enum ChatDemo {
     static let mediaPrefix = "demo-media/"
 
     /// What the fake media.download serves, drawn here (never the
-    /// network): two landscapes as PNG, a one-page PDF.
+    /// network): two landscapes as PNG, a one-page PDF, and what was
+    /// uploaded in this run.
     static func media(_ resourceName: String) -> Data? {
         switch resourceName {
         case mediaPrefix + "lake": return png(sky: (0.45, 0.70, 0.95), land: (0.15, 0.45, 0.65))
         case mediaPrefix + "summit": return png(sky: (0.98, 0.75, 0.45), land: (0.40, 0.35, 0.30))
         case mediaPrefix + "tickets": return pdf()
-        default: return nil
+        default: return uploaded.withLock { $0[resourceName] }
         }
+    }
+
+    /// The fake media.upload's files, in memory for the run.
+    private static let uploaded = OSAllocatedUnfairLock(initialState: [String: Data]())
+
+    /// The file part of a `multipart/related` upload body.
+    static func uploadedFile(_ body: Data, boundary: String) -> Data? {
+        guard let second = body.range(of: Data("\r\n--\(boundary)\r\n".utf8)),
+              let headers = body.range(of: Data("\r\n\r\n".utf8), in: second.upperBound..<body.endIndex),
+              let close = body.range(of: Data("\r\n--\(boundary)--".utf8), options: .backwards),
+              close.lowerBound >= headers.upperBound else { return nil }
+        return body.subdata(in: headers.upperBound..<close.lowerBound)
+    }
+
+    /// The fake media.upload: keeps the file, names it like the demo's
+    /// media.
+    private static func upload(_ request: URLRequest, url: URL) throws -> (Data, URLResponse) {
+        guard request.httpMethod == "POST", url.path.hasSuffix("/attachments:upload"),
+              ChatClient.isSpaceName(String(url.path.dropFirst("/upload/v1/".count).dropLast("/attachments:upload".count))),
+              let body = request.httpBody,
+              let boundary = request.value(forHTTPHeaderField: "Content-Type")?
+                  .components(separatedBy: "boundary=").last,
+              let file = uploadedFile(body, boundary: boundary) else { throw ChatError.badResponse }
+        let name = mediaPrefix + "upload-" + UUID().uuidString.lowercased()
+        uploaded.withLock { $0[name] = file }
+        let json = try JSONSerialization.data(withJSONObject: [
+            "attachmentDataRef": ["resourceName": name, "attachmentUploadToken": "demo-token"]])
+        return (json, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 
     private static func png(sky: (CGFloat, CGFloat, CGFloat), land: (CGFloat, CGFloat, CGFloat)) -> Data? {
@@ -285,8 +315,12 @@ enum ChatDemo {
     /// The fake `spaces.messages.create`: echoes the message back, named
     /// from its `messageId`, as Google returns the created message. The
     /// fake reactions.create and .delete: the reaction back, named; an
-    /// empty answer. Refuses anything else.
+    /// empty answer. The fake media.upload keeps the file in memory.
+    /// Refuses anything else.
     static let transport = ChatTransport { request in
+        if let url = request.url, url.host == "chat.googleapis.com", url.path.hasPrefix("/upload/v1/") {
+            return try ChatDemo.upload(request, url: url)
+        }
         guard let url = request.url, url.host == "chat.googleapis.com", url.path.hasPrefix("/v1/") else {
             throw ChatError.badResponse
         }
@@ -314,7 +348,7 @@ enum ChatDemo {
                   .queryItems?.first(where: { $0.name == "messageId" })?.value,
               let body = request.httpBody,
               var json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
-              json["text"] is String else {
+              json["text"] is String || json["attachment"] is [Any] else {
             throw ChatError.badResponse
         }
         json["name"] = String(url.path.dropFirst("/v1/".count)) + "/" + messageId
