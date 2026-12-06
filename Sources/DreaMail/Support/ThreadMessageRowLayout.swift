@@ -202,4 +202,17 @@ enum MessageAvatar: Equatable {
         }
         return .initial(name: shownName, key: email.isEmpty ? shownName : email)
     }
+
+    /// Whether `senderEmail` may show its contact's photo (DEC-161): only
+    /// on an aligned DMARC pass for that address's own domain, so a forged
+    /// or second From address never borrows a known face. Fails closed:
+    /// no verdict, or a row from before v99, shows initials.
+    static func contactPhotoAllowed(senderEmail: String, senderAuth: Bool?,
+                                    authenticatedDomain: String?) -> Bool {
+        guard senderAuth == true, let authenticatedDomain, !authenticatedDomain.isEmpty,
+              let at = senderEmail.lastIndex(of: "@") else { return false }
+        let domain = senderEmail[senderEmail.index(after: at)...]
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        return domain == authenticatedDomain.lowercased()
+    }
 }

@@ -87,14 +87,16 @@ final class ContactsIntegration {
 
     /// The grants and the cached contacts, from the database.
     func reload() async {
+        let decoded = Set(photos.images.keys)
         let read = try? await deps.database().read { db in
-            (try ContactsStore.grants(db), try ContactsStore.contacts(db), try ContactPhotoStore.sources(db))
+            (try ContactsStore.grants(db), try ContactsStore.contacts(db),
+             try ContactPhotoStore.sources(db, decoded: decoded))
         }
         guard let read else { return }
         grants = read.0
         saved = read.1.filter { $0.source == .saved }
         other = read.1.filter { $0.source == .other }
-        photos.load(read.2)
+        photos.load(read.2.sources, images: read.2.images)
     }
 
     /// The separate Contacts consent in the browser, on an explicit user

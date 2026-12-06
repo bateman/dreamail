@@ -116,8 +116,7 @@ enum ContactsStore {
     /// Disconnect and account removal: the account's row, and through it
     /// every contact.
     static func forget(_ db: Database, accountId: String) throws {
-        // Also cascades with each contact; deleted by name all the same.
-        try db.execute(sql: "DELETE FROM contactPhoto WHERE accountId = ?", arguments: [accountId])
+        // Photos (`contactPhoto`) cascade with each contact.
         try db.execute(sql: "DELETE FROM contact WHERE accountId = ?", arguments: [accountId])
         try db.execute(sql: "DELETE FROM contactAccount WHERE accountId = ?", arguments: [accountId])
     }

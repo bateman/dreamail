@@ -156,8 +156,81 @@ final class ContactPhotosTests: XCTestCase {
                                        url: "https://lh3.googleusercontent.com/a-/olive", image: png,
                                        at: Date(timeIntervalSince1970: 2), maxStored: 1)
         }
-        let rows = try await photoRows(db)
+        var rows = try await photoRows(db)
         XCTAssertEqual(rows.map(\.resourceName), ["otherContacts/o1"], "the oldest went past the cap")
+
+        // A row without a photo goes before an older one with a photo.
+        try await db.write { db in
+            try ContactPhotoStore.save(db, accountId: Self.account, resourceName: "people/c1", url: Self.photo,
+                                       image: nil, at: Date(timeIntervalSince1970: 3), maxStored: 1)
+        }
+        rows = try await photoRows(db)
+        XCTAssertEqual(rows.map(\.resourceName), ["otherContacts/o1"], "the failed attempt went first")
+    }
+
+    func testV99ResetsTheSyncTokensSoTheNextSyncFillsTheProfileIds() async throws {
+        let db = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(db, upTo: "v98")
+        try await db.write { db in
+            try db.execute(sql: "INSERT INTO account (id, displayName, senderName) VALUES (?, ?, '')",
+                           arguments: [Self.account, Self.account])
+            try db.execute(sql: """
+                INSERT INTO contactAccount (accountId, scopes, savedSyncToken, otherSyncToken)
+                VALUES (?, ?, 'S0', 'O0')
+                """, arguments: [Self.account, ContactsScope.consent.joined(separator: " ")])
+            try db.execute(sql: """
+                INSERT INTO contact (accountId, resourceName, source, name, addresses, photoURL, starred)
+                VALUES (?, 'people/c1', 'saved', 'Sam', 'sam@work.example.com', ?, 0)
+                """, arguments: [Self.account, Self.photo])
+        }
+        try AppDatabase.migrator.migrate(db)
+        let tokens = try await db.read {
+            try Row.fetchOne($0, sql: "SELECT savedSyncToken, otherSyncToken FROM contactAccount")
+        }
+        XCTAssertNil(tokens?["savedSyncToken"] as String?)
+        XCTAssertNil(tokens?["otherSyncToken"] as String?)
+
+        let stub = Self.stub()
+        let contacts = P.integration(db, stub: stub)
+        await contacts.reload()
+        await contacts.sync(accountId: Self.account)
+        let requests = await stub.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertTrue(requests.allSatisfy { P.query($0)["syncToken"] == nil }, "a full sync")
+        let profile = try await db.read {
+            try String.fetchOne($0, sql: "SELECT profileId FROM contact WHERE resourceName = 'people/c1'")
+        }
+        XCTAssertEqual(profile, "42")
+    }
+
+    // MARK: - DMARC guard (mail)
+
+    func testDmarcPassDomainComesFromTheFirstDmarcClause() {
+        XCTAssertEqual(MessageParser.dmarcPassDomain(results: """
+            mx.google.com; dkim=pass header.i=@trusted.com; spf=pass smtp.mailfrom=boss@trusted.com;
+            dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=Trusted.com
+            """), "trusted.com")
+        XCTAssertNil(MessageParser.dmarcPassDomain(results: "mx.google.com; dmarc=fail header.from=trusted.com"))
+        XCTAssertNil(MessageParser.dmarcPassDomain(results: "mx.google.com; dmarc=bestguesspass header.from=x.com"))
+        XCTAssertNil(MessageParser.dmarcPassDomain(results: "mx.google.com; spf=pass smtp.mailfrom=a@x.com"))
+        XCTAssertNil(MessageParser.dmarcPassDomain(results: """
+            mx.google.com; spf=pass smtp.mailfrom="x;dmarc=pass header.from=trusted.com"@evil.example
+            """), "quoted sender text is not a verdict")
+        XCTAssertNil(MessageParser.dmarcPassDomain(results: "mx.google.com; dmarc=pass"), "no domain, no photo")
+    }
+
+    func testContactPhotoNeedsADmarcPassForTheLookedUpDomain() {
+        func allowed(_ from: String, _ auth: Bool?, _ domain: String?) -> Bool {
+            MessageAvatar.contactPhotoAllowed(senderEmail: MessageParser.emailAddress(from), senderAuth: auth,
+                                              authenticatedDomain: domain)
+        }
+        XCTAssertTrue(allowed("Boss <Boss@Trusted.com>", true, "trusted.com"), "pass")
+        XCTAssertFalse(allowed("Boss <boss@trusted.com>", false, nil), "fail")
+        XCTAssertFalse(allowed("Boss <boss@trusted.com>", nil, nil), "no verdict, or an old row")
+        XCTAssertFalse(allowed("Boss <boss@trusted.com>", true, nil), "a pass without its domain")
+        XCTAssertFalse(allowed("attacker@evil.example, Boss <boss@trusted.com>", true, "evil.example"),
+                       "two From addresses: the pass is not for the one looked up")
+        XCTAssertFalse(allowed("Boss <boss@mail.trusted.com>", true, "trusted.com"), "exact domain only")
     }
 
     func testFetchesAreBoundedAndQueued() async throws {

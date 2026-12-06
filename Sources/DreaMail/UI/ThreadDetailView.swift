@@ -2492,12 +2492,14 @@ struct MessageCard: View {
                               photo: store.accountPhotos[accountId],
                               decorative: true)
         case .initial(let name, let key):
-            // A contact's Google photo (DEC-161), never on mail whose From
-            // failed DMARC: a forged sender must not borrow a known face.
+            // A contact's Google photo (DEC-161), only for a From that
+            // passed DMARC for its own domain.
+            let email = MessageParser.emailAddress(message.fromHeader)
             AccountAvatarView(name: name, key: key, size: metrics.avatarSize,
-                              photo: message.senderAuth == false ? nil
-                                  : store.peopleContacts.photos.photo(
-                                      email: MessageParser.emailAddress(message.fromHeader)),
+                              photo: MessageAvatar.contactPhotoAllowed(
+                                  senderEmail: email, senderAuth: message.senderAuth,
+                                  authenticatedDomain: message.senderAuthDomain)
+                                  ? store.peopleContacts.photos.photo(email: email) : nil,
                               decorative: true)
         }
     }

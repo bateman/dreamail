@@ -33,7 +33,9 @@ struct ContactPhotoSource: Equatable, Sendable {
     var addresses: [String]
     var profileId: String?
     var url: String
+    /// The stored row without its bytes (`imageData` stays nil here).
     var stored: ContactPhotoRecord?
+    var hasImage = false
 
     var key: String { accountId + "|" + resourceName }
 
@@ -42,7 +44,7 @@ struct ContactPhotoSource: Equatable, Sendable {
     func isDue(now: Date) -> Bool {
         guard let stored, stored.url == url else { return true }
         return AccountPhotoPolicy.isDue(fetchedAt: stored.fetchedAt, failed: stored.lastAttemptFailed,
-                                        hasImage: stored.imageData != nil, now: now)
+                                        hasImage: hasImage, now: now)
     }
 }
 
@@ -55,6 +57,9 @@ enum ContactPhotoStore {
         try db.alter(table: ContactRecord.databaseTableName) { t in
             t.add(column: "profileId", .text)
         }
+        // The next sync is a full one, so contacts already cached get their
+        // profile id (an incremental sync returns only what changed).
+        try db.execute(sql: "UPDATE contactAccount SET savedSyncToken = NULL, otherSyncToken = NULL")
         try db.create(table: ContactPhotoRecord.databaseTableName) { t in
             t.column("accountId", .text).notNull()
             t.column("resourceName", .text).notNull()
@@ -69,23 +74,46 @@ enum ContactPhotoStore {
         }
     }
 
-    /// Every contact with an allowlisted photo URL, with its stored photo.
-    static func sources(_ db: Database) throws -> [ContactPhotoSource] {
-        var stored: [String: ContactPhotoRecord] = [:]
-        for row in try ContactPhotoRecord.fetchAll(db) { stored[row.accountId + "|" + row.resourceName] = row }
-        return try ContactRecord.filter(Column("photoURL") != nil).fetchAll(db).compactMap { row in
-            guard let url = row.photoURL, AccountPhotoPolicy.validatedURL(url) != nil else { return nil }
-            return ContactPhotoSource(accountId: row.accountId, resourceName: row.resourceName, source: row.source,
-                                      addresses: row.addresses.split(separator: "\n").map(String.init),
-                                      profileId: row.profileId, url: url,
-                                      stored: stored[row.accountId + "|" + row.resourceName])
+    /// Every contact with an allowlisted photo URL and its stored row's
+    /// metadata; the bytes only of stored photos not in `decoded` (those
+    /// already decoded are not read again).
+    static func sources(_ db: Database, decoded: Set<String> = [])
+        throws -> (sources: [ContactPhotoSource], images: [String: Data]) {
+        var stored: [String: (record: ContactPhotoRecord, hasImage: Bool)] = [:]
+        for row in try Row.fetchAll(db, sql: """
+            SELECT accountId, resourceName, url, fetchedAt, lastAttemptFailed,
+                   imageData IS NOT NULL AS hasImage FROM contactPhoto
+            """) {
+            let record = ContactPhotoRecord(accountId: row["accountId"], resourceName: row["resourceName"],
+                                            url: row["url"], imageData: nil, fetchedAt: row["fetchedAt"],
+                                            lastAttemptFailed: row["lastAttemptFailed"])
+            stored[record.accountId + "|" + record.resourceName] = (record, row["hasImage"])
         }
+        var images: [String: Data] = [:]
+        var sources: [ContactPhotoSource] = []
+        for row in try ContactRecord.filter(Column("photoURL") != nil).fetchAll(db) {
+            guard let url = row.photoURL, AccountPhotoPolicy.validatedURL(url) != nil else { continue }
+            let key = row.accountId + "|" + row.resourceName
+            let kept = stored[key]
+            if kept?.hasImage == true, !decoded.contains(key),
+               let data = try Data.fetchOne(db, sql: """
+                   SELECT imageData FROM contactPhoto WHERE accountId = ? AND resourceName = ?
+                   """, arguments: [row.accountId, row.resourceName]) {
+                images[key] = data
+            }
+            sources.append(ContactPhotoSource(accountId: row.accountId, resourceName: row.resourceName,
+                                              source: row.source,
+                                              addresses: row.addresses.split(separator: "\n").map(String.init),
+                                              profileId: row.profileId, url: url, stored: kept?.record,
+                                              hasImage: kept?.hasImage ?? false))
+        }
+        return (sources, images)
     }
 
     /// One attempt's result, kept only while the contact still has `url`
     /// (nil otherwise: removed, disconnected, a new photo meanwhile). A
-    /// failure keeps the photo already stored. Then the oldest go past
-    /// `maxStored`.
+    /// failure keeps the photo already stored. Then, past `maxStored`,
+    /// rows without a photo go first, then the oldest.
     @discardableResult
     static func save(_ db: Database, accountId: String, resourceName: String, url: String,
                      image: Data?, at: Date, maxStored: Int = maxStored) throws -> ContactPhotoRecord? {
@@ -98,7 +126,8 @@ enum ContactPhotoStore {
         try record.save(db)
         try db.execute(sql: """
             DELETE FROM contactPhoto WHERE rowid NOT IN (
-                SELECT rowid FROM contactPhoto ORDER BY fetchedAt DESC, rowid DESC LIMIT ?)
+                SELECT rowid FROM contactPhoto
+                ORDER BY imageData IS NOT NULL DESC, fetchedAt DESC, rowid DESC LIMIT ?)
             """, arguments: [maxStored])
         return record
     }
@@ -161,9 +190,10 @@ final class ContactPhotos {
         return local + "@gmail.com"
     }
 
-    /// The cache's contacts with a photo (`ContactsIntegration.reload`).
-    /// Saved contacts win an address or id two contacts share.
-    func load(_ list: [ContactPhotoSource]) {
+    /// The cache's contacts with a photo (`ContactsIntegration.reload`) and
+    /// the bytes of stored photos not decoded yet; only the decoded image
+    /// is kept. Saved contacts win an address or id two contacts share.
+    func load(_ list: [ContactPhotoSource], images stored: [String: Data] = [:]) {
         var sources: [String: ContactPhotoSource] = [:]
         var byEmail: [String: String] = [:]
         var byProfile: [String: String] = [:]
@@ -178,9 +208,9 @@ final class ContactPhotos {
         self.byEmail = byEmail
         self.byProfile = byProfile
         queue.removeAll { sources[$0] == nil }
-        var kept = images.filter { sources[$0.key]?.stored?.imageData != nil }
-        for source in list where kept[source.key] == nil {
-            if let data = source.stored?.imageData, let image = NSImage(data: data) { kept[source.key] = image }
+        var kept = images.filter { sources[$0.key]?.hasImage == true }
+        for (key, data) in stored where kept[key] == nil && sources[key] != nil {
+            if let image = NSImage(data: data) { kept[key] = image }
         }
         if Set(kept.keys) != Set(images.keys) { images = kept }
     }
@@ -226,13 +256,16 @@ final class ContactPhotos {
                                        url: source.url, image: image, at: at)
         }
         // Gone or changed meanwhile (disconnect, removal, a new photo).
-        guard let current = sources[source.key], current.url == source.url else { return }
+        guard sources[source.key]?.url == source.url else { return }
         // Not saved: no new attempt before the failure retry, all the same.
-        sources[source.key]?.stored = record ?? ContactPhotoRecord(
-            accountId: source.accountId, resourceName: source.resourceName, url: source.url,
-            imageData: current.stored?.imageData, fetchedAt: at, lastAttemptFailed: true)
+        var attempt = record ?? ContactPhotoRecord(accountId: source.accountId, resourceName: source.resourceName,
+                                                   url: source.url, fetchedAt: at, lastAttemptFailed: true)
+        if record?.imageData != nil { sources[source.key]?.hasImage = true }
         if image != nil, let data = record?.imageData, let shown = NSImage(data: data) {
             images[source.key] = shown
         }
+        // Only the decoded image stays in memory.
+        attempt.imageData = nil
+        sources[source.key]?.stored = attempt
     }
 }

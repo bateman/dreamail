@@ -4515,7 +4515,7 @@ struct ComposeRequest: Identifiable {
                                bccHeader, subject, date, snippet,
                                '' AS bodyText, NULL AS bodyHTML,
                                messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                               senderAuth, replyToHeader, isEncrypted, isPGPMIME
+                               senderAuth, senderAuthDomain, replyToHeader, isEncrypted, isPGPMIME
                         FROM message
                         WHERE threadId = ?
                         ORDER BY date
