@@ -29,6 +29,7 @@ enum LLMTaskRunner {
             case .triage: taskName = "triage"
             case .askAI: taskName = "Ask AI"
             case .handle: taskName = "Handle with AI"
+            case .suggest: taskName = "writing suggestions"
             }
             return "No model configured for \(taskName). Check Settings → AI."
         }

@@ -19,10 +19,12 @@ enum DemoLLM {
     """
     static let shortened = "Hi Ada, the new timeline works. Revised budget by Friday.\n\nBest,\nYou"
     static let refined = "Dear Ada,\n\nThank you for the update on the launch plan. The revised budget will follow by Friday.\n\nKind regards,\nYou"
+    static let suggestion = " and I will send you the details tomorrow."
     static let quickReplies = "Sounds good, thanks!\nLet me check and get back to you.\nCan we talk tomorrow?\n"
 
     static func reply(task: LLMTask, prompt: String) -> String {
         if task == .triage { return quickReplies }
+        if task == .suggest { return suggestion }
         if prompt.contains("Operation: \(LLMPrompts.InlineEdit.shorten.rawValue):") { return shortened }
         if prompt.contains("Text to edit:") { return refined }
         return draft
