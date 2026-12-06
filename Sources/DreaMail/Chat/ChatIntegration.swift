@@ -79,6 +79,8 @@ final class ChatIntegration {
     private(set) var spaces: [ChatSpaceItem] = []
     /// The open conversation's cached messages, by `ChatSpaceItem.id`.
     var messages: [String: [ChatMessageItem]] = [:]
+    /// The open conversation's members, for @mentions (DEC-150).
+    var members: [String: [ChatMember]] = [:]
     /// Last complete poll per account: the staleness note.
     private(set) var polledAt: [String: Date] = [:]
     /// A failure the panel names, per account; never a response body.
@@ -217,6 +219,7 @@ final class ChatIntegration {
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
+        members = members.filter { !$0.key.hasPrefix(accountId + "|") }
         avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
         if openKey?.accountId == accountId { openKey = nil }
         let source = tokenSources.removeValue(forKey: accountId)
@@ -266,7 +269,8 @@ final class ChatIntegration {
         let read = try? await deps.database().read { db in
             try (ChatStore.spaces(db),
                  ChatAccountRecord.fetchAll(db),
-                 open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) })
+                 open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) },
+                 open.map { try ChatStore.mentionMembers(db, accountId: $0.accountId, space: $0.space) })
         }
         guard let read else { return }
         spaces = read.0.filter { connected.contains($0.accountId) }
@@ -274,6 +278,7 @@ final class ChatIntegration {
                               uniquingKeysWith: { a, _ in a })
         if let open, let list = read.2, openKey.map({ $0 == open }) == true {
             messages = [open.accountId + "|" + open.space: list]
+            members = [open.accountId + "|" + open.space: read.3 ?? []]
         }
         if !avatarsLoaded { await loadAvatars() }
     }
