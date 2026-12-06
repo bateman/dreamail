@@ -2430,6 +2430,8 @@ struct ComposeRequest: Identifiable {
         // Earlier builds kept invite answers in plain-text UserDefaults.
         CalendarRSVPStore.purgeLegacyDefaults()
         reloadScheduledSends()
+        // Before the Outbox is listed and before polling can upload it.
+        recoverDraftCopies()
         reloadLocalDrafts()
         reloadEncryptedDrafts()
         await reloadPendingThreadOpCount()

@@ -931,6 +931,9 @@ extension MailStore {
                 created = try await gmail.createDraft(raw: raw, threadId: nil)
                 keptExistingThread = false
             }
+            // Gmail has the text: the card's recovery copy goes now, so a
+            // crash in what follows cannot upload it a second time.
+            if let composingRequestId { deleteDraftRecoveryCopy(composingRequestId) }
             let newLocalId = "\(apiAccountId):\(created.message.id)"
             // Claim the new id for the open editor before its row can appear
             // locally, so the orange draft card and the long-thread banner
@@ -1074,25 +1077,6 @@ extension MailStore {
         guard cacheAcceptsWrites(silent: silent) else { return .failed }
         // Set when Gmail was reachable but refused the save on the close path.
         var rejection: Error?
-        if !isOffline {
-            do {
-                guard let saved = try await saveDraft(
-                    from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
-                    subject: subject, body: body, replyTo: message, forward: forward,
-                    attachments: attachments, replacing: draft, silent: silent,
-                    syncAfter: syncAfter,
-                    composingRequestId: composingRequestId,
-                    signatureStyle: signatureStyle) else { return .failed }
-                if let local { deleteLocalDraft(local, silent: true) }
-                isOffline = false
-                return .uploaded(saved)
-            } catch {
-                guard DraftSavePolicy.keepsDraftLocally(error: error, closing: !silent)
-                else { return .failed }
-                if DraftSavePolicy.marksOffline(error) { isOffline = true }
-                else { rejection = error }
-            }
-        }
         let now = Date()
         var row = local ?? LocalDraft(
             id: nil, accountId: accountId, fromEmail: fromEmail,
@@ -1111,6 +1095,28 @@ extension MailStore {
         row.attachmentsJSON = ScheduledSend.encodeAttachments(attachments)
         row.signatureStyle = signatureStyle?.storageValue
         row.updatedAt = now
+        if !isOffline {
+            // Written, and awaited, before Gmail is asked (DEC-157): a refused
+            // autosave otherwise leaves the text only in the card.
+            if let composingRequestId { await writeDraftRecoveryCopy(row, id: composingRequestId) }
+            do {
+                guard let saved = try await saveDraft(
+                    from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
+                    subject: subject, body: body, replyTo: message, forward: forward,
+                    attachments: attachments, replacing: draft, silent: silent,
+                    syncAfter: syncAfter,
+                    composingRequestId: composingRequestId,
+                    signatureStyle: signatureStyle) else { return .failed }
+                if let local { deleteLocalDraft(local, silent: true) }
+                isOffline = false
+                return .uploaded(saved)
+            } catch {
+                guard DraftSavePolicy.keepsDraftLocally(error: error, closing: !silent)
+                else { return .failed }
+                if DraftSavePolicy.marksOffline(error) { isOffline = true }
+                else { rejection = error }
+            }
+        }
         let stored: LocalDraft
         let pending = row
         do {
@@ -1134,12 +1140,15 @@ extension MailStore {
                     try saved.insert(db)
                     saved.id = db.lastInsertedRowID
                 }
+                // The Outbox holds the text now; its recovery copy goes.
+                if let composingRequestId { try DraftRecovery.delete(db, id: composingRequestId) }
                 return saved
             }
         } catch {
             if !silent { lastError = "Draft not saved: \(error.localizedDescription)" }
             return .failed
         }
+        if composingRequestId != nil { AppDatabase.shared.scheduleScrub() }
         reloadLocalDrafts()
         if let rejection {
             // `saveDraft` bannered "Draft not saved"; the text is in the Outbox now.
@@ -1148,6 +1157,37 @@ extension MailStore {
             showNotice(OfflinePolicy.localDraftNotice)
         }
         return .keptLocally(stored)
+    }
+
+    // MARK: - Recovery copies (DEC-157)
+
+    /// Best effort: a failed write must not hold up the save to Gmail. The
+    /// scrub drops the earlier text an overwrite leaves in the log.
+    func writeDraftRecoveryCopy(_ draft: LocalDraft, id: UUID) async {
+        do {
+            try await db.write { try DraftRecovery.write($0, id: id, draft: draft) }
+            AppDatabase.shared.scheduleScrub()
+        } catch {
+            NSLog("DreaMail: draft recovery copy not written (%@)", DiagnosticLog.describe(error))
+        }
+    }
+
+    /// Gmail or the Outbox took the text, or the card closed.
+    func deleteDraftRecoveryCopy(_ id: UUID) {
+        guard (try? db.write({ try DraftRecovery.delete($0, id: id) })) == true else { return }
+        AppDatabase.shared.scheduleScrub()
+    }
+
+    /// At launch, before the Outbox uploads: the copies a crash or force
+    /// quit left behind become Outbox drafts (`DraftRecovery.moveToOutbox`).
+    func recoverDraftCopies() {
+        guard !demoMode, cacheAcceptsWrites(silent: true) else { return }
+        do {
+            _ = try db.write { try DraftRecovery.moveToOutbox($0) }
+            AppDatabase.shared.scheduleScrub()
+        } catch {
+            NSLog("DreaMail: draft recovery copies not moved (%@)", DiagnosticLog.describe(error))
+        }
     }
 
     // MARK: - Outbox (drafts saved offline)
@@ -1279,7 +1319,8 @@ extension MailStore {
     /// encrypted draft. Nil when it could not be saved; nothing was deleted
     /// or recorded then.
     func persistEncryptedDraft(_ draft: EncryptedDraft, server: Message?,
-                               outboxCopy: LocalDraft?, silent: Bool) async -> EncryptedDraft? {
+                               outboxCopy: LocalDraft?, silent: Bool,
+                               composingRequestId: UUID? = nil) async -> EncryptedDraft? {
         guard PGPFeatures.isEnabled, !demoMode, cacheAcceptsWrites(silent: silent) else { return nil }
         let retiring = server.map { (accountId: $0.accountId, gmailMessageId: $0.gmailId) }
         let saved: (draft: EncryptedDraft, deletion: PendingDraftDeletion?)
@@ -1292,6 +1333,8 @@ extension MailStore {
         // An update leaves the earlier text in the log until a checkpoint.
         AppDatabase.shared.scheduleScrub()
         if let outboxCopy { deleteLocalDraft(outboxCopy, silent: true) }
+        // The cleartext copy written for the Gmail path goes too (DEC-157).
+        if let composingRequestId { deleteDraftRecoveryCopy(composingRequestId) }
         reloadEncryptedDrafts()
         // Not awaited: the card stops pointing at the Gmail draft as soon
         // as this returns, so a save to Gmail (Encrypt turned off meanwhile)

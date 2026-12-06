@@ -303,6 +303,8 @@ struct ComposeView: View {
     private func close() {
         autosaveTask?.cancel()
         autosaveTask = nil
+        // Saved, sent, scheduled or discarded: the recovery copy is done.
+        store.deleteDraftRecoveryCopy(request.id)
         guard store.composeRequest?.id == request.id else { return }
         // clearComposeRequest (not a bare nil) flushes a queued mailto: from
         // an external link that waited on this expanded draft; also clears
@@ -766,7 +768,8 @@ struct ComposeView: View {
             return
         }
         guard let saved = await store.persistEncryptedDraft(row, server: server, outboxCopy: outbox,
-                                                            silent: silent) else {
+                                                            silent: silent,
+                                                            composingRequestId: request.id) else {
             draftStatus = .failed
             return
         }
