@@ -77,6 +77,19 @@ final class InlineSuggestionsUITests: XCTestCase {
         XCTAssertTrue(ghost.waitForNonExistence(timeout: 2))
         screenshot(app, "suggestion accepted")
 
+        // ⌘Z takes back the suggestion only, not the typing.
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(5) {
+            let text = body.value as? String ?? ""
+            return text.contains(self.typed) && !text.contains(self.suggestion)
+        }, "undo removes only the suggestion: \(body.value as? String ?? "")")
+        // The same text again: the suggestion comes back (cached) and is taken.
+        XCTAssertTrue(marker(app).appears(timeout: 5))
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) {
+            (body.value as? String ?? "").contains(self.typed + self.suggestion)
+        })
+
         // A new word, a new suggestion; the next key hides it. A comma
         // ends no word, so no new suggestion replaces the hidden one.
         app.typeText(" Best")

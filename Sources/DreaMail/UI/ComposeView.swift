@@ -3086,15 +3086,19 @@ struct ComposeView: View {
         greetingSuggestion?.ghost ?? ""
     }
 
-    /// Writing suggestions (Settings → AI). Never with Encrypt on or with
-    /// decrypted mail in the draft; the context is read only when a request
-    /// is about to be sent.
+    /// Writing suggestions (Settings → AI). Never with Encrypt on, while the
+    /// account's Sign-and-encrypt default is still pending, or with decrypted
+    /// mail in the draft. Both closures are read when used (each edit, and
+    /// again after the pause), never from an earlier snapshot.
     private var inlineSuggestionSource: InlineSuggestionSource {
         InlineSuggestionSource(
-            isAvailable: InlineSuggestions.available(
-                settingOn: writingSuggestions,
-                encrypting: encryptsOutgoing || encryptedOriginal || holdsDecryptedContent)
-                && !slashActive && !didFinish,
+            isAvailable: {
+                InlineSuggestions.available(
+                    settingOn: writingSuggestions,
+                    encrypting: encryptsOutgoing || holdsPlaintextForPGPDefault
+                        || encryptedOriginal || holdsDecryptedContent)
+                    && !slashActive && !didFinish
+            },
             context: {
                 let replied = original.map { store.messagesWithBodies(ids: [$0.id]).first ?? $0 }
                 return InlineSuggestions.context(

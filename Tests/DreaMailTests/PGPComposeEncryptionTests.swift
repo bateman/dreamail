@@ -513,8 +513,10 @@ final class PGPComposeEncryptionTests: XCTestCase {
         // Writing suggestions (A3): the body editor's only source, gated.
         XCTAssertEqual(compose.components(separatedBy: "inlineSuggestions:").count - 1, 1)
         let inline = try XCTUnwrap(compose.range(of: "private var inlineSuggestionSource: InlineSuggestionSource {"))
-        XCTAssertTrue(compose[inline.upperBound...].prefix(300).contains(
-            "encrypting: encryptsOutgoing || encryptedOriginal || holdsDecryptedContent"))
+        let gateText = compose[inline.upperBound...].prefix(400)
+        XCTAssertTrue(gateText.contains("isAvailable: {"), "read when used, not a snapshot")
+        XCTAssertTrue(gateText.contains(
+            "encrypting: encryptsOutgoing || holdsPlaintextForPGPDefault\n                        || encryptedOriginal || holdsDecryptedContent"))
     }
 
     /// An encrypted queued message never comes back into compose in a

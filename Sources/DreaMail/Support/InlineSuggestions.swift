@@ -17,8 +17,9 @@ struct InlineSuggestionContext: Equatable, Sendable {
 
 /// What the body editor needs from compose for writing suggestions.
 struct InlineSuggestionSource {
-    /// Setting on, AI available, no encryption, no `/` picker.
-    var isAvailable: Bool
+    /// Setting on, AI available, no encryption, no `/` picker. Read on
+    /// every edit and again after the pause.
+    var isAvailable: () -> Bool
     var context: () -> InlineSuggestionContext
 }
 
@@ -58,7 +59,8 @@ enum InlineSuggestions {
         let head = ns.substring(to: caretUTF16)
         guard let last = head.last, last.isLetter || last.isNumber else { return nil }
         // Not inside quoted text, and not on a word or two of nothing.
-        let line = head.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+        let lineStart = ns.lineRange(for: NSRange(location: caretUTF16, length: 0)).location
+        let line = ns.substring(with: NSRange(location: lineStart, length: caretUTF16 - lineStart))
         guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return nil }
         guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
         return String(head.suffix(prefixLimit))
@@ -69,18 +71,23 @@ enum InlineSuggestions {
         greeting.isEmpty ? suggestion : greeting
     }
 
-    /// One line, at most `maxSuggestionLength` characters cut at a word.
+    /// One line of model output made safe to draw and insert (no controls,
+    /// zero-width or bidi characters), at most `maxSuggestionLength`
+    /// characters cut at a word. A leading space is kept: it separates the
+    /// suggestion from the word before the caret.
     static func cleaned(_ raw: String) -> String {
         let lines = raw.replacingOccurrences(of: "\r", with: "")
             .drop(while: { $0 == "\n" })
             .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        var text = String(lines.first ?? "")
-        while text.last?.isWhitespace == true { text.removeLast() }
+        let first = String(lines.first ?? "")
+        // The limit only bounds the work; the cut at a word follows.
+        var text = ChatText.line(first, limit: maxSuggestionLength * 4)
+        guard !text.isEmpty else { return "" }
         if text.count > maxSuggestionLength {
             let cut = text.prefix(maxSuggestionLength)
             text = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
         }
-        return text.trimmingCharacters(in: .whitespaces).isEmpty ? "" : text
+        return (first.first?.isWhitespace == true ? " " : "") + text
     }
 
     static func context(subject: String, recipients: [String], original: Message?,
@@ -131,6 +138,9 @@ final class InlineSuggestionController {
     private let now: () -> Date
     private var task: Task<Void, Never>?
     private var lastInput: Input?
+    // shortcut: keyed by the prefix only, so a changed subject or recipient
+    // can reuse an answer for up to `cacheLifetime`; key on the context too
+    // if that shows.
     private var cache: [String: (text: String, at: Date)] = [:]
     private var pausedUntil: Date?
 
@@ -185,9 +195,12 @@ final class InlineSuggestionController {
     }
 
     /// Hides the ghost and cancels the request (a key, a click, lost focus).
-    func cancel() {
+    /// `clearingCache` when suggestions became unavailable (setting off,
+    /// Encrypt on): no earlier answer may come back.
+    func cancel(clearingCache: Bool = false) {
         stop()
         lastInput = nil
+        if clearingCache { cache = [:] }
     }
 
     /// Tab or → : the text to insert, or nil when there is none.

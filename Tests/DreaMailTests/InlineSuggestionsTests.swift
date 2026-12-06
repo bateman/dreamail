@@ -24,6 +24,13 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.requestPrefix(text: withSignature, caretUTF16: end), text)
         // Quoted lines, too little text, out-of-range carets: no.
         XCTAssertNil(InlineSuggestions.requestPrefix(text: "> On Monday you wrote", caretUTF16: 21))
+        // Only the caret's own line counts.
+        let quoteThenText = "> On Monday you wrote\nThanks for that"
+        XCTAssertEqual(InlineSuggestions.requestPrefix(
+            text: quoteThenText, caretUTF16: (quoteThenText as NSString).length), quoteThenText)
+        let textThenQuote = "Thanks\n> On Monday you wrote"
+        XCTAssertNil(InlineSuggestions.requestPrefix(
+            text: textThenQuote, caretUTF16: (textThenQuote as NSString).length))
         XCTAssertNil(InlineSuggestions.requestPrefix(text: "Hi", caretUTF16: 2))
         XCTAssertNil(InlineSuggestions.requestPrefix(text: text, caretUTF16: 0))
         XCTAssertNil(InlineSuggestions.requestPrefix(text: text, caretUTF16: end + 5))
@@ -45,6 +52,14 @@ final class InlineSuggestionsTests: XCTestCase {
         let long = InlineSuggestions.cleaned(String(repeating: "lorem ", count: 60))
         XCTAssertLessThanOrEqual(long.count, InlineSuggestions.maxSuggestionLength)
         XCTAssertFalse(long.hasSuffix(" "))
+    }
+
+    /// Model output is untrusted: no bidi overrides, zero-width or control
+    /// characters reach the ghost or the body. The emoji joiner stays.
+    func testCleanedStripsHiddenAndBidiCharacters() {
+        XCTAssertEqual(InlineSuggestions.cleaned(" see\u{202E}you\u{200B} soon\u{0007}"), " seeyou soon")
+        XCTAssertEqual(InlineSuggestions.cleaned(" \u{200B}\u{202E}"), "")
+        XCTAssertEqual(InlineSuggestions.cleaned(" with 👩\u{200D}💻"), " with 👩\u{200D}💻")
     }
 
     // MARK: - Gates
@@ -122,6 +137,24 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(controller.accept(), " soon")
         XCTAssertEqual(controller.suggestion, "")
         XCTAssertNil(controller.accept())
+    }
+
+    /// Setting off or Encrypt on: the cache goes too, so no earlier answer
+    /// is shown again, and the editor stops before any work per keystroke.
+    func testCancelWhenUnavailableClearsTheCache() async throws {
+        let fake = FakeFetch(answer: " soon")
+        let controller = InlineSuggestionController(debounce: .milliseconds(10), fetch: fake.fetch)
+        controller.inputChanged(text: "Talk to you", caretUTF16: 11) { $0 }
+        await waitUntil { controller.suggestion == " soon" }
+        controller.cancel(clearingCache: true)
+        XCTAssertEqual(controller.suggestion, "")
+        controller.inputChanged(text: "Talk to you", caretUTF16: 11) { $0 }
+        await waitUntil { fake.prompts.count == 2 }
+
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        let start = try XCTUnwrap(editor.range(of: "private func suggestInput(_ textView: ComposeBodyTextView) {"))
+        XCTAssertTrue(editor[start.upperBound...].prefix(300).contains(
+            "guard suggestionSource?.isAvailable() == true else {\n                suggestions?.cancel(clearingCache: true)"))
     }
 
     func testTheSamePrefixIsServedFromTheCache() async {

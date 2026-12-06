@@ -2209,7 +2209,7 @@ struct AISettings: View {
                     Toggle("Writing suggestions", isOn: $writingSuggestions)
                         .accessibilityIdentifier("settings.aiWritingSuggestions")
                 } footer: {
-                    Text("Suggests how to finish your sentence as you type, in grey; press Tab or → to accept. Each pause sends the text before the cursor (up to 2,000 characters), the subject and, in a reply, the message you are answering to the Writing suggestions model above. Never while Encrypt is on.")
+                    Text("Suggests how to finish your sentence as you type, in grey; press Tab or → to accept. Each pause sends the text before the cursor (up to 2,000 characters), the subject, the recipients, in a reply the message you are answering, and up to 3 of your earlier messages to the same recipients to the Writing suggestions model above. Never while Encrypt is on.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

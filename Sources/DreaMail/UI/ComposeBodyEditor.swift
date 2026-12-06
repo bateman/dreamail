@@ -206,8 +206,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
         }
         context.coordinator.suggestionSource = inlineSuggestions
         // Encrypt turned on, the setting turned off, the `/` picker opened.
-        if inlineSuggestions?.isAvailable != true {
-            context.coordinator.suggestions?.cancel()
+        if inlineSuggestions?.isAvailable() != true {
+            context.coordinator.suggestions?.cancel(clearingCache: true)
         }
 
         // Only programmatically *take* focus (e.g. focusBody after prefill).
@@ -363,15 +363,29 @@ struct ComposeBodyEditor: NSViewRepresentable {
         /// Restarts the suggestion pause on an edit or caret move; a
         /// programmatic rewrite (a prefill, an AI draft) only hides it.
         private func suggestInput(_ textView: ComposeBodyTextView) {
-            guard suggestionSource != nil else { return }
+            // No work per keystroke with the setting off, and no cached ghost
+            // once Encrypt is on.
+            guard suggestionSource?.isAvailable() == true else {
+                suggestions?.cancel(clearingCache: true)
+                return
+            }
             if suggestions == nil {
                 let controller = InlineSuggestionController(fetch: InlineSuggestions.liveFetch)
                 controller.onSuggestion = { [weak textView] text in
-                    textView?.suggestionText = text
+                    guard let textView else { return }
+                    textView.suggestionText = text
+                    guard !text.isEmpty else { return }
+                    NSAccessibility.post(element: textView, notification: .announcementRequested,
+                                         userInfo: [
+                                            .announcement: "Suggestion: \(text). Tab to accept",
+                                            .priority: NSAccessibilityPriorityLevel.low.rawValue,
+                                         ])
                 }
                 suggestions = controller
             }
-            guard !isProgrammaticUpdate, textView.selectedRange().length == 0 else {
+            // An input method composing text (marked text) owns the caret.
+            guard !isProgrammaticUpdate, !textView.hasMarkedText(),
+                  textView.selectedRange().length == 0 else {
                 suggestions?.cancel()
                 return
             }
@@ -381,7 +395,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 // Read again after the pause: greeting completion wins, and
                 // the body must still have focus.
                 guard let self, let textView, let source = self.suggestionSource,
-                      source.isAvailable, textView.ghostText.isEmpty,
+                      source.isAvailable(), textView.ghostText.isEmpty, !textView.hasMarkedText(),
                       textView.window?.firstResponder === textView else { return nil }
                 return LLMPrompts.inlineSuggestion(prefix: prefix, context: source.context())
             }
@@ -392,7 +406,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
         func acceptSuggestion() -> Bool {
             guard let textView, textView.ghostText.isEmpty,
                   let text = suggestions?.accept() else { return false }
+            // Its own undo step: ⌘Z takes back the suggestion, not the typing.
+            textView.breakUndoCoalescing()
             textView.insertText(text, replacementRange: textView.selectedRange())
+            textView.breakUndoCoalescing()
             return true
         }
 
