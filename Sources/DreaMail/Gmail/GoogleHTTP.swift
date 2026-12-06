@@ -26,3 +26,14 @@ enum GoogleHTTP {
         return config
     }
 }
+
+extension URLComponents {
+    /// Sets the query with `+` sent as `%2B`. `queryItems` leaves `+` as is,
+    /// and Google decodes the query as a form, where `+` is a space: a
+    /// search for `from:a+b@example.com` or a page token with `+` would
+    /// change meaning.
+    mutating func setGoogleQueryItems(_ items: [URLQueryItem]) {
+        queryItems = items
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+    }
+}

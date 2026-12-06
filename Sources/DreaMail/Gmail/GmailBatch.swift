@@ -20,7 +20,7 @@ enum GmailBatch {
             s += "Content-Type: application/http\r\n"
             s += "Content-ID: <item\(i)>\r\n"
             s += "\r\n"
-            s += "GET /gmail/v1/users/me/messages/\(id)?format=\(format)\r\n"
+            s += "GET /gmail/v1/users/me/messages/\(GmailClient.pathSegment(id))?format=\(format)\r\n"
             s += "\r\n"
         }
         s += "--\(boundary)--\r\n"
