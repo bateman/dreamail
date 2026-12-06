@@ -85,20 +85,22 @@ enum PeopleClient {
     static func request(_ source: ContactSource, syncToken: String?, pageToken: String?,
                         accessToken: String) -> URLRequest {
         var components: URLComponents
+        var items: [URLQueryItem]
         switch source {
         case .saved:
             components = URLComponents(string: base + "people/me/connections")!
-            components.queryItems = [URLQueryItem(name: "personFields", value: fields(source))]
+            items = [URLQueryItem(name: "personFields", value: fields(source))]
         case .other:
             components = URLComponents(string: base + "otherContacts")!
-            components.queryItems = [URLQueryItem(name: "readMask", value: fields(source))]
+            items = [URLQueryItem(name: "readMask", value: fields(source))]
         }
-        components.queryItems! += [
+        items += [
             URLQueryItem(name: "pageSize", value: String(pageSize)),
             URLQueryItem(name: "requestSyncToken", value: "true"),
         ]
-        if let syncToken { components.queryItems!.append(URLQueryItem(name: "syncToken", value: syncToken)) }
-        if let pageToken { components.queryItems!.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+        if let syncToken { items.append(URLQueryItem(name: "syncToken", value: syncToken)) }
+        if let pageToken { items.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+        components.setGoogleQueryItems(items)
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         return request
