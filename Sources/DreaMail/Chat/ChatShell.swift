@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GRDB
 import Observation
 
 // MARK: - What the panel shows
@@ -366,10 +367,30 @@ final class ChatShell {
     static let markReadDwell: UInt64 = 1_000_000_000
     /// The 1 s dwell before an opened conversation is marked read.
     @ObservationIgnored private var markReadTask: Task<Void, Never>?
+    /// Messages scheduled to send later, soonest first (DEC-153).
+    var scheduledMessages: [ChatScheduledRecord] = []
+    /// Scheduled messages posting right now: shown in the outbox meanwhile.
+    var scheduleSending: Set<String> = []
+    /// Per conversation, the scheduled message whose text is in the field
+    /// for editing: paused until the field is sent or scheduled.
+    var scheduleEditing: [String: String] = [:]
+    @ObservationIgnored var scheduleTimer: Task<Void, Never>?
+    /// Bumped by each change made here: a database read started before it
+    /// is stale.
+    @ObservationIgnored var scheduleRevision = 0
+    /// Where they are kept: the encrypted database; nil in the demo and in
+    /// tests (memory only).
+    @ObservationIgnored let scheduleDatabase: (@MainActor () -> any DatabaseWriter)?
+    @ObservationIgnored let scheduleClock: @MainActor () -> Date
 
     init(demo: Bool, integration: ChatIntegration? = nil, now: Date = AppClock.now,
-         demoTransport: ChatTransport = ChatDemo.transport) {
+         demoTransport: ChatTransport = ChatDemo.transport,
+         scheduleDatabase: (@MainActor () -> any DatabaseWriter)? = nil,
+         scheduleClock: @escaping @MainActor () -> Date = { Date() }) {
         self.integration = demo ? nil : integration
+        let stored = demo ? nil : integration.flatMap { $0.deps.enabled ? $0.deps.database : nil }
+        self.scheduleDatabase = scheduleDatabase ?? stored
+        self.scheduleClock = scheduleClock
         if demo {
             demoSpaces = ChatDemo.spaces(now: now)
             demoMessages = ChatDemo.messages(now: now)
@@ -392,6 +413,7 @@ final class ChatShell {
         }
         self.integration?.onForget = { [weak self] in self?.forget(accountId: $0) }
         self.integration?.onRefusal = { [weak self] in self?.dropFiles(accountId: $0) }
+        loadScheduled()
     }
 
     /// Google refused the account (DEC-119): its files leave the Mac and
@@ -401,6 +423,8 @@ final class ChatShell {
     /// account. A chip without its file cannot be sent and says why.
     func dropFiles(accountId: String) {
         let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        // Scheduled messages went with the spaces (cascade).
+        forgetScheduled(accountId: accountId)
         for (key, files) in uploads where mine(key) {
             uploads[key] = files.map { file in
                 uploadTasks.removeValue(forKey: file.id)?.cancel()
@@ -439,6 +463,8 @@ final class ChatShell {
         mentionPicks = mentionPicks.filter { !mine($0.key) }
         if let open = mention?.spaceId, mine(open) { mention = nil }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
+        // Their rows went with the account's (cascade).
+        forgetScheduled(accountId: accountId)
         reactionDetails = [:]
         images = [:]
         failedImages = [:]
@@ -606,6 +632,7 @@ final class ChatShell {
               files.allSatisfy({ $0.ref != nil }) else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
+        sentEditedField(id)
         mentionPicks[id] = nil
         if mention?.spaceId == id { mention = nil }
         uploads[id] = nil
@@ -633,7 +660,7 @@ final class ChatShell {
         await deliver(id, messageId: messageId)
     }
 
-    private func deliver(_ id: String, messageId: String) async {
+    func deliver(_ id: String, messageId: String) async {
         guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
         // Its files were dropped (Google refused the account): never post the
         // text without them.
