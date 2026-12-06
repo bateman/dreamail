@@ -38,8 +38,11 @@ final class SupersededInviteUITests: XCTestCase {
         guard let overList = app.threadListPoint() else {
             XCTFail("no thread row on screen"); return
         }
+        // Whole row inside the window: a sliver at the bottom edge is
+        // hittable, but a click at its centre lands outside.
+        let window = app.windows.firstMatch
         var tries = 0
-        while !(row.exists && row.isHittable), tries < 20 {
+        while !(row.exists && row.isHittable && row.frame.maxY <= window.frame.maxY), tries < 20 {
             overList.scroll(byDeltaX: 0, deltaY: -300)
             tries += 1
         }
@@ -87,7 +90,16 @@ final class SupersededInviteUITests: XCTestCase {
             XCTAssertEqual(buttons.map(\.isEnabled), [false, true], status)
         }
 
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        // Scroll the pane so the older card's notice and the newer card
+        // show together in the screenshot.
+        let window = app.windows.firstMatch
+        let overflow = ordered[1].frame.maxY + 24 - window.frame.maxY
+        if overflow > 0 {
+            notice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .scroll(byDeltaX: 0, deltaY: -min(overflow, max(0, notice.frame.minY - window.frame.minY - 120)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        let shot = XCTAttachment(screenshot: window.screenshot())
         shot.name = "Superseded invitation (demo t15)"
         shot.lifetime = .keepAlways
         add(shot)

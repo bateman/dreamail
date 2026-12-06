@@ -160,6 +160,8 @@ struct CalendarInviteCard: View {
                     .font(PMFont.caption(fontScale))
                     .foregroundStyle(.secondary)
                     .labelStyle(.titleAndIcon)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(reason.notice)
                     .accessibilityIdentifier("calendarInviteSuperseded")
             } else if invite.isActionable {
                 if store.calendarUIEnabled {
@@ -359,6 +361,8 @@ struct CalendarInviteCard: View {
         }
         .buttonStyle(PressScaleButtonStyle(enabled: !busy))
         .disabled(busy)
+        // Replaced by a later message: visibly off, not just busy.
+        .opacity(superseded ? 0.45 : 1)
         .help(helpText(for: status, invite: invite))
         .accessibilityIdentifier("calendarRSVP.\(status.rawValue)")
     }
