@@ -371,8 +371,11 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: withImage, object: card)],
                                       timeout: 10), .completed, "the card has its image")
         XCTAssertTrue(panel(app).frame.contains(card.frame), "inside the panel: \(card.frame)")
-        let message = showing(app, "trails.example.org")
-        XCTAssertGreaterThanOrEqual(card.frame.minY, message.frame.maxY - 1, "under its message")
+        // Between its message and the next one (a message's accessibility
+        // frame spans its whole row, card included).
+        let message = showing(app, "trails.example.org"), next = showing(app, "bring the seeds")
+        XCTAssertGreaterThan(card.frame.minY, message.frame.minY, "below its message's start")
+        XCTAssertLessThanOrEqual(card.frame.maxY, next.frame.minY + 1, "above the next message")
         // The image's green sky (`ChatDemo.linkImageSky`), by hue.
         XCTAssertGreaterThan(greenPixels(card), 100, "the image is drawn")
         attachScreenshot(app, "chat-link-preview")
