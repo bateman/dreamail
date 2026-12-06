@@ -171,6 +171,7 @@ extension MailStore {
         // (after the account left `accounts`: no new edit is recorded for
         // it; again after the purge, below), and its backlog date.
         LocalThreadEdits.shared.forget(accountId: id)
+        calendarInviteCache.forget(accountId: id)
         newMailNotifications.forgetBacklog(accountId: id)
         lastMailNotification[id] = nil
         forgetAccountPhoto(id)

@@ -128,7 +128,7 @@ final class DemoSeedTests: XCTestCase {
         XCTAssertTrue(DemoSeed.activate(pool))
         let rows = try pool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT m.id, m.date, a.gmailAttachmentId, a.filename, a.mimeType, a.size
+                SELECT m.id, m.date, m.fromHeader, a.gmailAttachmentId, a.filename, a.mimeType, a.size
                 FROM attachment a JOIN message m ON m.id = a.messageId
                 WHERE m.threadId = ? ORDER BY m.date
                 """, arguments: ["\(DemoSeed.account):t15"])
@@ -143,7 +143,8 @@ final class DemoSeedTests: XCTestCase {
                                                               filename: attachment.filename))
             let data = DemoSeed.attachmentData(attachment) ?? Data()
             XCTAssertEqual(data.count, attachment.size)
-            return .init(messageId: row["id"], date: row["date"], invites: CalendarInvite.parseAll(data))
+            return .init(messageId: row["id"], date: row["date"], sender: MessageParser.emailAddress(row["fromHeader"]),
+                         invites: CalendarInvite.parseAll(data))
         }
         XCTAssertEqual(entries.flatMap(\.invites).map(\.sequence), [0, 1])
         XCTAssertTrue(entries.flatMap(\.invites).allSatisfy(\.isActionable))

@@ -23,7 +23,7 @@ struct CalendarInviteCard: View {
     var fontScale: Double = 1.0
 
     /// All VEVENTs from the ICS (multi-slot / series+exception files).
-    private enum InviteLoad { case loading, loaded([CalendarInvite]), failed(String) }
+    private enum InviteLoad { case loading, loaded([CalendarInvite]), failed(String), hidden }
     @State private var load: InviteLoad = .loading
     private struct PendingResponse {
         let key: String
@@ -49,6 +49,8 @@ struct CalendarInviteCard: View {
                         inviteBody(invite)
                     }
                 }
+            case .hidden:
+                EmptyView()
             case .failed(let loadError):
                 Text(loadError)
                     .font(PMFont.caption(fontScale))
@@ -71,7 +73,7 @@ struct CalendarInviteCard: View {
             defer { seenPanelAnswer = revision }
             guard let seen = seenPanelAnswer, seen != revision, store.calendarUIEnabled,
                   case .loaded(let invites) = load else { return }
-            for invite in invites.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
+            for invite in checkable(invites) {
                 guard !Task.isCancelled else { return }
                 await checkCalendar(invite, keepingFindings: true)
             }
@@ -384,6 +386,13 @@ struct CalendarInviteCard: View {
         }
     }
 
+    /// The invitations whose Google Calendar is looked up: answerable and
+    /// not replaced by a later message.
+    private func checkable(_ invites: [CalendarInvite]) -> ArraySlice<CalendarInvite> {
+        invites.filter { $0.isActionable && supersededReason($0) == nil }
+            .prefix(Self.maxCheckedInvites)
+    }
+
     private func supersededReason(_ invite: CalendarInvite) -> CalendarSupersession.Reason? {
         threadInvites?.reason(messageId: message.id, invite: invite)
     }
@@ -448,10 +457,9 @@ struct CalendarInviteCard: View {
         load = .loading
         do {
             // Shared with the conversation's supersession check, read once.
-            let parsed = try await (threadInvites ?? ThreadCalendarInvites())
-                .invites(attachment, message: message) {
-                    try await store.downloadAttachment($0, message: $1)
-                }
+            let parsed = try await store.calendarInviteCache.invites(attachment, message: message) {
+                try await store.downloadAttachment($0, message: $1)
+            }
             guard !Task.isCancelled else { return }
             guard !parsed.isEmpty else {
                 load = .failed("Couldn't read this calendar invite.")
@@ -464,11 +472,14 @@ struct CalendarInviteCard: View {
             // After the card is on screen: the calendar line fills in on
             // its own, nothing waits for it.
             if store.calendarUIEnabled {
-                for invite in parsed.filter(\.isActionable).prefix(Self.maxCheckedInvites) {
+                for invite in checkable(parsed) {
                     guard !Task.isCancelled else { return }
                     await checkCalendar(invite)
                 }
             }
+        } catch CalendarInviteReadError.noInlineInvite {
+            // The invite belonged to an attached message: no card at all.
+            load = .hidden
         } catch {
             guard !Task.isCancelled else { return }
             load = .failed(error.localizedDescription)

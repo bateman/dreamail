@@ -71,6 +71,8 @@ final class MailStore {
     var accounts: [Account] = [] { didSet { rebuildOwnDisplayNames() } }
     /// Orders account reloads, so an older snapshot never replaces a newer one.
     @ObservationIgnored var accountReloads = LatestOnly()
+    /// Parsed invitations of calendar parts, read once per session (DEC-156).
+    @ObservationIgnored let calendarInviteCache = CalendarInviteCache()
     /// Each account's own Google profile photo, decoded from the database
     /// (`loadAccountPhotos`). Missing: the initial disc is drawn.
     var accountPhotos: [String: NSImage] = [:]
@@ -5831,7 +5833,8 @@ struct ComposeRequest: Identifiable {
             if let data = try await extractInlineCalendarData(message: message) {
                 return data
             }
-            throw CocoaError(.fileNoSuchFile)
+            // A row from before DEC-156 for an attached message's invite.
+            throw CalendarInviteReadError.noInlineInvite
         }
         // An attached message (`postacert.eml`) Gmail gave no attachment id:
         // cut out of the raw message.

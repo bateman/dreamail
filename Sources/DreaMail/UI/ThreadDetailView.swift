@@ -478,8 +478,9 @@ struct ThreadDetailView: View {
                 }
             }
             // Which invitation cards a later update or cancellation replaced.
+            // Cancelled with the view: no download outlives the conversation.
             .task(id: calendarSources.map { "\($0.message.id):\($0.attachments.map(\.displayIdentity))" }) {
-                await threadInvites.refresh(calendarSources) {
+                await threadInvites.refresh(calendarSources, cache: store.calendarInviteCache) {
                     try await store.downloadAttachment($0, message: $1)
                 }
             }
@@ -663,14 +664,9 @@ struct ThreadDetailView: View {
     }
 
 
-    /// Messages with an invitation card (not drafts, not in the Trash) and
-    /// their calendar parts.
     private var calendarSources: [ThreadCalendarInvites.Source] {
-        messages.compactMap { message in
-            guard !messageRoles.isLiveDraft(message.id), !TrashedMessages.isTrashed(message) else { return nil }
-            let atts = CalendarInvite.uniqueCalendarAttachments(attachmentsByMessageId[message.id] ?? [])
-            return atts.isEmpty ? nil : .init(message: message, attachments: atts)
-        }
+        ThreadCalendarInvites.sources(messages, attachments: attachmentsByMessageId,
+                                      isLiveDraft: messageRoles.isLiveDraft)
     }
 
     /// Split out of `body`: the full MessageCard initializer inside the
