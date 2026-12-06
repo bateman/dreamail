@@ -4,6 +4,8 @@ import Foundation
 /// different provider/model (cheap local triage, hosted drafting).
 enum LLMTask: String, CaseIterable, Sendable {
     case drafts, summaries, triage, askAI, handle
+    /// Inline writing suggestions (Smart Compose-style).
+    case suggest
 }
 
 struct LLMTaskAssignment: Codable, Equatable, Sendable {
@@ -275,6 +277,8 @@ enum LLMProviderStore {
             // Handle with AI rides on the Ask AI model until the user
             // picks its own in Settings.
             return assignment(for: .askAI, from: defaults)
+        } else if task == .suggest {
+            return defaultSuggestAssignment(from: defaults)
         } else {
             return LLMTaskAssignment(providerID: builtInOllamaID, model: Ollama.model)
         }
@@ -283,6 +287,18 @@ enum LLMProviderStore {
             setAssignment(resolved, for: task, to: defaults)
         }
         return resolved
+    }
+
+    /// Writing suggestions ride on the drafts provider until the user picks
+    /// their own model, but on its smallest, fastest model: each pause costs
+    /// a request. Ollama keeps the drafts model (local, nothing to save).
+    static func defaultSuggestAssignment(from defaults: UserDefaults = .standard) -> LLMTaskAssignment {
+        let drafts = assignment(for: .drafts, from: defaults)
+        guard let provider = load(from: defaults).first(where: { $0.id == drafts.providerID }),
+              provider.kind != .ollama else { return drafts }
+        let available = AskAIModelMenu.models(for: provider, floor: nil).models
+        let fast = LLMFastModel.fastVariant(of: drafts.model, available: available)
+        return LLMTaskAssignment(providerID: drafts.providerID, model: fast ?? drafts.model)
     }
 
     /// Replaces a stored model that browse no longer offers with the

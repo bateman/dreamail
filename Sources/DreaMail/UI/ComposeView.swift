@@ -193,6 +193,7 @@ struct ComposeView: View {
     /// and re-decode the provider list from UserDefaults on every keystroke.
     @State private var suggestionsModelName: String?
     @AppStorage(MailStore.suggestRepliesKey) private var suggestRepliesEnabled = true
+    @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     /// Body focus is a plain Bool (not FocusState) because the body is an
     /// AppKit NSTextView — FocusState doesn't attach to NSViewRepresentable.
     @State private var bodyFocused = false
@@ -1508,6 +1509,7 @@ struct ComposeView: View {
                               caretUTF16: $bodyCaretUTF16,
                               selection: $bodySelection,
                               ghostText: greetingGhostText,
+                              inlineSuggestions: inlineSuggestionSource,
                               formatTarget: formatTarget, fontSize: 14 * fontScale,
                               onFilesDropped: { ingestDroppedFiles($0) },
                               onTextHeightChange: { bodyTextHeight = $0 })
@@ -3229,6 +3231,26 @@ struct ComposeView: View {
     /// Grey suffix passed into the body editor (empty when no suggestion).
     private var greetingGhostText: String {
         greetingSuggestion?.ghost ?? ""
+    }
+
+    /// Writing suggestions (Settings → AI). Never with Encrypt on or with
+    /// decrypted mail in the draft; the context is read only when a request
+    /// is about to be sent.
+    private var inlineSuggestionSource: InlineSuggestionSource {
+        InlineSuggestionSource(
+            isAvailable: InlineSuggestions.available(
+                settingOn: writingSuggestions,
+                encrypting: encryptsOutgoing || encryptedOriginal || holdsDecryptedContent)
+                && !slashActive && !didFinish,
+            context: {
+                let replied = original.map { store.messagesWithBodies(ids: [$0.id]).first ?? $0 }
+                let emails = aiRecipients.map { GreetingAutocomplete.person(from: $0).email }
+                return InlineSuggestions.context(
+                    subject: subject, recipients: aiRecipients, original: replied,
+                    ownerMessages: store.recentSentMessages(
+                        accountId: fromAccountId, to: emails,
+                        limit: InlineSuggestions.sampleCount))
+            })
     }
 
     /// Tab accept for the greeting ghost. Returns true when it handled Tab.

@@ -4553,6 +4553,23 @@ struct ComposeRequest: Identifiable {
         }
     }
 
+    /// The account's latest sent messages to any of `emails`, newest first,
+    /// with bodies: the style samples of writing suggestions.
+    func recentSentMessages(accountId: String, to emails: [String], limit: Int) -> [Message] {
+        let wanted = Set(emails.map { $0.lowercased() }.filter { $0.contains("@") })
+        guard !accountId.isEmpty, !wanted.isEmpty, limit > 0 else { return [] }
+        return (try? db.read { db in
+            let headers = try Message
+                .filter(Column("accountId") == accountId)
+                .filter(Column("labelIds").like("%SENT%"))
+                .filter(wanted.map { Column("toHeader").like("%\($0)%") }.joined(operator: .or))
+                .order(Column("date").desc)
+                .limit(limit)
+                .fetchAll(db)
+            return try Self.hydrateBodies(headers, db: db)
+        }) ?? []
+    }
+
     nonisolated private static func hydrateBodies(_ messages: [Message], db: Database) throws -> [Message] {
         guard !messages.isEmpty else { return [] }
         let ids = messages.map(\.id)

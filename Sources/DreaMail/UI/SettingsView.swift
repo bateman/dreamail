@@ -1942,6 +1942,7 @@ struct AISettings: View {
     @State private var contextTokens: Int = Ollama.contextTokens
     @AppStorage(MailStore.autoClassifyKey) private var autoClassify = true
     @AppStorage(MailStore.suggestRepliesKey) private var suggestReplies = true
+    @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @AppStorage(AIWritingPreferences.storageKey) private var writingInstructions = ""
     @AppStorage(ThreadSummaryPolicy.autoSummarizeKey) private var autoSummarizeLocal = false
     @State private var providers: [LLMProviderConfig] = LLMProviderStore.load()
@@ -2204,6 +2205,14 @@ struct AISettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Toggle("Writing suggestions", isOn: $writingSuggestions)
+                        .accessibilityIdentifier("settings.aiWritingSuggestions")
+                } footer: {
+                    Text("Suggests how to finish your sentence as you type, in grey; press Tab or → to accept. Each pause sends the text before the cursor (up to 2,000 characters), the subject and, in a reply, the message you are answering to the Writing suggestions model above. Never while Encrypt is on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 MCPSettingsSection()
             }
             .formStyle(.grouped)
@@ -2405,6 +2414,7 @@ struct AISettings: View {
         case .triage: return "Triage"
         case .askAI: return "Ask AI"
         case .handle: return "Handle with AI"
+        case .suggest: return "Writing suggestions"
         }
     }
 
@@ -2581,6 +2591,7 @@ private struct TaskModelPicker: View {
         case .triage: return "Triage"
         case .askAI: return "Ask AI"
         case .handle: return "Handle with AI"
+        case .suggest: return "Writing suggestions"
         }
     }
 
