@@ -2,8 +2,8 @@ import GRDB
 import XCTest
 
 /// Chat schedule send (DEC-153): when a message fires, late at launch,
-/// one request id per message, cancel and edit, and the purge with the
-/// account. The demo's fake transport; an in-memory database.
+/// one request id per message, cancel and edit, and the purges with the
+/// account and the space. The demo's fake transport; an in-memory database.
 @MainActor
 final class ChatScheduleTests: XCTestCase {
     private let bo = ChatDemo.account + "|spaces/demoBo"
@@ -16,13 +16,21 @@ final class ChatScheduleTests: XCTestCase {
             try Account(id: ChatDemo.account, displayName: "Demo", historyId: nil, lastSyncAt: nil,
                         senderName: "Demo").insert(db)
             try ChatStore.connect(db, accountId: ChatDemo.account, userName: "users/me")
+            try ChatStore.saveSpaces(db, accountId: ChatDemo.account, spaces: [
+                GChatSpace(name: "spaces/demoBo", spaceType: "DIRECT_MESSAGE", singleUserBotDm: nil,
+                           lastActiveTime: "2026-12-01T09:00:00Z", displayName: nil),
+            ])
         }
         return q
     }
 
     private func shell(_ db: DatabaseQueue? = nil,
                        _ net: ChatShellTests.FlakyTransport = .init()) -> ChatShell {
-        ChatShell(demo: true, demoTransport: net.transport, scheduleDatabase: db.map { q in { q } },
+        shell(db, transport: net.transport)
+    }
+
+    private func shell(_ db: DatabaseQueue?, transport: ChatTransport) -> ChatShell {
+        ChatShell(demo: true, demoTransport: transport, scheduleDatabase: db.map { q in { q } },
                   scheduleClock: { [unowned self] in now })
     }
 
@@ -37,6 +45,11 @@ final class ChatScheduleTests: XCTestCase {
             XCTAssertEqual(id, items.first { $0.name == "requestId" }?.value, "the request id is the message id")
             return id
         }
+    }
+
+    private func scheduleDraft(_ chat: ChatShell, _ text: String, in seconds: TimeInterval = 60) async -> Bool {
+        chat.drafts[bo] = text
+        return await chat.schedule(bo, at: now.addingTimeInterval(seconds))
     }
 
     func testTheActionByLateness() {
@@ -64,8 +77,10 @@ final class ChatScheduleTests: XCTestCase {
         chat.drafts[bo] = "  Ciao *Bo*  "
         chat.replyThread[bo] = "spaces/demoBo/threads/t"
         let before = chat.messages[bo]?.count ?? 0
-        XCTAssertFalse(chat.schedule(bo, at: now), "a time in the past is refused")
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(120)))
+        let refused = await chat.schedule(bo, at: now)
+        XCTAssertFalse(refused, "a time in the past is refused")
+        let scheduled = await chat.schedule(bo, at: now.addingTimeInterval(120))
+        XCTAssertTrue(scheduled)
         XCTAssertNil(chat.drafts[bo], "the field clears")
         XCTAssertNil(chat.replyThread[bo])
         let row = try XCTUnwrap(chat.scheduled(in: bo).first)
@@ -85,45 +100,100 @@ final class ChatScheduleTests: XCTestCase {
         XCTAssertTrue(try stored(q).isEmpty, "gone once sent")
     }
 
-    func testMentionsGoOnTheWireAndComeBackOnEdit() async throws {
-        let net = ChatShellTests.FlakyTransport(), chat = shell(nil, net)
+    /// Two due together, from the timer: the second post is not cancelled
+    /// when the first one's end re-arms the timer.
+    func testTheTimerPostsTwoDueTogether() async throws {
+        let net = ChatShellTests.FlakyTransport()
+        let inner = net.transport
+        let strict = ChatTransport { request in
+            try Task.checkCancellation()
+            return try await inner.data(request)
+        }
+        let q = try makeDB(), chat = shell(q, transport: strict)
+        let first = await scheduleDraft(chat, "one", in: 1)
+        let second = await scheduleDraft(chat, "two", in: 1)
+        XCTAssertTrue(first && second)
+        now = now.addingTimeInterval(2)
+        for _ in 0..<60 where !chat.scheduledMessages.isEmpty || net.requests.count < 2 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(net.requests.count, 2)
+        XCTAssertTrue(chat.scheduledMessages.isEmpty, "both sent: \(chat.scheduledMessages.map(\.failure))")
+        XCTAssertTrue(try stored(q).isEmpty)
+    }
+
+    func testMentionsGoOnTheWire() async throws {
+        let chat = shell()
+        chat.mentionPicks[bo] = [ChatCompose.Pick(token: "@Bo", user: "users/bo")]
+        let scheduled = await scheduleDraft(chat, "Hi @Bo")
+        XCTAssertTrue(scheduled)
+        XCTAssertNil(chat.mentionPicks[bo])
+        await chat.post(try XCTUnwrap(chat.scheduled(in: bo).first))
+        XCTAssertEqual(chat.demoSentText, "Hi <users/bo>")
+    }
+
+    /// Edit puts the text back and pauses the row: rescheduling replaces it,
+    /// sending the field drops it, an abandoned edit keeps it.
+    func testEditKeepsTheRowUntilReplaced() async throws {
+        let q = try makeDB(), net = ChatShellTests.FlakyTransport(), chat = shell(q, net)
         let pick = ChatCompose.Pick(token: "@Bo", user: "users/bo")
-        chat.drafts[bo] = "Hi @Bo"
         chat.mentionPicks[bo] = [pick]
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(60)))
+        _ = await scheduleDraft(chat, "Hi @Bo")
         let row = try XCTUnwrap(chat.scheduled(in: bo).first)
 
         chat.drafts[bo] = "typing"
         chat.editScheduled(row)
         XCTAssertEqual(chat.drafts[bo], "typing", "the text being written is never replaced")
-        XCTAssertEqual(chat.scheduled(in: bo).count, 1)
+        XCTAssertFalse(chat.isEditing(row))
 
         chat.drafts[bo] = nil
         chat.editScheduled(row)
         XCTAssertEqual(chat.drafts[bo], "Hi @Bo")
         XCTAssertEqual(chat.mentionPicks[bo], [pick])
-        XCTAssertTrue(chat.scheduled(in: bo).isEmpty, "edit takes it out of the schedule")
+        XCTAssertTrue(chat.isEditing(row))
+        XCTAssertEqual(chat.scheduled(in: bo), [row], "still there, paused")
+        now = now.addingTimeInterval(120)
+        await chat.fireDue()
+        XCTAssertTrue(net.requests.isEmpty, "paused while edited")
 
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(60)))
-        await chat.sendScheduledNow(try XCTUnwrap(chat.scheduled(in: bo).first))
-        XCTAssertEqual(chat.demoSentText, "Hi <users/bo>")
+        chat.drafts[bo] = "Hi @Bo, later"
+        let replaced = await chat.schedule(bo, at: now.addingTimeInterval(60))
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(try stored(q).map(\.draft), ["Hi @Bo, later"], "the edit replaced it")
+        XCTAssertEqual(chat.scheduled(in: bo).count, 1)
+
+        let edited = try XCTUnwrap(chat.scheduled(in: bo).first)
+        chat.editScheduled(edited)
+        await chat.send(bo)
+        for _ in 0..<20 where !chat.scheduledMessages.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertTrue(chat.scheduledMessages.isEmpty, "sent from the field: the row goes")
+        XCTAssertTrue(try stored(q).isEmpty)
+        XCTAssertEqual(net.requests.count, 1, "sent once")
+
+        _ = await scheduleDraft(chat, "abandoned")
+        chat.editScheduled(try XCTUnwrap(chat.scheduled(in: bo).first))
+        chat.drafts[bo] = nil
+        XCTAssertEqual(try stored(q).map(\.draft), ["abandoned"], "an abandoned edit keeps it")
+        let relaunched = shell(q, net)
+        await relaunched.reloadScheduled()
+        XCTAssertEqual(relaunched.scheduledMessages.map(\.draft), ["abandoned"])
+        XCTAssertFalse(relaunched.isEditing(relaunched.scheduledMessages[0]), "scheduled again at launch")
     }
 
-    func testCancelDeletesIt() throws {
+    func testCancelDeletesIt() async throws {
         let q = try makeDB(), chat = shell(q)
-        chat.drafts[bo] = "later"
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(60)))
-        chat.cancelScheduled(try XCTUnwrap(chat.scheduled(in: bo).first))
+        _ = await scheduleDraft(chat, "later")
+        await chat.cancelScheduled(try XCTUnwrap(chat.scheduled(in: bo).first))
         XCTAssertTrue(chat.scheduled(in: bo).isEmpty)
         XCTAssertTrue(try stored(q).isEmpty)
     }
 
-    func testFilesAreRefused() {
+    func testFilesAreRefused() async {
         let chat = shell()
-        chat.drafts[bo] = "with a file"
         chat.uploads[bo] = [ChatUpload(name: "a.txt", contentType: "text/plain", size: 1, file: nil, state: .waiting)]
         XCTAssertNotNil(chat.scheduleOffReason(bo))
-        XCTAssertFalse(chat.schedule(bo, at: now.addingTimeInterval(60)))
+        let scheduled = await scheduleDraft(chat, "with a file")
+        XCTAssertFalse(scheduled)
         XCTAssertEqual(chat.drafts[bo], "with a file")
     }
 
@@ -131,8 +201,7 @@ final class ChatScheduleTests: XCTestCase {
     /// id, so Google never posts it twice.
     func testFailureStaysWithRetryUnderOneRequestId() async throws {
         let q = try makeDB(), net = ChatShellTests.FlakyTransport(), chat = shell(q, net)
-        chat.drafts[bo] = "once"
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(60)))
+        _ = await scheduleDraft(chat, "once")
         net.failing = true
         now = now.addingTimeInterval(60)
         await chat.fireDue()
@@ -145,7 +214,7 @@ final class ChatScheduleTests: XCTestCase {
         XCTAssertEqual(net.requests.count, 1, "a failed one is not tried again by itself")
 
         net.failing = false
-        await chat.sendScheduledNow(failed)
+        await chat.post(failed)
         XCTAssertEqual(Set(messageIds(net)), [failed.messageId])
         XCTAssertEqual(net.requests.count, 2)
         XCTAssertTrue(try stored(q).isEmpty)
@@ -163,6 +232,7 @@ final class ChatScheduleTests: XCTestCase {
         let rows = [row("recent", -5 * 60), row("old", -3 * 3600), row("later", 3600)]
         try await q.write { db in for r in rows { try r.insert(db) } }
         let net = ChatShellTests.FlakyTransport(), chat = shell(q, net)
+        await chat.reloadScheduled()
         XCTAssertEqual(chat.scheduledMessages.map(\.draft), ["old", "recent", "later"], "loaded, soonest first")
         await chat.fireDue()
         XCTAssertEqual(messageIds(net), ["client-recent"])
@@ -171,25 +241,68 @@ final class ChatScheduleTests: XCTestCase {
         XCTAssertNil(chat.scheduled(in: bo).first { $0.draft == "later" }?.failure)
     }
 
-    func testPurgedWithTheAccountAndTheSwitchOff() throws {
+    /// One row that cannot be read is deleted; the others still load.
+    func testABadRowNeverHidesTheOthers() async throws {
+        let q = try makeDB(), later = now.addingTimeInterval(60)
+        try await q.write { db in
+            try ChatScheduledRecord(messageId: "client-good", accountId: ChatDemo.account,
+                                    spaceName: "spaces/demoBo", draft: "good",
+                                    sendAt: later).insert(db)
+            try db.execute(sql: """
+                INSERT INTO googleChatScheduled (messageId, accountId, spaceName, draft, picks, sendAt)
+                VALUES ('client-bad', ?, 'spaces/demoBo', 'bad', 'not json', ?)
+                """, arguments: [ChatDemo.account, later])
+        }
+        let chat = shell(q)
+        await chat.reloadScheduled()
+        XCTAssertEqual(chat.scheduledMessages.map(\.draft), ["good"])
+        XCTAssertEqual(try stored(q).map(\.messageId), ["client-good"], "the bad one is deleted")
+    }
+
+    func testPurgedWithTheAccountAndTheSwitchOff() async throws {
         let q = try makeDB(), chat = shell(q)
-        chat.drafts[bo] = "later"
-        XCTAssertTrue(chat.schedule(bo, at: now.addingTimeInterval(60)))
+        _ = await scheduleDraft(chat, "later")
         chat.forget(accountId: ChatDemo.account)
         XCTAssertTrue(chat.scheduledMessages.isEmpty, "the memory goes")
-        try q.write { try ChatStore.forget($0, accountId: ChatDemo.account) }
+        try await q.write { try ChatStore.forget($0, accountId: ChatDemo.account) }
         XCTAssertTrue(try stored(q).isEmpty, "disconnect cascades")
 
         let again = try makeDB(), other = shell(again)
-        other.drafts[bo] = "later"
-        XCTAssertTrue(other.schedule(bo, at: now.addingTimeInterval(60)))
-        try again.write { try ChatStore.purgeAtLaunch($0, enabled: false, now: now) }
+        _ = await scheduleDraft(other, "later")
+        let at = now
+        try await again.write { try ChatStore.purgeAtLaunch($0, enabled: false, now: at) }
         XCTAssertTrue(try stored(again).isEmpty, "the switch off")
 
         let removed = try makeDB(), third = shell(removed)
-        third.drafts[bo] = "later"
-        XCTAssertTrue(third.schedule(bo, at: now.addingTimeInterval(60)))
-        _ = try removed.write { try Account.deleteOne($0, key: ChatDemo.account) }
+        _ = await scheduleDraft(third, "later")
+        _ = try await removed.write { try Account.deleteOne($0, key: ChatDemo.account) }
         XCTAssertTrue(try stored(removed).isEmpty, "account removal")
+    }
+
+    /// The space goes (left, Google refusing the account, the lost-grant
+    /// purge): its rows go from the database and from memory.
+    func testPurgedWithTheSpace() async throws {
+        let left = try makeDB(), chat = shell(left)
+        _ = await scheduleDraft(chat, "later")
+        try await left.write { try ChatStore.deleteSpace($0, accountId: ChatDemo.account, space: "spaces/demoBo") }
+        XCTAssertTrue(try stored(left).isEmpty, "leaving the space cascades")
+        await chat.fireDue()
+        XCTAssertTrue(chat.scheduledMessages.isEmpty, "and the timer's read drops it from memory")
+
+        let refused = try makeDB(), other = shell(refused)
+        _ = await scheduleDraft(other, "later")
+        try await refused.write { try ChatStore.wipe($0, accountId: ChatDemo.account) }
+        other.dropFiles(accountId: ChatDemo.account)
+        XCTAssertTrue(try stored(refused).isEmpty, "Google refusing the account")
+        XCTAssertTrue(other.scheduledMessages.isEmpty)
+
+        let lost = try makeDB(), third = shell(lost)
+        _ = await scheduleDraft(third, "later")
+        let lostAt = now
+        try await lost.write { db in
+            try ChatStore.markLost(db, accountId: ChatDemo.account, at: lostAt.addingTimeInterval(-8 * 24 * 3600))
+            try ChatStore.purge(db, now: lostAt)
+        }
+        XCTAssertTrue(try stored(lost).isEmpty, "the lost-grant purge")
     }
 }

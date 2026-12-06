@@ -371,7 +371,13 @@ final class ChatShell {
     var scheduledMessages: [ChatScheduledRecord] = []
     /// Scheduled messages posting right now: shown in the outbox meanwhile.
     var scheduleSending: Set<String> = []
+    /// Per conversation, the scheduled message whose text is in the field
+    /// for editing: paused until the field is sent or scheduled.
+    var scheduleEditing: [String: String] = [:]
     @ObservationIgnored var scheduleTimer: Task<Void, Never>?
+    /// Bumped by each change made here: a database read started before it
+    /// is stale.
+    @ObservationIgnored var scheduleRevision = 0
     /// Where they are kept: the encrypted database; nil in the demo and in
     /// tests (memory only).
     @ObservationIgnored let scheduleDatabase: (@MainActor () -> any DatabaseWriter)?
@@ -417,6 +423,8 @@ final class ChatShell {
     /// account. A chip without its file cannot be sent and says why.
     func dropFiles(accountId: String) {
         let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        // Scheduled messages went with the spaces (cascade).
+        forgetScheduled(accountId: accountId)
         for (key, files) in uploads where mine(key) {
             uploads[key] = files.map { file in
                 uploadTasks.removeValue(forKey: file.id)?.cancel()
@@ -456,8 +464,7 @@ final class ChatShell {
         if let open = mention?.spaceId, mine(open) { mention = nil }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
         // Their rows went with the account's (cascade).
-        scheduledMessages.removeAll { $0.accountId == accountId }
-        armSchedule()
+        forgetScheduled(accountId: accountId)
         reactionDetails = [:]
         images = [:]
         failedImages = [:]
@@ -625,6 +632,7 @@ final class ChatShell {
               files.allSatisfy({ $0.ref != nil }) else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
+        sentEditedField(id)
         mentionPicks[id] = nil
         if mention?.spaceId == id { mention = nil }
         uploads[id] = nil

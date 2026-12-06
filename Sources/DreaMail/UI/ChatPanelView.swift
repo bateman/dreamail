@@ -1185,7 +1185,7 @@ private struct ChatComposeBox: View {
                 footnote: ChatSchedule.footnote,
                 minDate: Date()
             ) { date in
-                if let date { shell.schedule(space.id, at: date) }
+                if let date { Task { await shell.schedule(space.id, at: date) } }
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
@@ -1300,7 +1300,11 @@ private struct ChatScheduledList: View {
                 Spacer(minLength: 4)
                 Text(ChatSchedule.footnote).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             }
-            ForEach(rows) { row($0) }
+            // A few rows, then it scrolls: the conversation keeps its room.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) { ForEach(rows) { row($0) } }
+            }
+            .frame(height: min(120, CGFloat(rows.count) * 40))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -1309,7 +1313,8 @@ private struct ChatScheduledList: View {
     }
 
     private func row(_ row: ChatScheduledRecord) -> some View {
-        let when = row.failure ?? "Sends " + SendSchedule.describe(row.sendAt)
+        let when = shell.isEditing(row) ? "Paused while you edit it"
+            : row.failure ?? "Sends " + SendSchedule.describe(row.sendAt)
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(ChatText.line(row.draft)).lineLimit(1)
@@ -1318,10 +1323,10 @@ private struct ChatScheduledList: View {
             Spacer(minLength: 4)
             Button("Edit") { shell.editScheduled(row) }
                 .accessibilityIdentifier("chatPanel.scheduled.edit")
-            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.sendScheduledNow(row) } }
+            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.post(row) } }
                 .disabled(!shell.canSend(row.spaceId))
                 .accessibilityIdentifier("chatPanel.scheduled.sendNow")
-            Button("Cancel") { shell.cancelScheduled(row) }
+            Button("Cancel") { Task { await shell.cancelScheduled(row) } }
                 .accessibilityIdentifier("chatPanel.scheduled.cancel")
         }
         .buttonStyle(.borderless)

@@ -5,9 +5,10 @@ import GRDB
 // waits on this Mac, in the encrypted database (in memory in the demo), and
 // DreaMail posts it at its time, only while the app runs. Its `messageId`
 // is fixed when it is scheduled and is also the `requestId`, so a retry or
-// a post cut short by a quit never posts it twice. Rows cascade from
-// `googleChatAccount`: disconnect, account removal and the switch off take
-// them away. Files are refused: an uploaded reference is tied to the
+// a post cut short by a quit never posts it twice. Rows cascade from their
+// space (`googleChatSpace`): disconnect, account removal, the switch off,
+// leaving the space, Google refusing the account and the lost-grant purge
+// take them away. Files are refused: an uploaded reference is tied to the
 // moment of the upload, and a file kept for later would be one more copy on
 // disk. Nothing here is logged, indexed, or read by Ask AI or MCP.
 
@@ -62,14 +63,17 @@ enum ChatSchedule {
         try db.create(table: ChatScheduledRecord.databaseTableName) { t in
             t.primaryKey("messageId", .text)
             t.column("accountId", .text).notNull()
-                .references(ChatAccountRecord.databaseTableName, onDelete: .cascade)
             t.column("spaceName", .text).notNull()
             t.column("draft", .text).notNull()
             t.column("picks", .text)
             t.column("threadName", .text)
             t.column("sendAt", .datetime).notNull()
             t.column("failure", .text)
+            t.foreignKey(["accountId", "spaceName"], references: ChatSpaceRecord.databaseTableName,
+                         columns: ["accountId", "name"], onDelete: .cascade)
         }
+        try db.create(index: "googleChatScheduled_space", on: ChatScheduledRecord.databaseTableName,
+                      columns: ["accountId", "spaceName"])
     }
 }
 
@@ -81,6 +85,11 @@ extension ChatShell {
         scheduledMessages.filter { $0.spaceId == id && !scheduleSending.contains($0.messageId) }
     }
 
+    /// The row whose text is back in the field for editing: paused.
+    func isEditing(_ row: ChatScheduledRecord) -> Bool {
+        scheduleEditing[row.spaceId] == row.messageId
+    }
+
     /// Why Schedule send is off, or nil when it is on.
     func scheduleOffReason(_ id: String) -> String? {
         if !canSend(id) { return sendOffReason(id) }
@@ -88,46 +97,62 @@ extension ChatShell {
         return nil
     }
 
-    /// The draft goes to `date` instead of now; the field clears. False
-    /// (the draft stays) when it cannot be kept.
+    /// The draft goes to `date` instead of now; the field clears. The row
+    /// being edited from this field is replaced. False (the text back in an
+    /// empty field) when it cannot be kept.
     @discardableResult
-    func schedule(_ id: String, at date: Date) -> Bool {
+    func schedule(_ id: String, at date: Date) async -> Bool {
         let draft = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard scheduleOffReason(id) == nil, let space = space(id), !draft.isEmpty,
               wireText(id).utf8.count <= Self.maxBytes, date > scheduleClock() else { return false }
         let picks = mentionPicks[id] ?? []
+        let thread = replyThread[id]
         let row = ChatScheduledRecord(
             messageId: "client-" + UUID().uuidString.lowercased(), accountId: space.accountId,
             spaceName: space.name, draft: draft, picks: picks.isEmpty ? nil : picks,
-            threadName: replyThread[id], sendAt: date, failure: nil)
-        do {
-            try scheduleDatabase?().write { try row.insert($0) }
-        } catch {
-            showNotice("Couldn't schedule the message", in: id)
-            return false
-        }
+            threadName: thread, sendAt: date, failure: nil)
+        let replaced = scheduleEditing.removeValue(forKey: id)
         drafts[id] = nil
         mentionPicks[id] = nil
         replyThread[id] = nil
         if mention?.spaceId == id { mention = nil }
+        do {
+            try await scheduleDatabase?().write { db in
+                try row.insert(db)
+                if let replaced { _ = try ChatScheduledRecord.deleteOne(db, key: replaced) }
+            }
+        } catch {
+            // Nothing written: the edited row stays, the text goes back.
+            if let replaced, scheduledMessages.contains(where: { $0.messageId == replaced }) {
+                scheduleEditing[id] = replaced
+            }
+            if (drafts[id] ?? "").isEmpty {
+                drafts[id] = draft
+                mentionPicks[id] = picks.isEmpty ? nil : picks
+                replyThread[id] = thread
+            }
+            showNotice("Couldn't schedule the message", in: id)
+            return false
+        }
+        // Memory after the database, as each change here: a reload in
+        // between never loses it.
+        scheduledMessages.removeAll { $0.messageId == replaced }
         scheduledMessages.append(row)
         scheduledMessages.sort { $0.sendAt < $1.sendAt }
+        scheduleRevision += 1
         armSchedule()
         return true
     }
 
-    /// Send now, and Retry on one not sent.
-    func sendScheduledNow(_ row: ChatScheduledRecord) async {
-        await post(row)
-    }
-
-    func cancelScheduled(_ row: ChatScheduledRecord) {
+    func cancelScheduled(_ row: ChatScheduledRecord) async {
         guard !scheduleSending.contains(row.messageId) else { return }
-        drop(row)
+        await drop(row.messageId)
     }
 
-    /// Back into the field, as typed, to change and send or schedule again.
-    /// Only into an empty field: the text there is never lost.
+    /// Back into the field, as typed, to change. The row stays, paused,
+    /// until the field is sent or scheduled (which replaces it), or the row
+    /// is sent or cancelled: an abandoned edit never loses it, and a launch
+    /// schedules it again.
     func editScheduled(_ row: ChatScheduledRecord) {
         let id = row.spaceId
         guard !scheduleSending.contains(row.messageId) else { return }
@@ -135,31 +160,62 @@ extension ChatShell {
             showNotice("Send or clear the message you're writing first", in: id)
             return
         }
-        drop(row)
+        scheduleEditing[id] = row.messageId
         drafts[id] = row.draft
         mentionPicks[id] = row.picks
         replyThread[id] = row.threadName
         composeFocusRequest += 1
     }
 
+    /// The field being edited was sent now: the row it came from goes.
+    func sentEditedField(_ id: String) {
+        guard let old = scheduleEditing.removeValue(forKey: id) else { return }
+        Task { await drop(old) }
+    }
+
     /// At launch: the stored messages, and the timer.
     func loadScheduled() {
-        scheduledMessages = (try? scheduleDatabase?().read {
-            try ChatScheduledRecord.order(Column("sendAt")).fetchAll($0)
-        }) ?? scheduledMessages
+        Task { await reloadScheduled() }
+    }
+
+    /// The stored rows, one by one: a row that cannot be read is deleted and
+    /// never hides the others. Rows gone with their space leave memory too.
+    func reloadScheduled() async {
+        guard let database = scheduleDatabase?() else { return armSchedule() }
+        let revision = scheduleRevision
+        let read = try? await database.read { db -> ([ChatScheduledRecord], [String]) in
+            var rows: [ChatScheduledRecord] = [], bad: [String] = []
+            for row in try Row.fetchAll(db, sql: "SELECT * FROM googleChatScheduled ORDER BY sendAt") {
+                if let record = try? ChatScheduledRecord(row: row) {
+                    rows.append(record)
+                } else if let id: String = row["messageId"] {
+                    bad.append(id)
+                }
+            }
+            return (rows, bad)
+        }
+        if let (rows, bad) = read, revision == scheduleRevision {
+            scheduledMessages = rows
+            scheduleEditing = scheduleEditing.filter { entry in rows.contains { $0.messageId == entry.value } }
+            if !bad.isEmpty {
+                _ = try? await database.write { try ChatScheduledRecord.deleteAll($0, keys: bad) }
+            }
+        }
         armSchedule()
     }
 
     /// Posts what is due, marks what is too late; then sleeps to the next.
     func fireDue() async {
+        // The database may have dropped rows with their space.
+        if scheduleDatabase != nil { await reloadScheduled() }
         let now = scheduleClock()
         for row in scheduledMessages {
             // Read again: cancelled, edited or sent while an earlier one posted.
             guard scheduledMessages.contains(where: { $0.messageId == row.messageId && $0.failure == nil }),
-                  !scheduleSending.contains(row.messageId) else { continue }
+                  !scheduleSending.contains(row.messageId), !isEditing(row) else { continue }
             switch ChatSchedule.action(sendAt: row.sendAt, now: now) {
             case .wait: continue
-            case .miss: mark(row, failure: ChatSchedule.missed)
+            case .miss: await mark(row.messageId, failure: ChatSchedule.missed)
             case .send:
                 // Not yet able to send (grant not read yet, reconnect
                 // needed): it waits, up to `grace`.
@@ -175,17 +231,18 @@ extension ChatShell {
         scheduleTimer = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            await self?.fireDue()
+            // Its own task: re-arming cancels the sleep, never a post.
+            Task { await self?.fireDue() }
         }
     }
 
-    /// Through the outbox, as Send: the same request id each time.
-    private func post(_ row: ChatScheduledRecord) async {
+    /// Send now, Retry and the timer: through the outbox, as Send, under
+    /// the same request id each time.
+    func post(_ row: ChatScheduledRecord) async {
         let id = row.spaceId
-        guard !scheduleSending.contains(row.messageId), canSend(id), space(id) != nil else {
-            if space(id) == nil { mark(row, failure: ChatSchedule.failed) }
-            return
-        }
+        guard !scheduleSending.contains(row.messageId), canSend(id) else { return }
+        guard space(id) != nil else { return await mark(row.messageId, failure: ChatSchedule.failed) }
+        if isEditing(row) { scheduleEditing[id] = nil }
         scheduleSending.insert(row.messageId)
         defer { scheduleSending.remove(row.messageId) }
         let item = ChatMessageItem(id: row.messageId, senderName: "You", isOwn: true, created: scheduleClock(),
@@ -197,25 +254,39 @@ extension ChatShell {
         if outbox[id]?.contains(where: { $0.id == row.messageId && $0.state == .failed }) == true {
             // Shown once, as the scheduled row's "Not sent".
             outbox[id]?.removeAll { $0.id == row.messageId }
-            mark(row, failure: ChatSchedule.failed)
+            await mark(row.messageId, failure: ChatSchedule.failed)
         } else {
-            drop(row)
+            await drop(row.messageId)
         }
     }
 
-    private func mark(_ row: ChatScheduledRecord, failure: String) {
-        try? scheduleDatabase?().write { db in
+    /// Google refused the account (its spaces, and these rows with them,
+    /// left the database), or the account went.
+    func forgetScheduled(accountId: String) {
+        scheduleRevision += 1
+        scheduledMessages.removeAll { $0.accountId == accountId }
+        scheduleEditing = scheduleEditing.filter { !$0.key.hasPrefix(accountId + "|") }
+        armSchedule()
+    }
+
+    // The database first, then memory: a reload in between never brings
+    // back the old state.
+    private func mark(_ messageId: String, failure: String) async {
+        _ = try? await scheduleDatabase?().write { db in
             try db.execute(sql: "UPDATE googleChatScheduled SET failure = ? WHERE messageId = ?",
-                           arguments: [failure, row.messageId])
+                           arguments: [failure, messageId])
         }
-        if let index = scheduledMessages.firstIndex(where: { $0.messageId == row.messageId }) {
+        scheduleRevision += 1
+        if let index = scheduledMessages.firstIndex(where: { $0.messageId == messageId }) {
             scheduledMessages[index].failure = failure
         }
     }
 
-    private func drop(_ row: ChatScheduledRecord) {
-        _ = try? scheduleDatabase?().write { try ChatScheduledRecord.deleteOne($0, key: row.messageId) }
-        scheduledMessages.removeAll { $0.messageId == row.messageId }
+    private func drop(_ messageId: String) async {
+        _ = try? await scheduleDatabase?().write { try ChatScheduledRecord.deleteOne($0, key: messageId) }
+        scheduleRevision += 1
+        scheduledMessages.removeAll { $0.messageId == messageId }
+        scheduleEditing = scheduleEditing.filter { $0.value != messageId }
         armSchedule()
     }
 }
