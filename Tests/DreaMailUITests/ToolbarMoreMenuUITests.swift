@@ -134,7 +134,15 @@ final class ToolbarMoreMenuUITests: XCTestCase {
                 let r = menuRow("Copy as Markdown")
                 return r.exists && !r.frame.isEmpty
             }
-            if !opened { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
+            if !opened {
+                // What the screen shows when the click did not open the menu
+                // (a CI failure left no picture of it).
+                let miss = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                miss.name = "More menu missing"
+                miss.lifetime = .keepAlways
+                add(miss)
+                app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            }
         } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
             .map { "\($0.elementType.rawValue) \($0.frame) \($0.menuItems.count) items" }
