@@ -90,6 +90,7 @@ final class ComposeTabFocusUITests: XCTestCase {
             ("Comma-committed recipients keep To focused", stepCommaCommittedRecipientsKeepToFocused),
             ("A clicked suggestion returns focus to the recipient draft", stepClickedSuggestionReturnsFocusToRecipientDraft),
             ("A Bcc-only recipient of sent mail is suggested", stepBccOnlyRecipientIsSuggested),
+            ("Saved and other Google contacts are suggested", stepGoogleContactsAreSuggested),
         ]
         for (name, step) in steps {
             XCTContext.runActivity(named: name) { _ in step(app) }
@@ -193,5 +194,28 @@ final class ComposeTabFocusUITests: XCTestCase {
                 + "OR label CONTAINS 'quinn@example.com'")).firstMatch
         XCTAssertTrue(suggestion.appears(timeout: 10),
                       "a Bcc-only recipient of sent mail should be suggested")
+    }
+
+    /// The demo's Google contacts (`ContactsDemo`): a saved contact and an
+    /// "other contact", neither in the demo mail.
+    private func stepGoogleContactsAreSuggested(_ app: XCUIApplication) {
+        _ = openCompose(app)
+
+        app.typeText("sam.sav")
+        let saved = app.buttons.matching(NSPredicate(
+            format: "identifier == 'addressSuggestion.To.sam.saved@example.com' "
+                + "OR label CONTAINS 'sam.saved@example.com'")).firstMatch
+        XCTAssertTrue(saved.appears(timeout: 10), "a saved Google contact should be suggested")
+
+        for _ in 0..<"sam.sav".count { app.typeKey(.delete, modifierFlags: []) }
+        app.typeText("olive.oth")
+        let other = app.buttons.matching(NSPredicate(
+            format: "identifier == 'addressSuggestion.To.olive.other@example.com' "
+                + "OR label CONTAINS 'olive.other@example.com'")).firstMatch
+        XCTAssertTrue(other.appears(timeout: 10), "an \"other contact\" should be suggested")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "Google other contact suggested in To"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }

@@ -185,6 +185,7 @@ extension MailStore {
         // after the purge, below).
         forgetCalendar(accountId: id)
         forgetChat(accountId: id)
+        forgetContacts(accountId: id)
         leaveScope(ofRemovedAccount: id)
         PendingLabelColorEdits.shared.forgetAccount(id)
         Task { @MainActor [weak self] in
@@ -228,6 +229,7 @@ extension MailStore {
             // purge leaves nothing behind.
             self?.forgetCalendar(accountId: id)
             self?.forgetChat(accountId: id)
+            self?.forgetContacts(accountId: id)
             LocalThreadEdits.shared.forget(accountId: id)
             // The purge zeroed the account's rows in their pages
             // (secure_delete); fold those pages out of the WAL and truncate it
@@ -337,13 +339,14 @@ extension MailStore {
     private static var residueSwept = false
 
     /// Everything of a purged account outside the database (F-04): the
-    /// sign-ins (Gmail, Calendar and Chat), its preferences, notifications and
+    /// sign-ins (Gmail, Calendar, Chat and Contacts), its preferences, notifications and
     /// attachment copies. Then the removal is no longer pending. A copy a failed delete leaves goes
     /// at the next launch (`sweepRemovedAccountResidueOnce`).
     private static func removeOutsideDatabase(accountId id: String) async {
         Keychain.delete("refreshToken.\(id)")
         Keychain.delete(CalendarAuthorization.keychainKey(accountId: id))
         Keychain.delete(ChatAuthorization.keychainKey(accountId: id))
+        Keychain.delete(ContactsAuthorization.keychainKey(accountId: id))
         Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: id))
         // DEC-019: its OpenPGP secret keys (the certificates went with the
         // database purge).

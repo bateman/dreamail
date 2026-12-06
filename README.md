@@ -115,6 +115,13 @@ for the reasoning.)
 > Add or remove scopes** of your project; accounts that never send OpenPGP
 > mail are never asked.
 
+> **Google Contacts (optional).** Settings → Accounts → Google Contacts →
+> Connect… adds your saved contacts and "Other contacts" to address
+> suggestions, through a separate consent. To use it, enable the **People
+> API** in your project and add `https://www.googleapis.com/auth/contacts`
+> and `https://www.googleapis.com/auth/contacts.other.readonly` under **Data
+> access**.
+
 ### Why bring your own OAuth client?
 
 Shipping a shared client ID would make DreaMail a data broker for every
