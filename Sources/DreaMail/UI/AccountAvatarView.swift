@@ -36,6 +36,9 @@ struct AccountAvatarView: View {
     /// An unselected entry of the account rail: ring and photo are drawn
     /// dimmed; the unread badge stays at full strength.
     var dimmed = false
+    /// What VoiceOver reads instead of "<name> account (photo)": for
+    /// avatars that are not an account's (Chat senders).
+    var label: String?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -74,7 +77,7 @@ struct AccountAvatarView: View {
     static let emphasizedRingWidth: CGFloat = 4.5
 
     private var accessibilityText: String {
-        let base = photo == nil ? "\(name) account" : "\(name) account photo"
+        let base = label ?? (photo == nil ? "\(name) account" : "\(name) account photo")
         return unread > 0 ? "\(base), \(unread) unread" : base
     }
 

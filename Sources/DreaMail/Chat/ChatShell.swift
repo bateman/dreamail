@@ -37,6 +37,8 @@ struct ChatSpaceItem: Identifiable, Equatable, Sendable {
     var isBotDm = false
     var historyOff = false
     var memberCount: Int?
+    /// A DM's other person, `users/{id}`: whose photo the row shows.
+    var dmUser: String?
 }
 
 struct ChatMessageItem: Identifiable, Equatable, Sendable {
@@ -45,6 +47,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     let id: String
     let senderName: String
     let isOwn: Bool
+    /// `users/{id}`, when Google names the sender: whose photo shows.
+    var senderUser: String?
     let created: Date
     var text: String
     var syntax: ChatMarkup.Syntax = .chat
@@ -59,6 +63,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var reactions: [ChatReaction] = []
     /// Drive, Meet, Calendar, Chat and Gmail links, shown as chips.
     var richLinks: [ChatRichLink] = []
+    /// Images, files, Drive files and GIFs (DEC-144).
+    var attachments: [ChatAttachment] = []
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
@@ -66,6 +72,18 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
 }
 
 extension ChatMessageItem {
+    /// One header (name, time, photo) for consecutive messages from one
+    /// sender within 5 minutes (§10.4). A sender is their user id, so two
+    /// people with one name never share a header or a photo; the user's own
+    /// messages (sent ones carry no id yet) are one sender.
+    static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let previous = messages[index - 1], current = messages[index]
+        func sender(_ m: ChatMessageItem) -> String { m.isOwn ? "" : "|" + (m.senderUser ?? m.senderName) }
+        return sender(previous) != sender(current)
+            || current.created.timeIntervalSince(previous.created) > 5 * 60
+    }
+
     /// The text as read, then the links its chips replaced, one per line:
     /// Copy text and Reply.
     var copyText: String {
@@ -252,8 +270,14 @@ final class ChatShell {
     /// counts, by message id: who reacted and the user's own (from
     /// reactions.list), or a change made here. In memory only.
     var reactionDetails: [String: ReactionDetail] = [:]
-    /// A reaction that could not be changed, per conversation.
+    /// A reaction that could not be changed, or an attachment that could
+    /// not be opened, per conversation.
     var reactionNotice: [String: String] = [:]
+    /// The images shown, by `imageKey`; in memory only (the cache keeps
+    /// them on disk, encrypted).
+    var images: [String: NSImage] = [:]
+    /// When an image last failed to load, by `imageKey`.
+    @ObservationIgnored var failedImages: [String: Date] = [:]
     /// How often the user reacted with each emoji here: the hover bar's
     /// quick reactions. Kept in the defaults, except in the demo.
     var reactionUsage: [String: Int] {
@@ -267,6 +291,7 @@ final class ChatShell {
     @ObservationIgnored fileprivate var noticeSerial = 0
     private var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
+    private let demoAvatars: [String: NSImage]
     /// The real conversations; nil in the demo and in tests.
     let integration: ChatIntegration?
     /// The fake transport in the demo; nil: Send is off.
@@ -294,6 +319,7 @@ final class ChatShell {
         if demo {
             demoSpaces = ChatDemo.spaces(now: now)
             demoMessages = ChatDemo.messages(now: now)
+            demoAvatars = ChatDemo.avatars().compactMapValues { NSImage(data: $0) }
             transport = demoTransport
             reactionUsage = [:]
             for message in demoMessages.values.joined() {
@@ -306,6 +332,7 @@ final class ChatShell {
         } else {
             demoSpaces = []
             demoMessages = [:]
+            demoAvatars = [:]
             transport = nil
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
@@ -322,6 +349,8 @@ final class ChatShell {
         replyThread = replyThread.filter { !mine($0.key) }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
         reactionDetails = [:]
+        images = [:]
+        failedImages = [:]
     }
 
     var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
@@ -356,6 +385,13 @@ final class ChatShell {
     }
 
     func space(_ id: String) -> ChatSpaceItem? { spaces.first { $0.id == id } }
+
+    /// A person's stored photo (the demo's drawn ones); nil: initials.
+    func avatar(accountId: String, user: String?) -> NSImage? {
+        guard let user else { return nil }
+        let key = accountId + "|" + user
+        return integration.map { $0.avatars[key] } ?? demoAvatars[key]
+    }
 
     func toggle() { panelShown.toggle() }
 
@@ -606,17 +642,22 @@ extension ChatShell {
         guard done else {
             // Only this emoji goes back: another changed meanwhile stays.
             flip(emoji, messageId: message.id, in: id)
-            reactionNotice[id] = adding ? "Couldn't add the reaction. Try again."
-                                        : "Couldn't remove the reaction. Try again."
-            noticeSerial += 1
-            let serial = noticeSerial
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: Self.noticeLifetime)
-                if self?.noticeSerial == serial { self?.reactionNotice[id] = nil }
-            }
+            showNotice(adding ? "Couldn't add the reaction. Try again." : "Couldn't remove the reaction. Try again.",
+                       in: id)
             return
         }
         if adding { reactionUsage[emoji, default: 0] += 1 }
+    }
+
+    /// A failure under the conversation, for `noticeLifetime`.
+    func showNotice(_ text: String, in id: String) {
+        reactionNotice[id] = text
+        noticeSerial += 1
+        let serial = noticeSerial
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.noticeLifetime)
+            if self?.noticeSerial == serial { self?.reactionNotice[id] = nil }
+        }
     }
 
     /// The user's `emoji` on or off in what the panel shows.
@@ -675,5 +716,86 @@ extension ChatShell {
         }
         guard let reply = try? await transport.data(request) else { return false }
         return (reply.1 as? HTTPURLResponse)?.statusCode == 200
+    }
+}
+
+// MARK: - Attachments (DEC-144)
+
+extension ChatShell {
+    /// Images kept in memory at most; past it they are read again.
+    static let maxShownImages = 60
+    /// An image that failed is not asked for again before this: a refused
+    /// or too large one would be downloaded each time its row shows.
+    static let imageRetryAfter: TimeInterval = 300
+
+    static func imageKey(_ message: ChatMessageItem, _ attachment: ChatAttachment) -> String {
+        message.id + "|" + attachment.ref
+    }
+
+    /// Loads one image of a message shown (the row's task: only visible
+    /// rows ask), from the cache or Google; the demo's from its fake
+    /// transport.
+    func loadImage(_ attachment: ChatAttachment, of message: ChatMessageItem, in id: String) async {
+        let key = Self.imageKey(message, attachment)
+        guard attachment.isImage, images[key] == nil,
+              Date().timeIntervalSince(failedImages[key] ?? .distantPast) > Self.imageRetryAfter,
+              let space = space(id) else { return }
+        let name = ChatReactions.messageName(message.id, space: space.name)
+        var data: Data?
+        if let integration {
+            data = await integration.image(space.key, message: name, attachment: attachment)
+        } else if let transport, attachment.kind == .image,
+                  let raw = try? await Self.demoMedia(attachment.ref, maxBytes: ChatAttachments.maxImageBytes,
+                                                      transport: transport) {
+            data = await Task.detached(priority: .utility) { ChatAttachments.thumbnail(raw)?.data }.value
+        }
+        guard let data, let image = NSImage(data: data) else {
+            if !Task.isCancelled { failedImages[key] = Date() }
+            return
+        }
+        // shortcut: drops them all past the cap; an LRU if scrolling long
+        // conversations ever shows it.
+        if images.count >= Self.maxShownImages { images = [:] }
+        images[key] = image
+    }
+
+    /// The private copy of a file or an image of a message, to open or
+    /// show in Quick Look; a notice under the conversation on failure.
+    func attachmentFile(_ attachment: ChatAttachment, of message: ChatMessageItem, in id: String) async -> URL? {
+        guard attachment.kind != .drive, let space = space(id) else { return nil }
+        let name = ChatReactions.messageName(message.id, space: space.name)
+        do {
+            if let integration {
+                return try await integration.file(space.key, message: name, attachment: attachment)
+            }
+            guard let transport, attachment.kind != .gif else { throw ChatError.badResponse }
+            let image = attachment.kind == .image
+            guard let fileName = image ? ChatAttachments.imageCopyName(attachment) : attachment.name else {
+                throw ChatError.badResponse
+            }
+            return try await AttachmentCache.copy(
+                named: fileName,
+                in: AttachmentCache.chatDirectory(accountId: space.accountId, message: name, ref: attachment.ref),
+                mayStore: { true },
+                download: {
+                    let data = try await Self.demoMedia(attachment.ref, maxBytes: ChatAttachments.maxFileBytes,
+                                                        transport: transport)
+                    return image ? try ChatAttachments.checkedImage(data, for: attachment) : data
+                })
+        } catch {
+            if !(error is CancellationError) {
+                showNotice((error as? ChatError) == .tooLarge ? ChatError.tooLarge.localizedDescription
+                                                              : "Couldn't open \(attachment.name). Try again.", in: id)
+            }
+            return nil
+        }
+    }
+
+    /// media.download through the demo's transport, with no token.
+    nonisolated static func demoMedia(_ resourceName: String, maxBytes: Int,
+                                      transport: ChatTransport) async throws -> Data {
+        let request = try ChatClient.mediaRequest(resourceName: resourceName, maxBytes: maxBytes)
+        let (data, response) = try await transport.data(request)
+        return try ChatClient.mediaBody(data, response: response, maxBytes: maxBytes)
     }
 }

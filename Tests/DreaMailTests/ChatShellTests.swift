@@ -213,7 +213,7 @@ final class ChatShellTests: XCTestCase {
             $0.accountId == ChatDemo.account
         })
         XCTAssertFalse(listed.contains { $0.isBotDm })
-        XCTAssertEqual(listed.map(\.name), ["spaces/demoAda", "spaces/demoGarden", "spaces/demoBo",
+        XCTAssertEqual(listed.map(\.name), ["spaces/demoAda", "spaces/demoGarden", "spaces/demoBo", "spaces/demoCy",
                                             "spaces/demoTrip", "spaces/demoBooks", "spaces/demoFay"])
     }
 

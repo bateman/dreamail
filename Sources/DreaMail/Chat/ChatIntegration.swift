@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GRDB
 import Observation
@@ -41,6 +42,11 @@ final class ChatIntegration {
         var refresh: ChatTokenSource.Refresh
         /// Deletes the account's Chat refresh token; the Keychain status.
         var deleteRefreshToken: @Sendable (_ accountId: String) -> OSStatus
+        /// GIFs' hosts, under the remote-image rules (DEC-144).
+        var gifTransport: RemoteImageTransport = .live
+        /// People's photos: the account photo's own session (no token, no
+        /// cookies, no redirects).
+        var avatarTransport: AccountPhotoTransport = .live
 
         static let live = Dependencies(
             enabled: ChatFeatures.isEnabled,
@@ -75,6 +81,8 @@ final class ChatIntegration {
     private(set) var polledAt: [String: Date] = [:]
     /// A failure the panel names, per account; never a response body.
     var failures: [String: String] = [:]
+    /// People's stored photos, by "account|users/{id}".
+    private(set) var avatars: [String: NSImage] = [:]
 
     let deps: Dependencies
     @ObservationIgnored var tokenSources: [String: ChatTokenSource] = [:]
@@ -97,6 +105,10 @@ final class ChatIntegration {
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
+    /// Attachment downloads in flight (`maxMediaReads`).
+    @ObservationIgnored var mediaReads = 0
+    @ObservationIgnored var avatarsLoaded = false
+    @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
@@ -201,12 +213,16 @@ final class ChatIntegration {
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
+        avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
         if openKey?.accountId == accountId { openKey = nil }
         let source = tokenSources.removeValue(forKey: accountId)
         await source?.invalidate()
         if deps.enabled {
             try? await deps.database().write { try ChatStore.forget($0, accountId: accountId) }
         }
+        // The copies of files opened from Chat (the images went with the
+        // cache rows).
+        _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
     }
 
     /// Sending is on for the account: connected, with `chat.messages.create`.
@@ -255,6 +271,16 @@ final class ChatIntegration {
         if let open, let list = read.2, openKey.map({ $0 == open }) == true {
             messages = [open.accountId + "|" + open.space: list]
         }
+        if !avatarsLoaded { await loadAvatars() }
+    }
+
+    /// The stored photos into `avatars`: at the first reload, then after a
+    /// refresh stores one.
+    func loadAvatars() async {
+        guard deps.enabled,
+              let stored = try? await deps.database().read({ try ChatStore.avatarImages($0) }) else { return }
+        avatarsLoaded = true
+        avatars = stored.compactMapValues { NSImage(data: $0) }
     }
 
     /// Settings' line: "29 conversations, 2 unread", from the cache the
@@ -287,6 +313,8 @@ final class ChatIntegration {
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
+            avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
+            _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:
             skipRound(accountId)

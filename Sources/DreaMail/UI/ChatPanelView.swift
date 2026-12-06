@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Rail button
 
@@ -260,7 +261,8 @@ struct ChatListView: View {
             } else {
                 List(selection: $highlighted) {
                     ForEach(spaces) { space in
-                        ChatRow(space: space).tag(space.id)
+                        ChatRow(space: space, photo: shell.avatar(accountId: space.accountId, user: space.dmUser))
+                            .tag(space.id)
                     }
                 }
                 .listStyle(.plain)
@@ -315,6 +317,8 @@ struct ChatListView: View {
 
 private struct ChatRow: View {
     let space: ChatSpaceItem
+    /// The DM's other person's photo; nil: initials.
+    let photo: NSImage?
 
     var body: some View {
         let never = ChatSpaceOrder.isNeverUsed(space.lastActive)
@@ -353,8 +357,9 @@ private struct ChatRow: View {
 
     @ViewBuilder private var avatar: some View {
         if space.kind == .directMessage {
-            AccountAvatarView(name: ChatText.line(space.displayName), key: space.name,
-                              size: 32, decorative: true)
+            // Keyed by the person: the same initial color as in their messages.
+            AccountAvatarView(name: ChatText.line(space.displayName), key: space.dmUser ?? space.name,
+                              size: 32, photo: photo, decorative: true)
         } else {
             Image(systemName: space.kind == .space ? "number" : "person.2.fill")
                 .font(.system(size: 13, weight: .semibold))
@@ -393,7 +398,8 @@ struct ChatConversationView: View {
                         let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                             if index == firstUnread { unreadLine }
-                            ChatPanelMessageRow(shell: shell, spaceId: space.id, message: message,
+                            ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                                                message: message,
                                                 showsHeader: Self.startsGroup(messages, at: index),
                                                 onReply: { shell.reply(to: message, in: space.id) },
                                                 onRetry: {
@@ -460,19 +466,15 @@ struct ChatConversationView: View {
         .padding(.vertical, 6)
     }
 
-    /// One header (name, time) for consecutive messages from one sender
-    /// within 5 minutes (§10.4).
     static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
-        guard index > 0 else { return true }
-        let previous = messages[index - 1], current = messages[index]
-        return previous.senderName != current.senderName
-            || current.created.timeIntervalSince(previous.created) > 5 * 60
+        ChatMessageItem.startsGroup(messages, at: index)
     }
 }
 
 private struct ChatPanelMessageRow: View {
     let shell: ChatShell
     let spaceId: String
+    let accountId: String
     let message: ChatMessageItem
     let showsHeader: Bool
     let onReply: () -> Void
@@ -504,15 +506,23 @@ private struct ChatPanelMessageRow: View {
     var body: some View {
         let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
         let reactions = shell.reactions(of: message)
-        VStack(alignment: .leading, spacing: 2) {
-            content(blocks)
-            ForEach(message.richLinks, id: \.uri) { richLink($0) }
-            if !reactions.isEmpty { chips(reactions) }
-            if message.state == .failed {
-                Button("Retry", action: onRetry)
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .accessibilityIdentifier("chatPanel.retry")
+        // Google Chat's layout: the sender's photo beside a group's first
+        // message; the group's other messages keep its column empty.
+        HStack(alignment: .top, spacing: 8) {
+            if showsHeader { avatar } else { Color.clear.frame(width: Self.avatarSize, height: 0) }
+            VStack(alignment: .leading, spacing: 2) {
+                content(blocks)
+                let shownImages = message.attachments.filter(\.isImage)
+                if !shownImages.isEmpty { imageGrid(shownImages) }
+                ForEach(message.attachments.filter { !$0.isImage }, id: \.self) { fileCard($0) }
+                ForEach(message.richLinks, id: \.uri) { richLink($0) }
+                if !reactions.isEmpty { chips(reactions) }
+                if message.state == .failed {
+                    Button("Retry", action: onRetry)
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .accessibilityIdentifier("chatPanel.retry")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -526,6 +536,20 @@ private struct ChatPanelMessageRow: View {
         .onHover { hovering = $0 }
         // Who reacted and the user's own: read when the counts show.
         .task(id: message.reactions) { await shell.loadReactions(of: message, in: spaceId) }
+    }
+
+    static let avatarSize: CGFloat = 32
+
+    /// The sender's photo, else initials; the user's own falls back to the
+    /// account's Google photo.
+    private var avatar: some View {
+        let name = message.isOwn ? "You" : ChatText.line(message.senderName)
+        let photo = shell.avatar(accountId: accountId, user: message.senderUser)
+            ?? (message.isOwn ? store.accountPhotos[accountId] : nil)
+        return AccountAvatarView(name: name, key: message.senderUser ?? name, size: Self.avatarSize,
+                                 photo: photo, label: photo == nil ? name : "Photo of \(name)")
+            .accessibilityIdentifier("chatPanel.avatar")
+            .padding(.top, 6)
     }
 
     /// A Google object linked in the message, as Google Chat's chip: the
@@ -556,6 +580,117 @@ private struct ChatPanelMessageRow: View {
             .help(shown.url.absoluteString)
             .accessibilityLabel("\(link.kind.title), \(shown.text)")
             .accessibilityIdentifier("chatPanel.richLink.\(link.kind.rawValue)")
+        }
+    }
+
+    /// Images as Google Chat web shows them: one alone, larger; more in a
+    /// grid of square tiles. Each loads when its row shows; a click opens
+    /// the full image in Quick Look.
+    private func imageGrid(_ images: [ChatAttachment]) -> some View {
+        let single = images.count == 1
+        let side: CGFloat = single ? 240 : 116
+        return ChipFlow(spacing: 4) {
+            ForEach(images, id: \.self) { image in
+                Button { open(image) } label: {
+                    tile(image, side: side, single: single)
+                }
+                .buttonStyle(.plain)
+                .help(image.name)
+                .accessibilityLabel("Image, \(image.name)")
+                .accessibilityValue(shell.images[ChatShell.imageKey(message, image)] == nil ? "Loading" : "Shown")
+                .accessibilityIdentifier("chatPanel.image")
+                // The shown state in the id: an image the memory cap dropped
+                // loads again (from the cache) while its row is on screen.
+                .task(id: "\(image.ref)|\(shell.images[ChatShell.imageKey(message, image)] == nil)") {
+                    await shell.loadImage(image, of: message, in: spaceId)
+                }
+            }
+        }
+        .padding(.top, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.images")
+    }
+
+    @ViewBuilder
+    private func tile(_ attachment: ChatAttachment, side: CGFloat, single: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PMRadius.sm)
+        if let image = shell.images[ChatShell.imageKey(message, attachment)] {
+            if single {
+                Image(nsImage: image).resizable().scaledToFit()
+                    .frame(maxWidth: side, maxHeight: side * 0.75, alignment: .leading)
+                    .clipShape(shape)
+            } else {
+                // An overlay hidden from accessibility: the filled image is
+                // wider than the tile, and its frame must not be the tile's.
+                Color.clear.frame(width: side, height: side)
+                    .overlay(Image(nsImage: image).resizable().scaledToFill().accessibilityHidden(true))
+                    .clipShape(shape)
+                    .contentShape(shape)
+            }
+        } else {
+            shape.fill(Color.secondary.opacity(0.12))
+                .frame(width: side, height: single ? side * 0.75 : side)
+                .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+        }
+    }
+
+    /// A file as Google Chat web's card: its icon, name and type. An
+    /// uploaded file downloads and opens; a Drive file opens Drive in the
+    /// browser (no Drive access is asked for).
+    private func fileCard(_ file: ChatAttachment) -> some View {
+        let type = ChatAttachments.typeLabel(file)
+        return Button { open(file) } label: {
+            HStack(spacing: 8) {
+                if file.kind == .drive {
+                    Image(systemName: "doc.fill").foregroundStyle(Color.accentColor)
+                        .frame(width: 24, height: 24)
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(for: UTType(mimeType: file.contentType) ?? .data))
+                        .resizable().frame(width: 24, height: 24)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(file.name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                    Text(type).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .accessibilityHidden(true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 260, alignment: .leading)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: PMRadius.sm))
+            .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+        .help(file.kind == .drive ? "Open in Google Drive" : "Open \(file.name)")
+        .accessibilityLabel("\(file.name), \(type)")
+        .accessibilityIdentifier(file.kind == .drive ? "chatPanel.driveFile" : "chatPanel.file")
+    }
+
+    /// A Drive file in the browser; an image in Quick Look; another file in
+    /// its app, after mail's warning for apps, scripts and installers.
+    private func open(_ attachment: ChatAttachment) {
+        if attachment.kind == .drive {
+            if let url = ChatAttachments.driveURL(fileId: attachment.ref) { NSWorkspace.shared.open(url) }
+            return
+        }
+        if attachment.kind == .file, MessageParser.isRiskyAttachmentFilename(attachment.name) {
+            let alert = NSAlert()
+            alert.messageText = "Open potentially dangerous attachment?"
+            alert.informativeText = "“\(attachment.name)” looks like an app, script, or installer. "
+                + "Only open it if you trust the sender."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Open")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        Task {
+            guard let url = await shell.attachmentFile(attachment, of: message, in: spaceId) else { return }
+            if attachment.isImage {
+                QuickLookController.shared.show([url])
+            } else {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 
@@ -714,7 +849,8 @@ private struct ChatPanelMessageRow: View {
 
     private func accessibilityText(_ blocks: [ChatMarkup.Block]) -> String {
         let sender = message.isOwn ? "You" : ChatText.line(message.senderName)
-        let body = ([ChatMarkup.plain(blocks)] + [message.placeholder.map { ChatText.line($0) }].compactMap { $0 })
+        let body = ([ChatMarkup.plain(blocks)] + [message.placeholder.map { ChatText.line($0) }].compactMap { $0 }
+                    + message.attachments.map(\.name))
             .filter { !$0.isEmpty }.joined(separator: " ")
         var parts = ["\(sender), \(message.created.formatted(message.created.threadListFormat)): \(body)"]
         if message.edited { parts.append("Edited") }

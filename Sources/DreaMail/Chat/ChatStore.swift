@@ -80,6 +80,42 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     var reactions: [ChatReaction]? = nil
     /// Google objects linked in the message (v91; stored as JSON, nil without any).
     var richLinks: [ChatRichLink]? = nil
+    /// Images, files, Drive files and GIFs (v92; stored as JSON, nil without any).
+    var attachments: [ChatAttachment]? = nil
+}
+
+/// A message's image as the panel shows it (v92): an uploaded image's
+/// thumbnail, re-encoded, or a GIF as its host served it. Cascades with its
+/// message, so every purge of the cache deletes it too.
+struct ChatImageRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
+    static let databaseTableName = "googleChatImage"
+    var accountId: String
+    var messageName: String
+    /// `ChatAttachment.ref`.
+    var ref: String
+    var mimeType: String
+    var byteCount: Int
+    var storedAt: Date
+    var data: Data
+}
+
+/// A person's Google photo (v93), from the `avatarUrl` a message's sender
+/// or a membership gave, fetched and downscaled as the account photo
+/// (`AccountPhotoFetcher`: allowlisted hosts, no token, no cookies).
+/// Cascades with the Chat account row; the hourly purge drops people no
+/// member row or message names any more.
+struct ChatAvatarRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
+    static let databaseTableName = "googleChatAvatar"
+    var accountId: String
+    /// `users/{id}`.
+    var userName: String
+    /// The latest URL Google gave, already allowlisted.
+    var url: String
+    /// PNG; nil before the first fetch that worked.
+    var imageData: Data?
+    /// Last attempt that finished; nil: never fetched.
+    var fetchedAt: Date?
+    var lastAttemptFailed = false
 }
 
 enum ChatStore {
@@ -164,6 +200,130 @@ enum ChatStore {
         }
     }
 
+    /// v92: each message's attachments, and the images shown for them.
+    static func addAttachments(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "attachments", .text)
+        }
+        try db.create(table: ChatImageRecord.databaseTableName) { t in
+            t.column("accountId", .text).notNull()
+            t.column("messageName", .text).notNull()
+            t.column("ref", .text).notNull()
+            t.column("mimeType", .text).notNull()
+            t.column("byteCount", .integer).notNull()
+            t.column("storedAt", .datetime).notNull()
+            // Last: the small columns stay in the row's own page.
+            t.column("data", .blob).notNull()
+            t.primaryKey(["accountId", "messageName", "ref"])
+            t.foreignKey(["accountId", "messageName"], references: ChatMessageRecord.databaseTableName,
+                         columns: ["accountId", "name"], onDelete: .cascade)
+        }
+    }
+
+    /// v93: people's photos (`ChatAvatarRecord`).
+    static func addAvatars(_ db: Database) throws {
+        try db.create(table: ChatAvatarRecord.databaseTableName) { t in
+            t.column("accountId", .text).notNull()
+                .references(ChatAccountRecord.databaseTableName, onDelete: .cascade)
+            t.column("userName", .text).notNull()
+            t.column("url", .text).notNull()
+            t.column("imageData", .blob)
+            t.column("fetchedAt", .datetime)
+            t.column("lastAttemptFailed", .boolean).notNull().defaults(to: false)
+            t.primaryKey(["accountId", "userName"])
+        }
+    }
+
+    // MARK: Photos
+
+    /// Drawn at 32 pt: 64 retina pixels.
+    static let avatarPixels = 64
+
+    /// Keeps the photo URL each person comes with. Only an allowlisted URL
+    /// counts; a person without one keeps the last one known. A new URL is
+    /// fetched at the next refresh (24 h), not at once: Google may give a
+    /// new spelling of the same photo on every read.
+    static func noteAvatars(_ db: Database, accountId: String, users: [GChatUser]) throws {
+        for user in users {
+            guard let userName = user.name, userName.hasPrefix("users/"),
+                  let url = AccountPhotoPolicy.validatedURL(user.avatarUrl) else { continue }
+            try db.execute(sql: """
+                INSERT INTO googleChatAvatar (accountId, userName, url) VALUES (?, ?, ?)
+                ON CONFLICT(accountId, userName) DO UPDATE SET url = excluded.url
+                """, arguments: [accountId, userName, url.absoluteString])
+        }
+    }
+
+    /// The photos due a refresh, never-fetched first.
+    static func dueAvatars(_ db: Database, accountId: String, now: Date) throws -> [ChatAvatarRecord] {
+        try ChatAvatarRecord.filter(Column("accountId") == accountId)
+            .order(Column("fetchedAt")).fetchAll(db)
+            .filter { AccountPhotoPolicy.isDue(fetchedAt: $0.fetchedAt, failed: $0.lastAttemptFailed,
+                                               hasImage: $0.imageData != nil, now: now) }
+    }
+
+    /// One attempt's result, kept only while the row still has the URL
+    /// fetched. A failure keeps the photo already stored.
+    static func saveAvatar(_ db: Database, accountId: String, userName: String, url: String,
+                           image: Data?, at: Date) throws {
+        if let image {
+            try db.execute(sql: """
+                UPDATE googleChatAvatar SET imageData = ?, fetchedAt = ?, lastAttemptFailed = 0
+                WHERE accountId = ? AND userName = ? AND url = ?
+                """, arguments: [image, at, accountId, userName, url])
+        } else {
+            try db.execute(sql: """
+                UPDATE googleChatAvatar SET fetchedAt = ?, lastAttemptFailed = 1
+                WHERE accountId = ? AND userName = ? AND url = ?
+                """, arguments: [at, accountId, userName, url])
+        }
+    }
+
+    /// Stored photos by "account|users/{id}".
+    static func avatarImages(_ db: Database) throws -> [String: Data] {
+        var out: [String: Data] = [:]
+        for row in try ChatAvatarRecord.filter(Column("imageData") != nil).fetchAll(db) {
+            if let data = row.imageData { out[row.accountId + "|" + row.userName] = data }
+        }
+        return out
+    }
+
+    // MARK: Images
+
+    /// Image bytes kept for Chat in all.
+    static let imageBudgetBytes = 100 * 1_024 * 1_024
+
+    /// `mimeType` of a row with no bytes: an image that can never be shown
+    /// (too large, not an image), not downloaded again. It goes with its
+    /// message like the others.
+    static let refusedImage = ""
+
+    static func image(_ db: Database, accountId: String, message: String, ref: String) throws -> ChatImageRecord? {
+        try ChatImageRecord.fetchOne(db, key: ["accountId": accountId, "messageName": message, "ref": ref])
+    }
+
+    /// Keeps an image (or its refusal) of a message still cached, with
+    /// `ref` among its attachments; then the oldest images go past the
+    /// budget. Nothing is written otherwise: a message deleted while the
+    /// download ran never comes back.
+    static func saveImage(_ db: Database, accountId: String, message: String, ref: String,
+                          mimeType: String, data: Data, at: Date, budget: Int = imageBudgetBytes) throws {
+        guard data.isEmpty == (mimeType == refusedImage), data.count <= ChatAttachments.maxImageBytes,
+              let row = try ChatMessageRecord.fetchOne(db, key: ["accountId": accountId, "name": message]),
+              (row.attachments ?? []).contains(where: { $0.ref == ref && $0.isImage }) else { return }
+        try ChatImageRecord(accountId: accountId, messageName: message, ref: ref, mimeType: mimeType,
+                            byteCount: data.count, storedAt: at, data: data).save(db)
+        // shortcut: the oldest stored go first, not the least recently
+        // shown; add a "used" mark if the budget is reached in practice.
+        try db.execute(sql: """
+            DELETE FROM googleChatImage WHERE rowid IN (
+                SELECT rowid FROM (
+                    SELECT rowid, SUM(byteCount) OVER (ORDER BY storedAt DESC, rowid DESC) AS total
+                    FROM googleChatImage)
+                WHERE total > ?)
+            """, arguments: [budget])
+    }
+
     /// A message just sent, from Google's answer, so it shows before the
     /// next poll. Nothing when the conversation is no longer cached.
     static func saveSent(_ db: Database, accountId: String, space: String, message: GChatMessage,
@@ -199,6 +359,7 @@ enum ChatStore {
     /// row stays so the panel can say why (DEC-119).
     static func wipe(_ db: Database, accountId: String) throws {
         _ = try ChatSpaceRecord.filter(Column("accountId") == accountId).deleteAll(db)
+        _ = try ChatAvatarRecord.filter(Column("accountId") == accountId).deleteAll(db)
     }
 
     static func markPolled(_ db: Database, accountId: String, at: Date) throws {
@@ -278,6 +439,7 @@ enum ChatStore {
                                  displayName: ChatText.line(user.displayName ?? ""),
                                  isHuman: user.type != "BOT").save(db)
         }
+        try noteAvatars(db, accountId: accountId, users: members)
         try db.execute(sql: "UPDATE googleChatSpace SET membersAt = ? WHERE accountId = ? AND name = ?",
                        arguments: [at, accountId, space])
     }
@@ -312,6 +474,9 @@ enum ChatStore {
         if let covered { stale = stale.filter(Column("created") >= covered) }
         _ = try stale.deleteAll(db)
         for record in kept { try record.save(db) }
+        try noteAvatars(db, accountId: accountId, users: messages.compactMap { message in
+            message.deletionMetadata == nil && message.name.hasPrefix(space + "/messages/") ? message.sender : nil
+        })
         if pageSize >= ChatClient.cacheWindow || messages.count < pageSize {
             try db.execute(sql: "UPDATE googleChatSpace SET reconciledAt = ? WHERE accountId = ? AND name = ?",
                            arguments: [at, accountId, space])
@@ -323,13 +488,15 @@ enum ChatStore {
                        userName: String?) -> ChatMessageRecord? {
         guard let created = message.createTime.flatMap(ChatClient.parseTime) else { return nil }
         let updated = message.lastUpdateTime.flatMap(ChatClient.parseTime)
-        let files = (message.attachment ?? []).compactMap(\.contentName).map { ChatText.line($0) }
+        // What the panel cannot show stays a placeholder.
+        let (attachments, others) = ChatAttachments.extract(message)
+        let files = others.filter { !$0.isEmpty }
         var placeholder: String?
         if !(message.cardsV2 ?? []).isEmpty {
             placeholder = "Message with a card"
         } else if !files.isEmpty {
             placeholder = ChatText.line("Attachment: " + files.joined(separator: ", "), limit: 500)
-        } else if !(message.attachment ?? []).isEmpty {
+        } else if !others.isEmpty {
             placeholder = "Attachment"
         }
         let rich = ChatRichLinks.extract(message)
@@ -345,7 +512,8 @@ enum ChatStore {
             threadReply: message.threadReply == true, mentionsMe: mentionsMe,
             threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil },
             reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 },
-            richLinks: rich.links.isEmpty ? nil : rich.links)
+            richLinks: rich.links.isEmpty ? nil : rich.links,
+            attachments: attachments.isEmpty ? nil : attachments)
     }
 
     // MARK: Purges
@@ -389,6 +557,14 @@ enum ChatStore {
             DELETE FROM googleChatSpace
             WHERE accountId IN (SELECT accountId FROM googleChatAccount WHERE lostAt < ?)
             """, arguments: [now.addingTimeInterval(-lostGrantLifetime)])
+        // Photos of people no cached member row or message names any more.
+        try db.execute(sql: """
+            DELETE FROM googleChatAvatar
+            WHERE (accountId, userName) NOT IN (
+                SELECT accountId, userName FROM googleChatMember
+                UNION
+                SELECT accountId, senderName FROM googleChatMessage WHERE senderName IS NOT NULL)
+            """)
     }
 
     // MARK: Reads
@@ -442,7 +618,9 @@ enum ChatStore {
                 lastActive: row.lastActive,
                 preview: last[key].map { preview($0, me: me, members: names) },
                 unread: isUnread, mentioned: unread[key] == true,
-                isBotDm: row.botDm, historyOff: row.historyOff, memberCount: row.memberCount)
+                isBotDm: row.botDm, historyOff: row.historyOff, memberCount: row.memberCount,
+                dmUser: kind == .directMessage
+                    ? names.first { $0.isHuman && $0.userName != me }?.userName : nil)
         }
     }
 
@@ -461,10 +639,11 @@ enum ChatStore {
             let own = me != nil && record.senderName == me
             return ChatMessageItem(
                 id: record.name, senderName: own ? "You" : senderName(record, members: members),
-                isOwn: own, created: record.created, text: record.text,
+                isOwn: own, senderUser: record.senderName, created: record.created, text: record.text,
                 edited: record.updated != nil, placeholder: record.placeholder,
                 threadReply: record.threadReply, threadName: record.threadName,
                 reactions: record.reactions ?? [], richLinks: record.richLinks ?? [],
+                attachments: record.attachments ?? [],
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }
@@ -532,7 +711,8 @@ enum ChatStore {
         let own = me != nil && record.senderName == me
         let who = own ? "You" : senderName(record, members: members).split(separator: " ").first.map(String.init)
             ?? "Someone"
-        let body = record.text.isEmpty ? (record.placeholder ?? "") : ChatMarkup.plain(ChatMarkup.parse(record.text))
+        let files = (record.attachments ?? []).map(\.name).joined(separator: ", ")
+        let body = record.text.isEmpty ? (record.placeholder ?? files) : ChatMarkup.plain(ChatMarkup.parse(record.text))
         return ChatText.line(who + ": " + body)
     }
 }

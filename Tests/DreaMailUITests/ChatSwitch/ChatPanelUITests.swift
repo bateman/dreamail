@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The Google Chat panel (DEC-118, as changed by the owner on 3 December
@@ -15,6 +16,10 @@ import XCTest
 /// - Reactions: chips with counts that toggle the user's own, the hover
 ///   bar's quick reactions and its "+" emoji grid.
 /// - Full screen and back.
+/// - Images in a grid of thumbnails that open Quick Look; file and Drive
+///   cards with name and type.
+/// - Sender photos beside the first message of a group and in DM rows;
+///   initials without one.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -268,6 +273,103 @@ final class ChatPanelUITests: XCTestCase {
         // elements): the unit tests check the link itself.
         XCTAssertFalse(bare.label.contains("<"), "no raw markup: \(bare.label)")
         attachScreenshot(app, "chat-bare-link")
+    }
+
+    /// Two images show as a grid of two thumbnails, loaded from the demo's
+    /// media.download; a file and a Drive file show as cards with name and
+    /// type; a click on a thumbnail opens the full image in Quick Look.
+    func testImagesGridFileCardsAndViewer() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoCy").click()
+        XCTAssertTrue(element(app, "chatPanel.images").waitForExistence(timeout: 5), "the image grid shows")
+        let tiles = app.buttons.matching(identifier: "chatPanel.image")
+        XCTAssertEqual(tiles.count, 2, "two thumbnails")
+        let first = tiles.element(boundBy: 0), second = tiles.element(boundBy: 1)
+        for tile in [first, second] {
+            let shown = NSPredicate(format: "value == %@", "Shown")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: tile)],
+                                          timeout: 10), .completed, "the thumbnail loaded: \(tile.label)")
+        }
+        let card = panel(app).frame, a = first.frame, b = second.frame
+        XCTAssertTrue(card.contains(a) && card.contains(b), "inside the card: \(card) \(a) \(b)")
+        XCTAssertEqual(a.minY, b.minY, accuracy: 1, "side by side")
+        XCTAssertEqual(a.width, b.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(a.maxX, b.minX + 1, "\(a) \(b)")
+        XCTAssertEqual(first.label, "Image, lake.png")
+
+        let file = element(app, "chatPanel.file")
+        XCTAssertTrue(file.waitForExistence(timeout: 5), "the file card shows")
+        XCTAssertTrue(file.label.hasPrefix("tickets.pdf, "), file.label)
+        XCTAssertTrue(file.label.contains("PDF"), "its type: \(file.label)")
+        let drive = element(app, "chatPanel.driveFile")
+        XCTAssertTrue(drive.exists, "the Drive card shows")
+        XCTAssertEqual(drive.label, "Trip plan, Google Docs")
+        attachScreenshot(app, "chat-images-and-files")
+
+        first.click()
+        // The system panel names itself, not the file.
+        let viewer = app.windows.matching(NSPredicate(format: "title == %@", "Quick Look")).firstMatch
+        XCTAssertTrue(viewer.waitForExistence(timeout: 10), "Quick Look shows the image")
+        let shot = XCTAttachment(screenshot: viewer.screenshot())
+        shot.name = "chat-image-viewer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(viewer), "Esc closes the viewer")
+    }
+
+    /// Sender photos (C4): the round photo beside a group's first message
+    /// only, initials for a sender without one, and the photo in DM rows.
+    func testSenderPhotosAtGroupStartsAndInDMRows() {
+        let app = launch()
+        openPanel(app)
+        let adaRow = element(app, "chatPanel.row.spaces/demoAda")
+        XCTAssertTrue(adaRow.waitForExistence(timeout: 5))
+        // At 1x the 32 pt disc is ~800 px, about half of it the photo's pink
+        // background (~400 px; ~1,600 at 2x): 150 passes with a wide margin.
+        XCTAssertGreaterThan(photoPixels(adaRow), 150, "Ada's DM row shows her photo")
+        XCTAssertEqual(photoPixels(element(app, "chatPanel.row.spaces/demoBo")), 0, "Bo has none: initials")
+        attachScreenshot(app, "chat-sender-photos-list")
+
+        adaRow.click()
+        let first = showing(app, "report draft")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let avatars = app.descendants(matching: .any).matching(identifier: "chatPanel.avatar")
+        // a1 (you), then Ada's a2; her a3, a5 and a4 follow within 5 minutes.
+        XCTAssertEqual(avatars.allElementsBoundByIndex.map(\.label), ["Photo of You", "Photo of Ada"])
+        let ada = avatars.element(boundBy: 1).frame
+        XCTAssertEqual(ada.width, 32, accuracy: 1)
+        XCTAssertEqual(ada.minY, first.frame.minY, accuracy: 3, "level with the name line")
+        XCTAssertLessThanOrEqual(ada.maxX, first.frame.minX, "at the start of the message")
+        let later = showing(app, "numbers are in this sheet")
+        XCTAssertEqual(later.frame.minX, first.frame.minX, accuracy: 1, "later messages keep the column")
+        attachScreenshot(app, "chat-sender-photos-group")
+
+        element(app, "chatPanel.back").click()
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(showing(app, "Meeting at").waitForExistence(timeout: 5))
+        XCTAssertEqual(avatars.allElementsBoundByIndex.map(\.label), ["Bo", "Photo of You"],
+                       "Bo without a photo shows his initial")
+        attachScreenshot(app, "chat-sender-photos-initials")
+    }
+
+    /// Pixels of the pink of Ada's demo photo (`ChatDemo.photoColor`) in the
+    /// element's left 60 points, where a row's avatar sits. By hue: the
+    /// screenshot's color management shifts the exact components, and the
+    /// initial discs are other system colors (Bo's is purple).
+    private func photoPixels(_ element: XCUIElement) -> Int {
+        guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
+        let scale = CGFloat(rep.pixelsWide) / max(element.frame.width, 1)
+        var count = 0
+        for x in 0..<min(Int(60 * scale), rep.pixelsWide) {
+            for y in 0..<rep.pixelsHigh {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if (0.86...0.94).contains(c.hueComponent), c.saturationComponent > 0.35,
+                   c.brightnessComponent > 0.6 { count += 1 }
+            }
+        }
+        return count
     }
 
     /// Many reactions wrap onto more lines inside the card, never clipped.
