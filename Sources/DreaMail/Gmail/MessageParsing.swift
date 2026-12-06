@@ -261,7 +261,11 @@ enum MessageParser {
                          embedded: &nested, depth: depth + 1)
             // Its files are listed with the outer message's, as Gmail does;
             // a forward leaves them out: they are inside the .eml already.
-            if listsAttachedMessageFiles { attachments += innerFiles }
+            // Its inline invite is not this message's: no card for it
+            // (`inlineCalendarData` does not look inside either).
+            if listsAttachedMessageFiles {
+                attachments += innerFiles.filter { !AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) }
+            }
             let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
             embedded.append(EmbeddedMessage(headers: root.headers ?? [],
                                             text: body.text, html: body.html))
@@ -460,12 +464,14 @@ enum MessageParser {
 
     /// First inline `text/calendar` part body (no attachmentId) in a full Gmail
     /// payload. Used when the attachment row was stored with the inline
-    /// sentinel and we need the bytes again.
+    /// sentinel and we need the bytes again. An attached message's
+    /// (`message/rfc822`) parts are not this message's own: skipped.
     static func inlineCalendarData(in g: GMessage) -> Data? {
         var found: Data?
         func walk(_ part: GMessage.Part?) {
             guard found == nil, let part else { return }
             let mime = part.mimeType ?? ""
+            if mime.lowercased() == "message/rfc822" { return }
             if isCalendarMime(mime),
                part.body?.attachmentId == nil,
                let b64 = part.body?.data,

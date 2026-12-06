@@ -120,6 +120,39 @@ final class DemoSeedTests: XCTestCase {
         XCTAssertEqual(unread, 0, "the new thread adds no unread count")
     }
 
+    /// t15 feeds the superseded-invitation UI test (DEC-156): an invitation
+    /// and its update, with ICS bytes the demo serves itself.
+    func testDemoHasAnInvitationAndItsUpdate() throws {
+        let (pool, path) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        XCTAssertTrue(DemoSeed.activate(pool))
+        let rows = try pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT m.id, m.date, m.fromHeader, a.gmailAttachmentId, a.filename, a.mimeType, a.size
+                FROM attachment a JOIN message m ON m.id = a.messageId
+                WHERE m.threadId = ? ORDER BY m.date
+                """, arguments: ["\(DemoSeed.account):t15"])
+        }
+        XCTAssertEqual(rows.count, 2)
+        let entries = rows.map { row -> CalendarSupersession.Entry in
+            let attachment = AttachmentRow(id: nil, messageId: row["id"],
+                                           gmailAttachmentId: row["gmailAttachmentId"],
+                                           filename: row["filename"], mimeType: row["mimeType"],
+                                           size: row["size"])
+            XCTAssertTrue(CalendarInvite.isCalendarAttachment(mimeType: attachment.mimeType,
+                                                              filename: attachment.filename))
+            let data = DemoSeed.attachmentData(attachment) ?? Data()
+            XCTAssertEqual(data.count, attachment.size)
+            return .init(messageId: row["id"], date: row["date"], sender: MessageParser.emailAddress(row["fromHeader"]),
+                         invites: CalendarInvite.parseAll(data))
+        }
+        XCTAssertEqual(entries.flatMap(\.invites).map(\.sequence), [0, 1])
+        XCTAssertTrue(entries.flatMap(\.invites).allSatisfy(\.isActionable))
+        XCTAssertEqual(Array(CalendarSupersession.superseded(entries).values), [.updated])
+        XCTAssertNotNil(CalendarSupersession.superseded(entries)[
+            .init(messageId: entries[0].messageId, invite: entries[0].invites[0])])
+    }
+
     func testDatabaseReadFailureNeverActivatesDemo() throws {
         let (pool, path) = try makeDatabase()
         defer { try? FileManager.default.removeItem(atPath: path) }

@@ -232,6 +232,65 @@ final class ICSCorpusTests: XCTestCase {
         XCTAssertEqual(attachments.filter { AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) }.count, 1)
     }
 
+    /// A forwarded message (`message/rfc822`) carrying an inline invite:
+    /// its calendar part is not the outer message's. Before DEC-156 the
+    /// re-download walked into it, and the inner part was listed as the
+    /// outer message's inline invite.
+    func testInlineCalendarPartOfAnAttachedMessageIsNotTheMessagesOwn() throws {
+        func calendarPart(_ ics: String) -> String {
+            let wire = ICSCorpus.crlf(ics)
+            return #"{"mimeType": "text/calendar; method=REQUEST", "body": {"size": "#
+                + "\(wire.utf8.count), \"data\": \"\(Data(wire.utf8).base64URLEncoded())\"}}"
+        }
+        func message(ownCalendar: Bool) throws -> GMessage {
+            let json = """
+            {
+              "id": "m-fwd", "threadId": "t-fwd", "internalDate": "0",
+              "payload": {
+                "mimeType": "multipart/mixed",
+                "headers": [{"name": "From", "value": "Fran <fran@example.net>"}],
+                "parts": [
+                  {"mimeType": "text/plain", "body": {"data": "\(Data("See below".utf8).base64URLEncoded())"}},
+                  {"mimeType": "message/rfc822", "filename": "forwarded.eml", "body": {"size": 10},
+                   "parts": [{"mimeType": "multipart/alternative",
+                              "headers": [{"name": "From", "value": "Ada <ada@example.com>"}],
+                              "parts": [{"mimeType": "text/plain", "body": {"data": "\(Data("Invite".utf8).base64URLEncoded())"}},
+                                        \(calendarPart(ICSCorpus.google))]}]}
+                  \(ownCalendar ? ", " + calendarPart(ICSCorpus.outlook) : "")
+                ]
+              }
+            }
+            """
+            return try JSONDecoder().decode(GMessage.self, from: Data(json.utf8))
+        }
+        let forwardOnly = try message(ownCalendar: false)
+        XCTAssertNil(MessageParser.inlineCalendarData(in: forwardOnly))
+        XCTAssertFalse(MessageParser.parse(forwardOnly, accountId: "guest@example.org").1
+            .contains { AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) },
+            "no card whose bytes the re-download could not find")
+
+        let both = try message(ownCalendar: true)
+        let data = try XCTUnwrap(MessageParser.inlineCalendarData(in: both))
+        XCTAssertEqual(CalendarInvite.parse(data)?.uid,
+                       "040000008200E00074C5B7101A82E00800000000A0B1C2D3E4F5",
+                       "the message's own invite, not the forwarded one before it")
+        XCTAssertEqual(MessageParser.parse(both, accountId: "guest@example.org").1
+            .filter { AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) }.count, 1)
+    }
+
+    // MARK: - Ambiguous identity
+
+    /// Postie's rule (`ICalendarParser.swift`, bb09ec2): a VEVENT naming its
+    /// identity twice is not answered.
+    func testDuplicatedIdentityPropertyIsNotAnswerable() throws {
+        XCTAssertTrue(try one(ICSCorpus.google).isActionable)
+        for (property, ics) in ICSCorpus.duplicatedIdentity {
+            let invite = try one(ics)
+            XCTAssertFalse(invite.isActionable, property)
+            XCTAssertFalse(invite.replyIsSafe, property)
+        }
+    }
+
     // MARK: - Reply (iTIP REPLY)
 
     func testReplyCarriesWhatTheOrganizerMatchesOn() throws {

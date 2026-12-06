@@ -624,7 +624,50 @@ enum DemoSeed {
             }
         }
 
+        // An invitation and its update (DEC-156): the first card can no
+        // longer be answered, the second can. The oldest in the Inbox and
+        // read, so the rows above keep their places and counts.
+        for update in [false, true] {
+            add("t15", from: "Sam Ortiz <sam@example.org>",
+                subject: update ? "Updated invitation: Design sync" : "Invitation: Design sync",
+                snippet: update ? "This event has been changed: it now starts one hour later."
+                    : "You have been invited to Design sync.",
+                body: update ? "Design sync now starts one hour later.\n\nSam"
+                    : "Let's go through the new inbox layout together.\n\nSam",
+                hoursAgo: update ? 108 : 110, unread: false, attachment: true)
+        }
+
         return out
+    }
+
+    /// The ICS of demo t15's invitation (`sequence` 0) or its update (1,
+    /// one hour later): a Google-style REQUEST from the sender.
+    static func designSyncICS(sequence: Int) -> Data {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day = cal.startOfDay(for: AppClock.now.addingTimeInterval(3 * 86_400))
+        let start = day.addingTimeInterval(Double(9 + sequence) * 3600)
+        let lines = [
+            "BEGIN:VCALENDAR", "PRODID:-//Google Inc//Google Calendar 70.9054//EN",
+            "VERSION:2.0", "METHOD:REQUEST", "BEGIN:VEVENT",
+            "DTSTART:\(CalendarInvite.formatUTC(start))",
+            "DTEND:\(CalendarInvite.formatUTC(start.addingTimeInterval(3600)))",
+            "ORGANIZER;CN=Sam Ortiz:mailto:sam@example.org",
+            "UID:design-sync@example.org",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Alex Rivera:mailto:\(account)",
+            "SEQUENCE:\(sequence)", "STATUS:CONFIRMED", "SUMMARY:Design sync",
+            "LOCATION:Room 2", "END:VEVENT", "END:VCALENDAR",
+        ]
+        return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
+    }
+
+    /// The bytes behind a demo attachment: only t15's invitations have any.
+    static func attachmentData(_ attachment: AttachmentRow) -> Data? {
+        switch attachment.gmailAttachmentId {
+        case "demo-invite-0": return designSyncICS(sequence: 0)
+        case "demo-invite-1": return designSyncICS(sequence: 1)
+        default: return nil
+        }
     }
 
     /// The bare web address of demo t14 (a link only once the reading pane
@@ -664,6 +707,13 @@ enum DemoSeed {
     ]
 
     private static func attachments(for message: Message) -> [AttachmentRow] {
+        if message.threadId == "\(account):t15" {
+            let sequence = message.subject.hasPrefix("Updated") ? 1 : 0
+            return [AttachmentRow(id: nil, messageId: message.id,
+                                  gmailAttachmentId: "demo-invite-\(sequence)",
+                                  filename: "invite.ics", mimeType: "text/calendar",
+                                  size: designSyncICS(sequence: sequence).count)]
+        }
         guard message.threadId.hasPrefix("\(account):t13") else { return [] }
         return manyAttachmentFiles.enumerated().map { index, file in
             AttachmentRow(id: nil, messageId: message.id,

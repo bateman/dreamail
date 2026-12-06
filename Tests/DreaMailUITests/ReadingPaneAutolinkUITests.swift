@@ -30,7 +30,7 @@ final class ReadingPaneAutolinkUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// t14 is the oldest Inbox conversation, below the list's first screen.
+    /// t14 is near the bottom of the Inbox (only t15 is older), below the list's first screen.
     /// The wheel goes to a fixed point over the list (where t1 sits at
     /// launch), never to a row: a row scrolled out of view, or not yet laid
     /// out, has no hit point.
