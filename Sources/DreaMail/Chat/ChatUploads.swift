@@ -21,7 +21,7 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
     let contentType: String
     let size: Int
     /// The private copy; nil for a file past the limit (never copied).
-    let file: URL?
+    var file: URL?
     var state: State
 
     /// Images as the message shows them (C1's rule): a risky name is a file.

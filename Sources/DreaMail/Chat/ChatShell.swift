@@ -355,6 +355,33 @@ final class ChatShell {
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
         self.integration?.onForget = { [weak self] in self?.forget(accountId: $0) }
+        self.integration?.onRefusal = { [weak self] in self?.dropFiles(accountId: $0) }
+    }
+
+    /// Google refused the account (DEC-119): its files leave the Mac and
+    /// memory (uploads cancelled, copies deleted, uploaded references and
+    /// thumbnails dropped), but typed text, the chips' names and unsent
+    /// messages stay, as a draft does in Google Chat; reconnecting fixes the
+    /// account. A chip without its file cannot be sent and says why.
+    func dropFiles(accountId: String) {
+        let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        for (key, files) in uploads where mine(key) {
+            uploads[key] = files.map { file in
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+                images[Self.uploadKey(file.id)] = nil
+                var dropped = file
+                dropped.file = nil
+                dropped.state = .failed("Reconnect Google Chat in Settings, then attach it again")
+                return dropped
+            }
+        }
+        for (key, items) in outbox where mine(key) {
+            for item in items {
+                outboxRefs[item.id] = nil
+                for shown in item.attachments { images[Self.imageKey(item, shown)] = nil }
+            }
+        }
     }
 
     /// An account disconnected or removed: what the panel kept of it in
@@ -567,6 +594,12 @@ final class ChatShell {
 
     private func deliver(_ id: String, messageId: String) async {
         guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
+        // Its files were dropped (Google refused the account): never post the
+        // text without them.
+        if !item.attachments.isEmpty, outboxRefs[messageId] == nil, item.state != .sent {
+            if let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) { outbox[id]?[index].state = .failed }
+            return
+        }
         var sentName: String?
         let refs = outboxRefs[messageId] ?? []
         if let integration {

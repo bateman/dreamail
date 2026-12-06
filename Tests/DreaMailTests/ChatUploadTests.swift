@@ -260,6 +260,46 @@ final class ChatUploadTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: ChatUpload.directory.path))
     }
 
+    /// Google refusing the account drops the files, never the typed text
+    /// or the unsent messages; a message whose files went is not posted
+    /// without them.
+    func testRefusalDropsFilesButKeepsDraftsAndUnsentMessages() async throws {
+        let net = UploadNet()
+        net.failMessages = true
+        let shell = ChatShell(demo: true, demoTransport: net.transport)
+        try await paste(into: shell)
+        shell.drafts[ada] = "With a photo"
+        await shell.send(ada)
+        let unsent = try XCTUnwrap(shell.messages[ada]?.last)
+        XCTAssertEqual(unsent.state, .failed)
+        XCTAssertNotNil(shell.outboxRefs[unsent.id])
+
+        shell.drafts[ada] = "Still typing"
+        try await paste(into: shell)
+        let chip = try XCTUnwrap(shell.uploads[ada]?.first)
+        let copy = try XCTUnwrap(chip.file)
+
+        shell.dropFiles(accountId: ChatDemo.account)
+        XCTAssertEqual(shell.drafts[ada], "Still typing", "the typed text stays")
+        let kept = try XCTUnwrap(shell.uploads[ada]?.first)
+        XCTAssertEqual(kept.name, chip.name, "the chip stays, without its file")
+        XCTAssertNil(kept.file)
+        XCTAssertEqual(kept.state, .failed("Reconnect Google Chat in Settings, then attach it again"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path), "the copy is deleted")
+        XCTAssertNil(shell.images[ChatShell.uploadKey(chip.id)])
+        XCTAssertEqual(shell.messages[ada]?.last?.id, unsent.id, "the unsent message stays")
+        XCTAssertNil(shell.outboxRefs[unsent.id])
+        XCTAssertNil(shell.images[ChatShell.imageKey(unsent, unsent.attachments[0])])
+
+        net.failMessages = false
+        let creates = net.requests.filter { $0.url?.path.hasSuffix("/messages") == true }.count
+        await shell.retry(ada, messageId: unsent.id)
+        XCTAssertEqual(shell.messages[ada]?.last?.state, .failed, "not posted without its files")
+        XCTAssertEqual(net.requests.filter { $0.url?.path.hasSuffix("/messages") == true }.count, creates)
+        await shell.send(ada)
+        XCTAssertEqual(shell.drafts[ada], "Still typing", "a chip without its file holds Send")
+    }
+
     func testProgressIsReportedInStepsOf2Percent() {
         let delegate = ChatUploadDelegate { _ in }
         XCTAssertFalse(delegate.shouldReport(0.01))

@@ -106,6 +106,9 @@ final class ChatIntegration {
     /// The panel's memory of an account (drafts, unsent messages, who
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
+    /// Google refused the account: the panel drops its files (set by
+    /// `ChatShell`).
+    @ObservationIgnored var onRefusal: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
@@ -318,8 +321,8 @@ final class ChatIntegration {
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
             avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
-            // The panel's memory too: chips, their copies, unsent messages.
-            onForget?(accountId)
+            // The panel's files too; typed text stays (reconnecting fixes it).
+            onRefusal?(accountId)
             _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:
