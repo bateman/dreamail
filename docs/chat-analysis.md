@@ -498,7 +498,7 @@ Per account with Chat connected:
 
 | State | What is polled | Every |
 |---|---|---|
-| Chat panel open, app frontmost | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
+| Chat panel open, app frontmost, window visible | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
 | same | `spaces.list` (all pages), then read state and new messages for spaces whose `lastActiveTime` moved | 30 s |
 | App frontmost, Chat not on screen | `spaces.list` and changed spaces | 60 s (`PollCadence.active`) |
 | App in background | same | 180 s (`PollCadence.background`) |

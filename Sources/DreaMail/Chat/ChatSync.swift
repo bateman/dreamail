@@ -160,7 +160,8 @@ extension ChatIntegration {
                                                           lowPower: ctx.lowPower)
                     nextList = now().addingTimeInterval(ChatPolling.jittered(period,
                                                                              fraction: .random(in: -1...1)))
-                    nextOpen = now().addingTimeInterval(ChatPolling.openConversation)
+                    nextOpen = now().addingTimeInterval(ctx.lowPower ? ChatPolling.openConversationLowPower
+                                                                     : ChatPolling.openConversation)
                 } else if let open = ctx.openSpace,
                           let period = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
                                                                 lowPower: ctx.lowPower),

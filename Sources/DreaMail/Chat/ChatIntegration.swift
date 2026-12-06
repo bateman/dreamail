@@ -327,6 +327,11 @@ final class ChatIntegration {
             await reload()
         case .http(let code, _)? where code >= 500:
             skipRound(accountId)
+        case .http(let code, _)? where code >= 400:
+            // A request Google keeps refusing (400, 409…): named, and backed
+            // off, not sent again every 3 s.
+            failures[accountId] = Self.message(for: error)
+            skipRound(accountId)
         default:
             if error is CancellationError { break }
             if TransientNetworkError.isTransient(error) {

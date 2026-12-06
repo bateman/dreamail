@@ -181,14 +181,6 @@ enum ChatDemo {
         }
     }
 
-    /// The message that arrives in Ada's DM at its first poll, with
-    /// `-chatDemoIncoming YES` (UI tests); nil elsewhere.
-    static func incoming(_ id: String, now: Date) -> ChatMessageItem? {
-        guard id == account + "|spaces/demoAda" else { return nil }
-        return ChatMessageItem(id: "a6", senderName: "Ada", isOwn: false, senderUser: "users/demoAda", created: now,
-                               text: "Final numbers are in, thanks!")
-    }
-
     /// The demo's media resource names.
     static let mediaPrefix = "demo-media/"
 
