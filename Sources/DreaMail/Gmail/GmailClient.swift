@@ -146,6 +146,18 @@ struct GHistoryList: Decodable {
     let historyId: String?
 }
 
+/// The page tokens one listing has received. A token sent twice would make
+/// the listing loop forever: it stops with `repeatedPageToken`. Pure — tested.
+struct PageTokens {
+    private var seen = Set<String>()
+
+    /// `token`, or a throw when this listing already received it.
+    mutating func next(_ token: String?) throws -> String? {
+        if let token, !seen.insert(token).inserted { throw GmailError.repeatedPageToken }
+        return token
+    }
+}
+
 enum GmailError: LocalizedError {
     case http(Int, String)
     case historyExpired
@@ -154,6 +166,8 @@ enum GmailError: LocalizedError {
     /// Some message gets failed after retries (429/5xx/network). Caller must
     /// **not** advance historyId past this sync — replaying history is safe.
     case partialFetch(failedCount: Int)
+    /// A listing sent a page token it had already sent: paging would loop.
+    case repeatedPageToken
 
     var errorDescription: String? {
         switch self {
@@ -164,6 +178,8 @@ enum GmailError: LocalizedError {
             return "DreaMail couldn't read the saved sign-in for \(email) (Keychain error \(status)). Unlock your Mac and try syncing again."
         case .partialFetch(let n):
             return "Sync incomplete (\(n) messages still pending); will retry next pass."
+        case .repeatedPageToken:
+            return "Gmail sent the same page twice; the listing stopped and will be retried."
         }
     }
 
@@ -249,7 +265,8 @@ enum MessageFetchFailureKind: Equatable {
                 if code == 403, isRateLimitBody(body) { return .rateLimited }
                 if (500...599).contains(code) { return .retryable }
                 return .fatal
-            case .historyExpired, .noRefreshToken, .keychainUnavailable, .partialFetch:
+            case .historyExpired, .noRefreshToken, .keychainUnavailable, .partialFetch,
+                 .repeatedPageToken:
                 return .fatal
             }
         }
@@ -1207,12 +1224,13 @@ actor GmailClient {
         struct List: Decodable { let drafts: [GDraftRef]?; let nextPageToken: String? }
         var all: [GDraftRef] = []
         var pageToken: String?
+        var tokens = PageTokens()
         repeat {
             var q: [String: String] = ["maxResults": "100"]
             if let pageToken { q["pageToken"] = pageToken }
             let page: List = try await request("GET", "/drafts", query: q)
             all += page.drafts ?? []
-            pageToken = page.nextPageToken
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil
         return all
     }
