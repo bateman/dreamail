@@ -11,6 +11,9 @@ struct PeopleContact: Equatable, Sendable {
     /// `name` lowercased once, off the main thread (`ContactsStore.contacts`),
     /// so matching while typing does not lowercase every contact.
     var nameKey: String
+    /// Name and address, folded for case and diacritics once, for the
+    /// Contacts panel's search.
+    var searchKey: String
 
     init(name: String, email: String, source: ContactSource, starred: Bool, accountId: String = "") {
         self.name = name
@@ -19,6 +22,11 @@ struct PeopleContact: Equatable, Sendable {
         self.starred = starred
         self.accountId = accountId
         nameKey = name.lowercased()
+        searchKey = PeopleContact.fold(name + "\n" + email)
+    }
+
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }
 

@@ -21,18 +21,18 @@ enum ContactsPanelModel {
         var isEmpty: Bool { saved.isEmpty && other.isEmpty }
     }
 
-    /// "Contacts" (starred first, then by name) and "Other contacts" (by
-    /// name), for `accounts`. An address shows once: a saved contact hides
-    /// the same address among the others. Filtering is a substring match on
-    /// name and address, ignoring case and diacritics.
+    /// "Contacts" and "Other contacts" for `accounts`, from lists already in
+    /// `order` (`ContactsStore.contacts` sorts them once). An address shows
+    /// once: a saved contact hides the same address among the others.
+    /// Filtering is a substring match on name and address, ignoring case and
+    /// diacritics.
     static func sections(saved: [PeopleContact], other: [PeopleContact], accounts: Set<String>,
                          matching query: String) -> Sections {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = PeopleContact.fold(query.trimmingCharacters(in: .whitespaces))
         func rows(_ contacts: [PeopleContact], skipping seen: inout Set<String>) -> [ContactsPanelRow] {
             contacts.filter { accounts.contains($0.accountId) && matches($0, q) }
-                .sorted(by: order)
                 .compactMap { contact in
-                    guard seen.insert(contact.email).inserted else { return nil }
+                    guard seen.insert(contact.email.lowercased()).inserted else { return nil }
                     return ContactsPanelRow(accountId: contact.accountId, name: contact.name,
                                             email: contact.email, starred: contact.starred)
                 }
@@ -43,13 +43,11 @@ enum ContactsPanelModel {
     }
 
     private static func matches(_ contact: PeopleContact, _ q: String) -> Bool {
-        q.isEmpty || [contact.name, contact.email].contains {
-            $0.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
+        q.isEmpty || contact.searchKey.contains(q)
     }
 
     /// Starred, then named before unnamed, by name, by address.
-    private static func order(_ a: PeopleContact, _ b: PeopleContact) -> Bool {
+    static func order(_ a: PeopleContact, _ b: PeopleContact) -> Bool {
         if a.starred != b.starred { return a.starred }
         if a.name.isEmpty != b.name.isEmpty { return !a.name.isEmpty }
         let byName = a.name.localizedStandardCompare(b.name)

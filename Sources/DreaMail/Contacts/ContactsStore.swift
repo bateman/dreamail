@@ -97,14 +97,16 @@ enum ContactsStore {
         try account.update(db)
     }
 
-    /// Every cached contact, one entry per address.
+    /// Every cached contact, one entry per address, in the Contacts panel's
+    /// order (sorted once here, off the main thread).
     static func contacts(_ db: Database) throws -> [PeopleContact] {
-        try ContactRecord.fetchAll(db).flatMap { row in
+        let all = try ContactRecord.fetchAll(db).flatMap { row in
             row.addresses.split(separator: "\n").map {
                 PeopleContact(name: row.name, email: String($0), source: row.source, starred: row.starred,
                               accountId: row.accountId)
             }
         }
+        return all.sorted(by: ContactsPanelModel.order)
     }
 
     /// Disconnect and account removal: the account's row, and through it

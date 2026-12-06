@@ -3,17 +3,21 @@ import XCTest
 /// The Contacts panel's sections (K3): scope, order, filter, and the
 /// consent offer. Pure; no network.
 final class ContactsPanelTests: XCTestCase {
-    private let saved = [
+    private let saved = ContactsPanelTests.sorted([
         PeopleContact(name: "Robin", email: "robin@example.com", source: .saved, starred: false, accountId: "a@example.com"),
         PeopleContact(name: "Zoe", email: "zoe@example.com", source: .saved, starred: true, accountId: "a@example.com"),
         PeopleContact(name: "Émile", email: "emile@example.com", source: .saved, starred: false, accountId: "a@example.com"),
         PeopleContact(name: "", email: "noname@example.com", source: .saved, starred: false, accountId: "a@example.com"),
         PeopleContact(name: "Other Account", email: "oa@example.com", source: .saved, starred: false, accountId: "b@example.com"),
-    ]
-    private let other = [
+    ])
+    private let other = ContactsPanelTests.sorted([
         PeopleContact(name: "Olive", email: "olive@example.com", source: .other, starred: false, accountId: "a@example.com"),
         PeopleContact(name: "Robin Again", email: "robin@example.com", source: .other, starred: false, accountId: "a@example.com"),
-    ]
+    ])
+
+    private static func sorted(_ list: [PeopleContact]) -> [PeopleContact] {
+        list.sorted(by: ContactsPanelModel.order)
+    }
 
     func testStarredFirstThenNameThenUnnamedLast() {
         let s = ContactsPanelModel.sections(saved: saved, other: other, accounts: ["a@example.com"], matching: "")
@@ -42,6 +46,12 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertEqual(ContactsPanelModel.sections(saved: saved, other: other, accounts: accounts, matching: " olive@exa ")
             .other.map(\.email), ["olive@example.com"])
         XCTAssertTrue(ContactsPanelModel.sections(saved: saved, other: other, accounts: accounts, matching: "nobody").isEmpty)
+    }
+
+    func testDuplicateAddressesDifferingInCaseShowOnce() {
+        let a = [PeopleContact(name: "A", email: "x@example.com", source: .saved, starred: false, accountId: "a"),
+                 PeopleContact(name: "B", email: "X@example.com", source: .saved, starred: false, accountId: "a")]
+        XCTAssertEqual(ContactsPanelModel.sections(saved: a, other: [], accounts: ["a"], matching: "").saved.count, 1)
     }
 
     func testConnectTargetOnlyWithoutAConnectedAccount() {

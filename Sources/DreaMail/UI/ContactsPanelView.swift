@@ -131,6 +131,9 @@ struct ContactsPanelView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("contactsPanel.empty")
+        // No search field here: the panel itself owns Esc.
+        .onAppear { shell.hasFocus = true }
+        .onDisappear { shell.hasFocus = false }
     }
 
     @ViewBuilder

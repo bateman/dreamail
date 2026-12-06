@@ -1110,7 +1110,10 @@ struct ContentView: View {
         let host = CGSize(width: max(0, composeHostFrame.width - calendarComposeInset),
                           height: composeHostFrame.height)
         let frame = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: composeSpan)
-        return ContactsPanelView(shell: .shared, frame: frame, onExpand: { makeRoomForPanel() })
+        return ContactsPanelView(shell: .shared, frame: frame, onExpand: {
+            // No room to free (inline or full-screen compose): close, not a dead click.
+            makeRoomForPanel { ContactsPanelShell.shared.panelShown = false }
+        })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
             .transition(.move(edge: .bottom).combined(with: .opacity))
