@@ -335,6 +335,7 @@ enum ChatStore {
             try db.execute(sql: """
                 INSERT INTO googleChatAvatar (accountId, userName, url) VALUES (?, ?, ?)
                 ON CONFLICT(accountId, userName) DO UPDATE SET url = excluded.url
+                WHERE googleChatAvatar.url IS NOT excluded.url
                 """, arguments: [accountId, userName, url.absoluteString])
         }
     }
@@ -549,6 +550,7 @@ enum ChatStore {
                 kept.append(record)
             }
         }
+        let changesBefore = db.totalChangesCount
         let scope = ChatMessageRecord.filter(Column("accountId") == accountId && Column("spaceName") == space)
         _ = try scope.filter(deleted.contains(Column("name"))).deleteAll(db)
         // A full page covers back to its oldest message, deleted ones
@@ -559,11 +561,23 @@ enum ChatStore {
         var stale = scope.filter(!kept.map(\.name).contains(Column("name")))
         if let covered { stale = stale.filter(Column("created") >= covered) }
         _ = try stale.deleteAll(db)
-        for record in kept { try record.save(db) }
+        // Only rows that differ are written: the open conversation is read
+        // every 3 s and mostly brings back what is cached (DEC-152).
+        let cached = Dictionary(try scope.filter(kept.map(\.name).contains(Column("name"))).fetchAll(db)
+            .map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        // Compared as stored: a date read back can differ below the
+        // millisecond the column keeps.
+        for record in kept where try cached[record.name]?.databaseDictionary != record.databaseDictionary {
+            try record.save(db)
+        }
         try noteAvatars(db, accountId: accountId, users: messages.compactMap { message in
             message.deletionMetadata == nil && message.name.hasPrefix(space + "/messages/") ? message.sender : nil
         })
-        if pageSize >= ChatClient.cacheWindow || messages.count < pageSize {
+        // A short read that changed nothing leaves `reconciledAt` alone: at
+        // worst the daily reconciliation reads the window once more, and
+        // that read (`cacheWindow`) always counts.
+        let unchanged = db.totalChangesCount == changesBefore
+        if pageSize >= ChatClient.cacheWindow || (messages.count < pageSize && !unchanged) {
             try db.execute(sql: "UPDATE googleChatSpace SET reconciledAt = ? WHERE accountId = ? AND name = ?",
                            arguments: [at, accountId, space])
         }

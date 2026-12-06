@@ -46,7 +46,11 @@ extension MailStore {
             return ChatPollContext(
                 accountIds: self?.accounts.map(\.id).filter(ChatFeatures.isOffered(accountId:)) ?? [],
                 panelShown: shell.panelShown, openSpace: shell.openSpace,
-                appActive: NSApp?.isActive ?? true,
+                // Frontmost and on screen: a minimized or covered window, or
+                // the display asleep, stops the open conversation's 3 s reads.
+                appActive: (NSApp?.isActive ?? true)
+                    && (shell.panelWindow?.occlusionState.contains(.visible)
+                        ?? NSApp?.occlusionState.contains(.visible) ?? true),
                 lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                 offline: self?.isOffline ?? true)
         }
