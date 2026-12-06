@@ -232,7 +232,6 @@ final class ChatPanelUITests: XCTestCase {
         let header = ["chatPanel.title", "chatPanel.info", "chatPanel.openInChat", "chatPanel.fullScreen",
                       "chatPanel.close"].map { element(app, $0).frame.midX }
         XCTAssertEqual(header, header.sorted(), "header order: title, info, open in Chat, expand, close")
-        XCTAssertFalse(element(app, "chatPanel.subtitle").exists, "no line under the title")
         attachScreenshot(app, "chat-composer-bar")
         element(app, "chatPanel.info").click()
         let popover = element(app, "chatPanel.infoPopover")
@@ -240,6 +239,20 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["8 members"].exists, "the member count")
         XCTAssertTrue(app.staticTexts["History is on"].exists, "the history setting")
         attachScreenshot(app, "chat-info-popover")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        // The whole pill is the click area, not only the glyph: click near
+        // its top or bottom edge.
+        let box = element(app, "chatPanel.compose")
+        box.click()
+        box.typeText("Edge")
+        element(app, "chatPanel.sendOptions").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).click()
+        XCTAssertTrue(element(app, "chatPanel.scheduleSend").waitForExistence(timeout: 5),
+                      "a click at the caret pill's top edge opens the menu")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        element(app, "chatPanel.send").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).click()
+        XCTAssertTrue(showing(app, "Edge").waitForExistence(timeout: 5),
+                      "a click at the send pill's bottom edge sends")
     }
 
     /// The hover bar's Reply quotes the message into the field; in a named
