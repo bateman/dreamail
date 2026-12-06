@@ -676,6 +676,96 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  ui-test-ai:
+    name: UI tests with AI on
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      # As the other macOS jobs: 27.2 is what the owner builds with.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - name: Check the pinned Xcode
+        run: |
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::$DEVELOPER_DIR is not on this image; pick an Xcode it lists"
+            exit 1
+          }
+          xcodebuild -version
+          sw_vers
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
+
+      - name: Run the AI UI tests
+        # Under the job's limit: a hung test fails this step, not the
+        # whole job, so the failure diagnostics below still run.
+        timeout-minutes: 33
+        run: |
+          set -o pipefail
+          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
+          # stops the tests at once instead of after 30+ minutes.
+          bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true' EXIT
+          make ui-test UI_AI=1 WARNINGS_AS_ERRORS=1 \
+            UI_RESULT_BUNDLE="$RUNNER_TEMP/ui-tests.xcresult" \
+            2>&1 | tee "$RUNNER_TEMP/ui-tests.log"
+
+      - name: Check that every AI UI class ran
+        run: python3 .github/scripts/ui-shards.py check-ai "$RUNNER_TEMP/ui-tests.log"
+
+      # The scheme turns XCTest's automatic screen recording off; it wedged
+      # testmanagerd and hung every later test. Fails if a recording ran.
+      - name: Check that XCTest recorded no screen
+        run: bash .github/scripts/check-no-screen-recording.sh "$RUNNER_TEMP/ui-tests.xcresult"
+
+      - name: Check that no UI test skipped unexpectedly
+        run: python3 .github/scripts/check-test-skips.py "$RUNNER_TEMP/ui-tests.log"
+
+      # A preview of Help me write for review: the result bundle, with the
+      # screenshots the tests keep (XCTAttachment, keepAlways), also when the
+      # job passes. Fictional demo data only; seven days.
+      - name: Upload the AI screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-ai-screenshots
+          path: ${{ runner.temp }}/ui-tests.xcresult
+          retention-days: 7
+          if-no-files-found: warn
+
+      # As in `ui-test`: only on failure, seven days, the fictional demo
+      # inbox only, DreaMail* reports only.
+      - name: Collect DreaMail crash and hang reports
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-failure/DiagnosticReports"
+          for dir in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            [ -d "$dir" ] || continue
+            find "$dir" -maxdepth 2 -type f -name 'DreaMail*' \
+              -exec cp {} "$RUNNER_TEMP/ui-failure/DiagnosticReports/" \; 2>/dev/null || true
+          done
+          if [ -d "$RUNNER_TEMP/ui-tests.xcresult" ]; then
+            mv "$RUNNER_TEMP/ui-tests.xcresult" "$RUNNER_TEMP/ui-failure/"
+          fi
+          echo "$(find "$RUNNER_TEMP/ui-failure/DiagnosticReports" -type f | wc -l | tr -d ' ') report(s) collected"
+
+      - name: Upload the failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-failure-chat
+          path: ${{ runner.temp }}/ui-failure
+          retention-days: 7
+          if-no-files-found: warn
+
   # The one check main's ruleset requires, under a name that never changes:
   # a matrix shard that is skipped reports its unexpanded name, so the
   # shards themselves cannot be required. It runs whatever happened above
@@ -683,7 +773,7 @@ jobs:
   # A failed, cancelled or timed-out job fails it.
   ci-result:
     name: CI result
-    needs: [workflow-hardening, shared-docs, changes, test, stop-on-unit-failure, ui-test, ui-test-calendar, ui-test-chat]
+    needs: [workflow-hardening, shared-docs, changes, test, stop-on-unit-failure, ui-test, ui-test-calendar, ui-test-chat, ui-test-ai]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
