@@ -900,9 +900,14 @@ final class ChatConnectTests: XCTestCase {
         try h.connectedAccount()
         try h.seedSpace()
         h.net.respond = { _, _ in (403, #"{"error":{"status":"PERMISSION_DENIED"}}"#, [:]) }
+        var forgot: [String] = [], dropped: [String] = []
+        h.chat.onForget = { forgot.append($0) }
+        h.chat.onRefusal = { dropped.append($0) }
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.chat.status(for: Self.account), .unavailable("PERMISSION_DENIED"))
         XCTAssertEqual(try h.count("googleChatSpace"), 0)
+        XCTAssertEqual(dropped, [Self.account], "the panel drops the account's files")
+        XCTAssertEqual(forgot, [], "but keeps its drafts and unsent messages")
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "no retry after Google refused the account")
     }
