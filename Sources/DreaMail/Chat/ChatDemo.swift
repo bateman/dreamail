@@ -82,7 +82,7 @@ enum ChatDemo {
     static let photoColor: (CGFloat, CGFloat, CGFloat) = (0.85, 0.25, 0.60)
 
     /// A head and shoulders on a flat color, 64 px.
-    private static func portrait(_ color: (CGFloat, CGFloat, CGFloat)) -> Data? {
+    static func portrait(_ color: (CGFloat, CGFloat, CGFloat)) -> Data? {
         let side = 64
         guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,

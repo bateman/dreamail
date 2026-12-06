@@ -34,6 +34,8 @@ final class ContactsIntegration {
         var refresh: ContactsTokenSource.Refresh
         /// Deletes the account's Contacts refresh token; the Keychain status.
         var deleteRefreshToken: @Sendable (_ accountId: String) -> OSStatus
+        /// Contacts' photos (DEC-161); the demo serves drawn ones.
+        var photoTransport: AccountPhotoTransport = .live
 
         static let live = Dependencies(
             database: { AppDatabase.shared.dbPool },
@@ -54,6 +56,8 @@ final class ContactsIntegration {
     /// The cached contacts of every connected account.
     private(set) var saved: [PeopleContact] = []
     private(set) var other: [PeopleContact] = []
+    /// Their photos, fetched for the people shown.
+    let photos: ContactPhotos
 
     let deps: Dependencies
     let now: @MainActor () -> Date
@@ -73,6 +77,7 @@ final class ContactsIntegration {
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
         deps = dependencies
         self.now = now
+        photos = ContactPhotos(database: dependencies.database, transport: dependencies.photoTransport, now: now)
     }
 
     func status(for accountId: String) -> ContactsAccountStatus {
@@ -82,13 +87,16 @@ final class ContactsIntegration {
 
     /// The grants and the cached contacts, from the database.
     func reload() async {
+        let decoded = Set(photos.images.keys)
         let read = try? await deps.database().read { db in
-            (try ContactsStore.grants(db), try ContactsStore.contacts(db))
+            (try ContactsStore.grants(db), try ContactsStore.contacts(db),
+             try ContactPhotoStore.sources(db, decoded: decoded))
         }
         guard let read else { return }
         grants = read.0
         saved = read.1.filter { $0.source == .saved }
         other = read.1.filter { $0.source == .other }
+        photos.load(read.2.sources, images: read.2.images)
     }
 
     /// The separate Contacts consent in the browser, on an explicit user

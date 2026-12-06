@@ -419,7 +419,7 @@ enum DemoSeed {
                  listUnsubscribePost: String? = nil,
                  to: String? = nil, cc: String = "", bcc: String = "", deliveredTo: String? = nil,
                  html: String? = nil, sent: Bool = false, trashed: Bool = false,
-                 draft: Bool = false) {
+                 draft: Bool = false, dmarcPass: String? = nil) {
             // The user's own reply is in Sent, not the Inbox; a deleted
             // message is in the Trash only; a draft in Drafts only.
             var labels = (draft ? ["DRAFT"] : trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
@@ -444,6 +444,9 @@ enum DemoSeed {
                 labelIds: labels.joined(separator: " "),
                 isUnread: unread,
                 hasAttachment: attachment,
+                // A DMARC pass for `dmarcPass` (DEC-161: contact photos).
+                senderAuth: dmarcPass == nil ? nil : true,
+                senderAuthDomain: dmarcPass,
                 listUnsubscribe: listUnsubscribe,
                 listUnsubscribePost: listUnsubscribePost,
                 deliveredTo: deliveredTo))
@@ -547,7 +550,7 @@ enum DemoSeed {
             subject: "Garden plot rota",
             snippet: "Here is the watering rota for the next four weeks. Swap with anyone you like, just tell the group.",
             body: "Hi all,\n\nHere is the watering rota for the next four weeks. Swap with anyone you like, just tell the group.\n\nSam",
-            hoursAgo: 72, unread: false)
+            hoursAgo: 72, unread: false, dmarcPass: "example.com")
         add("t11", from: "Sam Taylor <sam@example.com>",
             subject: "Re: Garden plot rota",
             snippet: "Small change: the tap by the shed is off until Friday, please use the one by the gate.",
@@ -557,7 +560,7 @@ enum DemoSeed {
             subject: "Re: Garden plot rota",
             snippet: "Thanks everyone, the rota is settled. See you at the plot on Saturday morning.",
             body: "Thanks everyone, the rota is settled.\n\nSee you at the plot on Saturday morning.\n\nSam",
-            hoursAgo: 64, unread: false)
+            hoursAgo: 64, unread: false, dmarcPass: "example.com")
 
         // A draft saved in Gmail web: Gmail wrote its text part from the
         // HTML (`*bold*`, a link as `label <url>`), and its HTML carries the
