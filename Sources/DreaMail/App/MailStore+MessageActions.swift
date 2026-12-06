@@ -189,7 +189,7 @@ extension MailStore {
                     throw CocoaError(.fileWriteNoPermission)
                 }
                 try data.write(to: destination, options: .atomic)
-                Self.markQuarantined(destination)
+                AttachmentCache.markQuarantined(destination)
                 NSWorkspace.shared.activateFileViewerSelecting([destination])
             } catch {
                 lastError = "Couldn't download the message: \(error.localizedDescription)"

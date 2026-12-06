@@ -19,6 +19,8 @@ enum ChatError: LocalizedError, Equatable {
     /// the body (it can repeat names of people and spaces).
     case http(Int, reason: String?)
     case badResponse
+    /// An attachment past the size this Mac downloads.
+    case tooLarge
 
     var errorDescription: String? {
         switch self {
@@ -37,6 +39,7 @@ enum ChatError: LocalizedError, Equatable {
         case .http(let code, let reason):
             return "Google Chat error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Chat sent a response DreaMail could not read."
+        case .tooLarge: return "This attachment is too large to open in DreaMail. Open it in Google Chat."
         }
     }
 
@@ -90,10 +93,31 @@ struct ChatTransport: Sendable {
 
     /// Google's shared ephemeral session: no disk cache, no cookies.
     /// Private: the only way to it is `live`, behind the switch.
-    private static let session = ChatTransport { try await GoogleHTTP.session.data(for: $0) }
+    /// Every request carries the account's token: a redirect off Google
+    /// Chat's host is refused (`ChatRedirectGuard`), never followed.
+    private static let session = ChatTransport {
+        try await GoogleHTTP.session.data(for: $0, delegate: ChatRedirectGuard.shared)
+    }
 
     /// What the app uses: the session behind the build's switch.
     static let live = gated(enabled: ChatFeatures.isEnabled, session)
+}
+
+/// Follows a redirect only to https on `chat.googleapis.com`: URLSession
+/// would otherwise carry the `Authorization` header to the new host. A
+/// refused redirect returns the 3xx answer, which the client treats as a
+/// failure.
+final class ChatRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = ChatRedirectGuard()
+
+    static func allows(_ url: URL?) -> Bool {
+        url?.scheme == "https" && url?.host == ChatClient.host && url?.port == nil && url?.user == nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(Self.allows(request.url) ? request : nil)
+    }
 }
 
 // MARK: - Access tokens
@@ -240,6 +264,8 @@ struct GChatMessage: Decodable, Sendable {
     let annotations: [Annotation]?
     let attachment: [Attachment]?
     let cardsV2: [Card]?
+    /// GIFs from Google Chat's picker: the URL that hosts each.
+    var attachedGifs: [Gif]? = nil
     /// Present when the message was deleted (`showDeleted`).
     let deletionMetadata: Deletion?
     /// Each emoji's count; never who reacted, nor whether the user did.
@@ -264,8 +290,26 @@ struct GChatMessage: Decodable, Sendable {
     struct Mention: Decodable, Sendable {
         let user: GChatUser?
     }
+    /// spaces.messages.attachments: `attachmentDataRef` (uploaded content,
+    /// read with media.download) and `driveDataRef` exclude each other.
+    /// `thumbnailUri` and `downloadUri` are for people in a browser and are
+    /// never fetched (Google: apps "shouldn't use this URL").
     struct Attachment: Decodable, Sendable {
         let contentName: String?
+        var contentType: String? = nil
+        /// `UPLOADED_CONTENT` or `DRIVE_FILE`.
+        var source: String? = nil
+        var attachmentDataRef: DataRef? = nil
+        var driveDataRef: DriveRef? = nil
+    }
+    struct DataRef: Decodable, Sendable {
+        let resourceName: String?
+    }
+    struct DriveRef: Decodable, Sendable {
+        let driveFileId: String?
+    }
+    struct Gif: Decodable, Sendable {
+        let uri: String?
     }
     /// Only its presence is used.
     struct Card: Decodable, Sendable {}
@@ -506,29 +550,80 @@ actor ChatClient {
                 && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
     }
 
+    // MARK: Media
+
+    /// The bytes of an uploaded attachment (media.download), at most
+    /// `maxBytes`: more is `tooLarge`.
+    func media(resourceName: String, maxBytes: Int) async throws -> Data {
+        guard grant.canReadMessages else { throw ChatError.notGranted }
+        let request = try Self.mediaRequest(resourceName: resourceName, maxBytes: maxBytes)
+        let (data, response) = try await sendRaw(request)
+        return try Self.mediaBody(data, response: response, maxBytes: maxBytes)
+    }
+
+    /// `GET /v1/media/{resourceName}?alt=media` for the first `maxBytes + 1`
+    /// bytes only (`Range`): a larger file is never read whole. Without the
+    /// token (`sendRaw` adds it). Refuses a name that is not an opaque path
+    /// of ASCII letters, digits and `-_.~=+/` without empty, `.` or `..`
+    /// segments.
+    static func mediaRequest(resourceName: String, maxBytes: Int) throws -> URLRequest {
+        let segments = resourceName.split(separator: "/", omittingEmptySubsequences: false)
+        guard maxBytes > 0, (1...2048).contains(resourceName.count),
+              segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              resourceName.unicodeScalars.allSatisfy({ $0.isASCII
+                  && (CharacterSet.alphanumerics.contains($0) || "-_.~=+/".unicodeScalars.contains($0)) })
+        else { throw ChatError.badResponse }
+        var allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        allowed.insert(charactersIn: "-_.~/")
+        guard let encoded = resourceName.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            throw ChatError.badResponse
+        }
+        var request = URLRequest(url: try url(path: "/media/" + encoded, query: ["alt": "media"]))
+        request.httpMethod = "GET"
+        request.setValue("bytes=0-\(maxBytes)", forHTTPHeaderField: "Range")
+        return request
+    }
+
+    /// A media answer's body: 200 or 206, never past `maxBytes`.
+    static func mediaBody(_ data: Data, response: URLResponse, maxBytes: Int) throws -> Data {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 || status == 206 else { throw ChatError.badResponse }
+        guard data.count <= maxBytes else { throw ChatError.tooLarge }
+        return data
+    }
+
     // MARK: Requests
+
+    static let host = "chat.googleapis.com"
 
     private func send<T: Decodable>(_ method: String, _ path: String, query: [String: String],
                                     body: Data? = nil) async throws -> T {
+        var request = URLRequest(url: try Self.url(path: path, query: query))
+        request.httpMethod = method
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, _) = try await sendRaw(request)
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw ChatError.badResponse
+        }
+    }
+
+    /// `base` with the account's token, sent again once after a 401. The
+    /// token goes only to Google Chat's own host, over https.
+    private func sendRaw(_ base: URLRequest) async throws -> (Data, URLResponse) {
+        guard base.url?.scheme == "https", base.url?.host == Self.host else { throw ChatError.badResponse }
         var refreshedAfter401 = false
         while true {
-            var request = URLRequest(url: try Self.url(path: path, query: query))
-            request.httpMethod = method
-            if let body {
-                request.httpBody = body
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            }
+            var request = base
             request.setValue("Bearer \(try await tokens.token())", forHTTPHeaderField: "Authorization")
             let (data, response) = try await transport.data(request)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
-            if (200..<300).contains(status) {
-                do {
-                    return try JSONDecoder().decode(T.self, from: data)
-                } catch {
-                    throw ChatError.badResponse
-                }
-            }
+            if (200..<300).contains(status) { return (data, response) }
             if status == 401, !refreshedAfter401 {
                 await tokens.expire()
                 refreshedAfter401 = true
