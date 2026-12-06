@@ -183,6 +183,8 @@ struct AccountRail: View {
             Rectangle()
                 .fill(AccountRailPalette.glyph.opacity(0.15))
                 .frame(width: Self.avatarSize, height: 1)
+            // Above Chat: the Google contacts, read-only (K3).
+            if !store.accounts.isEmpty { ContactsRailButton() }
             // Directly above the gear (DEC-118); absent with the switch off.
             if ChatShell.railShown(enabled: ChatFeatures.isEnabled, demo: store.demoMode,
                                    accountIds: store.accounts.map(\.id)) {
