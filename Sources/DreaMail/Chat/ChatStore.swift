@@ -118,6 +118,26 @@ struct ChatAvatarRecord: Codable, FetchableRecord, PersistableRecord, Equatable,
     var lastAttemptFailed = false
 }
 
+/// A linked page's preview (v95, DEC-147), by account and normalized URL;
+/// a row without a title remembers that the page has none. Cascades with
+/// the Chat account row; the hourly purge drops rows past
+/// `ChatLinkPreviews.lifetime`.
+struct ChatLinkPreviewRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
+    static let databaseTableName = "googleChatLinkPreview"
+    var accountId: String
+    var url: String
+    var fetchedAt: Date
+    var title: String?
+    var siteName: String?
+    var summary: String?
+    var imageData: Data?
+    var byteCount: Int
+
+    var preview: ChatLinkPreview? {
+        title.map { ChatLinkPreview(siteName: siteName ?? "", title: $0, summary: summary, image: imageData) }
+    }
+}
+
 enum ChatStore {
     /// DEC-119: the newest 200 messages per conversation, at most 30 days,
     /// 24 hours where the history is off.
@@ -232,6 +252,50 @@ enum ChatStore {
             t.column("lastAttemptFailed", .boolean).notNull().defaults(to: false)
             t.primaryKey(["accountId", "userName"])
         }
+    }
+
+    /// v95: linked pages' previews (`ChatLinkPreviewRecord`).
+    static func addLinkPreviews(_ db: Database) throws {
+        try db.create(table: ChatLinkPreviewRecord.databaseTableName) { t in
+            t.column("accountId", .text).notNull()
+                .references(ChatAccountRecord.databaseTableName, onDelete: .cascade)
+            t.column("url", .text).notNull()
+            t.column("fetchedAt", .datetime).notNull()
+            t.column("title", .text)
+            t.column("siteName", .text)
+            t.column("summary", .text)
+            t.column("byteCount", .integer).notNull()
+            t.column("imageData", .blob)
+            t.primaryKey(["accountId", "url"])
+        }
+    }
+
+    // MARK: Link previews
+
+    /// The stored preview of `url` (or its "no preview"), while fresh.
+    static func linkPreview(_ db: Database, accountId: String, url: String, now: Date) throws -> ChatLinkPreviewRecord? {
+        try ChatLinkPreviewRecord.filter(Column("accountId") == accountId && Column("url") == url
+                                         && Column("fetchedAt") >= now.addingTimeInterval(-ChatLinkPreviews.lifetime))
+            .fetchOne(db)
+    }
+
+    /// Keeps a preview (nil: the page has none) for a connected account,
+    /// then drops the oldest past the budget.
+    static func saveLinkPreview(_ db: Database, accountId: String, url: String, preview: ChatLinkPreview?,
+                                at: Date, budget: Int = ChatLinkPreviews.budgetBytes) throws {
+        guard try ChatAccountRecord.exists(db, key: accountId) else { return }
+        let bytes = (preview?.image?.count ?? 0) + url.utf8.count + (preview?.title.utf8.count ?? 0)
+            + (preview?.siteName.utf8.count ?? 0) + (preview?.summary?.utf8.count ?? 0)
+        try ChatLinkPreviewRecord(accountId: accountId, url: url, fetchedAt: at, title: preview?.title,
+                                  siteName: preview?.siteName, summary: preview?.summary,
+                                  imageData: preview?.image, byteCount: bytes).save(db)
+        try db.execute(sql: """
+            DELETE FROM googleChatLinkPreview WHERE rowid IN (
+                SELECT rowid FROM (
+                    SELECT rowid, SUM(byteCount) OVER (ORDER BY fetchedAt DESC, rowid DESC) AS total
+                    FROM googleChatLinkPreview)
+                WHERE total > ?)
+            """, arguments: [budget])
     }
 
     // MARK: Photos
@@ -360,6 +424,7 @@ enum ChatStore {
     static func wipe(_ db: Database, accountId: String) throws {
         _ = try ChatSpaceRecord.filter(Column("accountId") == accountId).deleteAll(db)
         _ = try ChatAvatarRecord.filter(Column("accountId") == accountId).deleteAll(db)
+        _ = try ChatLinkPreviewRecord.filter(Column("accountId") == accountId).deleteAll(db)
     }
 
     static func markPolled(_ db: Database, accountId: String, at: Date) throws {
@@ -557,6 +622,8 @@ enum ChatStore {
             DELETE FROM googleChatSpace
             WHERE accountId IN (SELECT accountId FROM googleChatAccount WHERE lostAt < ?)
             """, arguments: [now.addingTimeInterval(-lostGrantLifetime)])
+        try db.execute(sql: "DELETE FROM googleChatLinkPreview WHERE fetchedAt < ?",
+                       arguments: [now.addingTimeInterval(-ChatLinkPreviews.lifetime)])
         // Photos of people no cached member row or message names any more.
         try db.execute(sql: """
             DELETE FROM googleChatAvatar

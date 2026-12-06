@@ -481,6 +481,7 @@ private struct ChatPanelMessageRow: View {
     let onRetry: () -> Void
     @Environment(MailStore.self) private var store
     @State private var hovering = false
+    @AppStorage(ChatLinkPreviews.enabledKey) private var linkPreviewsOn = true
 
     /// The emoji picker of this message is open. Through the mail
     /// reaction picker's state (`MailStore.reactionPickerMessageId`), so the
@@ -516,6 +517,10 @@ private struct ChatPanelMessageRow: View {
                 if !shownImages.isEmpty { imageGrid(shownImages) }
                 ForEach(message.attachments.filter { !$0.isImage }, id: \.self) { fileCard($0) }
                 ForEach(message.richLinks, id: \.uri) { richLink($0) }
+                if linkPreviewsOn, message.state == .sent,
+                   let link = ChatLinkPreviews.link(in: blocks, richLinks: message.richLinks) {
+                    linkPreview(link)
+                }
                 if !reactions.isEmpty { chips(reactions) }
                 if message.state == .failed {
                     Button("Retry", action: onRetry)
@@ -581,6 +586,53 @@ private struct ChatPanelMessageRow: View {
             .accessibilityLabel("\(link.kind.title), \(shown.text)")
             .accessibilityIdentifier("chatPanel.richLink.\(link.kind.rawValue)")
         }
+    }
+
+    /// A linked page's card, as Google Chat web's: the site, the title, a
+    /// short description and the image; a click opens the link. Loaded
+    /// when the row shows (DEC-147); nothing until there is a preview.
+    private func linkPreview(_ url: String) -> some View {
+        let shown = shell.linkPreviews[ChatShell.linkPreviewKey(accountId: accountId, url: url)]
+        return Group {
+            if let shown, let target = ChatLinkRule.display(url: url, text: nil)?.url {
+                Link(destination: target) {
+                    HStack(alignment: .top, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(shown.preview.siteName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(shown.preview.title).font(.callout.weight(.semibold))
+                                .foregroundStyle(Color.accentColor).lineLimit(2)
+                            if let summary = shown.preview.summary {
+                                Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if let image = shown.image {
+                            Color.clear.frame(width: 64, height: 64)
+                                .overlay(Image(nsImage: image).resizable().scaledToFill())
+                                .clipShape(RoundedRectangle(cornerRadius: PMRadius.sm))
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .padding(10)
+                    .frame(maxWidth: 360, alignment: .leading)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .help(target.absoluteString)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([shown.preview.title, shown.preview.siteName, shown.preview.summary]
+                    .compactMap { $0 }.joined(separator: ", "))
+                .accessibilityValue(shown.image == nil ? "" : "With image")
+                .accessibilityAddTraits(.isLink)
+                .accessibilityIdentifier("chatPanel.linkPreview")
+            } else {
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        .task(id: "\(url)|\(shown == nil)") { await shell.loadLinkPreview(url, in: spaceId) }
     }
 
     /// Images as Google Chat web shows them: one alone, larger; more in a

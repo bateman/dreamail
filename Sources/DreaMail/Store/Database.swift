@@ -3254,6 +3254,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v93") { db in
             try ChatStore.addAvatars(db)
         }
+        // v95: linked web pages' previews, keyed by account and URL
+        // (DEC-147). v94 is the contacts branch's (K2).
+        m.registerMigration("v95") { db in
+            try ChatStore.addLinkPreviews(db)
+        }
         return m
     }
 }

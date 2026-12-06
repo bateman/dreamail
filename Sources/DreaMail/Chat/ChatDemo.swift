@@ -151,6 +151,9 @@ enum ChatDemo {
             key("spaces/demoGarden"): [
                 ChatMessageItem(id: "g1", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(40),
                                 text: "", placeholder: "Message with a card"),
+                // A link whose preview card comes from `linkTransport`.
+                ChatMessageItem(id: "g3", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(35),
+                                text: "Route for Saturday's walk: \(Self.linkPage)"),
                 ChatMessageItem(id: "g2", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(30),
                                 text: "@You can you bring the seeds?"),
             ],
@@ -224,6 +227,39 @@ enum ChatDemo {
         ctx.closePDF()
         return out as Data
     }
+
+    /// The demo's linked page, and what its fake site serves (DEC-147).
+    static let linkPage = "https://trails.example.org/lake-loop"
+    static let linkImage = "https://trails.example.org/images/lake-loop.png"
+    /// The image's green: the UI test finds it in the card.
+    static let linkImageSky: (CGFloat, CGFloat, CGFloat) = (0.45, 0.85, 0.35)
+
+    /// The fake web for link previews: the page (its image relative, so
+    /// it is resolved as a real one) and the image, drawn here; 404 for
+    /// anything else. Every name "resolves" to a public address. Never the
+    /// network.
+    static let linkTransport = RemoteImageTransport(fetch: { request, _ in
+        let url = request.url ?? URL(string: linkPage)!
+        func reply(_ status: Int, _ type: String, _ body: Data?) -> (Data, URLResponse) {
+            (body ?? Data(), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                             headerFields: ["Content-Type": type])!)
+        }
+        switch url.absoluteString {
+        case linkPage:
+            return reply(200, "text/html; charset=utf-8", Data("""
+                <!doctype html><html><head><title>Lake Loop | Example Trails</title>
+                <meta property="og:site_name" content="Example Trails">
+                <meta property="og:title" content="Lake Loop &amp; Ridge Trail">
+                <meta property="og:description" content="An easy 8 km walk around the lake, with a view from the ridge.">
+                <meta property="og:image" content="/images/lake-loop.png">
+                </head><body><h1>Lake Loop</h1></body></html>
+                """.utf8))
+        case linkImage:
+            return reply(200, "image/png", png(sky: linkImageSky, land: (0.15, 0.45, 0.20)))
+        default:
+            return reply(404, "text/html", nil)
+        }
+    }, resolve: { _ in [[93, 184, 216, 34]] })
 
     /// Who reacted to the demo's messages, by message id.
     static let reactors: [String: [(emoji: String, names: [String])]] = [
