@@ -146,6 +146,18 @@ struct GHistoryList: Decodable {
     let historyId: String?
 }
 
+/// The page tokens one listing has received. A token sent twice would make
+/// the listing loop forever: it stops with `repeatedPageToken`. Pure — tested.
+struct PageTokens {
+    private var seen = Set<String>()
+
+    /// `token`, or a throw when this listing already received it.
+    mutating func next(_ token: String?) throws -> String? {
+        if let token, !seen.insert(token).inserted { throw GmailError.repeatedPageToken }
+        return token
+    }
+}
+
 enum GmailError: LocalizedError {
     case http(Int, String)
     case historyExpired
@@ -1212,16 +1224,13 @@ actor GmailClient {
         struct List: Decodable { let drafts: [GDraftRef]?; let nextPageToken: String? }
         var all: [GDraftRef] = []
         var pageToken: String?
-        var seenTokens = Set<String>()
+        var tokens = PageTokens()
         repeat {
             var q: [String: String] = ["maxResults": "100"]
             if let pageToken { q["pageToken"] = pageToken }
             let page: List = try await request("GET", "/drafts", query: q)
             all += page.drafts ?? []
-            pageToken = page.nextPageToken
-            if let pageToken, !seenTokens.insert(pageToken).inserted {
-                throw GmailError.repeatedPageToken
-            }
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil
         return all
     }

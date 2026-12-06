@@ -257,19 +257,53 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertFalse(SyncEngine.acceptsHistoryId("999", over: "1000"))
     }
 
-    /// A rejected id keeps the old checkpoint, and the pass still applies
-    /// the records it read.
+    /// A rejected id is not adopted and the pass still applies the records
+    /// it read. The checkpoint is then the last record read (when that is
+    /// newer), else the one the pass started from.
     func testRejectedHistoryIdKeepsCheckpointAndPassGoesOn() async throws {
-        for (received, expected) in [("abc", "100"), ("99", "100"), ("100", "100"), ("101", "101")] {
+        let cases = [("abc", "100", "100"), ("99", "100", "100"), ("100", "100", "100"),
+                     ("101", "100", "101"), ("abc", "150", "150"), ("99", "150", "150")]
+        for (received, record, expected) in cases {
+            let label = "received \(received), record \(record)"
             cleanUp()
             try setUpWithError()
             try seed(historyId: "100")
             SyncStubProtocol.state.route(
                 "GET /history",
-                .json(#"{"history":[\#(starred("m1", record: "100"))],"historyId":"\#(received)"}"#))
+                .json(#"{"history":[\#(starred("m1", record: record))],"historyId":"\#(received)"}"#))
             _ = try await engine().syncNow()
-            XCTAssertEqual(try storedHistoryId(), expected, "received \(received)")
-            XCTAssertTrue(try labelIds("m1")?.contains("STARRED") == true, "received \(received)")
+            XCTAssertEqual(try storedHistoryId(), expected, label)
+            XCTAssertTrue(try labelIds("m1")?.contains("STARRED") == true, label)
+        }
+    }
+
+    /// Two slices: the first is committed at its last record; a rejected
+    /// page id then must not take the checkpoint back to where it started.
+    func testRejectedHistoryIdAfterSliceCommitKeepsLastRecord() async throws {
+        let count = SyncEngine.historySliceMessages + 1
+        let ids = (0..<count).map { "m\($0)" }
+        try seed(historyId: "100", messages: ids)
+        let records = ids.enumerated().map { starred($1, record: String(101 + $0)) }
+        SyncStubProtocol.state.route(
+            "GET /history",
+            .json(#"{"history":[\#(records.joined(separator: ","))],"historyId":"abc"}"#))
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try storedHistoryId(), String(100 + count))
+        XCTAssertTrue(try labelIds(ids.last!)?.contains("STARRED") == true)
+    }
+
+    // MARK: - A8 for every listing (shared guard)
+
+    func testPageTokensStopOnAnyRepeat() throws {
+        var tokens = PageTokens()
+        XCTAssertNil(try tokens.next(nil))
+        XCTAssertEqual(try tokens.next("p1"), "p1")
+        XCTAssertEqual(try tokens.next("p2"), "p2")
+        XCTAssertNil(try tokens.next(nil), "the last page")
+        XCTAssertThrowsError(try tokens.next("p1")) { error in
+            guard case GmailError.repeatedPageToken = error else {
+                return XCTFail("unexpected \(error)")
+            }
         }
     }
 }

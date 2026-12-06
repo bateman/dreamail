@@ -949,6 +949,7 @@ actor SyncEngine {
         -> (ids: Set<String>, complete: Bool) {
         var result = Set<String>()
         var pageToken: String?
+        var tokens = PageTokens()
         var listed = 0
         repeat {
             // Ids only — no per-page downloads — so the largest page Gmail
@@ -960,7 +961,7 @@ actor SyncEngine {
             let ids = (page.messages ?? []).map(\.id)
             result.formUnion(ids)
             listed += ids.count
-            pageToken = page.nextPageToken
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil && listed < limit
         return (result, pageToken == nil)
     }
@@ -1301,6 +1302,7 @@ actor SyncEngine {
             var writeBuffer: [PendingUpsert] = []
             writeBuffer.reserveCapacity(Self.writeChunkSize)
             var pageToken: String?
+            var tokens = PageTokens()
             var fetched = 0
             var retryExhausted = 0
             var listedGmailIds = Set<String>()
@@ -1372,7 +1374,7 @@ actor SyncEngine {
                     // advancing through them would strand this page forever.
                     pageToken = nil
                 } else {
-                    pageToken = page.nextPageToken
+                    pageToken = try tokens.next(page.nextPageToken)
                     reachedLastPage = page.nextPageToken == nil
                 }
             } while pageToken != nil && !cap.reached
@@ -1550,6 +1552,7 @@ actor SyncEngine {
 
         for query in queries {
             var pageToken: String?
+            var tokens = PageTokens()
             var listed = 0
             repeat {
                 // Most listed ids already have their attachments, so this
@@ -1582,7 +1585,7 @@ actor SyncEngine {
                     repaired += report.messages.count
                     progress?("\(label) \(repaired) messages…")
                 }
-                pageToken = page.nextPageToken
+                pageToken = try tokens.next(page.nextPageToken)
                 if listed >= limit && pageToken != nil {
                     // Hit the listed-id cap with more pages remaining — do not
                     // claim the pass finished cleanly.
@@ -1610,7 +1613,7 @@ actor SyncEngine {
         commitSlice: ((String) async throws -> Void)? = nil
     ) async throws -> String {
         var pageToken: String?
-        var seenTokens = Set<String>()
+        var tokens = PageTokens()
         var latest = historyId
         var items: [GHistoryList.Item] = []
         repeat {
@@ -1618,11 +1621,11 @@ actor SyncEngine {
             items += page.history ?? []
             // DEC-158: an unusable id is not adopted; the pass goes on.
             if let h = page.historyId, Self.acceptsHistoryId(h, over: latest) { latest = h }
-            pageToken = page.nextPageToken
-            if let pageToken, !seenTokens.insert(pageToken).inserted {
-                throw GmailError.repeatedPageToken
-            }
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil
+        // A rejected page id must not take the checkpoint back past the
+        // slices committed below: the last record read is a valid id too.
+        if let last = items.last?.id, Self.acceptsHistoryId(last, over: latest) { latest = last }
 
         // Commit after every slice: a rate limit later in the run then costs
         // one slice, not the whole range, and the next pass resumes from
