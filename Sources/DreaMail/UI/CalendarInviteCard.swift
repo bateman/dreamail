@@ -15,6 +15,9 @@ import SwiftUI
 struct CalendarInviteCard: View {
     @Environment(\.mailAccent) private var accent
     @Environment(MailStore.self) private var store
+    /// The open conversation's invitations: reads shared with the
+    /// supersession check, and which ones a later message replaced.
+    @Environment(ThreadCalendarInvites.self) private var threadInvites: ThreadCalendarInvites?
     let message: Message
     let attachment: AttachmentRow
     var fontScale: Double = 1.0
@@ -149,6 +152,15 @@ struct CalendarInviteCard: View {
                     Spacer(minLength: 0)
                     fileActions
                 }
+            } else if invite.isActionable, let reason = supersededReason(invite) {
+                // A later message moved or cancelled the event: answering
+                // this copy would send its old SEQUENCE (DEC-156).
+                rsvpRow(for: invite, superseded: true)
+                Label(reason.notice, systemImage: "info.circle")
+                    .font(PMFont.caption(fontScale))
+                    .foregroundStyle(.secondary)
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityIdentifier("calendarInviteSuperseded")
             } else if invite.isActionable {
                 if store.calendarUIEnabled {
                     calendarRow(invite)
@@ -174,7 +186,7 @@ struct CalendarInviteCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: PMRadius.md)
                 .strokeBorder(
-                    invite.isActionable
+                    invite.isActionable && supersededReason(invite) == nil
                         ? accent.fill.opacity(0.22)
                         : Color.primary.opacity(0.08),
                     lineWidth: 1)
@@ -193,11 +205,11 @@ struct CalendarInviteCard: View {
     }
 
     @ViewBuilder
-    private func rsvpRow(for invite: CalendarInvite) -> some View {
+    private func rsvpRow(for invite: CalendarInvite, superseded: Bool = false) -> some View {
         let key = rsvpKey(invite)
         HStack(spacing: 8) {
             ForEach(CalendarInvite.RSVP.allCases, id: \.rawValue) { status in
-                rsvpButton(status, invite: invite)
+                rsvpButton(status, invite: invite, superseded: superseded)
             }
             Spacer(minLength: 0)
             if let shown = shownAnswer(invite, key: key) {
@@ -311,11 +323,11 @@ struct CalendarInviteCard: View {
     }
 
     private func rsvpButton(_ status: CalendarInvite.RSVP,
-                            invite: CalendarInvite) -> some View {
+                            invite: CalendarInvite, superseded: Bool) -> some View {
         let key = rsvpKey(invite)
         let selected = shownAnswer(invite, key: key) == status
         // An answer and "Add to Calendar" wait for each other.
-        let busy = sending != nil || addingToCalendar != nil
+        let busy = sending != nil || addingToCalendar != nil || superseded
         let thisSending = sending?.key == key && sending?.status == status
         return Button {
             guard sending == nil, addingToCalendar == nil else { return }
@@ -348,6 +360,7 @@ struct CalendarInviteCard: View {
         .buttonStyle(PressScaleButtonStyle(enabled: !busy))
         .disabled(busy)
         .help(helpText(for: status, invite: invite))
+        .accessibilityIdentifier("calendarRSVP.\(status.rawValue)")
     }
 
     private func statusPill(_ text: String, color: Color) -> some View {
@@ -365,6 +378,10 @@ struct CalendarInviteCard: View {
         case .declined: return .red
         case .tentative: return .orange
         }
+    }
+
+    private func supersededReason(_ invite: CalendarInvite) -> CalendarSupersession.Reason? {
+        threadInvites?.reason(messageId: message.id, invite: invite)
     }
 
     /// Pill for an invite without buttons.
@@ -425,15 +442,13 @@ struct CalendarInviteCard: View {
 
     private func loadInvite() async {
         load = .loading
-        // Refused before the download, not after: the row's size is known.
-        guard attachment.size <= CalendarInvite.Limits.maxBytes else {
-            load = .failed("This calendar invite is too large to read.")
-            return
-        }
         do {
-            let data = try await store.downloadAttachment(attachment, message: message)
+            // Shared with the conversation's supersession check, read once.
+            let parsed = try await (threadInvites ?? ThreadCalendarInvites())
+                .invites(attachment, message: message) {
+                    try await store.downloadAttachment($0, message: $1)
+                }
             guard !Task.isCancelled else { return }
-            let parsed = CalendarInvite.parseAll(data)
             guard !parsed.isEmpty else {
                 load = .failed("Couldn't read this calendar invite.")
                 return

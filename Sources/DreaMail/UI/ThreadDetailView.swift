@@ -95,6 +95,9 @@ struct ThreadDetailView: View {
     /// Off-main quote-trail + assembled HTML from `ThreadDetailRepository`.
     @State private var bodyPrepByMessageId: [String: MessageHTMLPrep] = [:]
     @State private var threadAttachments: [(message: Message, attachment: AttachmentRow)] = []
+    /// The conversation's calendar invitations, read once and checked for
+    /// later updates and cancellations (DEC-156).
+    @State private var threadInvites = ThreadCalendarInvites()
     @State private var scrollAnchor = ThreadScrollAnchor()
     @State private var aiSummary: String?
     /// Identifies the running summary so a late stream cannot write into
@@ -474,6 +477,13 @@ struct ThreadDetailView: View {
                     }
                 }
             }
+            // Which invitation cards a later update or cancellation replaced.
+            .task(id: calendarSources.map { "\($0.message.id):\($0.attachments.map(\.displayIdentity))" }) {
+                await threadInvites.refresh(calendarSources) {
+                    try await store.downloadAttachment($0, message: $1)
+                }
+            }
+            .environment(threadInvites)
             // Auto mark-read of the conversation on screen. Keyed on more than
             // the id: new mail turning the open conversation unread, or the
             // window coming back to the front, re-arms it. `.task(id:)` cancels the wait when any of it changes or
@@ -652,6 +662,16 @@ struct ThreadDetailView: View {
         }
     }
 
+
+    /// Messages with an invitation card (not drafts, not in the Trash) and
+    /// their calendar parts.
+    private var calendarSources: [ThreadCalendarInvites.Source] {
+        messages.compactMap { message in
+            guard !messageRoles.isLiveDraft(message.id), !TrashedMessages.isTrashed(message) else { return nil }
+            let atts = CalendarInvite.uniqueCalendarAttachments(attachmentsByMessageId[message.id] ?? [])
+            return atts.isEmpty ? nil : .init(message: message, attachments: atts)
+        }
+    }
 
     /// Split out of `body`: the full MessageCard initializer inside the
     /// thread ForEach is too much for the type checker in one expression.

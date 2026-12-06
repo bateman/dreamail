@@ -5822,8 +5822,9 @@ struct ComposeRequest: Identifiable {
     /// from a full message fetch — they have no getAttachment handle.
     func downloadAttachment(_ attachment: AttachmentRow,
                             message: Message) async throws -> Data {
-        // The demo has no token: say so instead of calling Gmail.
+        // The demo has no token: its own bytes, or say so instead of calling Gmail.
         if demoMode {
+            if let data = DemoSeed.attachmentData(attachment) { return data }
             throw DemoAttachmentError()
         }
         if AttachmentRow.isInlineCalendarId(attachment.gmailAttachmentId) {

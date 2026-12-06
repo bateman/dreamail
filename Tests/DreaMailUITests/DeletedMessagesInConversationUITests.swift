@@ -51,7 +51,7 @@ final class DeletedMessagesInConversationUITests: XCTestCase {
 
     private var rowId: String { "threadRow.\(account):t11" }
 
-    /// t11 is the third-oldest Inbox conversation (t13, the attachment strip, and t14 are older): scroll the list down to it.
+    /// t11 is the fourth-oldest Inbox conversation (t13, the attachment strip, t14 and t15 are older): scroll the list down to it.
     private func revealRow(_ app: XCUIApplication) -> XCUIElement {
         let row = element(rowId, in: app)
         let anchor = element("threadRow.\(account):t1", in: app)
