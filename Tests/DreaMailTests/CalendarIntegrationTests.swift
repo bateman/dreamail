@@ -1155,7 +1155,7 @@ final class CalendarIntegrationTests: XCTestCase {
         try assertGated("Sources/DreaMail/UI/SettingsView.swift", "CalendarAccountSettings(")
         try assertGated("Sources/DreaMail/UI/CalendarInviteCard.swift", "calendarRow(invite)")
         try assertGated("Sources/DreaMail/UI/CalendarInviteCard.swift",
-                        "for invite in parsed.filter(\\.isActionable).prefix(Self.maxCheckedInvites)")
+                        "for invite in checkable(parsed)")
     }
 }
 
