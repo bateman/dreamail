@@ -20,10 +20,12 @@ import XCTest
 ///   cards with name and type.
 /// - Sender photos beside the first message of a group and in DM rows;
 ///   initials without one.
+/// - A web link's preview card (title, site, image), and none with the
+///   setting off.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    private func launch(_ extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -32,7 +34,7 @@ final class ChatPanelUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-readingPaneHidden", "NO",
-                                "-sidebarHidden", "NO"]
+                                "-sidebarHidden", "NO"] + extraArguments
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -352,6 +354,52 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertEqual(avatars.allElementsBoundByIndex.map(\.label), ["Bo", "Photo of You"],
                        "Bo without a photo shows his initial")
         attachScreenshot(app, "chat-sender-photos-initials")
+    }
+
+    /// Web link previews (C3): the demo's link shows a card with the page's
+    /// title, site and image, served by the demo's fake site (no network);
+    /// with the setting off, the same message has no card.
+    func testLinkPreviewCardAndNoneWithTheSettingOff() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoGarden").click()
+        let card = element(app, "chatPanel.linkPreview")
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "the preview card shows")
+        XCTAssertTrue(card.label.hasPrefix("Lake Loop & Ridge Trail, trails.example.org · Example Trails"), card.label)
+        XCTAssertTrue(card.label.contains("8 km walk"), "its description: \(card.label)")
+        let withImage = NSPredicate(format: "value == %@", "With image")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: withImage, object: card)],
+                                      timeout: 10), .completed, "the card has its image")
+        XCTAssertTrue(panel(app).frame.contains(card.frame), "inside the panel: \(card.frame)")
+        // Between its message and the next one (a message's accessibility
+        // frame spans its whole row, card included).
+        let message = showing(app, "trails.example.org"), next = showing(app, "bring the seeds")
+        XCTAssertGreaterThan(card.frame.minY, message.frame.minY, "below its message's start")
+        XCTAssertLessThanOrEqual(card.frame.maxY, next.frame.minY + 1, "above the next message")
+        // The image's green sky (`ChatDemo.linkImageSky`), by hue.
+        XCTAssertGreaterThan(greenPixels(card), 100, "the image is drawn")
+        attachScreenshot(app, "chat-link-preview")
+        app.terminate()
+
+        let off = launch(["-chatLinkPreviews", "NO"])
+        openPanel(off)
+        element(off, "chatPanel.row.spaces/demoGarden").click()
+        XCTAssertTrue(showing(off, "trails.example.org").waitForExistence(timeout: 5), "the message shows")
+        XCTAssertFalse(element(off, "chatPanel.linkPreview").waitForExistence(timeout: 3), "no card when off")
+        attachScreenshot(off, "chat-link-preview-off")
+    }
+
+    private func greenPixels(_ element: XCUIElement) -> Int {
+        guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
+        var count = 0
+        for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if (0.22...0.40).contains(c.hueComponent), c.saturationComponent > 0.35,
+                   c.brightnessComponent > 0.5 { count += 1 }
+            }
+        }
+        return count
     }
 
     /// Pixels of the pink of Ada's demo photo (`ChatDemo.photoColor`) in the
