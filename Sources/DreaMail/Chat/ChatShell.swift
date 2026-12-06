@@ -66,6 +66,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var richLinks: [ChatRichLink] = []
     /// Images, files, Drive files and GIFs (DEC-144).
     var attachments: [ChatAttachment] = []
+    /// Who each "@Name" mentions, in order; nil where unknown (DEC-154).
+    var mentions: [ChatCompose.Pick]? = nil
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
@@ -226,6 +228,9 @@ enum ChatPanelKeys {
         case mentionMove(Int)
         case mentionPick
         case mentionClose
+        /// ↑ in the empty compose box: edit the user's last message, as
+        /// Google Chat web (DEC-154).
+        case editLast
     }
 
     static let escape: UInt16 = 53
@@ -235,7 +240,8 @@ enum ChatPanelKeys {
     static let down: UInt16 = 125
 
     static func route(keyCode: UInt16, shift: Bool, command: Bool = false, panelShown: Bool,
-                      panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false) -> Route {
+                      panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false,
+                      composeEmpty: Bool = false) -> Route {
         guard panelShown, panelHasFocus else { return .mail }
         if editingText, command {
             switch (keyCode, shift) {
@@ -256,6 +262,7 @@ enum ChatPanelKeys {
         }
         if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
         if keyCode == returnKey, shift, editingText { return .newLine }
+        if keyCode == up, editingText, composeEmpty, !shift, !command { return .editLast }
         return .panel
     }
 }
@@ -382,6 +389,16 @@ final class ChatShell {
     /// tests (memory only).
     @ObservationIgnored let scheduleDatabase: (@MainActor () -> any DatabaseWriter)?
     @ObservationIgnored let scheduleClock: @MainActor () -> Date
+    /// The message whose text is being edited in its row (DEC-154); its
+    /// text and picks are the field `editKey(spaceId)`'s.
+    var editing: Editing?
+    /// The edit field has the focus: where Esc cancels and ⌘B formats.
+    @ObservationIgnored var editFocused = false
+    /// Text saved and not yet confirmed, by message id: shown at once,
+    /// put back on failure.
+    var editedText: [String: String] = [:]
+    /// Messages being deleted: hidden at once, back on failure.
+    var deletedIds: Set<String> = []
 
     init(demo: Bool, integration: ChatIntegration? = nil, now: Date = AppClock.now,
          demoTransport: ChatTransport = ChatDemo.transport,
@@ -459,6 +476,7 @@ final class ChatShell {
             }
         }
         uploads = uploads.filter { !mine($0.key) }
+        if let open = editing?.spaceId, mine(open) { editing = nil }
         replyThread = replyThread.filter { !mine($0.key) }
         mentionPicks = mentionPicks.filter { !mine($0.key) }
         if let open = mention?.spaceId, mine(open) { mention = nil }
@@ -480,7 +498,17 @@ final class ChatShell {
             let known = Set((all[id] ?? []).map(\.id))
             all[id, default: []] += items.filter { !known.contains($0.id) }
         }
-        return all
+        guard !editedText.isEmpty || !deletedIds.isEmpty else { return all }
+        return all.mapValues { items in
+            items.compactMap { item in
+                guard !deletedIds.contains(item.id) else { return nil }
+                guard let text = editedText[item.id] else { return item }
+                var shown = item
+                shown.text = text
+                shown.edited = true
+                return shown
+            }
+        }
     }
 
     /// The rail button: with the switch on, in the demo, or with a personal
@@ -755,6 +783,7 @@ extension ChatShell {
     /// Whom the list offers: "@all" in a named space (as Chat web), then the
     /// cached members (the demo's own).
     func members(_ id: String) -> [ChatMember] {
+        let id = Self.fieldSpace(id)
         guard let space = space(id) else { return [] }
         let people = ChatCompose.listed(integration.map { $0.members[id] ?? [] } ?? ChatDemo.members[space.name] ?? [])
         return (space.kind == .space ? [ChatMember.all] : []) + people
@@ -768,7 +797,7 @@ extension ChatShell {
     /// The list shows, and owns ↑/↓, Return, Tab and Esc: only in the open
     /// conversation's box.
     var mentionListShown: Bool {
-        mention != nil && mention?.spaceId == openedId && !mentionCandidates.isEmpty
+        mention != nil && mention.map { Self.fieldSpace($0.spaceId) } == openedId && !mentionCandidates.isEmpty
     }
 
     var mentionCandidates: [ChatMember] {
@@ -1089,5 +1118,194 @@ extension ChatShell {
         let request = try ChatClient.mediaRequest(resourceName: resourceName, maxBytes: maxBytes)
         let (data, response) = try await transport.data(request)
         return try ChatClient.mediaBody(data, response: response, maxBytes: maxBytes)
+    }
+}
+
+// MARK: - Edit and delete your own messages (DEC-154)
+
+extension ChatShell {
+    struct Editing: Equatable {
+        let spaceId: String
+        let messageId: String
+    }
+
+    /// The edit field's key in `drafts` and `mentionPicks`: formatting and
+    /// @mentions work there as in the compose box.
+    nonisolated static func editKey(_ spaceId: String) -> String { spaceId + "|edit" }
+
+    /// The conversation a field key belongs to.
+    nonisolated static func fieldSpace(_ key: String) -> String {
+        key.hasSuffix("|edit") ? String(key.dropLast("|edit".count)) : key
+    }
+
+    /// The demo edits and deletes; a real account needs `chat.messages`.
+    func canChangeOwn(_ id: String) -> Bool {
+        guard let integration else { return transport != nil }
+        return space(id).map { integration.canEditOwn($0.accountId) } ?? false
+    }
+
+    /// Chat web's Edit: the user's own sent messages with text. Not one
+    /// whose links became chips (their addresses are not in the cached
+    /// text, and saving it would drop them), nor one whose @mentions cannot
+    /// be told apart.
+    func canEdit(_ message: ChatMessageItem, in id: String) -> Bool {
+        canChangeOwn(id) && message.isOwn && message.state == .sent && !message.text.isEmpty
+            && message.richLinks.isEmpty && !deletedIds.contains(message.id)
+            && editable(message, in: id) != nil
+    }
+
+    private func editable(_ message: ChatMessageItem, in id: String) -> (draft: String, picks: [ChatCompose.Pick])? {
+        ChatCompose.editable(message.text, mentions: message.mentions, members: members(id))
+    }
+
+    /// Chat web's Delete: the user's own sent messages only, never others'
+    /// (even where the user manages the space).
+    func canDelete(_ message: ChatMessageItem, in id: String) -> Bool {
+        canChangeOwn(id) && message.isOwn && message.state == .sent && !deletedIds.contains(message.id)
+    }
+
+    /// The message's text into its row's field, its mentions picked again.
+    func startEdit(_ message: ChatMessageItem, in id: String) {
+        guard canEdit(message, in: id) else { return }
+        cancelEdit()
+        guard let shown = editable(message, in: id) else { return }
+        let key = Self.editKey(id)
+        drafts[key] = shown.draft
+        mentionPicks[key] = shown.picks
+        editing = Editing(spaceId: id, messageId: message.id)
+    }
+
+    func cancelEdit() {
+        guard let open = editing else { return }
+        let key = Self.editKey(open.spaceId)
+        drafts[key] = nil
+        mentionPicks[key] = nil
+        if mention?.spaceId == key { mention = nil }
+        editing = nil
+        editFocused = false
+    }
+
+    /// ↑ in an empty compose box: the user's last message that can be
+    /// edited, as Chat web.
+    func editLast(_ id: String) {
+        guard let last = messages[id]?.last(where: { canEdit($0, in: id) }) else { return }
+        startEdit(last, in: id)
+    }
+
+    /// Save: the new text shows at once, "Edited"; on failure the original
+    /// comes back, the field reopens with what was typed, and a notice says
+    /// why. An unchanged text sends nothing.
+    func saveEdit() async {
+        guard let open = editing else { return }
+        guard let space = space(open.spaceId),
+              let message = messages[open.spaceId]?.first(where: { $0.id == open.messageId }) else {
+            // Gone meanwhile (deleted elsewhere, conversation left).
+            cancelEdit()
+            return
+        }
+        let key = Self.editKey(open.spaceId)
+        let typed = drafts[key] ?? "", picks = mentionPicks[key] ?? []
+        let text = wireText(key).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= Self.maxBytes else { return }
+        cancelEdit()
+        // As typed, "@Name" and all: what Google's text will read.
+        let shown = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard shown != message.text else { return }
+        editedText[message.id] = shown
+        reactionNotice[open.spaceId] = nil
+        let name = ChatReactions.messageName(message.id, space: space.name)
+        var done = false
+        if let integration {
+            done = (try? await integration.editMessage(space.key, message: name, text: text)) != nil
+        } else if let transport {
+            done = await Self.demoChange(message: name, text: text, transport: transport)
+            if done {
+                updateDemo(open.spaceId, message.id) {
+                    $0.text = shown; $0.edited = true; $0.mentions = shown.contains("@") ? picks : nil
+                }
+            }
+        }
+        // A later save of the same message may be showing its own text.
+        if editedText[message.id] == shown { editedText[message.id] = nil }
+        guard done else {
+            if editing == nil, space.id == openedId {
+                drafts[key] = typed
+                mentionPicks[key] = picks
+                editing = open
+            }
+            showNotice("Couldn't edit the message. Try again.", in: open.spaceId)
+            return
+        }
+    }
+
+    /// Delete, after the confirmation: the row goes at once; on Google's
+    /// side then here with its images, previews and file copies. On failure
+    /// it comes back with a notice.
+    func delete(_ message: ChatMessageItem, in id: String) async {
+        guard canDelete(message, in: id), let space = space(id) else { return }
+        if editing?.messageId == message.id { cancelEdit() }
+        deletedIds.insert(message.id)
+        reactionNotice[id] = nil
+        let name = ChatReactions.messageName(message.id, space: space.name)
+        var done = false
+        var notice = "Couldn't delete the message. Try again."
+        if let integration {
+            do {
+                try await integration.deleteMessage(space.key, message: name)
+                done = true
+            } catch ChatError.http(400, "FAILED_PRECONDITION") {
+                // Google keeps a message that has replies (no `force`).
+                notice = "Messages with replies can't be deleted."
+            } catch {}
+        } else if let transport {
+            done = await Self.demoChange(message: name, text: nil, transport: transport)
+            if done, let index = demoMessages[id]?.firstIndex(where: { $0.id == message.id }) {
+                demoMessages[id]?.remove(at: index)
+            }
+        }
+        guard done else {
+            deletedIds.remove(message.id)
+            showNotice(notice, in: id)
+            return
+        }
+        // Memory: its images, who reacted, and its links' previews.
+        for shown in message.attachments { images[Self.imageKey(message, shown)] = nil }
+        reactionDetails[message.id] = nil
+        let blocks = ChatMarkup.parse(message.text, syntax: message.syntax)
+        for url in ChatMarkup.linkURLs(blocks) {
+            linkPreviews[Self.linkPreviewKey(accountId: space.accountId, url: url)] = nil
+        }
+        outbox[id]?.removeAll { $0.id == message.id }
+        deletedIds.remove(message.id)
+    }
+
+    private func updateDemo(_ id: String, _ messageId: String, _ change: (inout ChatMessageItem) -> Void) {
+        if let index = demoMessages[id]?.firstIndex(where: { $0.id == messageId }) {
+            change(&demoMessages[id]![index])
+        } else if let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) {
+            // Sent in this run: the demo keeps it in the outbox.
+            change(&outbox[id]![index])
+        }
+    }
+
+    /// spaces.messages.patch (with `text`) or .delete through the demo's
+    /// transport.
+    nonisolated static func demoChange(message: String, text: String?, transport: ChatTransport) async -> Bool {
+        var request: URLRequest
+        if let text {
+            guard let parts = try? ChatClient.updateTextParts(message: message, text: text),
+                  let url = try? ChatClient.url(path: parts.path, query: parts.query) else { return false }
+            request = URLRequest(url: url)
+            request.httpMethod = "PATCH"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = parts.body
+        } else {
+            guard let path = try? ChatClient.deletePath(message: message),
+                  let url = try? ChatClient.url(path: path, query: [:]) else { return false }
+            request = URLRequest(url: url)
+            request.httpMethod = "DELETE"
+        }
+        guard let reply = try? await transport.data(request) else { return false }
+        return (reply.1 as? HTTPURLResponse)?.statusCode == 200
     }
 }

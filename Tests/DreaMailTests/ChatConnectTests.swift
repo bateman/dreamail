@@ -148,8 +148,8 @@ final class ChatConnectTests: XCTestCase {
 
     // MARK: - Consent and grant
 
-    /// The read scopes, then sending and reactions (DEC-141): never
-    /// `chat.messages`, which also edits and deletes.
+    /// The read scopes, then sending and reactions (DEC-141), then
+    /// `chat.messages` for editing and deleting the user's own (DEC-154).
     func testConsentAsksForReadSendReactionsAndIdentityOnly() async throws {
         let steps = ChatStubSteps()
         let connection = try await ChatAuthorization.request(accountId: Self.account, enabled: true,
@@ -161,6 +161,7 @@ final class ChatConnectTests: XCTestCase {
             "https://www.googleapis.com/auth/chat.users.readstate",
             "https://www.googleapis.com/auth/chat.messages.create",
             "https://www.googleapis.com/auth/chat.messages.reactions",
+            "https://www.googleapis.com/auth/chat.messages",
             "https://www.googleapis.com/auth/userinfo.email",
         ])
         XCTAssertEqual(steps.calls, ["authorize:\(Self.account)", "userinfo", "save:\(Self.account)"])
@@ -185,7 +186,11 @@ final class ChatConnectTests: XCTestCase {
         let all = ChatGrant(scopes: Set(ChatScope.consent))
         XCTAssertTrue(all.canSend)
         XCTAssertFalse(all.lacksWriteScopes)
-        XCTAssertFalse(ChatScope.consent.contains(ChatScope.prefix + "chat.messages"))
+        // Since DEC-154 the consent also asks for `chat.messages` (edit and
+        // delete your own); a grant without it asks to reconnect.
+        XCTAssertTrue(ChatScope.consent.contains(ChatScope.prefix + "chat.messages"))
+        let noEdit = ChatGrant(scopes: Set(ChatScope.read + [ChatScope.messagesCreate, ChatScope.messagesReactions]))
+        XCTAssertTrue(noEdit.lacksWriteScopes)
     }
 
     func testOnlyADigitIdBecomesAChatUserName() {

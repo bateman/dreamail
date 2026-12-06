@@ -25,6 +25,8 @@ import XCTest
 /// - Formatting (⌘B, the "A" format bar) and the @mention list (DEC-150).
 /// - Schedule send from the menu beside Send: the Scheduled row, Send now
 ///   and Cancel (DEC-153).
+/// - Edit and Delete in the ⋮ menu of your own messages only (DEC-154);
+///   an icon on every item of the panel's menus.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -235,6 +237,206 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(sent.waitForExistence(timeout: 5), "the reply was sent")
         XCTAssertTrue(sent.label.contains("Vote for the next title"), "with the quote: \(sent.label)")
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
+    }
+
+    /// ⋮ on a message: Copy text for anyone's, Edit and Delete for your own
+    /// only (DEC-154). Opens the menu of `message`.
+    private func openMenu(_ app: XCUIApplication, of message: XCUIElement) {
+        let more = element(app, "chatPanel.more")
+        // After a menu closes, a synthesized hover can start no hover: the
+        // pointer leaves for the panel's title and comes back.
+        var shown = false
+        for _ in 0..<3 where !shown {
+            element(app, "chatPanel.title").hover()
+            message.hover()
+            shown = more.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(shown, "the hover bar shows ⋮")
+        more.click()
+        XCTAssertTrue(element(app, "chatPanel.copyText").waitForExistence(timeout: 5), "the menu opened")
+    }
+
+    /// Your own message, as Google Chat web (DEC-154): ⋮ → Edit opens its
+    /// text in place, Save shows the new text and "Edited"; Esc cancels;
+    /// ↑ in the empty box edits the last one; ⋮ → Delete asks first, then
+    /// the row goes. Someone else's message offers neither.
+    func testEditAndDeleteYourOwnMessageOnly() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let others = showing(app, "Meeting at")
+        XCTAssertTrue(others.waitForExistence(timeout: 5))
+        openMenu(app, of: others)
+        XCTAssertFalse(element(app, "chatPanel.edit").exists, "no Edit on Bo's message")
+        XCTAssertFalse(element(app, "chatPanel.delete").exists, "no Delete on Bo's message")
+        attachScreenshot(app, "chat-menu-others-message")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        let own = showing(app, "See you tomorrow")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        openMenu(app, of: own)
+        XCTAssertTrue(element(app, "chatPanel.delete").exists, "Delete on your own")
+        attachScreenshot(app, "chat-menu-own-message")
+        element(app, "chatPanel.edit").click()
+        let field = element(app, "chatPanel.editField")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the text opens in place")
+        XCTAssertEqual(field.value as? String, "See you tomorrow")
+        XCTAssertTrue(element(app, "chatPanel.editSave").exists && element(app, "chatPanel.editCancel").exists)
+        XCTAssertTrue(UITestWait.until(5) { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the field takes the focus")
+        app.typeKey("a", modifierFlags: .command)
+        field.typeText("See you on *Friday*")
+        attachScreenshot(app, "chat-edit-in-place")
+        element(app, "chatPanel.editSave").click()
+        XCTAssertTrue(waitGone(field), "Save closed the field")
+        let edited = showing(app, "See you on Friday")
+        XCTAssertTrue(edited.waitForExistence(timeout: 5), "the new text shows")
+        XCTAssertTrue(edited.label.contains("Edited"), "marked Edited: \(edited.label)")
+        XCTAssertFalse(showing(app, "See you tomorrow").exists)
+        attachScreenshot(app, "chat-edited")
+
+        // Esc cancels; ↑ in the empty compose box edits the last own message.
+        let box = element(app, "chatPanel.compose")
+        box.click()
+        app.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: [])
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "↑ opened the last own message")
+        XCTAssertEqual(field.value as? String, "See you on *Friday*")
+        XCTAssertTrue(UITestWait.until(5) { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the field takes the focus")
+        field.typeText(" maybe")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(field), "Esc closed the field")
+        XCTAssertFalse(showing(app, "maybe").exists, "and saved nothing")
+        XCTAssertTrue(panel(app).exists, "Esc in the field kept the panel")
+        XCTAssertTrue(UITestWait.until(5) { (box.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "and went back to the compose box")
+
+        // A synthesized hover right after keys starts no hover here (seen
+        // only under XCUITest); a click first, as a user's pointer moves.
+        box.click()
+        openMenu(app, of: showing(app, "See you on Friday"))
+        element(app, "chatPanel.delete").click()
+        let inSheet = app.sheets.buttons["Delete"].firstMatch, inDialog = app.dialogs.buttons["Delete"].firstMatch
+        XCTAssertTrue(UITestWait.until(5) { inSheet.exists || inDialog.exists }, "Delete asks first")
+        let confirm = inSheet.exists ? inSheet : inDialog
+        XCTAssertTrue(showing(app, "See you on Friday").exists, "nothing deleted before the answer")
+        attachScreenshot(app, "chat-delete-confirm")
+        confirm.click()
+        XCTAssertTrue(waitGone(showing(app, "See you on Friday")), "the row went")
+        XCTAssertTrue(showing(app, "Meeting at").exists, "Bo's message stays")
+        attachScreenshot(app, "chat-deleted")
+    }
+
+    // MARK: - Menu icons
+
+    /// Each run of ink across `item`, in points from its left edge. A
+    /// column has ink when its middle rows are not one flat colour (a
+    /// glyph or a letter; a highlight or a plain background is flat);
+    /// marks closer than `gap` are one run, as the letters of a word.
+    private func inkRuns(_ item: XCUIElement, gap: CGFloat = 2.5) -> [ClosedRange<CGFloat>] {
+        guard let cg = item.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              cg.width > 0, cg.height > 3 else { return [] }
+        let w = cg.width, h = cg.height
+        let scale = CGFloat(w) / max(item.frame.width, 1)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                          bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return [] }
+        let rows = (h / 4)..<(h - h / 4)
+        let inked: [Bool] = (0..<w).map { x in
+            var low = 255, high = 0
+            for y in rows {
+                let i = (y * w + x) * 4
+                let luminance = (Int(pixels[i]) * 3 + Int(pixels[i + 1]) * 6 + Int(pixels[i + 2])) / 10
+                low = min(low, luminance)
+                high = max(high, luminance)
+            }
+            return high - low > 70
+        }
+        let maxGap = max(Int(gap * scale), 1)
+        var runs: [ClosedRange<CGFloat>] = []
+        var x = 0
+        while x < w {
+            guard inked[x] else { x += 1; continue }
+            var end = x
+            var probe = x + 1
+            while probe < w, probe - end <= maxGap {
+                if inked[probe] { end = probe }
+                probe += 1
+            }
+            runs.append(CGFloat(x) / scale...CGFloat(end + 1) / scale)
+            x = probe
+        }
+        // A mark on the item's left edge is the menu's border, not a glyph:
+        // the first item's frame takes in the menu's rounded top corner, and
+        // on some runners that edge was inked at x = 0, so "Open" read as
+        // that edge, then its icon as the title (main, run 47454361930:
+        // marks at 0, 17, 36; the other items at 17, 36).
+        return runs.filter { $0.lowerBound >= 2 }
+    }
+
+    /// The menu row named `name` that is on screen (a closed menu's items
+    /// have an empty frame).
+    private func menuRow(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let all = app.menuItems.matching(NSPredicate(format: "label == %@ OR title == %@", name, name))
+        return all.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? all.firstMatch
+    }
+
+    /// Every row of an open menu shows an icon, then its title, the titles
+    /// in one column (as ToolbarMoreMenuUITests).
+    private func assertIcons(_ app: XCUIApplication, _ names: [String], file: StaticString = #filePath,
+                             line: UInt = #line) {
+        var titleStarts: [String: CGFloat] = [:]
+        for name in names {
+            let item = menuRow(app, name)
+            XCTAssertTrue(UITestWait.until(5) { item.exists && !item.frame.isEmpty }, "\(name) is in the menu",
+                          file: file, line: line)
+            let runs = inkRuns(item).filter { $0.lowerBound >= 4 }
+            XCTAssertGreaterThanOrEqual(runs.count, 2, "\(name): an icon, then the title; marks at \(runs)",
+                                        file: file, line: line)
+            guard runs.count >= 2 else { continue }
+            XCTAssertLessThanOrEqual(runs[0].upperBound - runs[0].lowerBound, 24,
+                                     "\(name): the first mark is a glyph; marks at \(runs)", file: file, line: line)
+            titleStarts[name] = runs[1].lowerBound
+        }
+        if let low = titleStarts.values.min(), let high = titleStarts.values.max() {
+            XCTAssertLessThanOrEqual(high - low, 2, "every title starts after the icon column: \(titleStarts)",
+                                     file: file, line: line)
+        }
+    }
+
+    private func keepScreen(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// The list's context menu and a message's ⋮ menu show an icon on every
+    /// item, as Gmail and Google Chat web; Delete is the destructive one.
+    func testChatMenusHaveIcons() {
+        let app = launch()
+        openPanel(app)
+        let ada = element(app, "chatPanel.row.spaces/demoAda")
+        XCTAssertTrue(ada.waitForExistence(timeout: 5))
+        ada.rightClick()
+        XCTAssertTrue(UITestWait.until(5) { !self.menuRow(app, "Mark as read").frame.isEmpty }, "the context menu")
+        keepScreen("chat-list-menu-icons")
+        assertIcons(app, ["Mark as read"])
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        ada.click()
+        let own = showing(app, "Could you send the")
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        openMenu(app, of: own)
+        keepScreen("chat-message-menu-icons")
+        assertIcons(app, ["Copy text", "Edit", "Delete"])
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
     }
 
     /// The demo's last sent text as Google got it (a UI-test-only element).

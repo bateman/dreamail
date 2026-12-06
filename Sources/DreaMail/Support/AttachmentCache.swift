@@ -47,11 +47,26 @@ enum AttachmentCache {
     /// The folder of one Chat attachment's copy, named by a digest of its
     /// message and reference (no server text in a path).
     static func chatDirectory(root: URL = defaultRoot, accountId: String, message: String, ref: String) -> URL {
-        let digest = SHA256.hash(data: Data((message + "|" + ref).utf8))
-            .prefix(16).map { String(format: "%02x", $0) }.joined()
-        return root.appendingPathComponent(accountFolderName(accountId), isDirectory: true)
+        root.appendingPathComponent(accountFolderName(accountId), isDirectory: true)
             .appendingPathComponent(chatFolderName, isDirectory: true)
-            .appendingPathComponent(digest, isDirectory: true)
+            .appendingPathComponent(chatDigest(message: message, ref: ref), isDirectory: true)
+    }
+
+    private static func chatDigest(message: String, ref: String) -> String {
+        SHA256.hash(data: Data((message + "|" + ref).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Deletes the copies of one Chat message's attachments (the message
+    /// was deleted: "deleted means gone").
+    @discardableResult
+    static func removeChat(accountId: String, message: String, refs: [String], root: URL = defaultRoot) -> Bool {
+        withAccountFolder(accountId, root: root) { accountFD in
+            let chatFD = openat(accountFD, chatFolderName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard chatFD >= 0 else { return errno == ENOENT }
+            defer { close(chatFD) }
+            return refs.map { removeEntry(named: chatDigest(message: message, ref: $0), in: chatFD) }
+                .allSatisfy { $0 }
+        }
     }
 
     /// Deletes the account's Chat copies (Chat disconnected or removed).

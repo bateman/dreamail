@@ -1509,10 +1509,19 @@ private extension ContentView {
                     panelHasFocus: shell.ownsFocus(responder)
                         || (shell.fullScreen && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder),
-                    mentionOpen: shell.mentionListShown) {
+                    mentionOpen: shell.mentionListShown,
+                    composeEmpty: shell.composeFocused && shell.editing == nil
+                        && (shell.openedId.flatMap { shell.drafts[$0] } ?? "").isEmpty
+                        && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty) {
                 case .mail: break
                 case .format(let style):
-                    if let id = shell.openedId { shell.format(style, in: id, textView: responder as? NSTextView) }
+                    if let id = shell.openedId {
+                        shell.format(style, in: shell.editFocused ? ChatShell.editKey(id) : id,
+                                     textView: responder as? NSTextView)
+                    }
+                    return nil
+                case .editLast:
+                    if let id = shell.openedId { shell.editLast(id) }
                     return nil
                 case .mentionMove(let step):
                     shell.moveMention(step)
@@ -1528,6 +1537,13 @@ private extension ContentView {
                     shell.panelShown = false
                     return nil
                 case .leaveCompose:
+                    // Esc in a message being edited cancels the edit and goes
+                    // back to the compose box (Chat web).
+                    if shell.editFocused {
+                        shell.cancelEdit()
+                        shell.composeFocusRequest += 1
+                        return nil
+                    }
                     // Into the card, so the next Esc closes the panel.
                     event.window?.makeFirstResponder(shell.focusAnchor)
                     return nil

@@ -208,11 +208,25 @@ With it on, Chat is offered only on personal `@gmail.com` and
 token in the Keychain (`chatRefreshToken.<account>`), kept only when Google
 says it belongs to that same account.
 
-- **Scopes, for now:** `chat.spaces.readonly` and
-  `chat.users.readstate.readonly`, plus `userinfo.email` for the account
-  check: enough to count conversations and unread ones.
-- **Stored:** nothing but the refresh token. The counts live in memory;
-  spaces are read without their names.
+- **Scopes:** `chat.spaces.readonly`, `chat.messages.readonly`,
+  `chat.memberships.readonly`, `chat.users.readstate`,
+  `chat.messages.create` (send), `chat.messages.reactions` and
+  `chat.messages` (restricted: edit and delete, used on the user's own
+  messages only, DEC-154), plus `userinfo.email` for the account check.
+  The grant is read from the token response: a scope left unticked turns
+  its feature off, and Settings offers to reconnect.
+- **Stored:** in the encrypted database, per account: the grant, the
+  conversations (names, kinds, read state), their members, cached messages
+  (text, sender, times, reactions' counts, links, attachments' names and
+  who each @mention names), image thumbnails, people's photos, linked
+  pages' previews and messages scheduled to send. Messages are kept 30 days
+  at most (24 hours where history is off) and 200 per conversation.
+  Files and images the user opens are copied, owner-only (0600) and
+  quarantined, into the attachment cache on disk. Disconnecting and
+  removing the account delete all of it with the refresh token.
+- **Deleted means gone:** deleting one of the user's messages deletes its
+  row, thumbnails, the previews no other message links to and its file
+  copies here at once, and a copy still downloading is not kept (DEC-154).
 - **Never** in logs, the AI context, MCP tools or mail search (DEC-121).
 - **No revocation at Google**, as for Calendar: disconnecting deletes the
   token here only.
