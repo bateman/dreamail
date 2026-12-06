@@ -229,9 +229,17 @@ final class ChatPanelUITests: XCTestCase {
         }
         let lines = frames.dropFirst().map(\.midY)
         XCTAssertLessThan(lines.max()! - lines.min()!, 3, "icons share one line")
-        XCTAssertTrue(element(app, "chatPanel.subtitle").exists, "the member count sits under the title")
-        XCTAssertTrue(element(app, "chatPanel.openInChat").exists, "Open in Google Chat is a header button")
+        let header = ["chatPanel.title", "chatPanel.info", "chatPanel.openInChat", "chatPanel.fullScreen",
+                      "chatPanel.close"].map { element(app, $0).frame.midX }
+        XCTAssertEqual(header, header.sorted(), "header order: title, info, open in Chat, expand, close")
+        XCTAssertFalse(element(app, "chatPanel.subtitle").exists, "no line under the title")
         attachScreenshot(app, "chat-composer-bar")
+        element(app, "chatPanel.info").click()
+        let popover = element(app, "chatPanel.infoPopover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the (i) opens the conversation info")
+        XCTAssertTrue(app.staticTexts["8 members"].exists, "the member count")
+        XCTAssertTrue(app.staticTexts["History is on"].exists, "the history setting")
+        attachScreenshot(app, "chat-info-popover")
     }
 
     /// The hover bar's Reply quotes the message into the field; in a named

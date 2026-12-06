@@ -87,6 +87,7 @@ struct ChatPanelView: View {
     let frame: ChatPanelLayout.Frame
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
+    @State private var infoShown = false
 
     var body: some View {
         if frame.collapsed { collapsedBar } else { card }
@@ -182,20 +183,16 @@ struct ChatPanelView: View {
                     shell.back()
                 }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(opened.map { ChatText.line($0.displayName) } ?? "Chat")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityIdentifier("chatPanel.title")
-                if let opened, let line = Self.subtitle(opened) {
-                    Text(line)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityIdentifier("chatPanel.subtitle")
+            Text(opened.map { ChatText.line($0.displayName) } ?? "Chat")
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityIdentifier("chatPanel.title")
+            if let opened {
+                iconButton("info.circle", help: "Conversation info", id: "chatPanel.info") {
+                    infoShown.toggle()
                 }
+                .popover(isPresented: $infoShown, arrowEdge: .bottom) { infoPopover(opened) }
             }
             Spacer(minLength: 0)
             if let opened, let url = ChatShell.webURL(spaceName: opened.name, kind: opened.kind) {
@@ -214,15 +211,24 @@ struct ChatPanelView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: opened == nil ? 40 : 48)
+        .frame(height: 40)
     }
 
-    /// Gmail's Chat header: the title with the member count under it.
-    static func subtitle(_ space: ChatSpaceItem) -> String? {
-        var parts: [String] = []
-        if let count = space.memberCount, space.kind != .directMessage { parts.append("\(count) members") }
-        if space.historyOff { parts.append("History is off. Messages are deleted after 24 hours") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// Gmail's Chat "details": the kind, the member count and the history setting.
+    private func infoPopover(_ space: ChatSpaceItem) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(space.kind.title).font(.headline)
+            if let count = space.memberCount, space.kind != .directMessage {
+                Text("\(count) members")
+            }
+            Text(space.historyOff ? "History is off. Messages are deleted after 24 hours" : "History is on")
+                .foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(width: 240, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.infoPopover")
     }
 
     private func iconButton(_ symbol: String, help: String, id: String,
