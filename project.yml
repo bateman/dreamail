@@ -253,6 +253,10 @@ schemes:
         DreaMailTests: [test]
     test:
       config: Debug
+      # AppKit reads this once per process: a Mac whose global default is NO
+      # makes NSTextView's continuous spell checking a no-op in every test.
+      commandLineArguments:
+        "-NSAllowContinuousSpellChecking YES": true
       targets:
         - DreaMailTests
   DreaMailUITests:

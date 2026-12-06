@@ -392,6 +392,13 @@ final class ComposeSpellLanguagesTests: XCTestCase {
             let orthography = options[.orthography] as? NSOrthography
             forwarded.append((range, types, orthography?.dominantLanguage))
         }
+        /// AppKit handing back a run's (empty) results.
+        func deliver(_ range: NSRange) {
+            handleTextCheckingResults([], forRange: range,
+                                      types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+                                      orthography: NSOrthography.defaultOrthography(forLanguage: "en"),
+                                      wordCount: 0)
+        }
     }
 
     private let spellingAndGrammar = NSTextCheckingResult.CheckingType.spelling.rawValue
@@ -417,6 +424,11 @@ final class ComposeSpellLanguagesTests: XCTestCase {
         view.forwarded.removeAll()
         view.checkText(in: NSRange(location: 0, length: 21),
                        types: spellingAndGrammar | orthography, options: [:])
+        // One run at a time: the next goes when the previous one's results arrive.
+        XCTAssertEqual(view.forwarded.count, 1)
+        view.deliver(NSRange(location: 0, length: 3))  // not the run in flight
+        XCTAssertEqual(view.forwarded.count, 1)
+        view.deliver(NSRange(location: 0, length: 11))
         XCTAssertEqual(view.forwarded.map(\.language), ["it", "en"])
         XCTAssertEqual(view.forwarded.map(\.range),
                        [NSRange(location: 0, length: 11), NSRange(location: 11, length: 10)])
