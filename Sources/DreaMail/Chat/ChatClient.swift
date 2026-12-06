@@ -81,23 +81,42 @@ enum ChatError: LocalizedError, Equatable {
 /// The one network path to the Chat API.
 struct ChatTransport: Sendable {
     var data: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    /// An upload (its body in `httpBody`) that reports the share sent,
+    /// 0...1. Nil: through `data`, with no progress.
+    var upload: (@Sendable (URLRequest, @escaping @Sendable (Double) -> Void) async throws -> (Data, URLResponse))?
+        = nil
+
+    /// The upload path when there is one, else `data`.
+    func send(_ request: URLRequest, progress: @escaping @Sendable (Double) -> Void) async throws
+        -> (Data, URLResponse) {
+        if let upload { return try await upload(request, progress) }
+        return try await data(request)
+    }
 
     /// With `enabled` false every call throws `ChatError.switchedOff`
     /// before `base` sees the request.
     static func gated(enabled: Bool, _ base: ChatTransport) -> ChatTransport {
-        ChatTransport { request in
+        ChatTransport(data: { request in
             guard enabled else { throw ChatError.switchedOff }
             return try await base.data(request)
-        }
+        }, upload: { request, progress in
+            guard enabled else { throw ChatError.switchedOff }
+            return try await base.send(request, progress: progress)
+        })
     }
 
     /// Google's shared ephemeral session: no disk cache, no cookies.
     /// Private: the only way to it is `live`, behind the switch.
     /// Every request carries the account's token: a redirect off Google
     /// Chat's host is refused (`ChatRedirectGuard`), never followed.
-    private static let session = ChatTransport {
+    private static let session = ChatTransport(data: {
         try await GoogleHTTP.session.data(for: $0, delegate: ChatRedirectGuard.shared)
-    }
+    }, upload: { request, progress in
+        var bare = request
+        bare.httpBody = nil
+        return try await GoogleHTTP.session.upload(for: bare, from: request.httpBody ?? Data(),
+                                                   delegate: ChatUploadDelegate(progress))
+    })
 
     /// What the app uses: the session behind the build's switch.
     static let live = gated(enabled: ChatFeatures.isEnabled, session)
@@ -117,6 +136,24 @@ final class ChatRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(Self.allows(request.url) ? request : nil)
+    }
+}
+
+/// `ChatRedirectGuard`'s rule, and an upload's progress.
+final class ChatUploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let progress: @Sendable (Double) -> Void
+
+    init(_ progress: @escaping @Sendable (Double) -> Void) { self.progress = progress }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(ChatRedirectGuard.allows(request.url) ? request : nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        progress(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
     }
 }
 
@@ -341,6 +378,17 @@ struct GChatReactionPage: Decodable, Sendable {
     let nextPageToken: String?
 }
 
+/// An uploaded file (media.upload's `attachmentDataRef`), given back as is
+/// in the message that carries it.
+struct GChatAttachmentRef: Codable, Equatable, Sendable {
+    let resourceName: String?
+    var attachmentUploadToken: String? = nil
+}
+
+struct GChatUploadResponse: Decodable, Sendable {
+    let attachmentDataRef: GChatAttachmentRef?
+}
+
 /// What a DELETE returns.
 private struct GChatEmpty: Decodable {}
 
@@ -441,21 +489,34 @@ actor ChatClient {
     /// Sends `text` to a space (spaces.messages.create), as a reply in
     /// `thread` when given. `messageId` is also the `requestId`: a retry of
     /// a message Google already has returns it, not a second one.
-    func create(space: String, text: String, thread: String?, messageId: String) async throws -> GChatMessage {
+    func create(space: String, text: String, thread: String?, messageId: String,
+                attachments: [GChatAttachmentRef] = []) async throws -> GChatMessage {
         guard grant.canSend else { throw ChatError.notGranted }
-        let parts = try Self.createParts(space: space, text: text, thread: thread, messageId: messageId)
+        let parts = try Self.createParts(space: space, text: text, thread: thread, messageId: messageId,
+                                         attachments: attachments)
         return try await send("POST", parts.path, query: parts.query, body: parts.body)
     }
 
     /// The create request's path, query and body. Pure, for the tests and
     /// the demo. Refuses names that are not Google's before they go into a
     /// path or a body. Google takes `messageReplyOption` in named spaces
-    /// only: elsewhere the caller passes no thread.
-    static func createParts(space: String, text: String, thread: String?,
-                            messageId: String) throws -> (path: String, query: [String: String], body: Data) {
-        guard isSpaceName(space), isClientMessageId(messageId) else { throw ChatError.badResponse }
+    /// only: elsewhere the caller passes no thread. With attachments
+    /// (uploaded to the same space) the text may be empty: it is left out.
+    static func createParts(space: String, text: String, thread: String?, messageId: String,
+                            attachments: [GChatAttachmentRef] = []) throws
+        -> (path: String, query: [String: String], body: Data) {
+        guard isSpaceName(space), isClientMessageId(messageId),
+              !text.isEmpty || !attachments.isEmpty else { throw ChatError.badResponse }
         var query = ["messageId": messageId, "requestId": messageId]
-        var message: [String: Any] = ["text": text]
+        var message: [String: Any] = text.isEmpty ? [:] : ["text": text]
+        if !attachments.isEmpty {
+            message["attachment"] = try attachments.map { ref -> [String: Any] in
+                guard let name = ref.resourceName, !name.isEmpty else { throw ChatError.badResponse }
+                var data = ["resourceName": name]
+                data["attachmentUploadToken"] = ref.attachmentUploadToken
+                return ["attachmentDataRef": data]
+            }
+        }
         if let thread {
             guard isThreadName(thread, in: space) else { throw ChatError.badResponse }
             message["thread"] = ["name": thread]
@@ -595,6 +656,63 @@ actor ChatClient {
         return data
     }
 
+    // MARK: Upload
+
+    /// Uploads a file to a space (media.upload) for a message there; its
+    /// reference for `create`. Needs `chat.messages.create`.
+    func upload(space: String, filename: String, contentType: String, data: Data,
+                progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> GChatAttachmentRef {
+        guard grant.canSend else { throw ChatError.notGranted }
+        let request = try Self.uploadRequest(space: space, filename: filename, contentType: contentType, data: data)
+        let (body, _) = try await sendRaw(request, progress: progress)
+        return try Self.uploadedRef(body)
+    }
+
+    /// The reference in media.upload's answer.
+    static func uploadedRef(_ body: Data) throws -> GChatAttachmentRef {
+        guard let ref = (try? JSONDecoder().decode(GChatUploadResponse.self, from: body))?.attachmentDataRef,
+              let name = ref.resourceName, !name.isEmpty else { throw ChatError.badResponse }
+        return ref
+    }
+
+    /// `POST /upload/v1/{space}/attachments:upload?uploadType=multipart`:
+    /// a `multipart/related` body of the JSON metadata (the file name) and
+    /// the bytes. Pure, for the tests and the demo; without the token
+    /// (`sendRaw` adds it). Refuses a bad space name, and a file past
+    /// Google Chat's 200 MB, before anything is sent.
+    static func uploadRequest(space: String, filename: String, contentType: String, data: Data,
+                              boundary: String = "dreamail-" + UUID().uuidString) throws -> URLRequest {
+        guard isSpaceName(space) else { throw ChatError.badResponse }
+        guard data.count <= ChatAttachments.maxFileBytes else { throw ChatError.tooLarge }
+        // The type goes into a part header: only a plain `type/subtype`.
+        let type = isMIMEType(contentType) ? contentType : "application/octet-stream"
+        let name = MessageParser.safeFilename(filename)
+        let metadata = try JSONSerialization.data(withJSONObject: ["filename": name])
+        var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
+        body += metadata
+        body += Data("\r\n--\(boundary)\r\nContent-Type: \(type)\r\n\r\n".utf8)
+        body += data
+        body += Data("\r\n--\(boundary)--\r\n".utf8)
+        guard var comps = URLComponents(string: "https://\(host)/upload/v1") else { throw ChatError.badResponse }
+        comps.percentEncodedPath += "/\(space)/attachments:upload"
+        comps.queryItems = [URLQueryItem(name: "uploadType", value: "multipart")]
+        guard let url = comps.url else { throw ChatError.badResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        return request
+    }
+
+    /// `type/subtype` of token characters, as a MIME type is written.
+    static func isMIMEType(_ type: String) -> Bool {
+        let parts = type.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 2 && type.count <= 127 && parts.allSatisfy { part in
+            !part.isEmpty && part.unicodeScalars.allSatisfy { $0.isASCII
+                && (CharacterSet.alphanumerics.contains($0) || "!#$&^_.+-".unicodeScalars.contains($0)) }
+        }
+    }
+
     // MARK: Requests
 
     static let host = "chat.googleapis.com"
@@ -617,13 +735,18 @@ actor ChatClient {
 
     /// `base` with the account's token, sent again once after a 401. The
     /// token goes only to Google Chat's own host, over https.
-    private func sendRaw(_ base: URLRequest) async throws -> (Data, URLResponse) {
+    private func sendRaw(_ base: URLRequest,
+                         progress: (@Sendable (Double) -> Void)? = nil) async throws -> (Data, URLResponse) {
         guard base.url?.scheme == "https", base.url?.host == Self.host else { throw ChatError.badResponse }
         var refreshedAfter401 = false
         while true {
             var request = base
             request.setValue("Bearer \(try await tokens.token())", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await transport.data(request)
+            let (data, response) = if let progress {
+                try await transport.send(request, progress: progress)
+            } else {
+                try await transport.data(request)
+            }
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             if (200..<300).contains(status) { return (data, response) }

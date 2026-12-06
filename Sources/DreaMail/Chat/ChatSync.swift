@@ -418,11 +418,13 @@ extension ChatIntegration {
     /// created message's name. Throws what failed: the panel keeps the
     /// message as not sent. While the account is paused (a 429 or failures
     /// in a row) nothing is sent: the backoff holds for writes too.
-    func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String) async throws -> String {
+    func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String,
+              attachments: [GChatAttachmentRef] = []) async throws -> String {
         let accountId = key.accountId
         let started = generation[accountId, default: 0]
         let sent = try await withClient(key, allowed: \.canSend) {
-            try await $0.create(space: key.space, text: text, thread: thread, messageId: messageId)
+            try await $0.create(space: key.space, text: text, thread: thread, messageId: messageId,
+                                attachments: attachments)
         }
         guard isCurrent(accountId, started) else { return sent.name }
         // Sent: a cache write that fails only delays it to the next poll.
@@ -432,6 +434,16 @@ extension ChatIntegration {
         }
         await reload()
         return sent.name
+    }
+
+    /// Uploads a file for a message in the space (media.upload), with the
+    /// send scope and the same backoff as sending.
+    func upload(_ key: ChatSpaceItem.Key, filename: String, contentType: String, data: Data,
+                progress: @escaping @Sendable (Double) -> Void) async throws -> GChatAttachmentRef {
+        try await withClient(key, allowed: \.canSend) {
+            try await $0.upload(space: key.space, filename: filename, contentType: contentType, data: data,
+                                progress: progress)
+        }
     }
 
     // MARK: Reactions

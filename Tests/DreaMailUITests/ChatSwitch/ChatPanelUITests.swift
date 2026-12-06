@@ -321,6 +321,77 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(waitGone(viewer), "Esc closes the viewer")
     }
 
+    /// Sending files as Google Chat web: "+" offers "Upload from computer"
+    /// (the system file picker); a pasted image becomes a chip with its name
+    /// and size that can be removed; Send uploads it (in memory in the
+    /// demo) and the conversation shows the image.
+    func testAttachPasteAndSendAnImage() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        let add = element(app, "chatPanel.add")
+        XCTAssertTrue(add.exists, "the + button")
+        add.click()
+        let item = app.menuItems["Upload from computer"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        attachScreenshot(app, "chat-upload-menu")
+        item.click()
+        let deadline = Date().addingTimeInterval(10)
+        var picker: XCUIElement?
+        while picker == nil, Date() < deadline {
+            picker = [app.sheets.firstMatch, app.dialogs.firstMatch].first { $0.exists }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertNotNil(picker, "the file picker opened")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        if let picker { XCTAssertTrue(waitGone(picker), "Esc closes the picker") }
+
+        // ⌘V of an image in the field: a chip, not text.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(Self.png(), forType: .png)
+        box.click()
+        app.typeKey("v", modifierFlags: .command)
+        let chip = element(app, "chatPanel.upload")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the pasted image is a chip")
+        XCTAssertTrue(chip.label.hasPrefix("image.png, "), chip.label)
+        XCTAssertEqual(box.value as? String ?? "", "", "nothing pasted as text")
+        element(app, "chatPanel.upload.remove").click()
+        XCTAssertTrue(waitGone(chip), "remove takes the chip off")
+        box.click()
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "chatPanel.send").isEnabled, "a file alone can be sent")
+        attachScreenshot(app, "chat-upload-chip")
+
+        box.click()
+        box.typeText("Photo from the trip\r")
+        XCTAssertTrue(waitGone(chip, timeout: 10), "the chip went with the message")
+        XCTAssertTrue(showing(app, "Photo from the trip").waitForExistence(timeout: 5), "the message appears")
+        let image = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                     "chatPanel.image", "Image, image.png")).firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 5), "the sent image shows")
+        let shown = NSPredicate(format: "value == %@", "Shown")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: image)],
+                                      timeout: 10), .completed, "its thumbnail shows")
+        attachScreenshot(app, "chat-upload-sent")
+    }
+
+    /// A small two-colour PNG, drawn here.
+    private static func png() -> Data {
+        let image = NSImage(size: NSSize(width: 64, height: 48), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            NSColor.systemOrange.setFill()
+            NSRect(x: 0, y: 0, width: rect.width, height: rect.height / 3).fill()
+            return true
+        }
+        let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
     /// Sender photos (C4): the round photo beside a group's first message
     /// only, initials for a sender without one, and the photo in DM rows.
     func testSenderPhotosAtGroupStartsAndInDMRows() {
