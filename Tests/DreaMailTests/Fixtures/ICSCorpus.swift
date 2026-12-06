@@ -289,6 +289,24 @@ enum ICSCorpus {
         END:VCALENDAR
         """#
 
+    // MARK: - Ambiguous identity
+
+    /// `google` with one identity property written twice, the second with
+    /// another value: which event it means is unknown (RFC 5545 allows one).
+    static let duplicatedIdentity: [(property: String, ics: String)] = [
+        ("UID", google.replacingOccurrences(
+            of: "UID:0a1b2c3d4e5f@google.com",
+            with: "UID:0a1b2c3d4e5f@google.com\nUID:other@google.com")),
+        ("DTSTART", google.replacingOccurrences(
+            of: "DTSTART:20261203T090000Z",
+            with: "DTSTART:20261203T090000Z\nDTSTART:20261210T090000Z")),
+        ("SEQUENCE", google.replacingOccurrences(
+            of: "SEQUENCE:0", with: "SEQUENCE:0\nSEQUENCE:7")),
+        ("ORGANIZER", google.replacingOccurrences(
+            of: "ORGANIZER;CN=Ada Organizer:mailto:ada@example.com",
+            with: "ORGANIZER;CN=Ada Organizer:mailto:ada@example.com\nORGANIZER:mailto:eve@example.net")),
+    ]
+
     // MARK: - Other methods
 
     /// An attendee's answer, as the organizer receives it.

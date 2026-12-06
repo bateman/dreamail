@@ -481,6 +481,9 @@ struct CalendarInvite: Equatable, Sendable {
         var hasRDate = false
         var recurrenceIdLine: String?
         var unsafeRecurrenceId = false
+        /// The VEVENT names its identity twice (two UIDs, two SEQUENCEs...):
+        /// which one the organizer means is unknown, so it is not answered.
+        var ambiguous = false
         var events: [CalendarInvite] = []
         // VTIMEZONE blocks normally precede the VEVENTs, but a pre-pass keeps
         // the fallback independent of component order.
@@ -495,7 +498,7 @@ struct CalendarInvite: Equatable, Sendable {
                 invite.startLine = rawLines["DTSTART"]
                 invite.endLine = rawLines["DTEND"]
                 invite.hasRecurrenceDates = hasRDate
-                invite.replyIsSafe = !unsafeRecurrenceId
+                invite.replyIsSafe = !unsafeRecurrenceId && !ambiguous
                     && invite.uid.utf8.count <= Limits.maxEchoBytes
                     && isEchoSafe(invite.uid)
                 if invite.method == .reply, let firstAttendee {
@@ -512,6 +515,7 @@ struct CalendarInvite: Equatable, Sendable {
             hasRDate = false
             recurrenceIdLine = nil
             unsafeRecurrenceId = false
+            ambiguous = false
             nestedDepth = 0
             inEvent = false
         }
@@ -530,6 +534,7 @@ struct CalendarInvite: Equatable, Sendable {
                 hasRDate = false
                 recurrenceIdLine = nil
                 unsafeRecurrenceId = false
+                ambiguous = false
                 continue
             }
             if upper.hasPrefix("END:VEVENT") {
@@ -584,7 +589,8 @@ struct CalendarInvite: Equatable, Sendable {
                     unsafeRecurrenceId = true
                 }
             }
-            // First wins for most props; later DTSTART/DTEND rarely appear twice.
+            if props[name] != nil, identityProperties.contains(name) { ambiguous = true }
+            // First wins for most props; a second identity one is `ambiguous`.
             if props[name] == nil {
                 props[name] = (params, value)
                 if name == "DTSTART" || name == "DTEND" { rawLines[name] = rebuildDateLine(line) }
@@ -593,6 +599,12 @@ struct CalendarInvite: Equatable, Sendable {
         if inEvent, events.count < Limits.maxEvents { finishEvent() }
         return events
     }
+
+    /// Properties a VEVENT names at most once (RFC 5545 §3.6.1); the reply
+    /// and the supersession check (DEC-156) rely on them.
+    private static let identityProperties: Set<String> = [
+        "UID", "DTSTART", "DTEND", "SEQUENCE", "ORGANIZER", "RECURRENCE-ID",
+    ]
 
     /// Pick one event when the UI only wants a single card:
     /// 1. first with RECURRENCE-ID (instance invite on a series),
