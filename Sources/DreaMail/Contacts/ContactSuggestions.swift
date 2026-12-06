@@ -33,16 +33,20 @@ struct PeopleContact: Equatable, Sendable {
 /// Completion over every source (DEC-145): saved contacts first (starred
 /// ones, then those the user mails most), then mined mail by weight, then
 /// Google's "Other contacts". Gmail does not publish its formula. Matching
-/// is the substring match on name and address of `ContactMiner`. Pure.
+/// is the substring match on name and address of `ContactMiner`. With an
+/// `accountId`, Google contacts of other accounts are left out. Pure.
 enum ContactSuggestions {
     static func suggestions(saved: [PeopleContact], mined: [ContactMiner.Contact],
                             other: [PeopleContact], matching query: String,
                             excluding ownAddresses: Set<String> = [],
+                            accountId: String? = nil,
                             limit: Int = 6) -> [ContactMiner.Contact] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty, limit > 0 else { return [] }
+        // `mined` is already the account's own list; Google contacts carry theirs.
         func matches(_ contact: PeopleContact) -> Bool {
-            contact.email.contains(q) || contact.nameKey.contains(q)
+            (accountId == nil || contact.accountId == accountId)
+                && (contact.email.contains(q) || contact.nameKey.contains(q))
         }
         var seen = ownAddresses
         var out: [ContactMiner.Contact] = []
