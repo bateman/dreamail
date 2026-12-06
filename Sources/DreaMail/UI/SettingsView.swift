@@ -1276,6 +1276,7 @@ struct AppearanceSettings: View {
     /// Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
+    @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
@@ -1452,6 +1453,19 @@ struct AppearanceSettings: View {
                     Text(RemoteImagePolicy.from(raw: remoteImagePolicyRaw).footer
                          + " " + RemoteImagePolicy.alwaysBlockedNote)
                         .font(.caption).foregroundStyle(.secondary)
+                }
+
+                // Shown in the demo too: its Chat panel has a link card.
+                if ChatFeatures.isEnabled {
+                    Section {
+                        Toggle("Show link previews", isOn: $chatLinkPreviews)
+                            .accessibilityIdentifier("settings.chat.linkPreviews")
+                    } header: {
+                        Text("Google Chat")
+                    } footer: {
+                        Text("A card with the page's title, site and image under a message with a link. To make it, this Mac contacts the linked site when the message is shown, which tells the site your IP address and that the message was read.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
 
                 Section {

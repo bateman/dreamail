@@ -79,7 +79,7 @@ final class RemoteImageCacheTests: XCTestCase {
         init(body: @escaping @Sendable (String) -> Data?) { self.body = body }
         var requests: [String] { lock.withLock { log } }
         var transport: RemoteImageTransport {
-            RemoteImageTransport(fetch: { [self] request, _ in
+            RemoteImageTransport(fetch: { [self] request, _, _ in
                 let url = request.url!.absoluteString
                 lock.withLock { log.append(url) }
                 guard let data = body(url) else {
@@ -328,7 +328,7 @@ final class RemoteImageCacheTests: XCTestCase {
         let message = try await pool.write { db in
             try self.addMessage(db, account: self.me, gmailId: "m1", body: self.html([self.a]))
         }
-        let transport = RemoteImageTransport(fetch: { request, _ in
+        let transport = RemoteImageTransport(fetch: { request, _, _ in
             (Data(), HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil,
                                      headerFields: [:])!)
         }, resolve: { _ in [[93, 184, 216, 34]] })
@@ -875,7 +875,7 @@ final class RemoteImageCacheTests: XCTestCase {
             try self.addMessage(db, account: self.me, gmailId: "m1", body: self.html([self.a, self.b]))
         }
         let offline = a
-        let transport = RemoteImageTransport(fetch: { request, _ in
+        let transport = RemoteImageTransport(fetch: { request, _, _ in
             if request.url!.absoluteString == offline { throw URLError(.notConnectedToInternet) }
             return (Data("not an image".utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,

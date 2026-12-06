@@ -3260,6 +3260,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v94") { db in
             try ContactsStore.createTables(db)
         }
+        // v95: linked web pages' previews, keyed by account and URL
+        // (DEC-147).
+        m.registerMigration("v95") { db in
+            try ChatStore.addLinkPreviews(db)
+        }
         return m
     }
 }

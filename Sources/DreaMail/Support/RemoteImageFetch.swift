@@ -67,12 +67,13 @@ enum RemoteImageFetchPolicy {
         return !RemoteImageHostPolicy.isRefusedHost(host)
     }
 
-    static func request(for url: URL) -> URLRequest {
+    /// `accept`: images by default; Chat link previews ask for HTML.
+    static func request(for url: URL, accept: String = acceptHeader) -> URLRequest {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData,
                              timeoutInterval: requestTimeout)
         req.httpMethod = "GET"
         req.httpShouldHandleCookies = false
-        req.setValue(acceptHeader, forHTTPHeaderField: "Accept")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("en", forHTTPHeaderField: "Accept-Language")
         return req
@@ -346,8 +347,9 @@ enum RemoteImageFetchFailure: String, Sendable, CaseIterable {
 /// transport through a stub `URLProtocol`, or replace it outright.
 struct RemoteImageTransport: Sendable {
     /// Fetch at most `maxBytes + 1` bytes of the body; a declared larger
-    /// body is not read. Redirects are the transport's to police.
-    var fetch: @Sendable (_ request: URLRequest, _ maxBytes: Int) async throws -> (Data, URLResponse)
+    /// body is not read, unless `head` (its start is wanted: a page's
+    /// head). Redirects are the transport's to police.
+    var fetch: @Sendable (_ request: URLRequest, _ maxBytes: Int, _ head: Bool) async throws -> (Data, URLResponse)
     /// DNS for the private-address check.
     var resolve: @Sendable (String) async -> [[UInt8]]?
 
@@ -357,14 +359,14 @@ struct RemoteImageTransport: Sendable {
     static func streaming(session: URLSession,
                           resolve: @escaping @Sendable (String) async -> [[UInt8]]?)
         -> RemoteImageTransport {
-        RemoteImageTransport(fetch: { request, maxBytes in
+        RemoteImageTransport(fetch: { request, maxBytes, head in
             let guardian = RemoteImageRedirectGuard(resolve: resolve)
             let (bytes, response) = try await session.bytes(for: request, delegate: guardian)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 bytes.task.cancel()
                 return (Data(), response)
             }
-            if response.expectedContentLength > Int64(maxBytes) {
+            if !head, response.expectedContentLength > Int64(maxBytes) {
                 bytes.task.cancel()
                 return (Data(), response)
             }
@@ -454,9 +456,11 @@ final class RemoteImageRedirectGuard: NSObject, URLSessionTaskDelegate, @uncheck
         }
         let resolve = resolve
         let handler = UncheckedHandler(completionHandler)
+        // The first request's Accept (an image's, or a link preview's HTML).
+        let accept = task.originalRequest?.value(forHTTPHeaderField: "Accept") ?? RemoteImageFetchPolicy.acceptHeader
         Task.detached {
             let ok = await RemoteImageHostPolicy.hostIsReachable(host, resolve: resolve)
-            handler.call(ok ? RemoteImageFetchPolicy.request(for: url) : nil)
+            handler.call(ok ? RemoteImageFetchPolicy.request(for: url, accept: accept) : nil)
         }
     }
 
@@ -501,6 +505,22 @@ enum RemoteImageFetcher {
     /// actor (the ImageIO header read happens here).
     static func fetch(_ urlString: String,
                       transport: RemoteImageTransport) async throws -> FetchedRemoteImage {
+        let (data, http) = try await download(urlString, accept: RemoteImageFetchPolicy.acceptHeader,
+                                              maxBytes: RemoteImageFetchPolicy.maxImageBytes, transport: transport)
+        guard RemoteImageFetchPolicy.acceptsResponseMIME(http.mimeType),
+              let mime = RemoteImageFetchPolicy.sniffedMIME(data) else {
+            throw RemoteImageFetchError.notAnImage
+        }
+        return FetchedRemoteImage(url: urlString, mimeType: mime, data: data)
+    }
+
+    /// One GET under the rules (https, default port, a public host after
+    /// DNS, the redirect guard, the app-wide gate): the body, at most
+    /// `maxBytes`, of a 200 from an allowed URL, or the error. A longer
+    /// body is refused, or with `truncating` cut to its first `maxBytes`.
+    /// Shared with Chat's link previews (DEC-147). Never logs.
+    static func download(_ urlString: String, accept: String, maxBytes: Int, truncating: Bool = false,
+                         transport: RemoteImageTransport) async throws -> (Data, HTTPURLResponse) {
         guard let url = URL(string: urlString),
               RemoteImageFetchPolicy.isAllowedRequestURL(url),
               let host = url.host else {
@@ -523,7 +543,7 @@ enum RemoteImageFetcher {
         defer { Task { await RemoteImageFetchGate.shared.release() } }
         try Task.checkCancellation()
         let (data, response) = try await transport.fetch(
-            RemoteImageFetchPolicy.request(for: url), RemoteImageFetchPolicy.maxImageBytes)
+            RemoteImageFetchPolicy.request(for: url, accept: accept), maxBytes, truncating)
         guard let http = response as? HTTPURLResponse else { throw RemoteImageFetchError.badStatus }
         if (300..<400).contains(http.statusCode) { throw RemoteImageFetchError.redirected }
         if http.statusCode >= 500 || http.statusCode == 408 || http.statusCode == 429 {
@@ -538,15 +558,11 @@ enum RemoteImageFetcher {
                 throw RemoteImageFetchError.redirected
             }
         }
-        if http.expectedContentLength > Int64(RemoteImageFetchPolicy.maxImageBytes)
-            || data.count > RemoteImageFetchPolicy.maxImageBytes {
+        if truncating { return (Data(data.prefix(maxBytes)), http) }
+        if http.expectedContentLength > Int64(maxBytes) || data.count > maxBytes {
             throw RemoteImageFetchError.tooLarge
         }
-        guard RemoteImageFetchPolicy.acceptsResponseMIME(http.mimeType),
-              let mime = RemoteImageFetchPolicy.sniffedMIME(data) else {
-            throw RemoteImageFetchError.notAnImage
-        }
-        return FetchedRemoteImage(url: urlString, mimeType: mime, data: data)
+        return (data, http)
     }
 
     /// What `fetchAll` learned.

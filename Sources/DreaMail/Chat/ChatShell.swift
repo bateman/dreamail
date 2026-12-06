@@ -278,6 +278,10 @@ final class ChatShell {
     var images: [String: NSImage] = [:]
     /// When an image last failed to load, by `imageKey`.
     @ObservationIgnored var failedImages: [String: Date] = [:]
+    /// The link previews shown, by `linkPreviewKey`; in memory only.
+    var linkPreviews: [String: ShownLinkPreview] = [:]
+    /// When a link had no preview or failed, by `linkPreviewKey`.
+    @ObservationIgnored var failedLinkPreviews: [String: Date] = [:]
     /// How often the user reacted with each emoji here: the hover bar's
     /// quick reactions. Kept in the defaults, except in the demo.
     var reactionUsage: [String: Int] {
@@ -351,6 +355,8 @@ final class ChatShell {
         reactionDetails = [:]
         images = [:]
         failedImages = [:]
+        linkPreviews = [:]
+        failedLinkPreviews = [:]
     }
 
     var spaces: [ChatSpaceItem] { integration?.spaces ?? demoSpaces }
@@ -719,6 +725,12 @@ extension ChatShell {
     }
 }
 
+/// A link preview as the card shows it, its image decoded (DEC-147).
+struct ShownLinkPreview {
+    let preview: ChatLinkPreview
+    let image: NSImage?
+}
+
 // MARK: - Attachments (DEC-144)
 
 extension ChatShell {
@@ -789,6 +801,31 @@ extension ChatShell {
             }
             return nil
         }
+    }
+
+    static func linkPreviewKey(accountId: String, url: String) -> String { accountId + "|" + url }
+
+    /// Loads the preview of a message's link (the row's task: only visible
+    /// rows ask), from the cache or the page; the demo's from its fake
+    /// pages. Nothing with the setting off (DEC-147).
+    func loadLinkPreview(_ url: String, in id: String) async {
+        guard ChatLinkPreviews.isEnabled, let space = space(id) else { return }
+        let key = Self.linkPreviewKey(accountId: space.accountId, url: url)
+        guard linkPreviews[key] == nil,
+              Date().timeIntervalSince(failedLinkPreviews[key] ?? .distantPast) > Self.imageRetryAfter else { return }
+        var preview: ChatLinkPreview?
+        if let integration {
+            preview = await integration.linkPreview(accountId: space.accountId, url: url)
+        } else if transport != nil {
+            preview = try? await ChatLinkPreviews.fetch(url, transport: ChatDemo.linkTransport)
+        }
+        guard let preview, ChatLinkPreviews.isEnabled else {
+            if !Task.isCancelled { failedLinkPreviews[key] = Date() }
+            return
+        }
+        // shortcut: drops them all past the cap, as the images.
+        if linkPreviews.count >= Self.maxShownImages { linkPreviews = [:] }
+        linkPreviews[key] = ShownLinkPreview(preview: preview, image: preview.image.flatMap { NSImage(data: $0) })
     }
 
     /// media.download through the demo's transport, with no token.
