@@ -73,9 +73,10 @@ everyone." This doc is about `make release`.
    ```sh
    # edit project.yml:  MARKETING_VERSION: 0.2.0
    ```
-   Optionally bump `CURRENT_PROJECT_VERSION` (the build number) too if you want
-   each build individually identifiable; it's not required for the updater,
-   which compares `MARKETING_VERSION`.
+   The build number (`CFBundleVersion`) is not edited by hand: the Makefile
+   sets it to the commit count of HEAD at every build, with the short commit
+   hash and date, and About shows them (DEC-159). The updater compares only
+   `MARKETING_VERSION`.
 
 3. **Commit the bump — and push it before step 4.**
    ```sh

@@ -78,7 +78,10 @@ targets:
         # Objective-C helpers (exception-safe TextKit calls) for Swift.
         SWIFT_OBJC_BRIDGING_HEADER: Sources/DreaMail/Support/DreaMail-Bridging-Header.h
         MARKETING_VERSION: 0.7.0
-        CURRENT_PROJECT_VERSION: 7
+        # The build number (CFBundleVersion) is the commit count of HEAD,
+        # passed by the Makefile (DREAMAIL_BUILD_NUMBER, see
+        # Config/Signing.xcconfig). The updater compares MARKETING_VERSION only.
+        CURRENT_PROJECT_VERSION: $(DREAMAIL_BUILD_NUMBER)
         SWIFT_VERSION: 5.10
         GENERATE_INFOPLIST_FILE: true
         # Merged with generated keys: registers mailto: for default email app.
