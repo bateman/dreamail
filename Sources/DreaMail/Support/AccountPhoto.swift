@@ -90,16 +90,26 @@ enum AccountPhotoPolicy {
     /// When the next refresh is due after `record`.
     static func nextDue(after record: AccountPhotoRecord?) -> Date? {
         guard let record else { return nil }
-        let wait = record.lastAttemptFailed && record.imageData == nil
-            ? failureRetryInterval : refreshInterval
-        return record.fetchedAt.addingTimeInterval(wait)
+        return nextDue(fetchedAt: record.fetchedAt, failed: record.lastAttemptFailed,
+                       hasImage: record.imageData != nil)
+    }
+
+    /// The same rule for any stored photo (Chat senders' too).
+    static func nextDue(fetchedAt: Date, failed: Bool, hasImage: Bool) -> Date {
+        fetchedAt.addingTimeInterval(failed && !hasImage ? failureRetryInterval : refreshInterval)
     }
 
     /// Due when never fetched, when the interval has passed, or when the
     /// clock went backwards past the last attempt.
     static func isDue(_ record: AccountPhotoRecord?, now: Date) -> Bool {
-        guard let record, let due = nextDue(after: record) else { return true }
-        return now >= due || now < record.fetchedAt
+        guard let record else { return true }
+        return isDue(fetchedAt: record.fetchedAt, failed: record.lastAttemptFailed,
+                     hasImage: record.imageData != nil, now: now)
+    }
+
+    static func isDue(fetchedAt: Date?, failed: Bool, hasImage: Bool, now: Date) -> Bool {
+        guard let fetchedAt else { return true }
+        return now >= nextDue(fetchedAt: fetchedAt, failed: failed, hasImage: hasImage) || now < fetchedAt
     }
 
     /// The request for the image host: no token, no cookies, no cache.
@@ -115,7 +125,7 @@ enum AccountPhotoPolicy {
     /// fresh 8-bit sRGB bitmap so no source color profile or metadata
     /// survives. Returns PNG data, or nil for anything that is not exactly
     /// one sane JPEG/PNG/WebP frame.
-    static func normalizedImage(from data: Data) -> Data? {
+    static func normalizedImage(from data: Data, maxPixelSize: Int = AccountPhotoPolicy.maxPixelSize) -> Data? {
         let opts = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, opts),
               let type = CGImageSourceGetType(source) as String?,
@@ -239,7 +249,8 @@ final class AccountPhotoRedirectRefuser: NSObject, URLSessionTaskDelegate, @unch
 
 enum AccountPhotoFetcher {
     /// Downloads and normalizes the photo at `url`. Returns PNG data.
-    static func fetch(_ url: URL, transport: AccountPhotoTransport) async throws -> Data {
+    static func fetch(_ url: URL, transport: AccountPhotoTransport,
+                      maxPixelSize: Int = AccountPhotoPolicy.maxPixelSize) async throws -> Data {
         // Checked here too, not only by the caller.
         guard AccountPhotoPolicy.isAllowedRequestURL(url) else {
             throw AccountPhotoError.notAllowedURL
@@ -263,7 +274,7 @@ enum AccountPhotoFetcher {
         guard AccountPhotoPolicy.acceptedMIMETypes.contains(mime) else {
             throw AccountPhotoError.notAnImage
         }
-        guard let png = AccountPhotoPolicy.normalizedImage(from: data) else {
+        guard let png = AccountPhotoPolicy.normalizedImage(from: data, maxPixelSize: maxPixelSize) else {
             throw AccountPhotoError.undecodable
         }
         return png
