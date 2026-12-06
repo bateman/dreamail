@@ -339,6 +339,15 @@ enum ChatDemo {
             json["name"] = path + "/demo-" + UUID().uuidString.lowercased()
             return (try JSONSerialization.data(withJSONObject: json), ok)
         }
+        // The fake messages.patch (text only) and .delete (DEC-154).
+        if ChatClient.isMessageName(path) {
+            if request.httpMethod == "DELETE" { return (Data("{}".utf8), ok) }
+            guard request.httpMethod == "PATCH", url.query == "updateMask=text", let body = request.httpBody,
+                  let text = (try JSONSerialization.jsonObject(with: body) as? [String: Any])?["text"] as? String
+            else { throw ChatError.badResponse }
+            let reply = ["name": path, "text": text, "lastUpdateTime": ChatClient.formatTime(Date())]
+            return (try JSONSerialization.data(withJSONObject: reply), ok)
+        }
         if ChatClient.isReactionName(path) {
             guard request.httpMethod == "DELETE" else { throw ChatError.badResponse }
             return (Data("{}".utf8), ok)

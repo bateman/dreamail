@@ -52,7 +52,7 @@ struct ChatAccountSettings: View {
                 .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .help("Sending messages and reactions need more permissions than this connection gave. Reading goes on; reconnect to give them.")
+                .help("Sending, reacting, and editing or deleting your messages need more permissions than this connection gave. Reading goes on; reconnect to give them.")
         case .connected:
             Text("Connected").font(.caption).foregroundStyle(.secondary)
         case .needsConsent:

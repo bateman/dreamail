@@ -247,6 +247,59 @@ enum ChatCompose {
         }.joined(separator: "\n")
     }
 
+    /// A sent message's text back in the field, for editing (DEC-154), its
+    /// mentions picked again so saving keeps them (Google's text names
+    /// people as "@Name", without whom). From the message's own mentions
+    /// when known; else, for rows cached before them, from the members by
+    /// name. Nil when it cannot be told who an "@Name" is: `wire` would
+    /// mention the wrong person, or drop one. `<users/…>` is sent as is.
+    static func editable(_ text: String, mentions: [Pick]?,
+                         members: [ChatMember]) -> (draft: String, picks: [Pick])? {
+        guard text.contains("@") else { return (text, []) }
+        if let mentions {
+            // `wire` takes the n-th "@Name" for the n-th pick of that name:
+            // each must be a mention, none plain text.
+            var counts: [String: Int] = [:]
+            for pick in mentions { counts[pick.token, default: 0] += 1 }
+            var found: [String: Int] = [:]
+            for case let token? in tokens(in: text, among: Array(counts.keys)) { found[token, default: 0] += 1 }
+            return found == counts ? (text, mentions) : nil
+        }
+        var picks: [Pick] = []
+        let named = members.filter { !$0.name.isEmpty }
+        for token in tokens(in: text, among: named.map { "@" + $0.name }, everyAt: true) {
+            // An "@" no member's name follows, or a name two people share.
+            guard let token, Set(named.filter { "@" + $0.name == token }.map(\.user)).count == 1,
+                  let user = named.first(where: { "@" + $0.name == token })?.user else { return nil }
+            picks.append(Pick(token: token, user: user))
+        }
+        return (text, picks)
+    }
+
+    /// The longest of `tokens` at each "@" of `text`, where the name ends
+    /// (as `wire` matches them); with `everyAt`, nil for an "@" none takes.
+    private static func tokens(in text: String, among tokens: [String], everyAt: Bool = false) -> [String?] {
+        let byLength = tokens.sorted { $0.count > $1.count }
+        var out: [String?] = []
+        var rest = Substring(text)
+        while let at = rest.firstIndex(of: "@") {
+            rest = rest[at...]
+            let found = byLength.first { token in
+                guard rest.hasPrefix(token) else { return false }
+                let next = rest.dropFirst(token.count).first
+                return next.map { !($0.isLetter || $0.isNumber) } ?? true
+            }
+            if let found {
+                out.append(found)
+                rest = rest.dropFirst(found.count)
+            } else {
+                if everyAt { out.append(nil) }
+                rest = rest.dropFirst()
+            }
+        }
+        return out
+    }
+
     private static func mentions(_ text: Substring, _ queues: inout [String: [String]]) -> String {
         var out = ""
         var rest = text

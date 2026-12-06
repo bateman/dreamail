@@ -327,8 +327,10 @@ extension ChatIntegration {
                 }
             }
             if let pageSize {
+                let change = changes[accountId, default: 0]
                 let list = try await client.messages(space: space, pageSize: pageSize)
-                guard isCurrent(accountId, started) else { return }
+                // An edit or delete meanwhile: this list may show the old text or the deleted row.
+                guard isCurrent(accountId, started), changes[accountId, default: 0] == change else { return }
                 let at = now()
                 try await db.write {
                     try ChatStore.saveMessages($0, accountId: accountId, space: space, messages: list,
@@ -472,6 +474,69 @@ extension ChatIntegration {
         }
     }
 
+    // MARK: Edit and delete (DEC-154)
+
+    /// Edits the text of one of the user's own cached messages, never
+    /// anyone else's (checked against the cache before any request), and
+    /// keeps Google's new text. Throws what failed: the panel puts the
+    /// original back. The backoff holds as for sending.
+    func editMessage(_ key: ChatSpaceItem.Key, message: String, text: String) async throws {
+        try await requireOwn(key, message)
+        let accountId = key.accountId
+        let started = generation[accountId, default: 0]
+        changes[accountId, default: 0] += 1
+        defer { changes[accountId, default: 0] += 1 }
+        let edited = try await withClient(key, allowed: \.canEditOwn) {
+            try await $0.updateText(message: message, text: text)
+        }
+        guard isCurrent(accountId, started) else { return }
+        let at = edited.lastUpdateTime.flatMap(ChatClient.parseTime) ?? now()
+        let saved = edited.text ?? text
+        let mentions = ChatStore.mentions(edited, text: saved)
+        try? await deps.database().write {
+            try ChatStore.saveEdited($0, accountId: accountId, name: message, text: saved, mentions: mentions, at: at)
+        }
+        await reload()
+    }
+
+    /// Deletes one of the user's own cached messages on Google, then here:
+    /// its row, images, link previews no other message links to, and the
+    /// copies of its files. A 404 is already gone: it goes here too.
+    func deleteMessage(_ key: ChatSpaceItem.Key, message: String) async throws {
+        let row = try await requireOwn(key, message)
+        let accountId = key.accountId
+        let started = generation[accountId, default: 0]
+        changes[accountId, default: 0] += 1
+        defer { changes[accountId, default: 0] += 1 }
+        deletedMessages.insert(message)
+        do {
+            try await withClient(key, allowed: \.canEditOwn) { try await $0.deleteMessage(message) }
+        } catch ChatError.http(404, _) {
+        } catch {
+            deletedMessages.remove(message)
+            throw error
+        }
+        guard isCurrent(accountId, started) else { return }
+        try? await deps.database().write { try ChatStore.deleteMessage($0, accountId: accountId, name: message) }
+        let refs = (row.attachments ?? []).map(\.ref)
+        _ = await Task.detached(priority: .utility) {
+            AttachmentCache.removeChat(accountId: accountId, message: message, refs: refs)
+        }.value
+        await reload()
+    }
+
+    /// The cached row of `message` when it is the user's own in `key`'s
+    /// space; else nothing is sent.
+    @discardableResult
+    private func requireOwn(_ key: ChatSpaceItem.Key, _ message: String) async throws -> ChatMessageRecord {
+        let accountId = key.accountId
+        guard message.hasPrefix(key.space + "/messages/"),
+              let row = try await deps.database().read({
+                  try ChatStore.ownMessage($0, accountId: accountId, name: message)
+              }) else { throw ChatError.badResponse }
+        return row
+    }
+
     // MARK: Reactions
 
     /// Adds the user's `emoji` to a message, or takes it off: its name
@@ -602,9 +667,12 @@ extension ChatIntegration {
             name = typed
         default: name = attachment.name
         }
-        return try await AttachmentCache.copy(
+        let url = try await AttachmentCache.copy(
             named: name, in: dir,
-            mayStore: { self.isCurrent(accountId, started) && self.status(for: accountId) == .connected },
+            mayStore: {
+                self.isCurrent(accountId, started) && self.status(for: accountId) == .connected
+                    && !self.deletedMessages.contains(message)
+            },
             download: {
                 if attachment.kind == .gif {
                     guard let data = await self.image(key, message: message, attachment: attachment) else {
@@ -617,6 +685,14 @@ extension ChatIntegration {
                 }
                 return attachment.kind == .image ? try ChatAttachments.checkedImage(data, for: attachment) : data
             })
+        // Deleted while the copy was written: it goes too.
+        guard !deletedMessages.contains(message) else {
+            _ = await Task.detached(priority: .utility) {
+                AttachmentCache.removeChat(accountId: accountId, message: message, refs: [attachment.ref])
+            }.value
+            throw CancellationError()
+        }
+        return url
     }
 
     /// One write or on-demand read for a connected account, with a grant
