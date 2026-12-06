@@ -6,7 +6,7 @@ import GRDB
 actor SyncEngine {
     private let client: GmailClient
     private let accountId: String
-    private let db = AppDatabase.shared.dbPool
+    private let db: any DatabaseWriter
     /// Serializes passes. A caller that arrives mid-pass waits for one
     /// shared follow-up pass, so its own change is never answered by a pass
     /// that started before it.
@@ -43,8 +43,15 @@ actor SyncEngine {
     static let reconcileListLimit = 200_000
 
     init(accountId: String) {
+        self.init(accountId: accountId, client: GmailClient.shared(accountEmail: accountId),
+                  db: AppDatabase.shared.dbPool)
+    }
+
+    /// Tests pass a stub-backed client and an in-memory database.
+    init(accountId: String, client: GmailClient, db: any DatabaseWriter) {
         self.accountId = accountId
-        self.client = GmailClient.shared(accountEmail: accountId)
+        self.client = client
+        self.db = db
     }
 
     // MARK: - Reading-pane cache invalidation
@@ -1603,13 +1610,18 @@ actor SyncEngine {
         commitSlice: ((String) async throws -> Void)? = nil
     ) async throws -> String {
         var pageToken: String?
+        var seenTokens = Set<String>()
         var latest = historyId
         var items: [GHistoryList.Item] = []
         repeat {
             let page = try await client.history(since: historyId, pageToken: pageToken)
             items += page.history ?? []
-            if let h = page.historyId { latest = h }
+            // DEC-158: an unusable id is not adopted; the pass goes on.
+            if let h = page.historyId, Self.acceptsHistoryId(h, over: latest) { latest = h }
             pageToken = page.nextPageToken
+            if let pageToken, !seenTokens.insert(pageToken).inserted {
+                throw GmailError.repeatedPageToken
+            }
         } while pageToken != nil
 
         // Commit after every slice: a rate limit later in the run then costs
@@ -1643,6 +1655,14 @@ actor SyncEngine {
             }
         }
         return latest
+    }
+
+    /// A history id Gmail sent may replace `saved` only if it is a number
+    /// and not lower: ids are decimal strings, compared as numbers. Pure — tested.
+    static func acceptsHistoryId(_ received: String, over saved: String) -> Bool {
+        guard let new = UInt64(received) else { return false }
+        guard let old = UInt64(saved) else { return true }
+        return new >= old
     }
 
     /// Durable progress marker for a partially completed catch-up.
