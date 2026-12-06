@@ -2468,7 +2468,8 @@ struct MessageCard: View {
         return MessageRowDate.text(message.date, style: style, now: now)
     }
 
-    /// The account's photo for the user's own mail, else an initial disc.
+    /// The account's photo for the user's own mail, else the sender's
+    /// contact photo, else an initial disc.
     @ViewBuilder
     private var senderAvatar: some View {
         let choice = MessageAvatar.resolve(
@@ -2491,7 +2492,12 @@ struct MessageCard: View {
                               photo: store.accountPhotos[accountId],
                               decorative: true)
         case .initial(let name, let key):
+            // A contact's Google photo (DEC-161), never on mail whose From
+            // failed DMARC: a forged sender must not borrow a known face.
             AccountAvatarView(name: name, key: key, size: metrics.avatarSize,
+                              photo: message.senderAuth == false ? nil
+                                  : store.peopleContacts.photos.photo(
+                                      email: MessageParser.emailAddress(message.fromHeader)),
                               decorative: true)
         }
     }

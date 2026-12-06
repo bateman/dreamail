@@ -145,7 +145,8 @@ enum MessageRowDate {
 /// borrow the user's photo. Own mail shows the message's account's stored
 /// Google photo when there is one, else that account's initial disc.
 /// Everyone else gets an initial disc in a stable colour keyed by their
-/// address. No photo is ever fetched for other senders.
+/// address, which the row replaces with their Google Contacts photo when
+/// one is cached (DEC-161, contacts only: nothing is looked up for others).
 enum MessageAvatar: Equatable {
     /// The stored profile photo of this account.
     case accountPhoto(accountId: String)

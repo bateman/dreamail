@@ -3280,6 +3280,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v98") { db in
             try DraftRecovery.createTable(db)
         }
+        // v99: contacts' Google account ids, and their photos, fetched only
+        // for people shown and cascading with each contact (DEC-161).
+        m.registerMigration("v99") { db in
+            try ContactPhotoStore.migrate(db)
+        }
         return m
     }
 }

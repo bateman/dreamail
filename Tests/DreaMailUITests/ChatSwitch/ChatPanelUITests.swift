@@ -832,6 +832,18 @@ final class ChatPanelUITests: XCTestCase {
         return count
     }
 
+    /// DEC-161: a sender without a Chat photo shows their Google contact's,
+    /// matched by Google profile (Dee is `ContactsDemo`'s c4).
+    func testSenderWithoutChatPhotoShowsTheContactPhoto() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoGarden").click()
+        let avatars = app.descendants(matching: .any).matching(identifier: "chatPanel.avatar")
+        XCTAssertTrue(UITestWait.until { avatars.allElementsBoundByIndex.map(\.label).contains("Photo of Dee") },
+                      "Dee's contact photo: \(avatars.allElementsBoundByIndex.map(\.label))")
+        attachScreenshot(app, "chat-contact-photo")
+    }
+
     /// Many reactions wrap onto more lines inside the card, never clipped.
     func testManyReactionChipsWrapInsideTheCard() {
         let app = launch()
