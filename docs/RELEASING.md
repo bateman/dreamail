@@ -2,18 +2,31 @@
 
 DreaMail ships as a signed `.app` published to **GitHub Releases**.
 
-> **This fork (`bateman/dreamail`) has no release channel.** The in-app
-> updater reads its channel from the `DREAMAIL_UPDATE_CHANNEL` build setting
-> (`OWNER/REPO`), which `Config/Signing.xcconfig` leaves empty, so tracked
-> builds never check for, download, or install updates. Publishing releases
-> for this fork first needs its own channel, publisher identity, and
-> anti-rollback policy (decision DEC-009); until then this document describes
-> the upstream process for reference.
+**This fork's release channel is `bateman/dreamail`** (DEC-160). The in-app
+updater reads it from the `DREAMAIL_UPDATE_CHANNEL` build setting
+(`OWNER/REPO`). `Config/Signing.xcconfig` leaves it empty, so a clone, CI and
+every Debug build never check for, download or install updates. The owner
+sets it in the git-ignored `Config/Local.xcconfig` only, never in a tracked
+file:
 
-A build whose `Config/Local.xcconfig` sets `DREAMAIL_UPDATE_CHANNEL` checks
-that repo about once a day and surfaces an **Update app** button (sidebar +
-Settings → Updates) when a newer version exists. Cutting a release = building Release, zipping the app, and
-creating a GitHub release tagged `v<version>`.
+```
+DREAMAIL_UPDATE_CHANNEL = bateman/dreamail
+```
+
+With it set, a **Release** build (`make install`, `make release`) checks that
+repo about once a day and surfaces an **Update app** button (sidebar +
+Settings → Updates) when a newer version exists. The Debug build ("DreaMail
+Debug", `make run`) never does: `project.yml` empties the channel for Debug,
+and a target setting overrides the xcconfig. The publisher is pinned by the
+running app's Team ID (the owner's Personal Team); anti-rollback is the tag
+being newer plus the zipped app's version equalling the tag. Cutting a
+release = building Release, zipping the app, and creating a GitHub release
+tagged `v<version>`.
+
+Shipping builds (`make install`, `make release`) turn on AI and the MCP
+server, OpenPGP, Google Calendar and Google Chat, and check them in the
+built app. No AI provider or key is built in: the zip is public, and each
+user sets providers and keys in Settings at runtime.
 
 There are three "apps" the Makefile can produce — don't confuse them:
 
@@ -34,11 +47,12 @@ everyone." This doc is about `make release`.
   (`UpdateChecker`: an update whose `LSMinimumSystemVersion` is newer than
   the running macOS is not installed; the release page opens instead). Any
   such copy without that check would need a bridge release, built on the
-  old target, that adds it first. None exists today: this fork's channel is
-  empty and it has published no releases.
-- **`gh` CLI authenticated** with push access to the release repository
-  (upstream: `ronboger/mishmail`), the same `OWNER/REPO` the shipped build's
-  `DREAMAIL_UPDATE_CHANNEL` names:
+  old target, that adds it first. Every copy built since the channel was set
+  has the check.
+- **`gh` CLI authenticated** with push access to `bateman/dreamail`, the
+  same `OWNER/REPO` the built app's `DREAMAIL_UPDATE_CHANNEL` names.
+  `make release` refuses when the built app's channel differs from
+  `gh repo view --json nameWithOwner -q .nameWithOwner`:
   ```sh
   gh auth status
   ```
@@ -65,6 +79,9 @@ everyone." This doc is about `make release`.
    git checkout main && git pull
    git status            # expect: nothing to commit, working tree clean
    ```
+   In a fresh worktree run `make gen` once first: it links the main
+   checkout's `Config/Local.xcconfig` in, and without it the build has no
+   team and no channel.
 
 2. **Bump the version.** `MARKETING_VERSION` in [`project.yml`](../project.yml)
    is the single source of truth (the Makefile reads it for the tag and zip
@@ -98,8 +115,15 @@ everyone." This doc is about `make release`.
    builds Release, zips the app, writes **SHA256SUMS**, and creates the GitHub
    release. It will refuse to proceed if tests fail.
    ```sh
-   make release
+   make release ACCEPT_SIGNER_ADDRESS=1
    ```
+   `ACCEPT_SIGNER_ADDRESS=1` is needed while the signing certificate's name
+   contains an e-mail address (an Apple Development certificate is usually
+   named after the Apple ID): that name is embedded in every public release
+   zip. The owner accepted it (DEC-160); without the flag `make release`
+   refuses, and it never prints the name. A certificate whose name contains
+   no e-mail address needs no flag.
+
    This runs, in order:
    - `make test` (gate — must pass)
    - `make ui-test-ci` (gate — must pass): the CI workflow on GitHub for the
@@ -114,7 +138,11 @@ everyone." This doc is about `make release`.
      the embedded relauncher exists, is signed, and is not sandboxed; the
      app passes `codesign --verify --deep --strict`; its
      `CFBundleShortVersionString` equals the tag version; its Team ID equals
-     `DEVELOPMENT_TEAM`. None of these need Developer ID or notarization.
+     `DEVELOPMENT_TEAM`; its `DreaMailUpdateChannel` equals the repository
+     `gh` publishes to; AI, OpenPGP, Calendar and Chat are on; the signing
+     certificate's name contains no e-mail address, or it was accepted with
+     `ACCEPT_SIGNER_ADDRESS=1`. None of these need Developer ID or
+     notarization.
    - `ditto -c -k --keepParent DreaMail.app DreaMail-<version>.zip`
    - `shasum -a 256 … > SHA256SUMS`
    - `gh release create v<version> DreaMail-<version>.zip SHA256SUMS --generate-notes`
@@ -125,11 +153,23 @@ everyone." This doc is about `make release`.
    cat build/ddship.noindex/Build/Products/Release/SHA256SUMS
    ```
    Running apps pick it up within ~a day, or immediately via **Settings →
-   Updates → Check for Updates**. The updater downloads the zip, checks
-   SHA-256 against `SHA256SUMS`, then verifies code signature / Team ID /
-   notarization before swapping the bundle over the running app and
-   relaunching (`UpdateInstaller.swift`). Only a declined permission grant or a
-   failed swap falls back to revealing the app in Finder.
+   Updates → Check for Updates**. The updater downloads the zip (refused past
+   200 MB, counted on the bytes received), checks SHA-256 against
+   `SHA256SUMS` (required, at most 64 KB), extracts with the entry count and
+   unpacked size capped (20,000 entries, 1 GB: checked on the zip's
+   directory first, then on what is actually written, stopping `ditto` past
+   either), then verifies code signature / Team ID / notarization before
+   swapping the bundle over the running app and relaunching
+   (`UpdateInstaller.swift`). Only a declined permission grant or a failed
+   swap falls back to revealing the app in Finder.
+
+   The **first** in-place update asks once for access to `/Applications`
+   (the app is sandboxed); later updates reuse the grant.
+
+   Once the installed app has updated itself, do not run `make install` over
+   it: that replaces it with a local build of whatever commit you are on,
+   possibly older than the release, and a different bundle from the one the
+   update grant was given for. Let the updater install releases.
 
 ## Tag & version rules
 
@@ -152,13 +192,14 @@ everyone." This doc is about `make release`.
 
 ### Tier 1 — free Personal Team (the standard path here)
 
-**This is how every upstream MishMail release to date has shipped.** No paid Apple
-Developer Program needed. `Config/Local.xcconfig`:
+This is how this fork's releases ship. No paid Apple Developer Program
+needed. `Config/Local.xcconfig`:
 
 ```
 CODE_SIGN_STYLE = Automatic
-DEVELOPMENT_TEAM = 47T79PSL25
+DEVELOPMENT_TEAM = XXXXXXXXXX
 CODE_SIGN_IDENTITY = Apple Development
+DREAMAIL_UPDATE_CHANNEL = bateman/dreamail
 ```
 
 The build is signed with the free "Apple Development" certificate (get one by
@@ -224,8 +265,11 @@ path regardless of signing.
   re-resolve on the next build.
 - **"Refusing release: no valid signing identity"** — see
   [Signing tiers](#signing-tiers); usually a missing `Config/Local.xcconfig`
-  or an expired Apple Development cert. A paid Developer ID is **not**
-  required.
+  or an expired Apple Development cert (in a worktree, run `make gen`). A
+  paid Developer ID is **not** required.
+- **"Refusing release: the built app's update channel is …"** — add
+  `DREAMAIL_UPDATE_CHANNEL = bateman/dreamail` to `Config/Local.xcconfig`
+  (or run `make gen` in a fresh worktree), then re-run.
 - **`gh release create` says the release exists** — you already released this
   version. Bump `MARKETING_VERSION` and try again, or delete the old release.
 - **Updater doesn't offer the new version** — confirm the new

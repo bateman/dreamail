@@ -123,6 +123,10 @@ targets:
           PRODUCT_NAME: DreaMail Debug
           PRODUCT_BUNDLE_IDENTIFIER: $(DREAMAIL_DEBUG_BUNDLE_ID)
           INFOPLIST_KEY_CFBundleDisplayName: DreaMail Debug
+          # The development build never updates itself, whatever
+          # Local.xcconfig says: a target setting overrides the xcconfig,
+          # so only Release reads DREAMAIL_UPDATE_CHANNEL from it.
+          DREAMAIL_UPDATE_CHANNEL: ""
         Release:
           PRODUCT_NAME: DreaMail
           PRODUCT_BUNDLE_IDENTIFIER: io.github.bateman.DreaMail

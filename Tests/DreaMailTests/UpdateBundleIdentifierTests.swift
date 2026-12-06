@@ -18,7 +18,8 @@ final class UpdateBundleIdentifierTests: XCTestCase {
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
-                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip", checksumURL: nil,
+                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
+                checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
                 expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
             XCTFail("an update for another bundle id must not verify")
         } catch {
@@ -34,7 +35,8 @@ final class UpdateBundleIdentifierTests: XCTestCase {
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
-                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip", checksumURL: nil,
+                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
+                checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
                 expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
             XCTFail("with no running bundle id there is nothing to match")
         } catch {
@@ -51,7 +53,8 @@ final class UpdateBundleIdentifierTests: XCTestCase {
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
-                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip", checksumURL: nil,
+                downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
+                checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
                 expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
             XCTFail("the built app is not version 99.99.99")
         } catch UpdateChecker.UpdateError.versionMismatch(let expected, _) {

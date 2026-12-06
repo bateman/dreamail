@@ -157,11 +157,12 @@ also removes that account's notifications still in Notification Center;
 removing the account removes them too. Notification identifiers carry only
 salted hashes of the account and thread, whatever the setting.
 
-## Google Calendar (off in this build)
+## Google Calendar (on in the released app)
 
-The Calendar integration is being designed and is compiled in only when the
-build sets `DREAMAIL_CALENDAR = YES` (empty in `Config/Signing.xcconfig`;
-`make install` and `make release` take the tracked value). With it off:
+The Calendar integration is compiled in only when the build sets
+`DREAMAIL_CALENDAR = YES`: empty in `Config/Signing.xcconfig`, so off in
+Debug builds, CI and a plain clone; `make install` and `make release` turn it
+on and check the built app (DEC-160). With it off:
 
 - **No new network destination.** Nothing reaches the Calendar API
   (`https://www.googleapis.com/calendar/v3/`); its one network path refuses
@@ -194,12 +195,12 @@ it belongs to that same account.
   revoke the Gmail access of the same OAuth client. The user removes the
   grant in their Google account (Security → Third-party access).
 
-## Google Chat (off in this build)
+## Google Chat (on in the released app)
 
 The Chat integration is in development (`docs/chat-analysis.md`, DEC-116 to
 DEC-121) and is compiled in only when the build sets `DREAMAIL_CHAT = YES`
-(empty in `Config/Signing.xcconfig`; `make install` and `make release` take
-the tracked value). With it off nothing reaches the Chat API
+(empty in `Config/Signing.xcconfig`; `make install` and `make release` turn
+it on, DEC-160). With it off nothing reaches the Chat API
 (`https://chat.googleapis.com/`), no Chat scope is asked for and no Chat
 token is read; the tests check it.
 
