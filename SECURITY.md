@@ -208,9 +208,13 @@ With it on, Chat is offered only on personal `@gmail.com` and
 token in the Keychain (`chatRefreshToken.<account>`), kept only when Google
 says it belongs to that same account.
 
-- **Scopes, for now:** `chat.spaces.readonly` and
-  `chat.users.readstate.readonly`, plus `userinfo.email` for the account
-  check: enough to count conversations and unread ones.
+- **Scopes:** `chat.spaces.readonly`, `chat.messages.readonly`,
+  `chat.memberships.readonly`, `chat.users.readstate`,
+  `chat.messages.create` (send), `chat.messages.reactions` and
+  `chat.messages` (restricted: edit and delete, used on the user's own
+  messages only, DEC-154), plus `userinfo.email` for the account check.
+  The grant is read from the token response: a scope left unticked turns
+  its feature off, and Settings offers to reconnect.
 - **Stored:** nothing but the refresh token. The counts live in memory;
   spaces are read without their names.
 - **Never** in logs, the AI context, MCP tools or mail search (DEC-121).

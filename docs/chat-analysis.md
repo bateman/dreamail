@@ -62,8 +62,10 @@ Example addresses and names: `example.com` only. Abbreviations for URLs:
 4. **[P] Scopes for v1, the narrowest that work:** `chat.spaces.readonly`,
    `chat.messages.readonly`, `chat.messages.create`,
    `chat.memberships.readonly`, `chat.users.readstate`, plus
-   `userinfo.email` for the account check. `chat.messages` is not asked
-   for: it also lets the app edit and delete messages. The grant is
+   `userinfo.email` for the account check. `chat.messages` was not asked
+   for in v1; since DEC-154 it is, for editing and deleting the user's
+   own messages (Google names no narrower scope for `messages.patch` and
+   `messages.delete` with user authentication). The grant is
    separate, per account, like Calendar's (`CalendarAuthorization`,
    DEC-042). The Gmail sign-in gets no new scope.
 5. **[V] No push without a server.** Real-time events come through the
@@ -251,7 +253,7 @@ Source: `DG/authenticate-authorize`, "Chat API scopes". Prefix
 | `chat.spaces.readonly` | "View chat and spaces in Chat." | Sensitive | **Yes** |
 | `chat.spaces` | "Create conversations and spaces and see or edit metadata…" | Sensitive | No (new conversations deferred) |
 | `chat.messages.readonly` | "View messages and reactions in Chat." | **Restricted** | **Yes** |
-| `chat.messages` | "View, compose, send, update, and delete messages…" | **Restricted** | No (edit and delete deferred, and wider) |
+| `chat.messages` | "View, compose, send, update, and delete messages…" | **Restricted** | **Yes** since DEC-154: edit and delete the user's own messages only |
 | `chat.messages.create` | "Compose and send messages in Chat." | Sensitive | **Yes** |
 | `chat.memberships.readonly` | "View members in Chat conversations." | Sensitive | **Yes** |
 | `chat.users.readstate.readonly` | "View last read time for Chat conversations." | Sensitive | No: the read-write scope covers reading |
@@ -299,7 +301,9 @@ In the project that holds DreaMail's OAuth client:
    `https://www.googleapis.com/auth/chat.messages.readonly`,
    `https://www.googleapis.com/auth/chat.messages.create`,
    `https://www.googleapis.com/auth/chat.memberships.readonly`,
-   `https://www.googleapis.com/auth/chat.users.readstate`.
+   `https://www.googleapis.com/auth/chat.users.readstate`,
+   `https://www.googleapis.com/auth/chat.messages.reactions` (DEC-141),
+   `https://www.googleapis.com/auth/chat.messages` (DEC-154).
 3. **Google Chat API → Configuration**: app name, avatar URL and
    description, needed for `messages.create` and `updateSpaceReadState` (§1, item 2). Interactive features
    off [A: allowed for a user-auth-only client; not stated on the page
@@ -864,9 +868,12 @@ https://support.google.com/mail/answer/7655718 (section 4).
   Google Chat" (section 11).
 - **Writes only on an explicit action:** Send, mark read on open, Mark as
   read or unread. No automatic message.
-- **Least privilege:** no `chat.messages` (edit and delete),
-  `chat.spaces` (create) or `chat.messages.reactions`. The grant is read
-  from the token response, never assumed.
+- **Least privilege:** no `chat.spaces` (create). `chat.messages.reactions`
+  came with DEC-141; `chat.messages` with DEC-154, used only to edit and
+  delete the user's own messages (checked against the cache before any
+  request; never `force`, which would delete others' replies). The grant
+  is read from the token response, never assumed: without a scope its
+  feature is off and reading goes on.
 - **Separate refresh token:** in the Keychain (`chatRefreshToken.<account>`).
   Today Calendar's disconnect only deletes its Keychain item; nothing in the
   repository calls Google's revoke endpoint [V `CalendarIntegration`]. So a
@@ -1001,7 +1008,7 @@ https://support.google.com/mail/answer/7655718 (section 4).
 | New conversations (DM, group, space) | Needs `chat.spaces` or `chat.spaces.create`, people search (Directory or People API, another scope) |
 | Presence | No presence in the Chat API with user auth [A]; Gmail's status needs other surfaces |
 | Threaded replies | Thread view, thread read state (`getThreadReadState`), `messageReplyOption`; doubles the conversation UI |
-| Edit and delete own messages | Needs `chat.messages`, a wider restricted scope (it also edits and deletes any message the user may) |
+| Edit and delete own messages | Done (DEC-154) with `chat.messages`, a wider restricted scope (it also edits and deletes any message the user may): the app uses it on the user's own messages only |
 | DMs with Chat apps (`singleUserBotDm`) | Gmail shows them in a separate "Apps" area, not among DMs (10.3); they come with the sections |
 | Chat sections in the sidebar (Home, DMs, Spaces), "@" mention marker, Mark as unread | Beyond the owner's v1 list; Mark as unread rests on unverified API behaviour (an earlier `lastReadTime`, §23 item 3) |
 | Mentions, Starred, Unread views, search in chats | Mentions view needs per-message indexing; Starred is not in the API [A]; search would need a separate Chat index, kept out of mail search by section 14 |

@@ -247,6 +247,30 @@ enum ChatCompose {
         }.joined(separator: "\n")
     }
 
+    /// A sent message's text back in the field, for editing (DEC-154):
+    /// each "@Name" of a member becomes a pick again (Google's text names
+    /// people as "@Name", without whom), the longest name first, so saving
+    /// keeps them mentioned. `<users/…>` stays as written: it is sent as is.
+    static func editable(_ text: String, members: [ChatMember]) -> (draft: String, picks: [Pick]) {
+        guard text.contains("@") else { return (text, []) }
+        let byLength = members.sorted { $0.name.count > $1.name.count }
+        var picks: [Pick] = []
+        var rest = Substring(text)
+        while let at = rest.firstIndex(of: "@") {
+            rest = rest[rest.index(after: at)...]
+            let found = byLength.first { member in
+                guard !member.name.isEmpty, rest.hasPrefix(member.name) else { return false }
+                let next = rest.dropFirst(member.name.count).first
+                return next.map { !($0.isLetter || $0.isNumber) } ?? true
+            }
+            if let found {
+                picks.append(Pick(token: "@" + found.name, user: found.user))
+                rest = rest.dropFirst(found.name.count)
+            }
+        }
+        return (text, picks)
+    }
+
     private static func mentions(_ text: Substring, _ queues: inout [String: [String]]) -> String {
         var out = ""
         var rest = text

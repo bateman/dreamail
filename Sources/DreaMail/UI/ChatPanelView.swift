@@ -270,8 +270,12 @@ struct ChatListView: View {
                     // Gmail's label (§10.3); Mark as unread is deferred.
                     let unread = ids.filter { id in shell.space(id)?.unread == true }
                     if !unread.isEmpty {
-                        Button("Mark as read") { unread.forEach { shell.markRead($0) } }
-                            .accessibilityIdentifier("chatPanel.markRead")
+                        Button { unread.forEach { shell.markRead($0) } } label: {
+                            Label("Mark as read", systemImage: "checkmark.bubble")
+                        }
+                        // macOS menus draw a Label's icon only with this.
+                        .labelStyle(.titleAndIcon)
+                        .accessibilityIdentifier("chatPanel.markRead")
                     }
                 }, primaryAction: { ids in
                     if let id = ids.first { shell.open(id) }
@@ -486,7 +490,11 @@ private struct ChatPanelMessageRow: View {
     let onRetry: () -> Void
     @Environment(MailStore.self) private var store
     @State private var hovering = false
+    @State private var confirmingDelete = false
+    @FocusState private var editFocused: Bool
     @AppStorage(ChatLinkPreviews.enabledKey) private var linkPreviewsOn = true
+
+    private var isEditing: Bool { shell.editing == .init(spaceId: spaceId, messageId: message.id) }
 
     /// The emoji picker of this message is open. Through the mail
     /// reaction picker's state (`MailStore.reactionPickerMessageId`), so the
@@ -518,7 +526,7 @@ private struct ChatPanelMessageRow: View {
         HStack(alignment: .top, spacing: 8) {
             if showsHeader { avatar } else { Color.clear.frame(width: Self.avatarSize, height: 0) }
             VStack(alignment: .leading, spacing: 2) {
-                content(blocks)
+                if isEditing { editField } else { content(blocks) }
                 let shownImages = message.attachments.filter(\.isImage)
                 if !shownImages.isEmpty { imageGrid(shownImages) }
                 ForEach(message.attachments.filter { !$0.isImage }, id: \.self) { fileCard($0) }
@@ -541,10 +549,18 @@ private struct ChatPanelMessageRow: View {
         // Google Chat's hover bar: quick reactions and the picker, Reply,
         // and ⋮ with what needs nothing new. Kept while its picker is open.
         .overlay(alignment: .topTrailing) {
-            if hovering || pickerShown.wrappedValue, message.state == .sent { hoverBar(blocks) }
+            if hovering || pickerShown.wrappedValue, message.state == .sent, !isEditing { hoverBar(blocks) }
         }
         // After the overlay: the pointer on the bar still hovers the row.
         .onHover { hovering = $0 }
+        // Google Chat web's confirmation before Delete.
+        .alert("Delete message?", isPresented: $confirmingDelete) {
+            Button("Delete", role: .destructive) { Task { await shell.delete(message, in: spaceId) } }
+                .accessibilityIdentifier("chatPanel.deleteConfirm")
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This message will be deleted for everyone. This can't be undone.")
+        }
         // Who reacted and the user's own: read when the counts show.
         .task(id: message.reactions) { await shell.loadReactions(of: message, in: spaceId) }
     }
@@ -832,8 +848,26 @@ private struct ChatPanelMessageRow: View {
             .accessibilityLabel("Reply")
             .accessibilityIdentifier("chatPanel.reply")
             Menu {
-                Button("Copy text") { Self.copy(message) }
-                    .accessibilityIdentifier("chatPanel.copyText")
+                // Icons on every item, as Gmail and Chat web.
+                Group {
+                    Button { Self.copy(message) } label: { Label("Copy text", systemImage: "doc.on.doc") }
+                        .accessibilityIdentifier("chatPanel.copyText")
+                    // Your own messages only (DEC-154), as Google Chat web.
+                    if shell.canEdit(message, in: spaceId) {
+                        Button { shell.startEdit(message, in: spaceId) } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        .accessibilityIdentifier("chatPanel.edit")
+                    }
+                    if shell.canDelete(message, in: spaceId) {
+                        Button(role: .destructive) { confirmingDelete = true } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .accessibilityIdentifier("chatPanel.delete")
+                    }
+                }
+                // macOS menus draw a Label's icon only with this.
+                .labelStyle(.titleAndIcon)
             } label: {
                 // Pre-turned: a borderless Menu drops a rotation effect.
                 Image(nsImage: VerticalEllipsis.image)
@@ -851,6 +885,69 @@ private struct ChatPanelMessageRow: View {
         .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
     }
 
+    /// Google Chat web's inline edit: the text with its markup and
+    /// @mentions as in the compose box, Cancel and Save; Return saves, Esc
+    /// cancels, the @mention list's keys as in the compose box.
+    private var editField: some View {
+        let key = ChatShell.editKey(spaceId)
+        let text = shell.drafts[key] ?? ""
+        let wire = shell.wireText(key)
+        let blank = wire.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let tooLong = wire.utf8.count > ChatShell.maxBytes
+        return VStack(alignment: .leading, spacing: 6) {
+            if showsHeader { header }
+            if shell.mention?.spaceId == key, shell.mentionListShown {
+                ChatMentionList(shell: shell, accountId: accountId) { editFocused = true }
+            }
+            TextField("Edit message", text: Binding(get: { shell.drafts[key] ?? "" },
+                                                    set: { shell.drafts[key] = $0 }), axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...8)
+                .focused($editFocused)
+                .onSubmit { if !blank && !tooLong { Task { await shell.saveEdit() } } }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+                .accessibilityLabel("Edit message")
+                .accessibilityIdentifier("chatPanel.editField")
+            if tooLong { Text("Message too long").font(.caption).foregroundStyle(.red) }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Cancel") { shell.cancelEdit() }
+                    .accessibilityIdentifier("chatPanel.editCancel")
+                Button("Save") { Task { await shell.saveEdit() } }
+                    .disabled(blank || tooLong)
+                    .accessibilityIdentifier("chatPanel.editSave")
+            }
+            .controlSize(.small)
+        }
+        .task {
+            // Once the ⋮ menu has closed: a focus given while it closes is lost.
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            editFocused = true
+            // Focusing selects all: typing would replace the text.
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+        }
+        .onChange(of: editFocused) { shell.editFocused = editFocused }
+        .onDisappear { shell.editFocused = false }
+        .onChange(of: text) {
+            let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
+            shell.noteComposeChange(key, text: text, caret: field?.selectedRange().location ?? (text as NSString).length)
+        }
+    }
+
+    /// The group's first message: the sender and the time.
+    private var header: some View {
+        HStack(spacing: 6) {
+            Text(message.isOwn ? "You" : ChatText.line(message.senderName))
+                .font(.callout.weight(.semibold))
+            Text(message.created, format: message.created.threadListFormat)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 6)
+    }
+
     /// The text as read, without the markup's characters.
     static func copy(_ message: ChatMessageItem) {
         NSPasteboard.general.clearContents()
@@ -860,16 +957,7 @@ private struct ChatPanelMessageRow: View {
     private func content(_ blocks: [ChatMarkup.Block]) -> some View {
         let urls = ChatMarkup.linkURLs(blocks)
         return VStack(alignment: .leading, spacing: 2) {
-            if showsHeader {
-                HStack(spacing: 6) {
-                    Text(message.isOwn ? "You" : ChatText.line(message.senderName))
-                        .font(.callout.weight(.semibold))
-                    Text(message.created, format: message.created.threadListFormat)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 6)
-            }
+            if showsHeader { header }
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
@@ -902,6 +990,12 @@ private struct ChatPanelMessageRow: View {
         .accessibilityAction(named: "Reply", onReply)
         .accessibilityAction(named: "Copy text") { Self.copy(message) }
         .accessibilityActions {
+            if shell.canEdit(message, in: spaceId) {
+                Button("Edit") { shell.startEdit(message, in: spaceId) }
+            }
+            if shell.canDelete(message, in: spaceId) {
+                Button("Delete") { confirmingDelete = true }
+            }
             if message.state == .sent, shell.canReact(spaceId) {
                 ForEach(shell.quickReactions, id: \.self) { emoji in
                     Button("React with \(emoji)") { react(emoji) }
@@ -1086,7 +1180,9 @@ private struct ChatComposeBox: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chatPanel.replyThread")
             }
-            if shell.mention?.spaceId == space.id, shell.mentionListShown { mentionList }
+            if shell.mention?.spaceId == space.id, shell.mentionListShown {
+                ChatMentionList(shell: shell, accountId: space.accountId) { focused = true }
+            }
             if shell.formatBarShown { formatBar }
             HStack(alignment: .bottom, spacing: 6) {
                 // Google Chat web's "+": only what the API can send.
@@ -1231,15 +1327,30 @@ private struct ChatComposeBox: View {
         .accessibilityIdentifier("chatPanel.formatBar")
     }
 
+    private func send(disabled: Bool) {
+        guard shell.canSend(space.id), !disabled else { return }
+        let id = space.id
+        Task { await shell.send(id) }
+    }
+}
+
+/// Chat web's @mention list above a field: the compose box's, or a
+/// message's being edited (DEC-150, DEC-154).
+private struct ChatMentionList: View {
+    let shell: ChatShell
+    let accountId: String
+    /// After a click: the focus back in the field.
+    let onPick: () -> Void
+
     /// Chat web's @mention list above the field: name and photo, the
     /// highlighted row as the keys move it (↑/↓, Return or Tab, Esc).
-    private var mentionList: some View {
+    var body: some View {
         let candidates = shell.mentionCandidates
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(candidates.enumerated()), id: \.element.user) { index, member in
                 Button {
                     shell.pickMention(member, textView: NSApp.keyWindow?.firstResponder as? NSTextView)
-                    focused = true
+                    onPick()
                 } label: {
                     HStack(spacing: 8) {
                         if member == .all {
@@ -1249,7 +1360,7 @@ private struct ChatComposeBox: View {
                             Text("Notify everyone").font(.caption).foregroundStyle(.secondary)
                         } else {
                             AccountAvatarView(name: member.name, key: member.user, size: 24,
-                                              photo: shell.avatar(accountId: space.accountId, user: member.user))
+                                              photo: shell.avatar(accountId: accountId, user: member.user))
                                 .accessibilityHidden(true)
                             Text(member.name).lineLimit(1)
                             if let hint = member.hint {
@@ -1275,12 +1386,6 @@ private struct ChatComposeBox: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chatPanel.mentions")
-    }
-
-    private func send(disabled: Bool) {
-        guard shell.canSend(space.id), !disabled else { return }
-        let id = space.id
-        Task { await shell.send(id) }
     }
 }
 

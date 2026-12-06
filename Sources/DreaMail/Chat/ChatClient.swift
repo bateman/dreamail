@@ -563,6 +563,38 @@ actor ChatClient {
         return isSpaceName("spaces/" + name.dropFirst(prefix.count))
     }
 
+    // MARK: Edit and delete (DEC-154)
+
+    /// Replaces the text of one of the user's messages
+    /// (spaces.messages.patch, `updateMask=text`): its attachments stay.
+    func updateText(message: String, text: String) async throws -> GChatMessage {
+        guard grant.canEditOwn else { throw ChatError.notGranted }
+        let parts = try Self.updateTextParts(message: message, text: text)
+        return try await send("PATCH", parts.path, query: parts.query, body: parts.body)
+    }
+
+    /// The patch request's path, query and body. Pure, for the tests and
+    /// the demo: only a message name that is Google's, and a text within
+    /// Google's 32,000 bytes.
+    static func updateTextParts(message: String, text: String) throws
+        -> (path: String, query: [String: String], body: Data) {
+        guard isMessageName(message), !text.isEmpty, text.utf8.count <= 32_000 else { throw ChatError.badResponse }
+        return ("/" + message, ["updateMask": "text"], try JSONSerialization.data(withJSONObject: ["text": text]))
+    }
+
+    /// Deletes one of the user's messages (spaces.messages.delete). Never
+    /// `force`: that would also delete the thread's replies, others'
+    /// included; Google refuses a message with replies instead.
+    func deleteMessage(_ message: String) async throws {
+        guard grant.canEditOwn else { throw ChatError.notGranted }
+        let _: GChatEmpty = try await send("DELETE", try Self.deletePath(message: message), query: [:])
+    }
+
+    static func deletePath(message: String) throws -> String {
+        guard isMessageName(message) else { throw ChatError.badResponse }
+        return "/" + message
+    }
+
     // MARK: Reactions
 
     /// The first page (200) of a message's reactions, `filter` as Google's

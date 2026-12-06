@@ -472,6 +472,58 @@ extension ChatIntegration {
         }
     }
 
+    // MARK: Edit and delete (DEC-154)
+
+    /// Edits the text of one of the user's own cached messages, never
+    /// anyone else's (checked against the cache before any request), and
+    /// keeps Google's new text. Throws what failed: the panel puts the
+    /// original back. The backoff holds as for sending.
+    func editMessage(_ key: ChatSpaceItem.Key, message: String, text: String) async throws {
+        try await requireOwn(key, message)
+        let accountId = key.accountId
+        let started = generation[accountId, default: 0]
+        let edited = try await withClient(key, allowed: \.canEditOwn) {
+            try await $0.updateText(message: message, text: text)
+        }
+        guard isCurrent(accountId, started) else { return }
+        let at = edited.lastUpdateTime.flatMap(ChatClient.parseTime) ?? now()
+        try? await deps.database().write {
+            try ChatStore.saveEdited($0, accountId: accountId, name: message, text: edited.text ?? text, at: at)
+        }
+        await reload()
+    }
+
+    /// Deletes one of the user's own cached messages on Google, then here:
+    /// its row, images, link previews no other message links to, and the
+    /// copies of its files. A 404 is already gone: it goes here too.
+    func deleteMessage(_ key: ChatSpaceItem.Key, message: String) async throws {
+        let row = try await requireOwn(key, message)
+        let accountId = key.accountId
+        let started = generation[accountId, default: 0]
+        do {
+            try await withClient(key, allowed: \.canEditOwn) { try await $0.deleteMessage(message) }
+        } catch ChatError.http(404, _) {}
+        guard isCurrent(accountId, started) else { return }
+        try? await deps.database().write { try ChatStore.deleteMessage($0, accountId: accountId, name: message) }
+        let refs = (row.attachments ?? []).map(\.ref)
+        _ = await Task.detached(priority: .utility) {
+            AttachmentCache.removeChat(accountId: accountId, message: message, refs: refs)
+        }.value
+        await reload()
+    }
+
+    /// The cached row of `message` when it is the user's own in `key`'s
+    /// space; else nothing is sent.
+    @discardableResult
+    private func requireOwn(_ key: ChatSpaceItem.Key, _ message: String) async throws -> ChatMessageRecord {
+        let accountId = key.accountId
+        guard message.hasPrefix(key.space + "/messages/"),
+              let row = try await deps.database().read({
+                  try ChatStore.ownMessage($0, accountId: accountId, name: message)
+              }) else { throw ChatError.badResponse }
+        return row
+    }
+
     // MARK: Reactions
 
     /// Adds the user's `emoji` to a message, or takes it off: its name

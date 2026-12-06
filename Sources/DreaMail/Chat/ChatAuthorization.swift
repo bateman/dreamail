@@ -20,9 +20,12 @@ enum ChatScope {
     /// Sensitive. A DM has no name of its own on a personal account
     /// (§6.4): it takes its other member's.
     static let membershipsReadOnly = prefix + "chat.memberships.readonly"
-    /// spaces.messages.create: sending only. Sensitive. Not `chat.messages`, which also edits and deletes
-    /// (DEC-141).
+    /// spaces.messages.create: sending only. Sensitive (DEC-141).
     static let messagesCreate = prefix + "chat.messages.create"
+    /// spaces.messages.patch and .delete with user authentication: Google
+    /// names no narrower scope. Restricted. Only the user's own messages
+    /// are edited or deleted here (DEC-154).
+    static let messages = prefix + "chat.messages"
     /// spaces.messages.reactions.*: reading, adding and removing
     /// reactions. Sensitive. Asked now for the reactions PR,
     /// so the owner consents once (DEC-141).
@@ -38,10 +41,11 @@ enum ChatScope {
     static let read = [spacesReadOnly, messagesReadOnly, membershipsReadOnly, readState]
 
     /// What the consent asks for since sending (DEC-141): reading, plus
-    /// sending and reactions. A grant from before lacks the last two and
-    /// keeps reading; the panel asks to reconnect (installed apps cannot
+    /// sending and reactions, and since DEC-154 editing and deleting the
+    /// user's own messages. A grant from before lacks some of them and
+    /// keeps reading; Settings asks to reconnect (installed apps cannot
     /// extend a grant).
-    static let consent = read + [messagesCreate, messagesReactions]
+    static let consent = read + [messagesCreate, messagesReactions, messages]
 
     /// Asked for with the Chat scopes so the grant can be checked against
     /// the account it is for. Non-sensitive; already part of the Gmail
@@ -87,16 +91,19 @@ struct ChatGrant: Equatable, Sendable {
     /// spaces.messages.create.
     var canSend: Bool { scopes.contains(ChatScope.messagesCreate) }
 
+    /// spaces.messages.patch and .delete, of the user's own messages.
+    var canEditOwn: Bool { scopes.contains(ChatScope.messages) }
+
     /// spaces.messages.reactions create and delete.
     var canReact: Bool { scopes.contains(ChatScope.messagesReactions) }
 
     /// spaces.messages.reactions.list: who reacted. Either scope covers it.
     var canReadReactions: Bool { canReact || canReadMessages }
 
-    /// Granted before sending and reactions (or unticked): reading works,
-    /// a new consent gives the rest.
+    /// Granted before sending, reactions or editing (or unticked): reading
+    /// works, a new consent gives the rest.
     var lacksWriteScopes: Bool {
-        !scopes.isSuperset(of: [ChatScope.messagesCreate, ChatScope.messagesReactions])
+        !scopes.isSuperset(of: [ChatScope.messagesCreate, ChatScope.messagesReactions, ChatScope.messages])
     }
 }
 

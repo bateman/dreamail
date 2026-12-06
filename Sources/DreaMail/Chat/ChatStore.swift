@@ -420,6 +420,30 @@ enum ChatStore {
         try record.save(db)
     }
 
+    /// One of the user's own cached messages, by name: what may be edited
+    /// or deleted (DEC-154). Nil for anyone else's, or when the account's
+    /// id is not known.
+    static func ownMessage(_ db: Database, accountId: String, name: String) throws -> ChatMessageRecord? {
+        guard let me = try account(db, accountId: accountId)?.userName,
+              let row = try ChatMessageRecord.fetchOne(db, key: ["accountId": accountId, "name": name]),
+              row.senderName == me else { return nil }
+        return row
+    }
+
+    /// The text Google now has for an edited message, shown "Edited" at
+    /// once; the next read brings Google's copy.
+    static func saveEdited(_ db: Database, accountId: String, name: String, text: String, at: Date) throws {
+        try db.execute(sql: "UPDATE googleChatMessage SET text = ?, updated = ? WHERE accountId = ? AND name = ?",
+                       arguments: [ChatText.body(text), at, accountId, name])
+    }
+
+    /// A deleted message goes with its images (cascade) and the link
+    /// previews no other message links to ("deleted means gone").
+    static func deleteMessage(_ db: Database, accountId: String, name: String) throws {
+        _ = try ChatMessageRecord.deleteOne(db, key: ["accountId": accountId, "name": name])
+        try purgeUnlinkedPreviews(db)
+    }
+
     // MARK: Connection
 
     /// A consent accepted: the account's row, kept (with its cache) when it

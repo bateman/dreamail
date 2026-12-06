@@ -246,6 +246,13 @@ final class ChatIntegration {
         status(for: accountId) == .connected && grants[accountId]?.canReact == true
     }
 
+    /// Editing and deleting the user's own messages is on for the account:
+    /// connected, with `chat.messages` (DEC-154). Without it the menu has
+    /// neither.
+    func canEditOwn(_ accountId: String) -> Bool {
+        status(for: accountId) == .connected && grants[accountId]?.canEditOwn == true
+    }
+
     /// Connected before sending and reactions (or with them unticked):
     /// reading goes on; Settings offers to reconnect.
     func needsWriteScopes(_ accountId: String) -> Bool {
