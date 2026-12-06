@@ -77,6 +77,10 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(entry.appears(timeout: 5), "\(item) in \(id)")
         entry.click()
         XCTAssertTrue(UITestWait.until(5) { self.text(menu) == item }, "\(id) shows \(item): \(text(menu))")
+        // The menu fades out after the pick. A click on CI right after it
+        // (Remove, in two failed runs, with no scroll between) was
+        // synthesized and did nothing: wait until the menu is gone.
+        XCTAssertTrue(UITestWait.until(5) { !entry.exists }, "\(item) menu closed")
     }
 
     func testBusyVisibilityAndNotificationsAreSavedAndReadBack() {
@@ -122,7 +126,14 @@ final class CalendarEventSettingsUITests: XCTestCase {
         choose(app, "calendarEditorNotificationUnit.0", "hours")
         reveal(app, "calendarEditorNotificationRemove.1")
         element(app, "calendarEditorNotificationRemove.1").click()
-        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
+        let removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
+        if !removed {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "remove-not-applied"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(removed, "removed")
 
         let save = element(app, "calendarEditorSave")
         XCTAssertTrue(UITestWait.until(5) { save.isEnabled })
