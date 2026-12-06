@@ -303,6 +303,8 @@ struct ComposeView: View {
     private func close() {
         autosaveTask?.cancel()
         autosaveTask = nil
+        // Saved, sent, scheduled or discarded: the recovery copy is done.
+        store.deleteDraftRecoveryCopy(request.id)
         guard store.composeRequest?.id == request.id else { return }
         // clearComposeRequest (not a bare nil) flushes a queued mailto: from
         // an external link that waited on this expanded draft; also clears
@@ -550,6 +552,8 @@ struct ComposeView: View {
             if next.draft != draft.wrappedValue { draft.wrappedValue = next.draft }
         }
         guard hasContent else {
+            // Erased text must not come back from the recovery copy.
+            store.deleteDraftRecoveryCopy(request.id)
             draftStatus = .idle
             return
         }
@@ -559,6 +563,8 @@ struct ComposeView: View {
         // default asks, encrypted and signed.
         if holdsPlaintextForPGPDefault {
             guard !silent else {
+                // No cleartext copy while the default may turn Encrypt on.
+                store.deleteDraftRecoveryCopy(request.id)
                 draftStatus = .idle
                 return
             }
@@ -650,6 +656,12 @@ struct ComposeView: View {
                 await performPersist(silent: true, syncAfter: false)
             }
         case .failed:
+            // Sent, scheduled or discarded while this save was in flight: its
+            // copy may have landed after `close()` deleted it (DEC-157).
+            if ComposeFinish.dropsLateDraftSave(finish) {
+                store.deleteDraftRecoveryCopy(request.id)
+                return
+            }
             draftStatus = .failed
         case .uploaded(let saved):
             // A save that reached Gmail retires the Outbox copy.
@@ -720,6 +732,9 @@ struct ComposeView: View {
     /// `performPersist`.
     @MainActor
     private func performEncryptedPersist(silent: Bool) async {
+        // No cleartext copy outlives Encrypt (DEC-157), whatever follows:
+        // a Gmail save in flight when it went on may have written one.
+        store.deleteDraftRecoveryCopy(request.id)
         // Demo: nowhere to save, and nothing claims it is saved.
         guard !store.demoMode else {
             draftStatus = .idle
@@ -3673,6 +3688,9 @@ struct ComposeView: View {
     private func toggleEncrypt() {
         encryptOn.toggle()
         if encryptOn {
+            // The cleartext recovery copy goes now, not with the next save
+            // (DEC-157).
+            store.deleteDraftRecoveryCopy(request.id)
             // A save waiting on its debounce does not go out now, and
             // an AI request in flight stops (analysis 6.6).
             autosaveTask?.cancel()

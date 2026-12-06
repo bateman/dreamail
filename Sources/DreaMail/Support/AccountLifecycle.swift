@@ -90,7 +90,7 @@ enum AccountLifecycle {
     ///   conversation from before provenance was recorded (`ChatProvenance`).
     static func purgeAccount(_ db: Database, id: String) throws {
         for table in ["pendingThreadOp", "localDraft", "encryptedDraft", "pendingDraftDeletion",
-                      "scheduledSend", "savedView", "mutedThread"] {
+                      "scheduledSend", "savedView", "mutedThread", "draftRecoveryCopy"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId = ?",
                            arguments: [id])
         }
