@@ -7,6 +7,59 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Edit and delete your own Chat messages.** As in Google Chat web, the ⋮
+  menu of a message you sent offers Edit (in place, with formatting and
+  @mentions; Save, Esc cancels; the message then shows "Edited") and Delete
+  (after a confirmation; the message and its cached images, previews and
+  files leave this Mac). ↑ in an empty compose field edits your last
+  message. Never someone else's message. This needs one more Google
+  permission: reconnect Google Chat in Settings → Accounts; until then
+  everything else works as before.
+
+- **Schedule send in Chat.** The menu beside Send schedules a Chat message
+  for later, with the same presets and typed times as mail. Scheduled
+  messages show above the compose field with Edit, Send now and Cancel; an edited message stays scheduled, paused,
+  until the edited text is sent or scheduled again. Google Chat has no scheduled send for apps, so this Mac sends them:
+  DreaMail must be open. A message more than 10 minutes late (DreaMail was
+  closed, the Mac asleep) waits as "Not sent" for Retry instead of going
+  out late. Files cannot be scheduled.
+
+- **Faster Chat updates.** With the Chat panel on screen and DreaMail
+  frontmost, new messages, edits and reactions in the open conversation
+  appear within about 3 seconds (10 in Low Power Mode), up from 10. Each
+  update is one request to Google Chat; nothing changes in the background.
+
+- **Send files and images in Google Chat.** The "+" button in the Chat
+  compose box uploads files from the Mac; you can also drag files onto it
+  or paste an image. Each file shows as a chip with its name, size and
+  upload progress, and can be removed before sending. Files up to 200 MB,
+  as in Google Chat; if an upload fails, the error shows on its chip and
+  your text stays.
+
+- **Chat: text formatting and @mentions.** The Chat panel's compose field
+  has Google Chat's "A" format bar (bold, italic, strikethrough, inline
+  code, code block, bulleted list, link) and the ⌘B, ⌘I, ⌘⇧X shortcuts;
+  the field shows Chat's own markup, which is what is sent. Typing "@"
+  lists the conversation's members (and "@all" in spaces), filtered as you
+  type; a pick is sent as a real mention.
+
+- **Writing suggestions, as in Gmail's Smart Compose.** Turn on Settings →
+  AI → "Writing suggestions" and, when you pause at the end of a word, a
+  short continuation appears in grey; Tab or → accepts it, any other key
+  hides it. It follows the conversation's language and register and uses
+  its own model (by default the provider's fastest one). Off by default,
+  because each pause sends the text before the cursor to the model
+  provider; never while Encrypt is on. Local builds with AI on only.
+
+- **Help me write, as in Gmail.** The AI button at the bottom of compose
+  opens a prompt bar: say what to write and click Create. Refine the result
+  (Polish, Formalize, Friendly, Shorten, Elaborate, or your own instruction)
+  and step between versions with the arrows; Undo always brings your own
+  text back. Polish (⌥H) appears in drafts of 12 words or more. Drafts
+  follow the conversation's language and register, including Italian
+  greetings such as "Caro/Cara/Cari/Care". It replaces "Draft with AI" and
+  the Rewrite/Shorten/Change tone menu. Local builds with AI on only.
+
 - **Link previews in Google Chat.** A message with a web link shows a
   card with the link's site, the page's title, description and image, as
   in Google Chat. To build it the Mac contacts the linked site when the message is
