@@ -51,5 +51,12 @@
 	     DREAMAIL_PGP = YES (see Config/Signing.xcconfig); empty means off. -->
 	<key>DreaMailPGP</key>
 	<string>$(DREAMAIL_PGP)</string>
+	<!-- Build identity for About (see Config/Signing.xcconfig): the short
+	     commit hash and the commit date (Unix time) of the build. Empty
+	     when built without the Makefile. -->
+	<key>DreaMailCommit</key>
+	<string>$(DREAMAIL_COMMIT)</string>
+	<key>DreaMailCommitDate</key>
+	<string>$(DREAMAIL_COMMIT_DATE)</string>
 </dict>
 </plist>

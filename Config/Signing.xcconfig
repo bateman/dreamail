@@ -58,4 +58,14 @@ DREAMAIL_CHAT =
 // check, decryption and Settings → OpenPGP keys):  DREAMAIL_PGP = YES
 DREAMAIL_PGP =
 
+// Build identity shown in About (DEC-159): the commit count of HEAD (the
+// app's CFBundleVersion), its short hash and its commit date (Unix time),
+// expanded into Info.plist as DreaMailCommit and DreaMailCommitDate. The
+// Makefile passes them on every build (count 0 from a shallow clone); a
+// build from Xcode or without git keeps these defaults. About shows only
+// what is known (0 = unknown count).
+DREAMAIL_BUILD_NUMBER = 0
+DREAMAIL_COMMIT =
+DREAMAIL_COMMIT_DATE =
+
 #include? "Local.xcconfig"
