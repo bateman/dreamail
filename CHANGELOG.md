@@ -7,6 +7,53 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
+- **The installed app updates itself from this fork's releases.** Release
+  builds made with `DREAMAIL_UPDATE_CHANNEL = bateman/dreamail` in
+  `Config/Local.xcconfig` check `bateman/dreamail` once a day; the Debug
+  build never does. The updater now refuses a release without `SHA256SUMS`,
+  a download over 200 MB and an archive with over 20,000 entries or over
+  1 GB unpacked: checked on the zip's directory, then on what extraction
+  actually writes, which is stopped past either limit. `make release`
+  refuses an app whose update channel is not the repository it publishes
+  to, and a signing certificate named with an e-mail address unless
+  `ACCEPT_SIGNER_ADDRESS=1` is passed. Installed and
+  released builds now include the AI features, OpenPGP, Google Calendar and
+  Google Chat; no AI provider or key is built in.
+
+- **About shows which build you run.** The version line now reads e.g.
+  "Version 0.7.0 (build 1489 · e4310306, 6 Dec 2026)": the build number is
+  the commit count, followed by the commit and its date, set at every
+  build. The release version and in-app updates are unchanged.
+
+- **Old invitations in a conversation can no longer be answered.** When the
+  organizer moves or cancels an event in a later message, the earlier
+  invitation card disables Accept, Decline and Maybe and says "This
+  invitation has been updated" or "This event has been cancelled"; the
+  latest one stays answerable. Your own reply disables nothing. An
+  invitation that names its UID, start, sequence or organizer twice can't
+  be answered, and an invitation inside a forwarded message is no longer
+  read as the outer message's own.
+
+- **Sync stops on a looping page and ignores bad history ids.** A Gmail
+  listing (history, messages or drafts) that sends a page token it already
+  sent stops with an error instead of reading forever. A history id from
+  Gmail that is not a number, or lower than the one already saved, is not
+  stored; the sync goes on from the last change it read.
+
+- **Unsaved draft text survives a crash.** While you write, the text is
+  kept in the encrypted database until Gmail confirms the save. If Gmail
+  refuses an automatic save (sign-in to renew, rate limit, server error)
+  and DreaMail then crashes or is force quit, the draft is in the Outbox
+  at the next launch and uploads to Gmail from there. Encrypted drafts are
+  unchanged: they stay on this Mac.
+
+- **Searches with `+` find the right mail.** A server search such as
+  `from:name+tag@example.com` or `+word` reached Gmail with the `+` read
+  as a space; it now reaches Gmail as typed. Page and sync tokens of Gmail
+  and Google Contacts that contain `+` are sent intact too.
+
 - **Edit and delete your own Chat messages.** As in Google Chat web, the ⋮
   menu of a message you sent offers Edit (in place, with formatting and
   @mentions; Save, Esc cancels; the message then shows "Edited") and Delete
