@@ -90,34 +90,20 @@ struct ComposeView: View {
     @State private var linkInitialText = ""
     @State private var linkInitialURL = ""
     @State private var linkIsEditing = false
-    private enum ProposalPhase {
-        case idle, generating(ComposeAIProposal), ready(ComposeAIProposal), interrupted(ComposeAIProposal)
-
-        var proposal: ComposeAIProposal? {
-            switch self {
-            case .idle: return nil
-            case .generating(let value), .ready(let value), .interrupted(let value): return value
-            }
-        }
-    }
-    @State private var proposalPhase: ProposalPhase = .idle
-    private var drafting: Bool {
-        if case .generating = proposalPhase { return true }
-        return false
-    }
-    private var canApplyProposal: Bool {
-        if case .ready = proposalPhase { return aiRequestFingerprint == aiInputFingerprint }
-        return false
-    }
-    @State private var inlineEditUndo: InlineAIEdit?
-    @State private var showAIInstructions = false
-    @State private var aiInstructions = ""
-    @FocusState private var aiInstructionsFocused: Bool
-    @State private var aiRequestFingerprint = ""
+    /// Help me write (A2): the request in flight, the prompt bar and the
+    /// versions its Undo and Redo step through.
+    @State private var aiProposal: ComposeAIProposal?
+    private var drafting: Bool { aiProposal != nil }
+    @State private var helpMeWriteShown = false
+    @State private var helpMeWritePrompt = ""
+    @FocusState private var helpMeWriteFocused: Bool
+    @State private var helpMeWriteHistory = HelpMeWrite.History()
+    /// The stop notice (length cut, refusal) of the request in flight.
+    @State private var aiStopNotice: String?
+    /// The account's earlier messages to the chips, keyed by From and chips.
+    @State private var pastMessagesCache: (key: String, texts: [String])?
     @State private var aiTask: Task<Void, Never>?
     @State private var aiGeneration = 0
-    @State private var aiOperation: AIComposeOperation = .draft
-    @State private var aiRequestInstructions = ""
     @State private var error: String?
     /// OpenPGP "Sign" (DEC-097, behind `DREAMAIL_PGP`): off until the user
     /// turns it on, on again for a signed message brought back by undo.
@@ -486,10 +472,6 @@ struct ComposeView: View {
          attachmentURLs.map(\.lastPathComponent).joined(separator: "|"),
          restoredAttachments.map(\.filename).joined(separator: "|")]
             .joined(separator: "\u{1e}")
-    }
-
-    private var aiInputFingerprint: String {
-        [contentFingerprint, toDraft, ccDraft, bccDraft].joined(separator: "\u{1e}")
     }
 
     private var aiRecipients: [String] {
@@ -1024,7 +1006,6 @@ struct ComposeView: View {
         // `.cancelAction` does not fire then). Sheets first, then save & close.
         .onChange(of: store.composeEscToken) { handleComposeEsc() }
         .onChange(of: body_) {
-            if let edit = inlineEditUndo, body_ != edit.appliedBody { inlineEditUndo = nil }
             // ⌘Z after choosing a rendered signature brings its text back:
             // it is text again, so it is shown and sent once.
             if signatureState.richSignatureId != nil {
@@ -1691,14 +1672,38 @@ struct ComposeView: View {
                     .accessibilityIdentifier("composeError")
             }
 
-            if showAIInstructions || proposalPhase.proposal != nil {
-                composeAIProposalPanel
+            // Help me write (A2), off with Encrypt on and while the OpenPGP
+            // default may still turn it on: the text would go to the
+            // provider in cleartext (analysis 6.6).
+            if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
+                if offersPolish {
+                    PolishChip { helpMeWrite(.polish) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 6)
+                }
+                if helpMeWriteShown {
+                    HelpMeWriteBar(
+                        prompt: $helpMeWritePrompt, focused: $helpMeWriteFocused,
+                        hasVersion: helpMeWriteHistory.hasVersion,
+                        canRefine: helpMeWriteHistory.hasVersion && !authoredHeadIsEmpty,
+                        canUndo: helpMeWriteHistory.canUndo,
+                        canRedo: helpMeWriteHistory.canRedo,
+                        working: drafting,
+                        create: { helpMeWrite(nil) },
+                        refine: { helpMeWrite($0) },
+                        undo: { stepHelpMeWriteVersion(back: true) },
+                        redo: { stepHelpMeWriteVersion(back: false) },
+                        stop: {
+                            stopAIProposal()
+                            error = "Stopped. Your text is unchanged."
+                        },
+                        close: {
+                            stopAIProposal()
+                            helpMeWriteShown = false
+                            focusBody()
+                        })
                     .padding(.bottom, 6)
-            }
-
-            if let edit = inlineEditUndo {
-                composeAIDiffBar(edit)
-                    .padding(.bottom, 6)
+                }
             }
 
             // Snippets live in an inline panel, not a popover — always
@@ -1793,53 +1798,21 @@ struct ComposeView: View {
                         .appShortcut(.snippets) // hidden: no tooltip
                     }
 
-                    // Instructions and the generated preview stay out of the
-                    // live draft until the user chooses Use draft.
-                    // AI off with Encrypt on: the text would go to the
-                    // provider in cleartext (analysis 6.6).
-                    if composeToolVisible(.ai) && !encryptsOutgoing {
+                    // Opens Help me write's prompt bar. AI off with Encrypt
+                    // on: the text would go to the provider in cleartext
+                    // (analysis 6.6).
+                    if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
                         footerButton(
                             drafting ? "hourglass" : ComposeToolbarItem.ai.systemImage,
                             help: ComposeToolbarItem.ai.help,
                             label: ComposeToolbarItem.ai.title
                         ) {
-                            showAIInstructions.toggle()
-                            aiInstructionsFocused = showAIInstructions
+                            helpMeWriteShown.toggle()
+                            helpMeWriteFocused = helpMeWriteShown
+                            if !helpMeWriteShown { stopAIProposal() }
                         }
+                        .accessibilityIdentifier("compose.ai")
 
-                        Menu {
-                            Button("Rewrite") {
-                                inlineEdit(.rewrite)
-                            }
-                            Button("Shorten") {
-                                inlineEdit(.shorten)
-                            }
-                            Menu("Change tone") {
-                                Button("Friendly") {
-                                    inlineEdit(.changeTone, tone: "Friendly")
-                                }
-                                Button("Formal") {
-                                    inlineEdit(.changeTone, tone: "Formal")
-                                }
-                                Button("Direct") {
-                                    inlineEdit(.changeTone, tone: "Direct")
-                                }
-                            }
-                        } label: {
-                            Image(systemName: aiEditSystemImage)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("Edit the selection, or the whole draft, with AI")
-                        .accessibilityLabel("AI edit")
-                        .accessibilityIdentifier("compose.aiEdit")
-                        .disabled(drafting || (bodySelection.length == 0 && authoredHeadIsEmpty))
                     }
 
                     // Markdown format strip (bold/italic/headers/math…). Link is
@@ -2137,7 +2110,7 @@ struct ComposeView: View {
         }
     }
 
-    /// `.ai` also gates suggested replies, drafting and inline AI edits.
+    /// `.ai` also gates suggested replies and Help me write.
     private func composeToolVisible(_ item: ComposeToolbarItem) -> Bool {
         ComposeToolbarVisibility.isOffered(item, aiFeatures: AIFeatures.isEnabled)
             && ComposeToolbarVisibility.isVisible(item, hiddenRaw: composeToolbarHidden)
@@ -2888,269 +2861,178 @@ struct ComposeView: View {
         focusBody()
     }
 
-    private func draftWithAI() {
-        guard !drafting, !didFinish, !encryptsOutgoing else { return }
-        let head = String(body_[..<authoredHeadEnd])
-        let intent = aiInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard original != nil || !intent.isEmpty || !head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        else {
-            error = "Add a short instruction or some notes to draft an email."
-            aiInstructionsFocused = true
+    /// The authored head: what Help me write reads and replaces. The quote
+    /// and DreaMail's signature below it stay as they are.
+    private var authoredHead: String { String(body_[..<authoredHeadEnd]) }
+
+    private var offersPolish: Bool {
+        !drafting && !didFinish && HelpMeWrite.offersPolish(authoredHead)
+    }
+
+    /// Create (`edit` nil, no version yet), a Refine preset or Polish
+    /// (`edit`), or the user's own Refine instruction (`edit` nil after a
+    /// version). The result replaces the authored head; the text before it
+    /// stays one Undo away.
+    private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {
+        guard !drafting, !didFinish, !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
+        let head = authoredHead
+        let headIsEmpty = head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let instruction = helpMeWritePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refining = HelpMeWrite.refines(preset: edit != nil, hasVersion: helpMeWriteHistory.hasVersion,
+                                           headIsEmpty: headIsEmpty)
+        if refining {
+            guard edit != nil || !instruction.isEmpty else { return }
+        } else if edit != nil {
+            return
+        } else if original == nil && instruction.isEmpty && headIsEmpty {
+            error = "Say what to write, or write some notes first."
+            helpMeWriteFocused = true
             return
         }
-        aiOperation = .draft
         let resolved = LLMTaskRunner.resolve(.drafts)
-        let prompt: String
+        var conversation: [Message] = []
         if let original {
-            var conversation = ThreadSummaryPolicy.sentMessages(
-                store.messages(inThread: original.threadId))
+            conversation = ThreadSummaryPolicy.sentMessages(store.messages(inThread: original.threadId))
             // A just-opened/unsynced source can precede its thread cache.
             if conversation.isEmpty {
                 conversation = [store.messagesWithBodies(ids: [original.id]).first ?? original]
             }
-            let budget = resolved?.config.kind == .ollama
-                ? LLMPrompts.localThreadContextBudget : LLMPrompts.hostedThreadContextBudget
-            prompt = LLMPrompts.draftThread(
-                context: LLMPrompts.threadContext(
-                    subject: original.subject, messages: conversation, characterBudget: budget),
-                intent: intent.isEmpty ? head : "\(intent)\n\nExisting draft / notes:\n\(head)",
-                userEmail: fromEmail,
-                recipients: aiRecipients, forwarding: request.forward)
-        } else {
-            prompt = LLMPrompts.draftNew(
-                intent: intent.isEmpty ? head : "\(intent)\n\nExisting draft / notes:\n\(head)",
-                userEmail: fromEmail, subject: subject, recipients: aiRecipients)
         }
-        startAIProposal(prompt: prompt,
-                        range: NSRange(location: 0, length: (head as NSString).length),
-                        resolved: resolved)
-    }
-
-    /// The current body selection, preferring the live editor over the last
-    /// coordinator-published snapshot because a toolbar/menu click can move
-    /// first responder before its selection callback is delivered.
-    private func currentBodySelection() -> NSRange? {
-        let nsBody = body_ as NSString
-        var selection = bodySelection
-        if let textView = NSApp.keyWindow?.firstResponder as? ComposeBodyTextView {
-            selection = textView.selectedRange()
+        let conversationText = conversation.map(LLMPrompts.authoredText).joined(separator: "\n")
+        let threadContext = original.map { original in
+            LLMPrompts.threadContext(
+                subject: original.subject, messages: conversation,
+                characterBudget: resolved?.config.kind == .ollama
+                    ? LLMPrompts.localThreadContextBudget : LLMPrompts.hostedThreadContextBudget)
         }
-        guard selection.location != NSNotFound,
-              selection.location >= 0,
-              selection.location <= nsBody.length else { return nil }
-        selection.length = min(max(selection.length, 0),
-                               nsBody.length - selection.location)
-        guard selection.length > 0 else { return nil }
-        return selection
+        let recipients = aiRecipients
+        let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
+        let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
+            let hint = HelpMeWrite.styleHint(conversation: conversationText,
+                                             pastMessages: past.joined(separator: "\n"),
+                                             notes: instruction + "\n" + head)
+            let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
+            if refining {
+                return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
+            }
+            let intent = instruction.isEmpty ? head
+                : headIsEmpty ? instruction : "\(instruction)\n\nExisting draft / notes:\n\(head)"
+            if let threadContext {
+                return LLMPrompts.draftThread(context: threadContext, intent: intent, userEmail: from,
+                                              recipients: recipients, forwarding: forwarding, style: style)
+            }
+            return LLMPrompts.draftNew(intent: intent, userEmail: from, subject: subjectLine,
+                                       recipients: recipients, style: style)
+        }
+        startAIProposal(range: NSRange(location: 0, length: (head as NSString).length),
+                        resolved: resolved, excluding: Set(conversation.map(\.id)),
+                        prompt: makePrompt)
     }
 
-    /// Preview an edit of the selection, or the authored draft when there is
-    /// no selection. The quoted original is never included by default.
-    private func inlineEdit(_ edit: LLMPrompts.InlineEdit, tone: String? = nil,
-                             range: NSRange? = nil) {
-        guard !drafting, !didFinish, !encryptsOutgoing else { return }
-        let headLength = (String(body_[..<authoredHeadEnd]) as NSString).length
-        let selection = range ?? currentBodySelection() ?? NSRange(location: 0, length: headLength)
-        guard selection.length > 0 else { return }
-        guard let proposal = ComposeAIProposal(body: body_, range: selection) else { return }
-        let selectedText = proposal.selectedText
-        let prompt = LLMPrompts.inlineEdit(edit, selection: selectedText, tone: tone)
-        aiOperation = .edit(edit, tone)
-        startAIProposal(prompt: prompt, range: selection,
-                        resolved: LLMTaskRunner.resolve(.drafts))
+    /// The account's earlier messages to the recipient chips, for the style
+    /// context: read off the main thread, once per compose while the From
+    /// account and the chips stay the same.
+    private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {
+        let recipients = toTokens + ccTokens
+        let key = ([fromAccountId] + HelpMeWrite.addresses(recipients).sorted()).joined(separator: "\u{1e}")
+        if let cached = pastMessagesCache, cached.key == key { return cached.texts }
+        let texts = await store.sentMessages(accountId: fromAccountId, to: recipients)
+            .filter { !ids.contains($0.id) }
+            .map(LLMPrompts.authoredText)
+        pastMessagesCache = (key, texts)
+        return texts
     }
 
-    private func startAIProposal(prompt: String, range: NSRange,
-                                 resolved: LLMTaskRunner.Resolved?) {
+    private func startAIProposal(range: NSRange, resolved: LLMTaskRunner.Resolved?,
+                                 excluding ids: Set<String>,
+                                 prompt makePrompt: @escaping @MainActor @Sendable ([String]) -> String) {
         // Every AI request on the body starts here: none with Encrypt on.
-        guard !encryptsOutgoing else { return }
+        guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
         guard let proposal = ComposeAIProposal(body: body_, range: range) else { return }
         stopAIProposal()
         dismissSuggestions()
-        aiRequestFingerprint = aiInputFingerprint
-        aiRequestInstructions = aiInstructions
         let generation = aiGeneration
-        showAIInstructions = true
-        aiInstructionsFocused = false
-        proposalPhase = .generating(proposal)
+        helpMeWriteShown = true
+        helpMeWriteFocused = false
+        aiProposal = proposal
+        aiStopNotice = nil
         error = nil
-        inlineEditUndo = nil
         aiTask = Task { @MainActor in
-            var preview = proposal
+            let past = await helpMeWritePastMessages(excluding: ids)
+            guard !Task.isCancelled, aiGeneration == generation, !didFinish,
+                  !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
+            let prompt = makePrompt(past)
+            var result = proposal
             do {
                 for try await piece in LLMTaskRunner.stream(
                     task: .drafts, prompt: prompt, using: resolved,
                     onNotice: { notice in
-                        if aiGeneration == generation { error = notice }
+                        guard aiGeneration == generation else { return }
+                        aiStopNotice = notice
+                        error = notice
                     }) {
                     guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
-                    preview.text += piece
-                    proposalPhase = .generating(preview)
+                    result.text += piece
                 }
                 guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
-                if preview.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    proposalPhase = .idle
-                    if error == nil { error = "The model returned no draft. Your text is unchanged." }
-                } else {
-                    proposalPhase = error == nil ? .ready(preview) : .interrupted(preview)
-                }
+                aiProposal = nil
+                aiTask = nil
+                applyAIVersion(result, stopNotice: aiStopNotice)
             } catch {
                 guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
-                proposalPhase = .interrupted(preview)
-                self.error = LLMTaskRunner.errorMessage(error, task: .drafts)
+                aiProposal = nil
+                aiTask = nil
+                self.error = LLMTaskRunner.errorMessage(error, task: .drafts) + " Your text is unchanged."
             }
-            aiTask = nil
         }
+    }
+
+    /// Puts a finished version in place of the authored head and adds it
+    /// to the versions. A stop notice (length cut, refusal) or a body edited
+    /// meanwhile leaves the text as it is.
+    private func applyAIVersion(_ result: ComposeAIProposal, stopNotice: String?) {
+        if let stopNotice {
+            error = stopNotice + " Your text is unchanged."
+            return
+        }
+        var version = result
+        let generated = version.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !generated.isEmpty else {
+            error = "The model returned no text. Your text is unchanged."
+            return
+        }
+        let replaced = version.selectedText
+        // The blank lines before the quote or the signature stay.
+        let trailing = String(replaced.reversed().prefix(while: \.isWhitespace).reversed())
+        version.text = generated + trailing
+        guard let updated = version.applying(to: body_) else {
+            error = "Your text changed while AI was writing, so nothing was replaced."
+            return
+        }
+        helpMeWriteHistory.add(version.text, replacing: replaced)
+        helpMeWritePrompt = ""
+        setBody(updated, caretUTF16: version.caretUTF16)
+        focusBody()
+    }
+
+    /// Undo / Redo of the prompt bar: the previous or next version in place
+    /// of the authored head.
+    private func stepHelpMeWriteVersion(back: Bool) {
+        guard !drafting else { return }
+        let head = authoredHead
+        guard let text = back ? helpMeWriteHistory.undo(current: head)
+                              : helpMeWriteHistory.redo(current: head) else { return }
+        let length = (head as NSString).length
+        setBody((body_ as NSString).replacingCharacters(in: NSRange(location: 0, length: length), with: text),
+                caretUTF16: (text as NSString).length)
+        error = nil
     }
 
     private func stopAIProposal() {
         aiGeneration &+= 1
         aiTask?.cancel()
         aiTask = nil
-        if case .generating(let preview) = proposalPhase { proposalPhase = .interrupted(preview) }
-    }
-
-    private func applyAIProposal() {
-        guard canApplyProposal, case .ready(let proposal) = proposalPhase, let updated = proposal.applying(to: body_) else { return }
-        let edit = InlineAIEdit(originalBody: proposal.originalBody,
-                                originalCaret: proposal.range.location + proposal.range.length,
-                                appliedBody: updated)
-        setBody(updated, caretUTF16: proposal.caretUTF16)
-        inlineEditUndo = edit
-        proposalPhase = .idle
-        showAIInstructions = false
-        aiInstructions = ""
-        focusBody()
-    }
-
-    private var composeAIProposalPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(.accentForeground)
-                TextField("What should this email say?", text: $aiInstructions)
-                    .textFieldStyle(.plain)
-                    .focused($aiInstructionsFocused)
-                    .onSubmit { regenerateAIProposal() }
-                    .accessibilityIdentifier("compose.aiInstructions")
-                if drafting {
-                    ProgressView().controlSize(.mini)
-                    Button("Stop") {
-                        stopAIProposal()
-                        error = "Generation stopped. Your draft is unchanged."
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    Button(proposalPhase.proposal == nil ? "Draft" : "Regenerate") { regenerateAIProposal() }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.accentText)
-                }
-                Button {
-                    stopAIProposal()
-                    proposalPhase = .idle
-                    showAIInstructions = false
-                    focusBody()
-                } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain)
-                .pmHitTarget()
-                .help("Dismiss AI preview")
-                .accessibilityLabel("Dismiss AI preview")
-            }
-            .font(.system(size: 12))
-            if let proposal = proposalPhase.proposal, !proposal.text.isEmpty {
-                ScrollView {
-                    Text(proposal.text)
-                        .font(.system(size: 12.5 * fontScale))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 150)
-                if !drafting {
-                    HStack(spacing: 12) {
-                        Button("Use draft") { applyAIProposal() }
-                            .buttonStyle(PressScaleButtonStyle())
-                            .foregroundStyle(.accentText)
-                            .disabled(!canApplyProposal)
-                            .accessibilityIdentifier("compose.aiApply")
-                        Button("Copy") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(proposal.text, forType: .string)
-                        }
-                        .buttonStyle(.plain)
-                        if aiRequestFingerprint != aiInputFingerprint {
-                            Text("Draft changed — regenerate to apply.")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .font(.caption)
-                }
-            } else if !drafting {
-                Text("Use a short instruction, or turn the notes in your draft into an email.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(10)
-        .background(.accentFill.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: PMRadius.md))
-        .accessibilityIdentifier("compose.aiPreview")
-    }
-
-    private enum AIComposeOperation {
-        case draft
-        case edit(LLMPrompts.InlineEdit, String?)
-    }
-
-    private func regenerateAIProposal() {
-        guard proposalPhase.proposal != nil, aiInstructions == aiRequestInstructions else {
-            draftWithAI()
-            return
-        }
-        switch aiOperation {
-        case .draft:
-            draftWithAI()
-        case .edit(let edit, let tone):
-            let range = proposalPhase.proposal.flatMap { $0.originalBody == body_ ? $0.range : nil }
-            inlineEdit(edit, tone: tone, range: range)
-        }
-    }
-
-    private struct InlineAIEdit {
-        var originalBody: String
-        var originalCaret: Int
-        var appliedBody: String
-    }
-
-    private func composeAIDiffBar(_ edit: InlineAIEdit) -> some View {
-        HStack(spacing: 8) {
-            Text("AI draft applied").foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Button("Keep") {
-                inlineEditUndo = nil
-                focusBody()
-            }
-            .buttonStyle(PressScaleButtonStyle())
-            .help("Keep the AI edit")
-            Button("Undo") {
-                setBody(edit.originalBody, caretUTF16: edit.originalCaret)
-                inlineEditUndo = nil
-                focusBody()
-            }
-            .buttonStyle(PressScaleButtonStyle())
-            .help("Restore the text from before the last AI edit")
-            .disabled(body_ != edit.appliedBody)
-        }
-        .font(.caption)
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04),
-                    in: RoundedRectangle(cornerRadius: PMRadius.sm))
-        .accessibilityIdentifier("compose.aiDiff")
-    }
-
-    private var aiEditSystemImage: String {
-        NSImage(systemSymbolName: "wand.and.sparkles", accessibilityDescription: nil) != nil
-            ? "wand.and.sparkles"
-            : "character.cursor.ibeam"
+        aiProposal = nil
     }
 
     /// Where the quoted original starts (reply/forward), or the end of the
@@ -3763,7 +3645,7 @@ struct ComposeView: View {
             draftStatus = .idle
             stopAIProposal()
             dismissSuggestions()
-            showAIInstructions = false
+            helpMeWriteShown = false
             if signKey != nil { signOn = true }
             error = nil
             // Saved on this Mac now; then the Gmail draft and the Outbox
