@@ -392,6 +392,13 @@ final class ComposeSpellLanguagesTests: XCTestCase {
             let orthography = options[.orthography] as? NSOrthography
             forwarded.append((range, types, orthography?.dominantLanguage))
         }
+        /// AppKit handing back a run's (empty) results.
+        func deliver(_ range: NSRange) {
+            handleTextCheckingResults([], forRange: range,
+                                      types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+                                      orthography: NSOrthography.defaultOrthography(forLanguage: "en"),
+                                      wordCount: 0)
+        }
     }
 
     private let spellingAndGrammar = NSTextCheckingResult.CheckingType.spelling.rawValue
@@ -417,12 +424,64 @@ final class ComposeSpellLanguagesTests: XCTestCase {
         view.forwarded.removeAll()
         view.checkText(in: NSRange(location: 0, length: 21),
                        types: spellingAndGrammar | orthography, options: [:])
+        // One run at a time: the next goes when the previous one's results arrive.
+        XCTAssertEqual(view.forwarded.count, 1)
+        view.deliver(NSRange(location: 0, length: 3))  // not the run in flight
+        XCTAssertEqual(view.forwarded.count, 1)
+        view.deliver(NSRange(location: 0, length: 11))
         XCTAssertEqual(view.forwarded.map(\.language), ["it", "en"])
         XCTAssertEqual(view.forwarded.map(\.range),
                        [NSRange(location: 0, length: 11), NSRange(location: 11, length: 10)])
         // Spelling and grammar still run; AppKit does not detect another
         // orthography over the one given.
         XCTAssertTrue(view.forwarded.allSatisfy { $0.types == spellingAndGrammar })
+    }
+
+    /// "Ciao Marco\nHello Anna" checked whole: the Italian run is in flight.
+    private func viewWithARunInFlight() -> RecordingView {
+        let view = RecordingView()
+        view.spellLanguageIdentifier = FakeIdentifier()
+        view.spellLanguages = enIt
+        view.string = "Ciao Marco\nHello Anna"
+        view.forwarded.removeAll()
+        view.checkText(in: NSRange(location: 0, length: 21), types: spellingAndGrammar, options: [:])
+        XCTAssertEqual(view.forwarded.map(\.language), ["it"])
+        return view
+    }
+
+    func testANewCheckReplacesThePendingRuns() {
+        let view = viewWithARunInFlight()
+        view.checkText(in: NSRange(location: 11, length: 10), types: spellingAndGrammar, options: [:])
+        XCTAssertEqual(view.forwarded.map(\.language), ["it", "en"])
+        // The old run's results no longer start anything, nor do the new one's.
+        view.deliver(NSRange(location: 0, length: 11))
+        view.deliver(NSRange(location: 11, length: 10))
+        XCTAssertEqual(view.forwarded.count, 2)
+    }
+
+    func testAnEditDropsThePendingRuns() {
+        let view = viewWithARunInFlight()
+        // Typed before the queued run: its range now points at other text.
+        view.textStorage?.replaceCharacters(in: NSRange(location: 0, length: 0), with: "Oh ")
+        view.didChangeText()
+        view.deliver(NSRange(location: 0, length: 11))
+        XCTAssertEqual(view.forwarded.count, 1)
+    }
+
+    func testShrunkTextStopsThePendingRuns() {
+        let view = viewWithARunInFlight()
+        // No didChangeText: only the length tells.
+        view.textStorage?.replaceCharacters(in: NSRange(location: 11, length: 10), with: "")
+        view.deliver(NSRange(location: 0, length: 11))
+        XCTAssertEqual(view.forwarded.count, 1)
+    }
+
+    func testACheckWithoutSpellingKeepsThePendingRuns() {
+        let view = viewWithARunInFlight()
+        let link = NSTextCheckingResult.CheckingType.link.rawValue
+        view.checkText(in: NSRange(location: 0, length: 21), types: link, options: [:])
+        view.deliver(NSRange(location: 0, length: 11))
+        XCTAssertEqual(view.forwarded.map(\.language), ["it", nil, "en"])
     }
 
     func testChecksWithoutSpellingAreForwardedUnchanged() {
@@ -645,10 +704,13 @@ final class ComposeSpellLanguagesTests: XCTestCase {
         view.spellingWords.removeAll()
         view.wholeTextReadings.removeAll()
         let nonsense = "qzxwvbnkj"
-        view.insertText("Hello there, thanks for the notes.\nAnother line with \(nonsense) inside.\n",
+        // One in each run: the first run's results must arrive too.
+        let firstRunNonsense = "xqvbzkwpl"
+        view.insertText("Hello there \(firstRunNonsense), thanks for the notes.\nAnother line with \(nonsense) inside.\n",
                         replacementRange: NSRange(location: NSNotFound, length: 0))
         let deadline = Date().addingTimeInterval(10)
-        while (view.handled < 2 || !view.spellingWords.contains(nonsense)), Date() < deadline {
+        while (view.handled < 2 || !view.spellingWords.contains(nonsense)
+               || !view.spellingWords.contains(firstRunNonsense)), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         XCTAssertEqual(Set(view.checkedLanguages.compactMap { $0 }), ["en", "en_GB"],
@@ -656,6 +718,8 @@ final class ComposeSpellLanguagesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(view.handled, 2, "every run's check delivers its results")
         XCTAssertTrue(view.spellingWords.contains(nonsense),
                       "result ranges are relative to the checked range; read relative: \(view.spellingWords.count) words, whole-text readings: \(view.wholeTextReadings.map { $0.count })")
+        XCTAssertTrue(view.spellingWords.contains(firstRunNonsense),
+                      "the first run's results arrive: \(view.spellingWords)")
         XCTAssertTrue(view.spellingWords.allSatisfy { !$0.contains(" ") && !$0.contains("\n") })
         view.removeFromSuperview()
     }

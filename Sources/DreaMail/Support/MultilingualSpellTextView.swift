@@ -8,8 +8,8 @@ import AppKit
 /// AppKit unchanged. With a set, AppKit's own incremental checking still
 /// does the work: each range it is about to check is split into paragraph
 /// runs, each run is checked with the orthography of the chosen language it
-/// reads as, and a spelling mark is dropped when the word is correct in any
-/// chosen language. Nothing global is changed: not
+/// reads as (one run at a time), and a spelling mark is dropped when the
+/// word is correct in any chosen language. Nothing global is changed: not
 /// `NSSpellChecker.shared.language()`, not "Automatic by Language", not other
 /// apps' settings. Check Document Now (⌘;) and the Spelling panel are
 /// AppKit's and keep following the system language.
@@ -51,20 +51,65 @@ class MultilingualSpellTextView: NSTextView {
                             options: [NSSpellChecker.OptionKey: Any] = [:]) {
         guard let languages = spellLanguages, !languages.isEmpty,
               checkingTypes & Self.spellingType != 0 else {
+            // A check without spelling (links, say) leaves pending spelling runs alone.
+            if spellLanguages == nil {
+                queuedRuns.removeAll()
+                runInFlight = nil
+            }
             forwardCheck(in: range, types: checkingTypes, options: options)
             return
         }
         // The orthography is given, so AppKit must not detect another one.
         let types = checkingTypes & ~Self.orthographyType
-        for run in ComposeSpellLanguages.runs(in: currentText, range: range,
-                                              languages: languages,
-                                              identifier: spellLanguageIdentifier) {
+        // A new check replaces what is left of the previous one, as AppKit's
+        // own newer requests do.
+        queuedRuns = ComposeSpellLanguages.runs(in: currentText, range: range,
+                                                languages: languages,
+                                                identifier: spellLanguageIdentifier).map { run in
             var runOptions = options
             runOptions[.orthography] = NSOrthography.defaultOrthography(forLanguage: run.language)
-            forwardCheck(in: run.range,
-                         types: run.isCapped ? types & ~Self.grammarType : types,
-                         options: runOptions)
+            return QueuedRun(range: run.range,
+                             types: run.isCapped ? types & ~Self.grammarType : types,
+                             options: runOptions)
         }
+        queuedEdit = editCount
+        forwardNextRun()
+    }
+
+    private struct QueuedRun {
+        let range: NSRange
+        let types: NSTextCheckingTypes
+        let options: [NSSpellChecker.OptionKey: Any]
+    }
+    /// Runs are forwarded one at a time, the next when the previous one's
+    /// results arrive: macOS 27.2 drops an earlier pending request of the
+    /// view when a later one is made, so its paragraph would stay unchecked.
+    private var queuedRuns: [QueuedRun] = []
+    private var runInFlight: NSRange?
+    /// Bumped on every text change; the queued ranges belong to `queuedEdit`.
+    /// shortcut: counts edits that call didChangeText (typing, paste, the
+    /// editors' own replacements), not a bare `string =`; the length check
+    /// below still catches text that shrank.
+    private var editCount = 0
+    private var queuedEdit = 0
+
+    override func didChangeText() {
+        editCount &+= 1
+        super.didChangeText()
+    }
+
+    private func forwardNextRun() {
+        // The text changed since the split: the ranges may have moved, and
+        // the edit brings a new check.
+        guard let run = queuedRuns.first, queuedEdit == editCount,
+              NSMaxRange(run.range) <= currentText.length else {
+            queuedRuns.removeAll()
+            runInFlight = nil
+            return
+        }
+        queuedRuns.removeFirst()
+        runInFlight = run.range
+        forwardCheck(in: run.range, types: run.types, options: run.options)
     }
 
     /// AppKit's checking for one run; separate so tests can see the runs.
@@ -84,6 +129,7 @@ class MultilingualSpellTextView: NSTextView {
                                     offset: range.location),
             forRange: range, types: checkingTypes, options: options,
             orthography: orthography, wordCount: wordCount)
+        if range == runInFlight { forwardNextRun() }
     }
 
     /// The results AppKit will mark, after the "correct in any chosen
