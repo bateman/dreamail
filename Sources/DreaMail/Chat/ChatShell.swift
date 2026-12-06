@@ -219,14 +219,40 @@ enum ChatPanelKeys {
         case leaveCompose
         /// Shift+Return in the compose box: a new line (Return sends, §10.5).
         case newLine
+        /// ⌘B, ⌘I, ⌘⇧X in the compose box, as Google Chat web.
+        case format(ChatCompose.Style)
+        /// The @mention list is open: ↑/↓ move, Return or Tab pick, Esc closes.
+        case mentionMove(Int)
+        case mentionPick
+        case mentionClose
     }
 
     static let escape: UInt16 = 53
     static let returnKey: UInt16 = 36
+    static let tab: UInt16 = 48
+    static let up: UInt16 = 126
+    static let down: UInt16 = 125
 
-    static func route(keyCode: UInt16, shift: Bool, panelShown: Bool, panelHasFocus: Bool,
-                      editingText: Bool) -> Route {
+    static func route(keyCode: UInt16, shift: Bool, command: Bool = false, panelShown: Bool,
+                      panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false) -> Route {
         guard panelShown, panelHasFocus else { return .mail }
+        if editingText, command {
+            switch (keyCode, shift) {
+            case (11, false): return .format(.bold)      // B
+            case (34, false): return .format(.italic)    // I
+            case (7, true): return .format(.strike)      // X
+            default: return .panel
+            }
+        }
+        if editingText, mentionOpen {
+            switch keyCode {
+            case up: return .mentionMove(-1)
+            case down: return .mentionMove(1)
+            case returnKey where !shift, tab: return .mentionPick
+            case escape: return .mentionClose
+            default: break
+            }
+        }
         if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
         if keyCode == returnKey, shift, editingText { return .newLine }
         return .panel
@@ -259,6 +285,16 @@ final class ChatShell {
     }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
+    /// The @mentions picked per conversation, "@Name" → `users/…`; in
+    /// memory only, gone with the draft on sending (DEC-150).
+    var mentionPicks: [String: [String: String]] = [:]
+    /// The open @mention list, if any.
+    var mention: MentionList?
+    /// The format bar above the compose field (Chat web's "A").
+    var formatBarShown = false
+    /// The demo's last sent text as sent, for the UI tests only (fictional
+    /// people; never with a real account).
+    var demoSentText: String?
     /// Messages sending, not sent, or sent and not yet in the cache, per
     /// conversation; in memory only.
     var outbox: [String: [ChatMessageItem]] = [:]
@@ -351,6 +387,8 @@ final class ChatShell {
         drafts = drafts.filter { !mine($0.key) }
         outbox = outbox.filter { !mine($0.key) }
         replyThread = replyThread.filter { !mine($0.key) }
+        mentionPicks = mentionPicks.filter { !mine($0.key) }
+        if let open = mention?.spaceId, mine(open) { mention = nil }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
         reactionDetails = [:]
         images = [:]
@@ -499,10 +537,12 @@ final class ChatShell {
     /// thread Reply chose; on failure it stays, "Not sent", with Retry.
     /// `client-` message id as §10.5.
     func send(_ id: String) async {
-        let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = wireText(id).trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend(id), !text.isEmpty, text.utf8.count <= Self.maxBytes, space(id) != nil else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
+        mentionPicks[id] = nil
+        if mention?.spaceId == id { mention = nil }
         let thread = replyThread.removeValue(forKey: id)
         outbox[id, default: []].append(ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
                                                        created: Date(), text: text, threadName: thread,
@@ -541,7 +581,9 @@ final class ChatShell {
             outbox[id]?.removeAll { $0.state == .sent && cached.contains($0.id) }
         } else if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
             demoSpaces[at].lastActive = Date()
-            demoSpaces[at].preview = "You: " + ChatText.line(item.text)
+            demoSpaces[at].preview = "You: " + ChatText.line(
+                ChatMarkup.plain(ChatMarkup.parse(item.text, name: { self.mentionName(id, user: $0) })))
+            demoSentText = item.text
         }
     }
 
@@ -574,6 +616,99 @@ final class ChatShell {
               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
               let sent = try? JSONDecoder().decode(GChatMessage.self, from: reply.0) else { return nil }
         return sent.name
+    }
+}
+
+// MARK: - Formatting and @mentions (DEC-150)
+
+extension ChatShell {
+    struct MentionList: Equatable {
+        let spaceId: String
+        /// Where its "@" is (UTF-16) and what follows it up to the caret.
+        let at: Int
+        let query: String
+        var highlighted = 0
+    }
+
+    /// Rows the list shows at most, as Chat web's short list.
+    static let maxMentionRows = 6
+
+    /// What Send posts: the draft with each picked "@Name" as `<users/…>`.
+    func wireText(_ id: String) -> String {
+        ChatCompose.wire(drafts[id] ?? "", mentions: mentionPicks[id] ?? [:])
+    }
+
+    /// Whom the list offers: "@all" in a named space (as Chat web), then the
+    /// cached members (the demo's own).
+    func members(_ id: String) -> [ChatMember] {
+        guard let space = space(id) else { return [] }
+        let people = integration.map { $0.members[id] ?? [] } ?? ChatDemo.members[space.name] ?? []
+        return (space.kind == .space ? [ChatMember.all] : []) + people
+    }
+
+    /// A `<users/{id}>`'s name in a message: "all", or a member's.
+    func mentionName(_ id: String, user: String) -> String? {
+        user == "all" ? "all" : members(id).first { $0.user == "users/" + user }?.name
+    }
+
+    var mentionCandidates: [ChatMember] {
+        guard let mention else { return [] }
+        return Array(ChatCompose.filter(members(mention.spaceId), query: mention.query).prefix(Self.maxMentionRows))
+    }
+
+    /// The field changed: opens, follows or closes the @mention list.
+    func noteComposeChange(_ id: String, text: String, caret: Int) {
+        guard let found = ChatCompose.mentionQuery(text: text, caret: caret) else {
+            if mention != nil { mention = nil }
+            return
+        }
+        if mention?.spaceId == id, mention?.at == found.at, mention?.query == found.query { return }
+        mention = MentionList(spaceId: id, at: found.at, query: found.query)
+        if mentionCandidates.isEmpty { mention = nil }
+    }
+
+    func moveMention(_ step: Int) {
+        let count = mentionCandidates.count
+        guard count > 0, let current = mention?.highlighted else { return }
+        mention?.highlighted = (current + step + count) % count
+    }
+
+    /// The highlighted (or given) member replaces the "@…" typed, as
+    /// "@Name " (Chat web's chip, as text), remembered for sending.
+    func pickMention(_ member: ChatMember? = nil, textView: NSTextView?) {
+        let candidates = mentionCandidates
+        guard let list = mention,
+              let chosen = member ?? (candidates.indices.contains(list.highlighted)
+                  ? candidates[list.highlighted] : candidates.first) else { return }
+        let token = "@" + chosen.name
+        let range = NSRange(location: list.at, length: 1 + (list.query as NSString).length)
+        mention = nil
+        mentionPicks[list.spaceId, default: [:]][token] = chosen.user
+        apply(ChatCompose.Edit(range: range, replacement: token + " ",
+                               selection: NSRange(location: list.at + (token as NSString).length + 1, length: 0)),
+              in: list.spaceId, textView: textView)
+    }
+
+    /// A style from the format bar or its shortcut, on the selection.
+    func format(_ style: ChatCompose.Style, in id: String, textView: NSTextView?) {
+        let text = drafts[id] ?? ""
+        let field = textView.flatMap { $0.string == text ? $0 : nil }
+        let selection = field?.selectedRange() ?? NSRange(location: (text as NSString).length, length: 0)
+        apply(ChatCompose.format(style, text: text, selection: selection), in: id, textView: field)
+    }
+
+    /// Through the field when it is the box's (typing's own path: undo, the
+    /// binding), else on the draft.
+    private func apply(_ edit: ChatCompose.Edit, in id: String, textView: NSTextView?) {
+        let text = drafts[id] ?? ""
+        let ns = text as NSString
+        guard edit.range.location + edit.range.length <= ns.length else { return }
+        if let field = textView, field.string == text {
+            field.insertText(edit.replacement, replacementRange: edit.range)
+            field.setSelectedRange(edit.selection)
+        } else {
+            drafts[id] = ns.replacingCharacters(in: edit.range, with: edit.replacement)
+        }
     }
 }
 

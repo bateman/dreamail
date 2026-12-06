@@ -1,0 +1,230 @@
+import Foundation
+
+/// Someone the compose box can @mention: `users/{id}` and the name shown.
+struct ChatMember: Equatable, Sendable {
+    let user: String
+    let name: String
+
+    /// Chat web's "@all": everyone in a named space (`<users/all>`).
+    static let all = ChatMember(user: "users/all", name: "all")
+}
+
+/// The compose box's formatting and @mentions (DEC-150). The field holds
+/// Chat's own markup (`*bold*`, `_italic_`, `~strike~`, backticks, `- `
+/// lists, `<url|text>`), as Google Chat web shows the markers while they
+/// are typed: what the user sees is what is sent. A picked mention shows
+/// as "@Name" and becomes `<users/{id}>` only on sending. Offsets are
+/// UTF-16 (the text view's `NSRange`).
+enum ChatCompose {
+    /// Google Chat web's format bar, without what the API cannot send
+    /// (underline, colours, numbered lists).
+    enum Style: String, CaseIterable, Sendable {
+        case bold, italic, strike, code, codeBlock, bullet, link
+
+        var title: String {
+            switch self {
+            case .bold: return "Bold (⌘B)"
+            case .italic: return "Italic (⌘I)"
+            case .strike: return "Strikethrough (⌘⇧X)"
+            case .code: return "Inline code"
+            case .codeBlock: return "Code block"
+            case .bullet: return "Bulleted list"
+            case .link: return "Link"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .bold: return "bold"
+            case .italic: return "italic"
+            case .strike: return "strikethrough"
+            case .code: return "chevron.left.forwardslash.chevron.right"
+            case .codeBlock: return "curlybraces.square"
+            case .bullet: return "list.bullet"
+            case .link: return "link"
+            }
+        }
+
+        /// The inline marker; nil for the block styles and links.
+        var marker: String? {
+            switch self {
+            case .bold: return "*"
+            case .italic: return "_"
+            case .strike: return "~"
+            case .code: return "`"
+            default: return nil
+            }
+        }
+    }
+
+    /// One replacement in the field, and the selection after it.
+    struct Edit: Equatable {
+        let range: NSRange
+        let replacement: String
+        let selection: NSRange
+    }
+
+    // MARK: Formatting
+
+    static func format(_ style: Style, text: String, selection: NSRange) -> Edit {
+        let ns = text as NSString
+        let sel = NSRange(location: min(selection.location, ns.length),
+                          length: min(selection.length, max(0, ns.length - selection.location)))
+        if let marker = style.marker { return inline(marker, ns, sel) }
+        switch style {
+        case .codeBlock:
+            let body = ns.substring(with: sel)
+            let lead = sel.location > 0 && ns.character(at: sel.location - 1) != 10 ? "\n" : ""
+            let open = lead + "```\n"
+            return Edit(range: sel, replacement: open + body + "\n```",
+                        selection: NSRange(location: sel.location + (open as NSString).length,
+                                           length: (body as NSString).length))
+        case .bullet:
+            return bullets(ns, sel)
+        default:
+            // The label stays text: `<` and `>` would end the link early, a
+            // line break would split it. "https://" is selected, so typing
+            // the address replaces it.
+            let label = ns.substring(with: sel)
+                .replacingOccurrences(of: "\n", with: " ")
+                .filter { $0 != "<" && $0 != ">" }
+            let replacement = "<https://" + (label.isEmpty ? "" : "|" + label) + ">"
+            return Edit(range: sel, replacement: replacement,
+                        selection: NSRange(location: sel.location + 1, length: ("https://" as NSString).length))
+        }
+    }
+
+    /// Wraps each selected line in `marker`, inside its spaces (Chat needs
+    /// a non-space after an opener and before a closer); an empty
+    /// selection gets a pair with the caret between; a selection already
+    /// wrapped is unwrapped.
+    private static func inline(_ marker: String, _ ns: NSString, _ sel: NSRange) -> Edit {
+        let m = (marker as NSString).length
+        if sel.length == 0 {
+            return Edit(range: sel, replacement: marker + marker, selection: NSRange(location: sel.location + m, length: 0))
+        }
+        let inner = ns.substring(with: sel)
+        if sel.location >= m, sel.location + sel.length + m <= ns.length,
+           ns.substring(with: NSRange(location: sel.location - m, length: m)) == marker,
+           ns.substring(with: NSRange(location: sel.location + sel.length, length: m)) == marker {
+            return Edit(range: NSRange(location: sel.location - m, length: sel.length + 2 * m), replacement: inner,
+                        selection: NSRange(location: sel.location - m, length: sel.length))
+        }
+        if sel.length > 2 * m, !inner.contains("\n"), inner.hasPrefix(marker), inner.hasSuffix(marker) {
+            let bare = String(inner.dropFirst(marker.count).dropLast(marker.count))
+            return Edit(range: sel, replacement: bare,
+                        selection: NSRange(location: sel.location, length: (bare as NSString).length))
+        }
+        let lines = inner.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let core = line.trimmingCharacters(in: .whitespaces)
+            guard !core.isEmpty, let range = line.range(of: core) else { return String(line) }
+            return String(line[..<range.lowerBound]) + marker + core + marker + String(line[range.upperBound...])
+        }
+        let out = lines.joined(separator: "\n")
+        // One line: the text stays selected inside its markers, as Chat web.
+        let core = inner.trimmingCharacters(in: .whitespaces)
+        if !inner.contains("\n"), !core.isEmpty, let lead = inner.range(of: core)?.lowerBound {
+            let offset = (String(inner[..<lead]) as NSString).length + m
+            return Edit(range: sel, replacement: out,
+                        selection: NSRange(location: sel.location + offset, length: (core as NSString).length))
+        }
+        return Edit(range: sel, replacement: out, selection: NSRange(location: sel.location, length: (out as NSString).length))
+    }
+
+    /// "- " before each line the selection touches, or taken off when every
+    /// non-empty one has it (`- ` or `* `).
+    private static func bullets(_ ns: NSString, _ sel: NSRange) -> Edit {
+        var range = ns.lineRange(for: sel)
+        // The block's own line break stays outside it.
+        if range.length > 0, ns.character(at: range.location + range.length - 1) == 10 {
+            range.length -= 1
+        }
+        let lines = ns.substring(with: range).components(separatedBy: "\n")
+        let marked = { (line: String) in line.hasPrefix("- ") || line.hasPrefix("* ") }
+        let remove = lines.contains { !$0.isEmpty } && lines.filter { !$0.isEmpty }.allSatisfy(marked)
+        let out = lines.map { line -> String in
+            if remove { return marked(line) ? String(line.dropFirst(2)) : line }
+            return lines.count > 1 && line.isEmpty ? line : "- " + line
+        }.joined(separator: "\n")
+        let length = (out as NSString).length
+        let caret = sel.length == 0 ? NSRange(location: range.location + length, length: 0)
+                                    : NSRange(location: range.location, length: length)
+        return Edit(range: range, replacement: out, selection: caret)
+    }
+
+    // MARK: Mentions
+
+    /// The "@…" the caret ends, as Chat web opens its list: an "@" at the
+    /// start or after a space, then up to 40 characters on one line, no
+    /// trailing space (a pick leaves one, closing the list).
+    static func mentionQuery(text: String, caret: Int) -> (at: Int, query: String)? {
+        let ns = text as NSString
+        guard caret > 0, caret <= ns.length else { return nil }
+        var i = caret - 1
+        while i >= 0, caret - i <= 41 {
+            let c = ns.character(at: i)
+            if c == 10 { return nil }
+            if c == 64 {   // "@"
+                guard i == 0 || CharacterSet.whitespacesAndNewlines.contains(Unicode.Scalar(ns.character(at: i - 1)) ?? " ")
+                else { return nil }
+                let query = ns.substring(with: NSRange(location: i + 1, length: caret - i - 1))
+                guard !query.hasPrefix(" "), !query.hasSuffix(" "), !query.contains("  ") else { return nil }
+                return (i, query)
+            }
+            i -= 1
+        }
+        return nil
+    }
+
+    /// Members whose name, or a word of it, starts with `query`, ignoring
+    /// case and accents; all of them for an empty query.
+    static func filter(_ members: [ChatMember], query: String) -> [ChatMember] {
+        let q = fold(query)
+        guard !q.isEmpty else { return members }
+        return members.filter { member in
+            let name = fold(member.name)
+            return name.hasPrefix(q) || name.split(separator: " ").contains { $0.hasPrefix(q) }
+        }
+    }
+
+    private static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    /// The name a member shows: Google's display name (with user
+    /// authentication only for people who share a space or have affinity),
+    /// else the one a message gave them as sender, else their id.
+    static func name(display: String?, sender: String?, user: String) -> String {
+        for candidate in [display, sender] {
+            if let name = candidate.map({ ChatText.line($0) }), !name.isEmpty { return name }
+        }
+        return String(user.dropFirst("users/".count))
+    }
+
+    /// What is sent: each picked "@Name" (`mentions`: "@Name" → `users/…`)
+    /// as `<users/…>`, the longest name first, only where the name ends (so
+    /// "@Ada" picked does not take "@Adam"); the rest as typed.
+    static func wire(_ draft: String, mentions: [String: String]) -> String {
+        guard !mentions.isEmpty, draft.contains("@") else { return draft }
+        let tokens = mentions.keys.sorted { $0.count > $1.count }
+        var out = ""
+        var rest = Substring(draft)
+        while let at = rest.firstIndex(of: "@") {
+            out += rest[..<at]
+            rest = rest[at...]
+            let found = tokens.first { token in
+                guard rest.hasPrefix(token) else { return false }
+                let next = rest.dropFirst(token.count).first
+                return next.map { !($0.isLetter || $0.isNumber) } ?? true
+            }
+            if let token = found, let user = mentions[token] {
+                out += "<" + user + ">"
+                rest = rest.dropFirst(token.count)
+            } else {
+                out += "@"
+                rest = rest.dropFirst()
+            }
+        }
+        return out + rest
+    }
+}

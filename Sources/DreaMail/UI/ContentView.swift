@@ -1495,13 +1495,27 @@ private extension ContentView {
                 let responder = event.window?.firstResponder
                 switch ChatPanelKeys.route(
                     keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift),
+                    command: event.modifierFlags.contains(.command),
                     panelShown: shell.panelShown,
                     // Full screen hides the mail columns: their keys stay out
                     // (a compose field beside it keeps its own).
                     panelHasFocus: shell.ownsFocus(responder)
                         || (shell.fullScreen && !TextFocus.isEditing(responder)),
-                    editingText: TextFocus.isEditing(responder)) {
+                    editingText: TextFocus.isEditing(responder),
+                    mentionOpen: !shell.mentionCandidates.isEmpty) {
                 case .mail: break
+                case .format(let style):
+                    if let id = shell.openedId { shell.format(style, in: id, textView: responder as? NSTextView) }
+                    return nil
+                case .mentionMove(let step):
+                    shell.moveMention(step)
+                    return nil
+                case .mentionPick:
+                    shell.pickMention(textView: responder as? NSTextView)
+                    return nil
+                case .mentionClose:
+                    shell.mention = nil
+                    return nil
                 case .panel: return event
                 case .closePanel:
                     shell.panelShown = false
