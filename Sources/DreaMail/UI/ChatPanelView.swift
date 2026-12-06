@@ -505,7 +505,8 @@ private struct ChatPanelMessageRow: View {
     }
 
     var body: some View {
-        let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
+        let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax,
+                                                                  name: { shell.mentionName(spaceId, user: $0) })
         let reactions = shell.reactions(of: message)
         // Google Chat's layout: the sender's photo beside a group's first
         // message; the group's other messages keep its column empty.
@@ -1051,13 +1052,18 @@ private struct ChatComposeBox: View {
     @Bindable var shell: ChatShell
     let space: ChatSpaceItem
     @FocusState private var focused: Bool
+    @State private var picking = false
 
     var body: some View {
         let text = shell.drafts[space.id] ?? ""
-        let tooLong = text.utf8.count > ChatShell.maxBytes
-        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let files = shell.uploads[space.id] ?? []
+        let tooLong = shell.wireText(space.id).utf8.count > ChatShell.maxBytes
+        // A file past the limit, or a Send uploading, holds the arrow too.
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
+            || files.contains { $0.file == nil } || shell.uploadingSend.contains(space.id)
         let canSend = shell.canSend(space.id)
         VStack(alignment: .leading, spacing: 4) {
+            if !files.isEmpty { ChatUploadChips(shell: shell, spaceId: space.id, files: files) }
             if shell.replyThread[space.id] != nil {
                 HStack(spacing: 6) {
                     Label("Replying in thread", systemImage: "arrowshape.turn.up.left")
@@ -1074,7 +1080,24 @@ private struct ChatComposeBox: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chatPanel.replyThread")
             }
+            if shell.mention?.spaceId == space.id, shell.mentionListShown { mentionList }
+            if shell.formatBarShown { formatBar }
             HStack(alignment: .bottom, spacing: 6) {
+                // Google Chat web's "+": only what the API can send.
+                Menu {
+                    Button("Upload from computer") { picking = true }
+                        .accessibilityIdentifier("chatPanel.upload.fromComputer")
+                } label: {
+                    Image(systemName: "plus.circle").font(.system(size: 15))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .disabled(!canSend)
+                .help("Upload from computer")
+                .accessibilityLabel("Add attachment")
+                .accessibilityIdentifier("chatPanel.add")
                 Button {
                     focused = true
                     // The palette types into the field that has the focus.
@@ -1087,6 +1110,15 @@ private struct ChatComposeBox: View {
                 .help("Emoji")
                 .accessibilityLabel("Emoji")
                 .accessibilityIdentifier("chatPanel.emoji")
+                Button { shell.formatBarShown.toggle() } label: {
+                    Image(systemName: "textformat").font(.system(size: 14))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(shell.formatBarShown ? Color.accentColor : Color.secondary)
+                .help(shell.formatBarShown ? "Hide formatting options" : "Show formatting options")
+                .accessibilityLabel("Formatting options")
+                .accessibilityValue(shell.formatBarShown ? "shown" : "hidden")
+                .accessibilityIdentifier("chatPanel.formatToggle")
                 TextField(space.historyOff ? "History is off" : "History is on", text: Binding(
                     get: { shell.drafts[space.id] ?? "" },
                     set: { shell.drafts[space.id] = $0 }), axis: .vertical)
@@ -1113,8 +1145,27 @@ private struct ChatComposeBox: View {
                 Text("Message too long").font(.caption).foregroundStyle(.red)
                     .padding(.horizontal, 12)
             }
+            if UITestCalendarProbe.isOn, let sent = shell.demoSentText {
+                Text(sent).font(.system(size: 1)).opacity(0.01).accessibilityIdentifier("chatPanel.demoSent")
+            }
         }
         .padding(10)
+        .onChange(of: text) {
+            let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
+            shell.noteComposeChange(space.id, text: text,
+                                    caret: field?.selectedRange().location ?? (text as NSString).length)
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { shell.attach(urls: urls, to: space.id) }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            guard canSend else { return false }
+            let id = space.id
+            ComposeAttachmentDrop.fileURLs(from: providers) { shell.attach(urls: $0, to: id) }
+            return providers.contains { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        }
+        .onChange(of: focused) { shell.composeFocused = focused }
+        .onDisappear { shell.composeFocused = false }
         .onChange(of: shell.composeFocusRequest) {
             focused = true
             // Focusing selects all: typing would replace the quote.
@@ -1124,9 +1175,150 @@ private struct ChatComposeBox: View {
         }
     }
 
+    /// Google Chat web's format bar: the styles Chat's markup can send.
+    private var formatBar: some View {
+        HStack(spacing: 2) {
+            ForEach(ChatCompose.Style.allCases, id: \.self) { style in
+                Button {
+                    focused = true
+                    shell.format(style, in: space.id, textView: NSApp.keyWindow?.firstResponder as? NSTextView)
+                } label: {
+                    Image(systemName: style.symbol).font(.system(size: 13)).frame(width: 26, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(style.title)
+                .accessibilityLabel(style.title)
+                .accessibilityIdentifier("chatPanel.format.\(style.rawValue)")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.formatBar")
+    }
+
+    /// Chat web's @mention list above the field: name and photo, the
+    /// highlighted row as the keys move it (↑/↓, Return or Tab, Esc).
+    private var mentionList: some View {
+        let candidates = shell.mentionCandidates
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(candidates.enumerated()), id: \.element.user) { index, member in
+                Button {
+                    shell.pickMention(member, textView: NSApp.keyWindow?.firstResponder as? NSTextView)
+                    focused = true
+                } label: {
+                    HStack(spacing: 8) {
+                        if member == .all {
+                            Image(systemName: "person.3.fill").frame(width: 24, height: 24)
+                                .foregroundStyle(.secondary)
+                            Text("@all").font(.body.weight(.medium))
+                            Text("Notify everyone").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            AccountAvatarView(name: member.name, key: member.user, size: 24,
+                                              photo: shell.avatar(accountId: space.accountId, user: member.user))
+                                .accessibilityHidden(true)
+                            Text(member.name).lineLimit(1)
+                            if let hint = member.hint {
+                                Text(hint).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(index == shell.mention?.highlighted ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(member == .all ? "@all, notify everyone"
+                                    : [member.name, member.hint].compactMap { $0 }.joined(separator: " "))
+                .accessibilityAddTraits(index == shell.mention?.highlighted ? .isSelected : [])
+                .accessibilityIdentifier("chatPanel.mention.\(member.user)")
+            }
+        }
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.mentions")
+    }
+
     private func send(disabled: Bool) {
         guard shell.canSend(space.id), !disabled else { return }
         let id = space.id
         Task { await shell.send(id) }
+    }
+}
+
+// MARK: - Attachment chips
+
+/// The files attached in the compose box, as Google Chat web's chips: a
+/// thumbnail for an image, else the file's icon; name, size, the upload's
+/// progress or failure, and remove (which cancels a running upload).
+private struct ChatUploadChips: View {
+    let shell: ChatShell
+    let spaceId: String
+    let files: [ChatUpload]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(files) { chip($0) }
+            }
+            .padding(.horizontal, 12)
+        }
+        .accessibilityIdentifier("chatPanel.uploads")
+    }
+
+    private func chip(_ file: ChatUpload) -> some View {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file)
+        let failure: String? = if case .failed(let reason) = file.state { reason } else { nil }
+        return HStack(spacing: 6) {
+            Group {
+                if let image = shell.images[ChatShell.uploadKey(file.id)] {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Image(nsImage: NSWorkspace.shared.icon(for: UTType(mimeType: file.contentType) ?? .data))
+                        .resizable()
+                }
+            }
+            .frame(width: 28, height: 28)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(file.name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                if let failure {
+                    Text(failure).font(.caption2).foregroundStyle(.red).lineLimit(1)
+                } else if case .uploading(let share) = file.state {
+                    ProgressView(value: share).progressViewStyle(.linear).controlSize(.mini).frame(width: 80)
+                } else {
+                    Text(size).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: 140, alignment: .leading)
+            Button { shell.removeUpload(file.id, in: spaceId) } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Remove \(file.name)")
+                .accessibilityLabel("Remove \(file.name)")
+                .accessibilityIdentifier("chatPanel.upload.remove")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: PMRadius.sm))
+        .overlay(RoundedRectangle(cornerRadius: PMRadius.sm)
+            .strokeBorder(failure == nil ? Color.secondary.opacity(0.25) : Color.red.opacity(0.6)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(file.name), \(size)")
+        .accessibilityValue(Self.state(file.state))
+        .accessibilityIdentifier("chatPanel.upload")
+    }
+
+    private static func state(_ state: ChatUpload.State) -> String {
+        switch state {
+        case .waiting: return "Ready"
+        case .uploading(let share): return "Uploading, \(Int(share * 100)) percent"
+        case .uploaded: return "Uploaded"
+        case .failed(let reason): return reason
+        }
     }
 }

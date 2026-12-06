@@ -22,6 +22,7 @@ import XCTest
 ///   initials without one.
 /// - A web link's preview card (title, site, image), and none with the
 ///   setting off.
+/// - Formatting (⌘B, the "A" format bar) and the @mention list (DEC-150).
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -234,6 +235,88 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
     }
 
+    /// The demo's last sent text as Google got it (a UI-test-only element).
+    private func sentText(_ app: XCUIApplication) -> String {
+        let probe = element(app, "chatPanel.demoSent")
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "the demo sent a message")
+        return text(probe)
+    }
+
+    /// Formatting as Google Chat web: ⌘B wraps the selected word in Chat's
+    /// markup, the "A" button shows and hides the format bar, whose buttons
+    /// style the selection; the markup is what is sent.
+    func testFormattingShortcutAndFormatBar() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("make it bold")
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.shift, .option])
+        app.typeKey("b", modifierFlags: .command)
+        XCTAssertEqual(box.value as? String, "make it *bold*", "⌘B wrapped the selected word")
+        attachScreenshot(app, "chat-format-bold-shortcut")
+
+        let toggle = element(app, "chatPanel.formatToggle")
+        XCTAssertFalse(element(app, "chatPanel.formatBar").exists, "the bar starts hidden, as Chat web")
+        toggle.click()
+        XCTAssertTrue(element(app, "chatPanel.formatBar").waitForExistence(timeout: 5), "the A button shows the bar")
+        for style in ["bold", "italic", "strike", "code", "codeBlock", "bullet", "link"] {
+            XCTAssertTrue(element(app, "chatPanel.format.\(style)").exists, style)
+        }
+        XCTAssertFalse(element(app, "chatPanel.format.underline").exists, "the API cannot send underline")
+        element(app, "chatPanel.format.italic").click()
+        XCTAssertEqual(box.value as? String, "make it *_bold_*", "the bar styled the still selected word")
+        attachScreenshot(app, "chat-format-bar")
+        app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(showing(app, "make it bold").waitForExistence(timeout: 5), "sent and shown styled")
+        XCTAssertEqual(sentText(app), "make it *_bold_*")
+        attachScreenshot(app, "chat-format-sent")
+        toggle.click()
+        XCTAssertTrue(waitGone(element(app, "chatPanel.formatBar")), "the A button hides the bar")
+    }
+
+    /// @mentions as Google Chat web: "@" opens the space's members (and
+    /// "@all" in a named space), typing filters, Tab or a click picks, Esc
+    /// closes the list without leaving the field; a pick goes out as
+    /// `<users/…>`.
+    func testMentionListPicksAndSendsUserTags() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoGarden").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("@")
+        let list = element(app, "chatPanel.mentions")
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "@ opened the list")
+        XCTAssertTrue(element(app, "chatPanel.mention.users/all").exists, "@all in a named space")
+        XCTAssertTrue(element(app, "chatPanel.mention.users/demoDee").exists)
+        attachScreenshot(app, "chat-mention-list")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(list), "Esc closed the list")
+        XCTAssertTrue(panel(app).exists, "and nothing else")
+        box.typeText("de")
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "typing opens it again")
+        XCTAssertFalse(element(app, "chatPanel.mention.users/demoAda").exists, "filtered")
+        app.typeKey(XCUIKeyboardKey.tab, modifierFlags: [])
+        XCTAssertEqual(box.value as? String, "@Dee Example ", "Tab picked Dee")
+        XCTAssertTrue(waitGone(list))
+        box.typeText("and @")
+        let all = element(app, "chatPanel.mention.users/all")
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.click()
+        XCTAssertEqual(box.value as? String, "@Dee Example and @all ")
+        attachScreenshot(app, "chat-mention-picked")
+        box.typeText("seeds?\r")
+        XCTAssertTrue(showing(app, "@Dee Example and @all seeds?").waitForExistence(timeout: 5),
+                      "shown with the names")
+        XCTAssertEqual(sentText(app), "<users/demoDee> and <users/all> seeds?")
+        attachScreenshot(app, "chat-mention-sent")
+    }
+
     /// Reactions under a message as chips with their counts, the user's own
     /// marked; a click on a chip adds or takes off the user's.
     func testReactionChipsToggle() {
@@ -319,6 +402,77 @@ final class ChatPanelUITests: XCTestCase {
         add(shot)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(viewer), "Esc closes the viewer")
+    }
+
+    /// Sending files as Google Chat web: "+" offers "Upload from computer"
+    /// (the system file picker); a pasted image becomes a chip with its name
+    /// and size that can be removed; Send uploads it (in memory in the
+    /// demo) and the conversation shows the image.
+    func testAttachPasteAndSendAnImage() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        let add = element(app, "chatPanel.add")
+        XCTAssertTrue(add.exists, "the + button")
+        add.click()
+        let item = app.menuItems["Upload from computer"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        attachScreenshot(app, "chat-upload-menu")
+        item.click()
+        let deadline = Date().addingTimeInterval(10)
+        var picker: XCUIElement?
+        while picker == nil, Date() < deadline {
+            picker = [app.sheets.firstMatch, app.dialogs.firstMatch].first { $0.exists }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertNotNil(picker, "the file picker opened")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        if let picker { XCTAssertTrue(waitGone(picker), "Esc closes the picker") }
+
+        // ⌘V of an image in the field: a chip, not text.
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setData(Self.png(), forType: .png)
+        box.click()
+        app.typeKey("v", modifierFlags: .command)
+        let chip = element(app, "chatPanel.upload")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the pasted image is a chip")
+        XCTAssertTrue(chip.label.hasPrefix("image.png, "), chip.label)
+        XCTAssertEqual(box.value as? String ?? "", "", "nothing pasted as text")
+        element(app, "chatPanel.upload.remove").click()
+        XCTAssertTrue(waitGone(chip), "remove takes the chip off")
+        box.click()
+        app.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "chatPanel.send").isEnabled, "a file alone can be sent")
+        attachScreenshot(app, "chat-upload-chip")
+
+        box.click()
+        box.typeText("Photo from the trip\r")
+        XCTAssertTrue(waitGone(chip, timeout: 10), "the chip went with the message")
+        XCTAssertTrue(showing(app, "Photo from the trip").waitForExistence(timeout: 5), "the message appears")
+        let image = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                     "chatPanel.image", "Image, image.png")).firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 5), "the sent image shows")
+        let shown = NSPredicate(format: "value == %@", "Shown")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: image)],
+                                      timeout: 10), .completed, "its thumbnail shows")
+        attachScreenshot(app, "chat-upload-sent")
+    }
+
+    /// A small two-colour PNG, drawn here.
+    private static func png() -> Data {
+        let image = NSImage(size: NSSize(width: 64, height: 48), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            NSColor.systemOrange.setFill()
+            NSRect(x: 0, y: 0, width: rect.width, height: rect.height / 3).fill()
+            return true
+        }
+        let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+        return rep.representation(using: .png, properties: [:])!
     }
 
     /// Sender photos (C4): the round photo beside a group's first message

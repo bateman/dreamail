@@ -809,6 +809,22 @@ enum ChatStore {
         return out
     }
 
+    /// The people the compose box's @mention list offers (DEC-150): the
+    /// space's cached human members but the account itself, named by
+    /// `ChatCompose.name` (member, then sender name, then id), by name.
+    static func mentionMembers(_ db: Database, accountId: String, space: String) throws -> [ChatMember] {
+        let me = try account(db, accountId: accountId)?.userName
+        let rows = try ChatMemberRecord
+            .filter(Column("accountId") == accountId && Column("spaceName") == space && Column("isHuman") == true)
+            // Only `users/{digits}`: the name goes into the `<users/…>` sent.
+            .fetchAll(db).filter { $0.userName != me && ChatClient.isUserName($0.userName) }
+        let senders = try displayNames(db, accountId: accountId, users: rows.map(\.userName))
+        return rows.map { row in
+            ChatMember(user: row.userName,
+                       name: ChatCompose.name(display: row.displayName, sender: senders[row.userName], user: row.userName))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// "Ada: text", "You: text", one plain line.
     static func preview(_ record: ChatMessageRecord, me: String?, members: [ChatMemberRecord]) -> String {
         let own = me != nil && record.senderName == me

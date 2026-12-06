@@ -219,14 +219,40 @@ enum ChatPanelKeys {
         case leaveCompose
         /// Shift+Return in the compose box: a new line (Return sends, §10.5).
         case newLine
+        /// ⌘B, ⌘I, ⌘⇧X in the compose box, as Google Chat web.
+        case format(ChatCompose.Style)
+        /// The @mention list is open: ↑/↓ move, Return or Tab pick, Esc closes.
+        case mentionMove(Int)
+        case mentionPick
+        case mentionClose
     }
 
     static let escape: UInt16 = 53
     static let returnKey: UInt16 = 36
+    static let tab: UInt16 = 48
+    static let up: UInt16 = 126
+    static let down: UInt16 = 125
 
-    static func route(keyCode: UInt16, shift: Bool, panelShown: Bool, panelHasFocus: Bool,
-                      editingText: Bool) -> Route {
+    static func route(keyCode: UInt16, shift: Bool, command: Bool = false, panelShown: Bool,
+                      panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false) -> Route {
         guard panelShown, panelHasFocus else { return .mail }
+        if editingText, command {
+            switch (keyCode, shift) {
+            case (11, false): return .format(.bold)      // B
+            case (34, false): return .format(.italic)    // I
+            case (7, true): return .format(.strike)      // X
+            default: break
+            }
+        }
+        if editingText, mentionOpen {
+            switch keyCode {
+            case up: return .mentionMove(-1)
+            case down: return .mentionMove(1)
+            case returnKey where !shift, tab: return .mentionPick
+            case escape: return .mentionClose
+            default: break
+            }
+        }
         if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
         if keyCode == returnKey, shift, editingText { return .newLine }
         return .panel
@@ -243,8 +269,11 @@ enum ChatPanelKeys {
 @MainActor
 @Observable
 final class ChatShell {
-    static let shared = ChatShell(demo: DemoSeed.isActive,
-                                  integration: DemoSeed.isActive ? nil : .shared)
+    static let shared: ChatShell = {
+        // Copies of files attached in a previous run.
+        ChatUpload.sweep()
+        return ChatShell(demo: DemoSeed.isActive, integration: DemoSeed.isActive ? nil : .shared)
+    }()
 
     var panelShown = false {
         didSet {
@@ -259,9 +288,30 @@ final class ChatShell {
     }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
+    /// The @mentions picked per conversation, in order; in
+    /// memory only, gone with the draft on sending (DEC-150).
+    var mentionPicks: [String: [ChatCompose.Pick]] = [:]
+    /// The open @mention list, if any.
+    var mention: MentionList?
+    /// The format bar above the compose field (Chat web's "A").
+    var formatBarShown = false
+    /// The demo's last sent text as sent, for the UI tests only (fictional
+    /// people; never with a real account).
+    var demoSentText: String?
     /// Messages sending, not sent, or sent and not yet in the cache, per
     /// conversation; in memory only.
     var outbox: [String: [ChatMessageItem]] = [:]
+    /// Files attached in the compose box, per conversation; in memory only.
+    var uploads: [String: [ChatUpload]] = [:]
+    /// The compose field has the focus: where ⌘V attaches files.
+    @ObservationIgnored var composeFocused = false
+    /// Conversations whose Send is uploading its files.
+    var uploadingSend: Set<String> = []
+    /// Each running upload, by chip: removing the chip cancels it.
+    @ObservationIgnored var uploadTasks: [UUID: Task<Result<GChatAttachmentRef, Error>, Never>] = [:]
+    /// The uploaded files of a message in the outbox, by message id: what
+    /// Retry sends again.
+    @ObservationIgnored var outboxRefs: [String: [GChatAttachmentRef]] = [:]
     /// The thread Reply chose, per conversation (named spaces only).
     var replyThread: [String: String] = [:]
     /// Bumped by Reply: the compose box takes the focus.
@@ -341,6 +391,33 @@ final class ChatShell {
             reactionUsage = (UserDefaults.standard.dictionary(forKey: Self.usageKey) as? [String: Int]) ?? [:]
         }
         self.integration?.onForget = { [weak self] in self?.forget(accountId: $0) }
+        self.integration?.onRefusal = { [weak self] in self?.dropFiles(accountId: $0) }
+    }
+
+    /// Google refused the account (DEC-119): its files leave the Mac and
+    /// memory (uploads cancelled, copies deleted, uploaded references and
+    /// thumbnails dropped), but typed text, the chips' names and unsent
+    /// messages stay, as a draft does in Google Chat; reconnecting fixes the
+    /// account. A chip without its file cannot be sent and says why.
+    func dropFiles(accountId: String) {
+        let mine = { (key: String) in key.hasPrefix(accountId + "|") }
+        for (key, files) in uploads where mine(key) {
+            uploads[key] = files.map { file in
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+                images[Self.uploadKey(file.id)] = nil
+                var dropped = file
+                dropped.file = nil
+                dropped.state = .failed("Reconnect Google Chat in Settings, then attach it again")
+                return dropped
+            }
+        }
+        for (key, items) in outbox where mine(key) {
+            for item in items {
+                outboxRefs[item.id] = nil
+                for shown in item.attachments { images[Self.imageKey(item, shown)] = nil }
+            }
+        }
     }
 
     /// An account disconnected or removed: what the panel kept of it in
@@ -349,8 +426,18 @@ final class ChatShell {
     func forget(accountId: String) {
         let mine = { (key: String) in key.hasPrefix(accountId + "|") }
         drafts = drafts.filter { !mine($0.key) }
+        for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
+        for (key, files) in uploads where mine(key) {
+            for file in files {
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+            }
+        }
+        uploads = uploads.filter { !mine($0.key) }
         replyThread = replyThread.filter { !mine($0.key) }
+        mentionPicks = mentionPicks.filter { !mine($0.key) }
+        if let open = mention?.spaceId, mine(open) { mention = nil }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
         reactionDetails = [:]
         images = [:]
@@ -407,6 +494,7 @@ final class ChatShell {
     func open(_ id: String) {
         guard let space = self.space(id) else { return }
         openedId = id
+        mention = nil
         reactionNotice[id] = nil
         guard let integration else {
             if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
@@ -498,15 +586,41 @@ final class ChatShell {
     /// Sends the conversation's draft: shown at once as "Sending…", in the
     /// thread Reply chose; on failure it stays, "Not sent", with Retry.
     /// `client-` message id as §10.5.
+    /// With files attached, they upload first (their chips show the
+    /// progress); if one fails, nothing is posted and the text and the
+    /// chips stay, the failure on its chip.
     func send(_ id: String) async {
-        let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend(id), !text.isEmpty, text.utf8.count <= Self.maxBytes, space(id) != nil else { return }
+        func draft() -> String { wireText(id).trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard canSend(id), space(id) != nil, !uploadingSend.contains(id), draft().utf8.count <= Self.maxBytes,
+              !draft().isEmpty || !(uploads[id] ?? []).isEmpty else { return }
+        if !(uploads[id] ?? []).isEmpty {
+            uploadingSend.insert(id)
+            // Again for files attached while the others uploaded.
+            repeat { await uploadAll(id) } while space(id) != nil
+                && uploads[id]?.contains { $0.state == .waiting } == true
+            uploadingSend.remove(id)
+        }
+        // Read again: typed or removed while the files uploaded.
+        let text = draft(), files = uploads[id] ?? []
+        guard canSend(id), text.utf8.count <= Self.maxBytes, !text.isEmpty || !files.isEmpty,
+              files.allSatisfy({ $0.ref != nil }) else { return }
         let messageId = "client-" + UUID().uuidString.lowercased()
         drafts[id] = nil
+        mentionPicks[id] = nil
+        if mention?.spaceId == id { mention = nil }
+        uploads[id] = nil
         let thread = replyThread.removeValue(forKey: id)
-        outbox[id, default: []].append(ChatMessageItem(id: messageId, senderName: "You", isOwn: true,
-                                                       created: Date(), text: text, threadName: thread,
-                                                       state: .sending))
+        var item = ChatMessageItem(id: messageId, senderName: "You", isOwn: true, created: Date(), text: text,
+                                   threadName: thread, state: .sending)
+        item.attachments = files.compactMap(\.attachment)
+        // Google has the files: the copies and the chips' thumbnails go.
+        for file in files {
+            file.discard()
+            let image = images.removeValue(forKey: Self.uploadKey(file.id))
+            if let shown = file.attachment, let image { images[Self.imageKey(item, shown)] = image }
+        }
+        outboxRefs[messageId] = files.compactMap(\.ref)
+        outbox[id, default: []].append(item)
         await deliver(id, messageId: messageId)
     }
 
@@ -521,27 +635,42 @@ final class ChatShell {
 
     private func deliver(_ id: String, messageId: String) async {
         guard let item = outbox[id]?.first(where: { $0.id == messageId }), let space = space(id) else { return }
+        // Its files were dropped (Google refused the account): never post the
+        // text without them.
+        if !item.attachments.isEmpty, outboxRefs[messageId] == nil, item.state != .sent {
+            if let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) { outbox[id]?[index].state = .failed }
+            return
+        }
         var sentName: String?
+        let refs = outboxRefs[messageId] ?? []
         if let integration {
             sentName = try? await integration.send(space.key, text: item.text, thread: item.threadName,
-                                                   messageId: messageId)
+                                                   messageId: messageId, attachments: refs)
         } else if let transport {
             sentName = await Self.post(text: item.text, space: space.name, thread: item.threadName,
-                                       messageId: messageId, transport: transport)
+                                       messageId: messageId, attachments: refs, transport: transport)
         }
         guard let index = outbox[id]?.firstIndex(where: { $0.id == messageId }) else { return }
         guard let sentName else {
             outbox[id]?[index].state = .failed
             return
         }
-        outbox[id]?[index] = ChatMessageItem(id: sentName, senderName: "You", isOwn: true, created: item.created,
-                                             text: item.text, threadName: item.threadName)
+        outboxRefs[messageId] = nil
+        var sent = ChatMessageItem(id: sentName, senderName: "You", isOwn: true, created: item.created,
+                                   text: item.text, threadName: item.threadName)
+        sent.attachments = item.attachments
+        for shown in item.attachments {
+            images[Self.imageKey(sent, shown)] = images.removeValue(forKey: Self.imageKey(item, shown))
+        }
+        outbox[id]?[index] = sent
         if let integration {
             let cached = Set((integration.messages[id] ?? []).map(\.id))
             outbox[id]?.removeAll { $0.state == .sent && cached.contains($0.id) }
         } else if let at = demoSpaces.firstIndex(where: { $0.id == id }) {
             demoSpaces[at].lastActive = Date()
-            demoSpaces[at].preview = "You: " + ChatText.line(item.text)
+            demoSpaces[at].preview = "You: " + ChatText.line(item.text.isEmpty ? item.attachments.first?.name ?? ""
+                : ChatMarkup.plain(ChatMarkup.parse(item.text, name: { self.mentionName(id, user: $0) })))
+            demoSentText = item.text
         }
     }
 
@@ -562,9 +691,9 @@ final class ChatShell {
     /// `spaces.messages.create` through the given transport (the demo's):
     /// the created message's name, or nil on any failure.
     nonisolated static func post(text: String, space: String, thread: String? = nil, messageId: String,
-                                 transport: ChatTransport) async -> String? {
+                                 attachments: [GChatAttachmentRef] = [], transport: ChatTransport) async -> String? {
         guard let parts = try? ChatClient.createParts(space: space, text: text, thread: thread,
-                                                      messageId: messageId),
+                                                      messageId: messageId, attachments: attachments),
               let url = try? ChatClient.url(path: parts.path, query: parts.query) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -574,6 +703,105 @@ final class ChatShell {
               (reply.1 as? HTTPURLResponse)?.statusCode == 200,
               let sent = try? JSONDecoder().decode(GChatMessage.self, from: reply.0) else { return nil }
         return sent.name
+    }
+}
+
+// MARK: - Formatting and @mentions (DEC-150)
+
+extension ChatShell {
+    struct MentionList: Equatable {
+        let spaceId: String
+        /// Where its "@" is (UTF-16) and what follows it up to the caret.
+        let at: Int
+        let query: String
+        var highlighted = 0
+    }
+
+    /// Rows the list shows at most, as Chat web's short list.
+    static let maxMentionRows = 6
+
+    /// What Send posts: the draft with each picked "@Name" as `<users/…>`.
+    func wireText(_ id: String) -> String {
+        ChatCompose.wire(drafts[id] ?? "", picks: mentionPicks[id] ?? [])
+    }
+
+    /// Whom the list offers: "@all" in a named space (as Chat web), then the
+    /// cached members (the demo's own).
+    func members(_ id: String) -> [ChatMember] {
+        guard let space = space(id) else { return [] }
+        let people = ChatCompose.listed(integration.map { $0.members[id] ?? [] } ?? ChatDemo.members[space.name] ?? [])
+        return (space.kind == .space ? [ChatMember.all] : []) + people
+    }
+
+    /// A `<users/{id}>`'s name in a message: "all", or a member's.
+    func mentionName(_ id: String, user: String) -> String? {
+        user == "all" ? "all" : members(id).first { $0.user == "users/" + user }?.name
+    }
+
+    /// The list shows, and owns ↑/↓, Return, Tab and Esc: only in the open
+    /// conversation's box.
+    var mentionListShown: Bool {
+        mention != nil && mention?.spaceId == openedId && !mentionCandidates.isEmpty
+    }
+
+    var mentionCandidates: [ChatMember] {
+        guard let mention else { return [] }
+        return Array(ChatCompose.filter(members(mention.spaceId), query: mention.query).prefix(Self.maxMentionRows))
+    }
+
+    /// The field changed: opens, follows or closes the @mention list.
+    func noteComposeChange(_ id: String, text: String, caret: Int) {
+        guard let found = ChatCompose.mentionQuery(text: text, caret: caret) else {
+            if mention != nil { mention = nil }
+            return
+        }
+        if mention?.spaceId == id, mention?.at == found.at, mention?.query == found.query { return }
+        mention = MentionList(spaceId: id, at: found.at, query: found.query)
+        if mentionCandidates.isEmpty { mention = nil }
+    }
+
+    func moveMention(_ step: Int) {
+        let count = mentionCandidates.count
+        guard count > 0, let current = mention?.highlighted else { return }
+        mention?.highlighted = (current + step + count) % count
+    }
+
+    /// The highlighted (or given) member replaces the "@…" typed, as
+    /// "@Name " (Chat web's chip, as text), remembered for sending.
+    func pickMention(_ member: ChatMember? = nil, textView: NSTextView?) {
+        let candidates = mentionCandidates
+        guard let list = mention,
+              let chosen = member ?? (candidates.indices.contains(list.highlighted)
+                  ? candidates[list.highlighted] : candidates.first) else { return }
+        let token = "@" + chosen.name
+        let range = NSRange(location: list.at, length: 1 + (list.query as NSString).length)
+        mention = nil
+        mentionPicks[list.spaceId, default: []].append(ChatCompose.Pick(token: token, user: chosen.user))
+        apply(ChatCompose.Edit(range: range, replacement: token + " ",
+                               selection: NSRange(location: list.at + (token as NSString).length + 1, length: 0)),
+              in: list.spaceId, textView: textView)
+    }
+
+    /// A style from the format bar or its shortcut, on the selection.
+    func format(_ style: ChatCompose.Style, in id: String, textView: NSTextView?) {
+        let text = drafts[id] ?? ""
+        let field = textView.flatMap { $0.string == text ? $0 : nil }
+        let selection = field?.selectedRange() ?? NSRange(location: (text as NSString).length, length: 0)
+        apply(ChatCompose.format(style, text: text, selection: selection), in: id, textView: field)
+    }
+
+    /// Through the field when it is the box's (typing's own path: undo, the
+    /// binding), else on the draft.
+    private func apply(_ edit: ChatCompose.Edit, in id: String, textView: NSTextView?) {
+        let text = drafts[id] ?? ""
+        let ns = text as NSString
+        guard edit.range.location + edit.range.length <= ns.length else { return }
+        if let field = textView, field.string == text {
+            field.insertText(edit.replacement, replacementRange: edit.range)
+            field.setSelectedRange(edit.selection)
+        } else {
+            drafts[id] = ns.replacingCharacters(in: edit.range, with: edit.replacement)
+        }
     }
 }
 

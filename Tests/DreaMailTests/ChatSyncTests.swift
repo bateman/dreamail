@@ -206,6 +206,28 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertNotNil(row?.reconciledAt)
     }
 
+    /// The open conversation's members are read for @mentions, named
+    /// spaces too, once a day (DEC-150); the poll alone never reads them.
+    func testOpeningANamedSpaceReadsItsMembersForMentions() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("GARDEN", name: "Garden club")]
+        fake.messages = ["spaces/GARDEN": [Self.message("GARDEN", "1", from: "users/2", at: "2026-12-01T10:00:00Z",
+                                                        text: "a")]]
+        fake.members = ["spaces/GARDEN": #"{"member":{"name":"users/1","displayName":"Me","type":"HUMAN"}},{"member":{"name":"users/2","displayName":"Ada Example","type":"HUMAN"}}"#]
+        let h = try harness(fake)
+        await h.chat.refresh(accountId: Self.account)
+        XCTAssertFalse(paths(h).contains("/v1/spaces/GARDEN/members"))
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/GARDEN")
+        await h.chat.open(key)
+        XCTAssertEqual(paths(h).filter { $0 == "/v1/spaces/GARDEN/members" }.count, 1)
+        XCTAssertEqual(h.chat.members[Self.account + "|spaces/GARDEN"],
+                       [ChatMember(user: "users/2", name: "Ada Example")], "the user left out")
+        await h.chat.open(key)
+        XCTAssertEqual(paths(h).filter { $0 == "/v1/spaces/GARDEN/members" }.count, 1, "once a day")
+        h.chat.close()
+        XCTAssertTrue(h.chat.members.isEmpty)
+    }
+
     /// A poll that ends after a disconnect writes nothing: the store checks
     /// the account's row in the same transaction.
     func testTheStoreRefusesWritesForADisconnectedAccount() throws {

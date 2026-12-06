@@ -79,6 +79,8 @@ final class ChatIntegration {
     private(set) var spaces: [ChatSpaceItem] = []
     /// The open conversation's cached messages, by `ChatSpaceItem.id`.
     var messages: [String: [ChatMessageItem]] = [:]
+    /// The open conversation's members, for @mentions (DEC-150).
+    var members: [String: [ChatMember]] = [:]
     /// Last complete poll per account: the staleness note.
     private(set) var polledAt: [String: Date] = [:]
     /// A failure the panel names, per account; never a response body.
@@ -106,6 +108,9 @@ final class ChatIntegration {
     /// The panel's memory of an account (drafts, unsent messages, who
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
+    /// Google refused the account: the panel drops its files (set by
+    /// `ChatShell`).
+    @ObservationIgnored var onRefusal: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
@@ -217,6 +222,7 @@ final class ChatIntegration {
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
+        members = members.filter { !$0.key.hasPrefix(accountId + "|") }
         avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
         if openKey?.accountId == accountId { openKey = nil }
         let source = tokenSources.removeValue(forKey: accountId)
@@ -266,7 +272,8 @@ final class ChatIntegration {
         let read = try? await deps.database().read { db in
             try (ChatStore.spaces(db),
                  ChatAccountRecord.fetchAll(db),
-                 open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) })
+                 open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) },
+                 open.map { try ChatStore.mentionMembers(db, accountId: $0.accountId, space: $0.space) })
         }
         guard let read else { return }
         // Set only when changed: the open conversation is read every 3 s,
@@ -277,8 +284,11 @@ final class ChatIntegration {
                                 uniquingKeysWith: { a, _ in a })
         if polledAt != polled { polledAt = polled }
         if let open, let list = read.2, openKey.map({ $0 == open }) == true {
-            let shown = [open.accountId + "|" + open.space: list]
+            let key = open.accountId + "|" + open.space
+            let shown = [key: list]
             if messages != shown { messages = shown }
+            let people = [key: read.3 ?? []]
+            if members != people { members = people }
         }
         if !avatarsLoaded { await loadAvatars() }
     }
@@ -323,6 +333,8 @@ final class ChatIntegration {
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
             avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
+            // The panel's files too; typed text stays (reconnecting fixes it).
+            onRefusal?(accountId)
             _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:

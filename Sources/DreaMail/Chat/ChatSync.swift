@@ -270,6 +270,7 @@ extension ChatIntegration {
     func close() {
         openKey = nil
         messages = [:]
+        members = [:]
     }
 
     private func read(_ key: ChatSpaceItem.Key, pageSize: Int, readState: Bool = true) async {
@@ -294,7 +295,8 @@ extension ChatIntegration {
         if isCurrent(accountId, started) { await reload() }
     }
 
-    /// One space: read state, members (DMs and group chats, daily), and
+    /// One space: read state, members (DMs and group chats, and a
+    /// conversation being opened, for @mentions; daily), and
     /// with `pageSize` its newest messages. A 404: the space is gone.
     private func refreshSpace(_ client: ChatClient, grant: ChatGrant, accountId: String, row: ChatSpaceRecord,
                               pageSize: Int?, readState: Bool = true, userName: String?,
@@ -309,13 +311,19 @@ extension ChatIntegration {
                     try ChatStore.saveReadState($0, accountId: accountId, space: space, lastRead: read)
                 }
             }
-            if row.kind != "SPACE", row.displayName.isEmpty, grant.canReadMembers,
-               Self.isDue(row.membersAt, at: now()) {
-                let members = try await client.members(space: space)
+            let naming = row.kind != "SPACE" && row.displayName.isEmpty
+            // On opening (the whole window), not each 10 s refresh: a refusal is asked again only then.
+            let opened = pageSize == ChatClient.cacheWindow
+                && openKey.map { $0.accountId == accountId && $0.space == space } ?? false
+            if naming || opened, grant.canReadMembers, Self.isDue(row.membersAt, at: now()) {
+                // Only for @mentions: a refusal never keeps the messages from loading.
+                let read = naming ? try await client.members(space: space) : try? await client.members(space: space)
                 guard isCurrent(accountId, started) else { return }
-                let at = now()
-                try await db.write {
-                    try ChatStore.saveMembers($0, accountId: accountId, space: space, members: members, at: at)
+                if let members = read {
+                    let at = now()
+                    try await db.write {
+                        try ChatStore.saveMembers($0, accountId: accountId, space: space, members: members, at: at)
+                    }
                 }
             }
             if let pageSize {
@@ -436,11 +444,13 @@ extension ChatIntegration {
     /// created message's name. Throws what failed: the panel keeps the
     /// message as not sent. While the account is paused (a 429 or failures
     /// in a row) nothing is sent: the backoff holds for writes too.
-    func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String) async throws -> String {
+    func send(_ key: ChatSpaceItem.Key, text: String, thread: String?, messageId: String,
+              attachments: [GChatAttachmentRef] = []) async throws -> String {
         let accountId = key.accountId
         let started = generation[accountId, default: 0]
         let sent = try await withClient(key, allowed: \.canSend) {
-            try await $0.create(space: key.space, text: text, thread: thread, messageId: messageId)
+            try await $0.create(space: key.space, text: text, thread: thread, messageId: messageId,
+                                attachments: attachments)
         }
         guard isCurrent(accountId, started) else { return sent.name }
         // Sent: a cache write that fails only delays it to the next poll.
@@ -450,6 +460,16 @@ extension ChatIntegration {
         }
         await reload()
         return sent.name
+    }
+
+    /// Uploads a file for a message in the space (media.upload), with the
+    /// send scope and the same backoff as sending.
+    func upload(_ key: ChatSpaceItem.Key, filename: String, contentType: String, data: Data,
+                progress: @escaping @Sendable (Double) -> Void) async throws -> GChatAttachmentRef {
+        try await withClient(key, allowed: \.canSend) {
+            try await $0.upload(space: key.space, filename: filename, contentType: contentType, data: data,
+                                progress: progress)
+        }
     }
 
     // MARK: Reactions
