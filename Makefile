@@ -55,7 +55,7 @@ VERSION = $(shell awk '/MARKETING_VERSION:/ {print $$2; exit}' project.yml)
 BUILD_NUMBER = $(or $(if $(filter false,$(shell git rev-parse --is-shallow-repository 2>/dev/null)),$(shell git rev-list --count HEAD 2>/dev/null)),0)
 BUILD_ID_FLAGS = DREAMAIL_BUILD_NUMBER=$(BUILD_NUMBER) \
 	DREAMAIL_COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null) \
-	DREAMAIL_COMMIT_DATE=$(shell git log -1 --format=%ct 2>/dev/null)
+	DREAMAIL_COMMIT_DATE=$(shell git log -1 --no-show-signature --format=%ct 2>/dev/null)
 # Derived data path — the .noindex suffix keeps every product out of Spotlight.
 DD = build/dd.noindex
 # Pin arch so xcodebuild doesn't warn about multiple matching destinations
