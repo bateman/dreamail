@@ -656,6 +656,12 @@ struct ComposeView: View {
                 await performPersist(silent: true, syncAfter: false)
             }
         case .failed:
+            // Sent, scheduled or discarded while this save was in flight: its
+            // copy may have landed after `close()` deleted it (DEC-157).
+            if ComposeFinish.dropsLateDraftSave(finish) {
+                store.deleteDraftRecoveryCopy(request.id)
+                return
+            }
             draftStatus = .failed
         case .uploaded(let saved):
             // A save that reached Gmail retires the Outbox copy.

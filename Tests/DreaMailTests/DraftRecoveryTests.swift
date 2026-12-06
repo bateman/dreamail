@@ -246,6 +246,9 @@ final class DraftRecoveryTests: XCTestCase {
         let delete = "store.deleteDraftRecoveryCopy(request.id)"
         let close = try section(compose, from: "private func close() {", to: "store.clearComposeRequest()")
         XCTAssertTrue(close.contains(delete))
+        // A save in flight at Send fails after `close()`: its copy goes too.
+        let failed = try section(compose, from: "        case .failed:\n", to: "draftStatus = .failed")
+        XCTAssertTrue(failed.contains("if ComposeFinish.dropsLateDraftSave(finish) {\n                \(delete)"))
         let toggle = try section(compose, from: "private func toggleEncrypt() {", to: "} else if hasContent {")
         let on = try XCTUnwrap(toggle.range(of: "if encryptOn {"))
         let deleted = try XCTUnwrap(toggle.range(of: delete))
