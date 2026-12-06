@@ -126,12 +126,17 @@ final class CalendarEventSettingsUITests: XCTestCase {
         choose(app, "calendarEditorNotificationUnit.0", "hours")
         reveal(app, "calendarEditorNotificationRemove.1")
         element(app, "calendarEditorNotificationRemove.1").click()
-        let removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
+        var removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
         if !removed {
+            // On CI the first click after the unit menu closed was lost three
+            // times: the menu was gone and the row untouched (screenshot of
+            // run 47644783443). Keep the evidence, then click once more.
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "remove-not-applied"
             shot.lifetime = .keepAlways
             add(shot)
+            element(app, "calendarEditorNotificationRemove.1").click()
+            removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
         }
         XCTAssertTrue(removed, "removed")
 
