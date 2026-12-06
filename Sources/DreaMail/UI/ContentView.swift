@@ -1496,7 +1496,7 @@ private extension ContentView {
                 // ⌘V of an image or files in the compose box: chips.
                 if event.charactersIgnoringModifiers == "v",
                    event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                   TextFocus.isEditing(responder), shell.ownsFocus(responder), let id = shell.openedId,
+                   shell.composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
                    shell.canSend(id), shell.attach(pasteboard: .general, to: id) {
                     return nil
                 }

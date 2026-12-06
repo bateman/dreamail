@@ -1059,7 +1059,7 @@ private struct ChatComposeBox: View {
         let tooLong = text.utf8.count > ChatShell.maxBytes
         // A file past the limit, or a Send uploading, holds the arrow too.
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
-            || files.contains { $0.data == nil } || shell.uploadingSend.contains(space.id)
+            || files.contains { $0.file == nil } || shell.uploadingSend.contains(space.id)
         let canSend = shell.canSend(space.id)
         VStack(alignment: .leading, spacing: 4) {
             if !files.isEmpty { ChatUploadChips(shell: shell, spaceId: space.id, files: files) }
@@ -1144,6 +1144,8 @@ private struct ChatComposeBox: View {
             ComposeAttachmentDrop.fileURLs(from: providers) { shell.attach(urls: $0, to: id) }
             return providers.contains { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         }
+        .onChange(of: focused) { shell.composeFocused = focused }
+        .onDisappear { shell.composeFocused = false }
         .onChange(of: shell.composeFocusRequest) {
             focused = true
             // Focusing selects all: typing would replace the quote.

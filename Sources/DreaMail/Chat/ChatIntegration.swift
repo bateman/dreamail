@@ -318,6 +318,8 @@ final class ChatIntegration {
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
             avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }
+            // The panel's memory too: chips, their copies, unsent messages.
+            onForget?(accountId)
             _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:

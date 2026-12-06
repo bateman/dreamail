@@ -62,7 +62,7 @@ final class ChatUploadTests: XCTestCase {
         try handle.truncate(atOffset: UInt64(ChatAttachments.maxFileBytes + 1))
         try handle.close()
         let chip = try XCTUnwrap(ChatUpload.read(url))
-        XCTAssertNil(chip.data)
+        XCTAssertNil(chip.file, "never copied")
         XCTAssertEqual(chip.state, .failed(ChatUpload.tooLarge))
         XCTAssertNil(ChatUpload.read(FileManager.default.temporaryDirectory), "a folder is not a file")
     }
@@ -133,7 +133,7 @@ final class ChatUploadTests: XCTestCase {
         let net = UploadNet()
         net.failMessages = true
         let shell = ChatShell(demo: true, demoTransport: net.transport)
-        XCTAssertTrue(shell.attach(pasteboard: pasteboard(png: Self.png), to: ada))
+        try await paste(into: shell)
         let chip = try XCTUnwrap(shell.uploads[ada]?.first)
         XCTAssertEqual(chip.name, "image.png")
         XCTAssertNotNil(shell.images[ChatShell.uploadKey(chip.id)], "an image chip shows its thumbnail")
@@ -170,7 +170,7 @@ final class ChatUploadTests: XCTestCase {
         let shell = ChatShell(demo: true, demoTransport: net.transport)
         let before = shell.messages[ada]?.count
         shell.drafts[ada] = "Here it is"
-        XCTAssertTrue(shell.attach(pasteboard: pasteboard(png: Self.png), to: ada))
+        try await paste(into: shell)
         await shell.send(ada)
         XCTAssertEqual(shell.drafts[ada], "Here it is", "the text is never lost")
         XCTAssertEqual(shell.uploads[ada]?.first?.state, .failed("Google Chat doesn't accept this file"))
@@ -191,7 +191,7 @@ final class ChatUploadTests: XCTestCase {
         let net = UploadNet()
         net.uploadDelay = .seconds(30)
         let shell = ChatShell(demo: true, demoTransport: net.transport)
-        XCTAssertTrue(shell.attach(pasteboard: pasteboard(png: Self.png), to: ada))
+        try await paste(into: shell)
         let chip = try XCTUnwrap(shell.uploads[ada]?.first)
         let started = Date()
         let send = Task { await shell.send(ada) }
@@ -215,7 +215,74 @@ final class ChatUploadTests: XCTestCase {
         XCTAssertNil(shell.uploads[ada])
     }
 
+    /// Chips keep a private copy, not the bytes; the copy goes with the
+    /// chip (remove, send, account forgotten) and at launch.
+    func testCopiesGoWithTheChip() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("notes-\(UUID()).txt")
+        try Data("hello".utf8).write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let read = try XCTUnwrap(ChatUpload.read(source))
+        let copy = try XCTUnwrap(read.file)
+        XCTAssertTrue(copy.path.hasPrefix(ChatUpload.directory.path + "/"))
+        XCTAssertEqual(try Data(contentsOf: copy), Data("hello".utf8))
+        XCTAssertEqual(read.contentType, "text/plain")
+        read.discard()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.deletingLastPathComponent().path))
+
+        let shell = ChatShell(demo: true, demoTransport: UploadNet().transport)
+        // Remove.
+        try await paste(into: shell)
+        var chip = try XCTUnwrap(shell.uploads[ada]?.first)
+        var file = try XCTUnwrap(chip.file)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        shell.removeUpload(chip.id, in: ada)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(shell.images[ChatShell.uploadKey(chip.id)])
+        // Sent.
+        try await paste(into: shell)
+        chip = try XCTUnwrap(shell.uploads[ada]?.first)
+        file = try XCTUnwrap(chip.file)
+        await shell.send(ada)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "Google has it: the copy goes")
+        XCTAssertNil(shell.images[ChatShell.uploadKey(chip.id)])
+        let sent = try XCTUnwrap(shell.messages[ada]?.last)
+        XCTAssertFalse(shell.images.keys.contains { $0.hasPrefix("client-") }, "no thumbnail under the client id")
+        XCTAssertNotNil(shell.images[ChatShell.imageKey(sent, sent.attachments[0])])
+        // Forgotten.
+        try await paste(into: shell)
+        file = try XCTUnwrap(shell.uploads[ada]?.first?.file)
+        shell.forget(accountId: ChatDemo.account)
+        XCTAssertNil(shell.uploads[ada])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // Launch.
+        _ = ChatUpload.store(Data([1]), name: "x.bin", contentType: "application/octet-stream")
+        ChatUpload.sweep()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ChatUpload.directory.path))
+    }
+
+    func testProgressIsReportedInStepsOf2Percent() {
+        let delegate = ChatUploadDelegate { _ in }
+        XCTAssertFalse(delegate.shouldReport(0.01))
+        XCTAssertTrue(delegate.shouldReport(0.02))
+        XCTAssertFalse(delegate.shouldReport(0.03))
+        XCTAssertTrue(delegate.shouldReport(0.5))
+        XCTAssertFalse(delegate.shouldReport(0.4), "never backwards")
+        XCTAssertTrue(delegate.shouldReport(1))
+        XCTAssertFalse(delegate.shouldReport(1))
+    }
+
     // MARK: - Helpers
+
+    /// ⌘V of the test image: the chip appears once stored off the main actor.
+    private func paste(into shell: ChatShell) async throws {
+        let before = shell.uploads[ada]?.count ?? 0
+        XCTAssertTrue(shell.attach(pasteboard: pasteboard(png: Self.png), to: ada))
+        let deadline = Date().addingTimeInterval(5)
+        while (shell.uploads[ada]?.count ?? 0) == before, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(shell.uploads[ada]?.count, before + 1, "the chip appeared")
+    }
 
     private static let png: Data = {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,

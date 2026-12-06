@@ -243,8 +243,11 @@ enum ChatPanelKeys {
 @MainActor
 @Observable
 final class ChatShell {
-    static let shared = ChatShell(demo: DemoSeed.isActive,
-                                  integration: DemoSeed.isActive ? nil : .shared)
+    static let shared: ChatShell = {
+        // Copies of files attached in a previous run.
+        ChatUpload.sweep()
+        return ChatShell(demo: DemoSeed.isActive, integration: DemoSeed.isActive ? nil : .shared)
+    }()
 
     var panelShown = false {
         didSet {
@@ -264,6 +267,8 @@ final class ChatShell {
     var outbox: [String: [ChatMessageItem]] = [:]
     /// Files attached in the compose box, per conversation; in memory only.
     var uploads: [String: [ChatUpload]] = [:]
+    /// The compose field has the focus: where ⌘V attaches files.
+    @ObservationIgnored var composeFocused = false
     /// Conversations whose Send is uploading its files.
     var uploadingSend: Set<String> = []
     /// Each running upload, by chip: removing the chip cancels it.
@@ -358,8 +363,14 @@ final class ChatShell {
     func forget(accountId: String) {
         let mine = { (key: String) in key.hasPrefix(accountId + "|") }
         drafts = drafts.filter { !mine($0.key) }
+        for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
-        for (key, files) in uploads where mine(key) { files.forEach { uploadTasks[$0.id]?.cancel() } }
+        for (key, files) in uploads where mine(key) {
+            for file in files {
+                uploadTasks.removeValue(forKey: file.id)?.cancel()
+                file.discard()
+            }
+        }
         uploads = uploads.filter { !mine($0.key) }
         replyThread = replyThread.filter { !mine($0.key) }
         reactionNotice = reactionNotice.filter { !mine($0.key) }
@@ -534,9 +545,11 @@ final class ChatShell {
         var item = ChatMessageItem(id: messageId, senderName: "You", isOwn: true, created: Date(), text: text,
                                    threadName: thread, state: .sending)
         item.attachments = files.compactMap(\.attachment)
+        // Google has the files: the copies and the chips' thumbnails go.
         for file in files {
-            guard let shown = file.attachment, let image = images[ChatShell.uploadKey(file.id)] else { continue }
-            images[Self.imageKey(item, shown)] = image
+            file.discard()
+            let image = images.removeValue(forKey: Self.uploadKey(file.id))
+            if let shown = file.attachment, let image { images[Self.imageKey(item, shown)] = image }
         }
         outboxRefs[messageId] = files.compactMap(\.ref)
         outbox[id, default: []].append(item)
@@ -573,7 +586,7 @@ final class ChatShell {
                                    text: item.text, threadName: item.threadName)
         sent.attachments = item.attachments
         for shown in item.attachments {
-            images[Self.imageKey(sent, shown)] = images[Self.imageKey(item, shown)]
+            images[Self.imageKey(sent, shown)] = images.removeValue(forKey: Self.imageKey(item, shown))
         }
         outbox[id]?[index] = sent
         if let integration {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Errors
 
@@ -139,11 +140,22 @@ final class ChatRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
-/// `ChatRedirectGuard`'s rule, and an upload's progress.
+/// `ChatRedirectGuard`'s rule, and an upload's progress in steps of 2 %
+/// at least (each report reaches the main actor).
 final class ChatUploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let progress: @Sendable (Double) -> Void
+    private let reported = OSAllocatedUnfairLock(initialState: 0.0)
 
     init(_ progress: @escaping @Sendable (Double) -> Void) { self.progress = progress }
+
+    /// Whether `share` is worth reporting, and if so remembered.
+    func shouldReport(_ share: Double) -> Bool {
+        reported.withLock {
+            guard share - $0 >= 0.02 || (share >= 1 && $0 < 1) else { return false }
+            $0 = share
+            return true
+        }
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -153,7 +165,8 @@ final class ChatUploadDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
-        progress(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        let share = min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        if shouldReport(share) { progress(share) }
     }
 }
 

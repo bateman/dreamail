@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// A file attached in the compose box, as Google Chat web's chip: name,
 /// size, progress, and the failure on it. Uploaded on Send (media.upload)
-/// to the conversation's space. In memory only; its name and bytes are
+/// to the conversation's space. Its bytes stay on disk, in a private copy
+/// (`ChatUpload.directory`) that goes with the chip; its name and bytes are
 /// never logged, nor given to AI, MCP or search (DEC-121).
 struct ChatUpload: Identifiable, Equatable, Sendable {
     enum State: Equatable, Sendable {
@@ -19,8 +20,8 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
     let name: String
     let contentType: String
     let size: Int
-    /// The bytes; nil for a file past the limit (never read).
-    let data: Data?
+    /// The private copy; nil for a file past the limit (never copied).
+    let file: URL?
     var state: State
 
     /// Images as the message shows them (C1's rule): a risky name is a file.
@@ -42,9 +43,15 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
 
     static func == (a: ChatUpload, b: ChatUpload) -> Bool { a.id == b.id && a.state == b.state }
 
-    /// A file of the Mac: read now (a dropped file's access does not last),
-    /// refused past 200 MB before it is read. Nil for what cannot be read
-    /// (a folder, no access). Call off the main actor.
+    /// Where the copies of attached files live until sent or removed; swept
+    /// at launch.
+    static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("ChatUploads",
+                                                                                         isDirectory: true)
+
+    /// A file of the Mac: copied now (a dropped file's access does not
+    /// last; on APFS the copy is a clone), refused past 200 MB before it is
+    /// copied. Nil for what cannot be read (a folder, no access). Call off
+    /// the main actor.
     static func read(_ url: URL) -> ChatUpload? {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -53,12 +60,39 @@ struct ChatUpload: Identifiable, Equatable, Sendable {
         let name = MessageParser.safeFilename(url.lastPathComponent)
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         guard size <= ChatAttachments.maxFileBytes else {
-            return ChatUpload(name: name, contentType: type, size: size, data: nil, state: .failed(tooLarge))
+            return ChatUpload(name: name, contentType: type, size: size, file: nil, state: .failed(tooLarge))
         }
-        // shortcut: the whole file in memory (200 MB at most, 3 uploads at
-        // once); stream it from disk if large uploads become common.
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return ChatUpload(name: name, contentType: type, size: data.count, data: data, state: .waiting)
+        guard let copy = newCopy(named: name), (try? FileManager.default.copyItem(at: url, to: copy)) != nil else {
+            return nil
+        }
+        return ChatUpload(name: name, contentType: type, size: size, file: copy, state: .waiting)
+    }
+
+    /// Pasted bytes, kept as a copy like a file.
+    static func store(_ data: Data, name: String, contentType: String) -> ChatUpload? {
+        guard data.count <= ChatAttachments.maxFileBytes, let copy = newCopy(named: name),
+              (try? data.write(to: copy)) != nil else { return nil }
+        return ChatUpload(name: name, contentType: contentType, size: data.count, file: copy, state: .waiting)
+    }
+
+    /// `directory/<uuid>/<name>`, only for the owner.
+    private static func newCopy(named name: String) -> URL? {
+        let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])) != nil
+        else { return nil }
+        return folder.appendingPathComponent(name)
+    }
+
+    /// Deletes the chip's copy (its folder).
+    func discard() {
+        guard let file, file.path.hasPrefix(Self.directory.path + "/") else { return }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    /// Copies left by a previous run.
+    static func sweep() {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     static let tooLarge = "Larger than 200 MB"
@@ -83,22 +117,26 @@ extension ChatShell {
 
     static func uploadKey(_ id: UUID) -> String { "upload|" + id.uuidString }
 
-    /// Files picked, dropped or pasted: read off the main actor, then
-    /// chips. Unreadable ones (folders) are left out, with a notice.
+    /// Files picked, dropped or pasted: each copied off the main actor and
+    /// shown as a chip as soon as it is ready. Unreadable ones (folders)
+    /// are left out, with a notice.
     func attach(urls: [URL], to id: String) {
         guard !urls.isEmpty else { return }
         Task {
-            let read = await Task.detached(priority: .userInitiated) {
-                urls.map { url in ChatUpload.read(url).map { ($0, Self.thumbnail(of: $0)) } }
-            }.value
-            attach(read.compactMap { $0 }, to: id)
-            let failed = read.count(where: { $0 == nil })
+            var failed = 0
+            for url in urls {
+                let read = await Task.detached(priority: .userInitiated) {
+                    ChatUpload.read(url).map { ($0, Self.thumbnail(of: $0)) }
+                }.value
+                if let read { attach(read, to: id) } else { failed += 1 }
+            }
             if failed > 0 { showNotice(failed == 1 ? "Couldn't read the file." : "Couldn't read \(failed) files.", in: id) }
         }
     }
 
     /// An image or files on the pasteboard (⌘V in the compose box): false
-    /// when there are none, and the paste goes on as text.
+    /// when there are none, and the paste goes on as text. The image is
+    /// converted and stored off the main actor.
     func attach(pasteboard: NSPasteboard, to id: String) -> Bool {
         let urls = ComposeAttachmentDrop.fileURLs(from: pasteboard)
         if !urls.isEmpty {
@@ -106,34 +144,42 @@ extension ChatShell {
             return true
         }
         // Text copied with an image (a web page) pastes as text.
-        guard pasteboard.string(forType: .string) == nil,
-              let png = pasteboard.data(forType: .png)
-                ?? pasteboard.data(forType: .tiff).flatMap({ NSBitmapImageRep(data: $0)?
-                    .representation(using: .png, properties: [:]) }),
-              png.count <= ChatAttachments.maxFileBytes else { return false }
-        let upload = ChatUpload(name: "image.png", contentType: "image/png", size: png.count, data: png,
-                                state: .waiting)
-        attach([(upload, Self.thumbnail(of: upload))], to: id)
+        guard pasteboard.string(forType: .string) == nil else { return false }
+        let png = pasteboard.data(forType: .png)
+        guard let raw = png ?? pasteboard.data(forType: .tiff) else { return false }
+        Task {
+            let read = await Task.detached(priority: .userInitiated) { () -> (ChatUpload, Data?)? in
+                guard let data = png ?? NSBitmapImageRep(data: raw)?.representation(using: .png, properties: [:]),
+                      let upload = ChatUpload.store(data, name: "image.png", contentType: "image/png") else { return nil }
+                return (upload, Self.thumbnail(of: upload))
+            }.value
+            if let read { attach(read, to: id) } else { showNotice("Couldn't paste the image.", in: id) }
+        }
         return true
     }
 
-    private func attach(_ files: [(ChatUpload, Data?)], to id: String) {
-        let room = Self.maxUploads - (uploads[id] ?? []).count
-        for (file, thumbnail) in files.prefix(max(0, room)) {
-            uploads[id, default: []].append(file)
-            if let thumbnail, let image = NSImage(data: thumbnail) { images[Self.uploadKey(file.id)] = image }
+    private func attach(_ read: (ChatUpload, Data?), to id: String) {
+        let (file, thumbnail) = read
+        guard (uploads[id] ?? []).count < Self.maxUploads else {
+            file.discard()
+            showNotice("A message takes up to \(Self.maxUploads) files.", in: id)
+            return
         }
-        if files.count > room { showNotice("A message takes up to \(Self.maxUploads) files.", in: id) }
+        uploads[id, default: []].append(file)
+        if let thumbnail, let image = NSImage(data: thumbnail) { images[Self.uploadKey(file.id)] = image }
     }
 
     nonisolated private static func thumbnail(of upload: ChatUpload) -> Data? {
-        guard upload.isImage, let data = upload.data else { return nil }
+        guard upload.isImage, let file = upload.file,
+              let data = try? Data(contentsOf: file, options: .alwaysMapped) else { return nil }
         return ChatAttachments.thumbnail(data)?.data
     }
 
-    /// Removes a chip; its upload, if running, is cancelled.
+    /// Removes a chip; its upload, if running, is cancelled, and its copy
+    /// deleted.
     func removeUpload(_ uploadId: UUID, in id: String) {
         uploadTasks.removeValue(forKey: uploadId)?.cancel()
+        uploads[id]?.first { $0.id == uploadId }?.discard()
         uploads[id]?.removeAll { $0.id == uploadId }
         if uploads[id]?.isEmpty == true { uploads[id] = nil }
         images[Self.uploadKey(uploadId)] = nil
@@ -143,7 +189,7 @@ extension ChatShell {
     /// file past the limit is not sent and stays failed.
     func uploadAll(_ id: String) async {
         guard let space = space(id) else { return }
-        let pending = (uploads[id] ?? []).filter { $0.ref == nil && $0.data != nil }.map(\.id)
+        let pending = (uploads[id] ?? []).filter { $0.ref == nil && $0.file != nil }.map(\.id)
         await withTaskGroup(of: Void.self) { group in
             for (index, uploadId) in pending.enumerated() {
                 if index >= Self.uploadsAtOnce { await group.next() }
@@ -153,7 +199,7 @@ extension ChatShell {
     }
 
     private func upload(_ uploadId: UUID, in id: String, space: ChatSpaceItem) async {
-        guard let file = uploads[id]?.first(where: { $0.id == uploadId }), let data = file.data else { return }
+        guard let file = uploads[id]?.first(where: { $0.id == uploadId }), let copy = file.file else { return }
         setUpload(uploadId, in: id, .uploading(0))
         let progress: @Sendable (Double) -> Void = { [weak self] share in
             Task { @MainActor in self?.progressed(uploadId, in: id, share) }
@@ -161,6 +207,10 @@ extension ChatShell {
         let integration = integration, transport = transport
         let task = Task { () -> Result<GChatAttachmentRef, Error> in
             do {
+                // shortcut: mapped, not read, but the multipart body is
+                // built in memory for the upload (200 MB at most, 3 at
+                // once); stream it from a file if large uploads matter.
+                let data = try Data(contentsOf: copy, options: .alwaysMapped)
                 if let integration {
                     return .success(try await integration.upload(space.key, filename: file.name,
                                                                  contentType: file.contentType, data: data,
@@ -188,11 +238,10 @@ extension ChatShell {
         uploads[id]?[index].state = state
     }
 
-    /// Progress in steps of 2 %, and only while uploading: a late report
-    /// never undoes the end.
+    /// Only while uploading: a late report never undoes the end.
     private func progressed(_ uploadId: UUID, in id: String, _ share: Double) {
         guard let file = uploads[id]?.first(where: { $0.id == uploadId }),
-              case .uploading(let old) = file.state, share - old >= 0.02 || (share >= 1 && old < 1) else { return }
+              case .uploading(let old) = file.state, share > old else { return }
         setUpload(uploadId, in: id, .uploading(share))
     }
 
