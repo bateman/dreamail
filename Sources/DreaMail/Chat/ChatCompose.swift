@@ -4,6 +4,9 @@ import Foundation
 struct ChatMember: Equatable, Sendable {
     let user: String
     let name: String
+    /// Tells apart two members with one name in the list ("…4821", the
+    /// id's end: memberships carry no address).
+    var hint: String? = nil
 
     /// Chat web's "@all": everyone in a named space (`<users/all>`).
     static let all = ChatMember(user: "users/all", name: "all")
@@ -104,11 +107,20 @@ enum ChatCompose {
             return Edit(range: sel, replacement: marker + marker, selection: NSRange(location: sel.location + m, length: 0))
         }
         let inner = ns.substring(with: sel)
-        if sel.location >= m, sel.location + sel.length + m <= ns.length,
-           ns.substring(with: NSRange(location: sel.location - m, length: m)) == marker,
-           ns.substring(with: NSRange(location: sel.location + sel.length, length: m)) == marker {
-            return Edit(range: NSRange(location: sel.location - m, length: sel.length + 2 * m), replacement: inner,
-                        selection: NSRange(location: sel.location - m, length: sel.length))
+        // The marker among those around the selection, mirrored on both
+        // sides: "bold" in `*_bold_*` loses its `*`.
+        let markers = Set("*_~`".utf16), mark = (marker as NSString).character(at: 0)
+        var depth = 0
+        while sel.location - depth - 1 >= 0, sel.location + sel.length + depth < ns.length {
+            let left = sel.location - depth - 1, right = sel.location + sel.length + depth
+            let l = ns.character(at: left)
+            guard markers.contains(l), l == ns.character(at: right) else { break }
+            if l == mark {
+                return Edit(range: NSRange(location: left, length: right - left + 1),
+                            replacement: ns.substring(with: NSRange(location: left + 1, length: right - left - 1)),
+                            selection: NSRange(location: sel.location - m, length: sel.length))
+            }
+            depth += 1
         }
         if sel.length > 2 * m, !inner.contains("\n"), inner.hasPrefix(marker), inner.hasSuffix(marker) {
             let bare = String(inner.dropFirst(marker.count).dropLast(marker.count))
@@ -201,23 +213,52 @@ enum ChatCompose {
         return String(user.dropFirst("users/".count))
     }
 
-    /// What is sent: each picked "@Name" (`mentions`: "@Name" → `users/…`)
-    /// as `<users/…>`, the longest name first, only where the name ends (so
-    /// "@Ada" picked does not take "@Adam"); the rest as typed.
-    static func wire(_ draft: String, mentions: [String: String]) -> String {
-        guard !mentions.isEmpty, draft.contains("@") else { return draft }
-        let tokens = mentions.keys.sorted { $0.count > $1.count }
+
+    /// One @mention picked from the list: the "@Name" it wrote and whom.
+    struct Pick: Equatable, Sendable {
+        let token: String
+        let user: String
+    }
+
+    /// What is sent: each picked "@Name" as `<users/…>`, the n-th "@Name"
+    /// in the text taking the n-th pick of that name (two people may share
+    /// one); the longest name first, only where the name ends ("@Ada" does
+    /// not take "@Adam"). An "@Name" with no pick left stays text, and so
+    /// does anything in code (`…`, ``` blocks), which Chat shows as typed.
+    static func wire(_ draft: String, picks: [Pick]) -> String {
+        guard !picks.isEmpty, draft.contains("@") else { return draft }
+        var queues: [String: [String]] = [:]
+        for pick in picks { queues[pick.token, default: []].append(pick.user) }
+        var inBlock = false
+        return draft.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            if line.hasPrefix("```") {
+                if !(line.count > 6 && line.hasSuffix("```")) { inBlock.toggle() }
+                return String(line)
+            }
+            if inBlock { return String(line) }
+            // Inline code: a backtick with another later on the line.
+            var out = "", rest = line
+            while let open = rest.firstIndex(of: "`"),
+                  let close = rest[rest.index(after: open)...].firstIndex(of: "`") {
+                out += mentions(rest[..<open], &queues) + rest[open...close]
+                rest = rest[rest.index(after: close)...]
+            }
+            return out + mentions(rest, &queues)
+        }.joined(separator: "\n")
+    }
+
+    private static func mentions(_ text: Substring, _ queues: inout [String: [String]]) -> String {
         var out = ""
-        var rest = Substring(draft)
+        var rest = text
         while let at = rest.firstIndex(of: "@") {
             out += rest[..<at]
             rest = rest[at...]
-            let found = tokens.first { token in
+            let found = queues.filter { !$0.value.isEmpty }.keys.sorted { $0.count > $1.count }.first { token in
                 guard rest.hasPrefix(token) else { return false }
                 let next = rest.dropFirst(token.count).first
                 return next.map { !($0.isLetter || $0.isNumber) } ?? true
             }
-            if let token = found, let user = mentions[token] {
+            if let token = found, let user = queues[token]?.removeFirst() {
                 out += "<" + user + ">"
                 rest = rest.dropFirst(token.count)
             } else {
@@ -226,5 +267,18 @@ enum ChatCompose {
             }
         }
         return out + rest
+    }
+
+    /// The list's people: none named "all" (that is "@all"), and a hint on
+    /// those who share a name.
+    static func listed(_ members: [ChatMember]) -> [ChatMember] {
+        let kept = members.filter { fold($0.name) != "all" }
+        let counts = Dictionary(kept.map { (fold($0.name), 1) }, uniquingKeysWith: +)
+        return kept.map { member in
+            guard counts[fold(member.name), default: 0] > 1 else { return member }
+            var hinted = member
+            hinted.hint = "…" + member.user.suffix(4)
+            return hinted
+        }
     }
 }

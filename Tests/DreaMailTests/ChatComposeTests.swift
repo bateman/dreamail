@@ -43,6 +43,11 @@ final class ChatComposeTests: XCTestCase {
         XCTAssertEqual(apply(.bold, "say *hello* now", 5, 5).0, "say hello now", "markers around the selection")
         XCTAssertEqual(apply(.bold, "say *hello* now", 4, 7).0, "say hello now", "markers inside the selection")
         XCTAssertEqual(apply(.italic, "say *hello* now", 5, 5).0, "say *_hello_* now", "another style nests")
+        let (outer, selection) = apply(.bold, "*_bold_*", 2, 4)
+        XCTAssertEqual(outer, "_bold_", "a marker outside another comes off")
+        XCTAssertEqual((outer as NSString).substring(with: selection), "bold")
+        XCTAssertEqual(apply(.italic, "*_bold_*", 2, 4).0, "*bold*")
+        XCTAssertEqual(apply(.strike, "*_bold_*", 2, 4).0, "*_~bold~_*", "not there: added")
     }
 
     func testCodeBlockStartsOnItsOwnLine() {
@@ -114,14 +119,39 @@ final class ChatComposeTests: XCTestCase {
                        "cleaned as every Chat name")
     }
 
+    private func pick(_ token: String, _ user: String) -> ChatCompose.Pick { .init(token: token, user: user) }
+
     func testWireTurnsPickedNamesIntoUserTags() {
-        let picks = ["@Ada Example": "users/1", "@Ada": "users/2", "@all": "users/all"]
-        XCTAssertEqual(ChatCompose.wire("hi @Ada Example and @Ada!", mentions: picks),
+        let picks = [pick("@Ada Example", "users/1"), pick("@Ada", "users/2"), pick("@all", "users/all")]
+        XCTAssertEqual(ChatCompose.wire("hi @Ada Example and @Ada!", picks: picks),
                        "hi <users/1> and <users/2>!", "the longest name first")
-        XCTAssertEqual(ChatCompose.wire("@Adam and @Bo", mentions: picks), "@Adam and @Bo",
+        XCTAssertEqual(ChatCompose.wire("@Adam and @Bo", picks: picks), "@Adam and @Bo",
                        "only where a picked name ends; typed names stay text")
-        XCTAssertEqual(ChatCompose.wire("@all *now*", mentions: picks), "<users/all> *now*")
-        XCTAssertEqual(ChatCompose.wire("@Ada", mentions: [:]), "@Ada")
+        XCTAssertEqual(ChatCompose.wire("@all *now*", picks: picks), "<users/all> *now*")
+        XCTAssertEqual(ChatCompose.wire("@Ada", picks: []), "@Ada")
+    }
+
+    func testSameNamePicksGoInOrderAndExtraNamesStayText() {
+        let picks = [pick("@Sam Lee", "users/1"), pick("@Sam Lee", "users/2")]
+        XCTAssertEqual(ChatCompose.wire("@Sam Lee and @Sam Lee", picks: picks), "<users/1> and <users/2>")
+        XCTAssertEqual(ChatCompose.wire("@Sam Lee, @Sam Lee, @Sam Lee", picks: picks),
+                       "<users/1>, <users/2>, @Sam Lee", "a typed one more has no pick: text")
+    }
+
+    func testMentionsInCodeStayText() {
+        let picks = [pick("@Ada", "users/1"), pick("@Ada", "users/1")]
+        XCTAssertEqual(ChatCompose.wire("`@Ada` @Ada", picks: picks), "`@Ada` <users/1>")
+        XCTAssertEqual(ChatCompose.wire("```\n@Ada\n```\n@Ada", picks: picks), "```\n@Ada\n```\n<users/1>")
+        XCTAssertEqual(ChatCompose.wire("it`s @Ada", picks: picks), "it`s <users/1>", "a lone backtick is no code")
+    }
+
+    func testListHintsSharedNamesAndLeavesOutAll() {
+        let listed = ChatCompose.listed([ChatMember(user: "users/111234", name: "Sam Lee"),
+                                         ChatMember(user: "users/995678", name: "sam lee"),
+                                         ChatMember(user: "users/3", name: "Ada"),
+                                         ChatMember(user: "users/4", name: "ALL")])
+        XCTAssertEqual(listed.map(\.user), ["users/111234", "users/995678", "users/3"], "not one named all")
+        XCTAssertEqual(listed.map(\.hint), ["…1234", "…5678", nil])
     }
 
     // MARK: - Shell
@@ -165,6 +195,17 @@ final class ChatComposeTests: XCTestCase {
         XCTAssertEqual(shell.space(garden)?.preview, "You: hey @Dee Example and @all")
     }
 
+    func testTheListBelongsToTheOpenConversationOnly() {
+        let shell = ChatShell(demo: true)
+        shell.open(garden)
+        shell.noteComposeChange(garden, text: "@", caret: 1)
+        XCTAssertTrue(shell.mentionListShown)
+        shell.open(ada)
+        XCTAssertNil(shell.mention, "opening another conversation closes it")
+        shell.noteComposeChange(garden, text: "@", caret: 1)
+        XCTAssertFalse(shell.mentionListShown, "a list for a conversation not open takes no keys")
+    }
+
     func testFormatWithoutAFieldEditsTheDraft() {
         let shell = ChatShell(demo: true)
         shell.drafts[ada] = "hello"
@@ -174,7 +215,7 @@ final class ChatComposeTests: XCTestCase {
 
     func testForgetDropsTheAccountsPicks() {
         let shell = ChatShell(demo: true)
-        shell.mentionPicks[garden] = ["@Dee Example": "users/demoDee"]
+        shell.mentionPicks[garden] = [pick("@Dee Example", "users/demoDee")]
         shell.forget(accountId: ChatDemo.account)
         XCTAssertNil(shell.mentionPicks[garden])
     }
@@ -192,6 +233,7 @@ final class ChatComposeTests: XCTestCase {
                 GChatUser(name: "users/3", displayName: "Ada", type: "HUMAN"),
                 GChatUser(name: "users/4", displayName: nil, type: "HUMAN"),
                 GChatUser(name: "users/9", displayName: "Helper", type: "BOT"),
+                GChatUser(name: "users/x>y", displayName: "Odd", type: "HUMAN"),
             ], at: ChatConnectTests.clock)
         }
         let members = try h.db.read {
@@ -214,6 +256,8 @@ final class ChatComposeTests: XCTestCase {
         XCTAssertEqual(route(7, shift: true, command: true), .format(.strike))
         XCTAssertEqual(route(7, command: true), .panel, "⌘X stays Cut")
         XCTAssertEqual(route(11, command: true, editing: false), .panel, "not while not typing")
+        XCTAssertEqual(route(36, shift: true, command: true), .newLine, "⌘⇧Return still adds a line")
+        XCTAssertEqual(route(53, command: true), .leaveCompose, "⌘Esc still leaves the box")
         XCTAssertEqual(route(125, mention: true), .mentionMove(1))
         XCTAssertEqual(route(126, mention: true), .mentionMove(-1))
         XCTAssertEqual(route(36, mention: true), .mentionPick)

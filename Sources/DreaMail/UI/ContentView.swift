@@ -1502,7 +1502,7 @@ private extension ContentView {
                     panelHasFocus: shell.ownsFocus(responder)
                         || (shell.fullScreen && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder),
-                    mentionOpen: !shell.mentionCandidates.isEmpty) {
+                    mentionOpen: shell.mentionListShown) {
                 case .mail: break
                 case .format(let style):
                     if let id = shell.openedId { shell.format(style, in: id, textView: responder as? NSTextView) }

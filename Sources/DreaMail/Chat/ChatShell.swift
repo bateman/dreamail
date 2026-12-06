@@ -241,7 +241,7 @@ enum ChatPanelKeys {
             case (11, false): return .format(.bold)      // B
             case (34, false): return .format(.italic)    // I
             case (7, true): return .format(.strike)      // X
-            default: return .panel
+            default: break
             }
         }
         if editingText, mentionOpen {
@@ -285,9 +285,9 @@ final class ChatShell {
     }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
-    /// The @mentions picked per conversation, "@Name" → `users/…`; in
+    /// The @mentions picked per conversation, in order; in
     /// memory only, gone with the draft on sending (DEC-150).
-    var mentionPicks: [String: [String: String]] = [:]
+    var mentionPicks: [String: [ChatCompose.Pick]] = [:]
     /// The open @mention list, if any.
     var mention: MentionList?
     /// The format bar above the compose field (Chat web's "A").
@@ -445,6 +445,7 @@ final class ChatShell {
     func open(_ id: String) {
         guard let space = self.space(id) else { return }
         openedId = id
+        mention = nil
         reactionNotice[id] = nil
         guard let integration else {
             if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
@@ -635,20 +636,26 @@ extension ChatShell {
 
     /// What Send posts: the draft with each picked "@Name" as `<users/…>`.
     func wireText(_ id: String) -> String {
-        ChatCompose.wire(drafts[id] ?? "", mentions: mentionPicks[id] ?? [:])
+        ChatCompose.wire(drafts[id] ?? "", picks: mentionPicks[id] ?? [])
     }
 
     /// Whom the list offers: "@all" in a named space (as Chat web), then the
     /// cached members (the demo's own).
     func members(_ id: String) -> [ChatMember] {
         guard let space = space(id) else { return [] }
-        let people = integration.map { $0.members[id] ?? [] } ?? ChatDemo.members[space.name] ?? []
+        let people = ChatCompose.listed(integration.map { $0.members[id] ?? [] } ?? ChatDemo.members[space.name] ?? [])
         return (space.kind == .space ? [ChatMember.all] : []) + people
     }
 
     /// A `<users/{id}>`'s name in a message: "all", or a member's.
     func mentionName(_ id: String, user: String) -> String? {
         user == "all" ? "all" : members(id).first { $0.user == "users/" + user }?.name
+    }
+
+    /// The list shows, and owns ↑/↓, Return, Tab and Esc: only in the open
+    /// conversation's box.
+    var mentionListShown: Bool {
+        mention != nil && mention?.spaceId == openedId && !mentionCandidates.isEmpty
     }
 
     var mentionCandidates: [ChatMember] {
@@ -683,7 +690,7 @@ extension ChatShell {
         let token = "@" + chosen.name
         let range = NSRange(location: list.at, length: 1 + (list.query as NSString).length)
         mention = nil
-        mentionPicks[list.spaceId, default: [:]][token] = chosen.user
+        mentionPicks[list.spaceId, default: []].append(ChatCompose.Pick(token: token, user: chosen.user))
         apply(ChatCompose.Edit(range: range, replacement: token + " ",
                                selection: NSRange(location: list.at + (token as NSString).length + 1, length: 0)),
               in: list.spaceId, textView: textView)

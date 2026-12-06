@@ -802,7 +802,8 @@ enum ChatStore {
         let me = try account(db, accountId: accountId)?.userName
         let rows = try ChatMemberRecord
             .filter(Column("accountId") == accountId && Column("spaceName") == space && Column("isHuman") == true)
-            .fetchAll(db).filter { $0.userName != me }
+            // Only `users/{digits}`: the name goes into the `<users/…>` sent.
+            .fetchAll(db).filter { $0.userName != me && ChatClient.isUserName($0.userName) }
         let senders = try displayNames(db, accountId: accountId, users: rows.map(\.userName))
         return rows.map { row in
             ChatMember(user: row.userName,

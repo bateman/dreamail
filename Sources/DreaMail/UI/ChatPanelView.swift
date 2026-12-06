@@ -1075,7 +1075,7 @@ private struct ChatComposeBox: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chatPanel.replyThread")
             }
-            if shell.mention?.spaceId == space.id, !shell.mentionCandidates.isEmpty { mentionList }
+            if shell.mention?.spaceId == space.id, shell.mentionListShown { mentionList }
             if shell.formatBarShown { formatBar }
             HStack(alignment: .bottom, spacing: 6) {
                 Button {
@@ -1188,6 +1188,9 @@ private struct ChatComposeBox: View {
                                               photo: shell.avatar(accountId: space.accountId, user: member.user))
                                 .accessibilityHidden(true)
                             Text(member.name).lineLimit(1)
+                            if let hint = member.hint {
+                                Text(hint).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -1197,7 +1200,8 @@ private struct ChatComposeBox: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(member == .all ? "@all, notify everyone" : member.name)
+                .accessibilityLabel(member == .all ? "@all, notify everyone"
+                                    : [member.name, member.hint].compactMap { $0 }.joined(separator: " "))
                 .accessibilityAddTraits(index == shell.mention?.highlighted ? .isSelected : [])
                 .accessibilityIdentifier("chatPanel.mention.\(member.user)")
             }
