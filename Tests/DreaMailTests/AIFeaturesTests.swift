@@ -41,7 +41,7 @@ final class AIFeaturesTests: XCTestCase {
     /// Info.plist only forwards the build setting, the tracked xcconfig sets
     /// it to empty before the untracked Local.xcconfig, and no target setting
     /// in project.yml can override it.
-    func testTrackedConfigurationShipsWithTheFeaturesOff() throws {
+    func testTrackedConfigurationLeavesTheFeaturesOff() throws {
         let plistData = try Data(contentsOf: ForkIdentityTests.repoRoot
             .appendingPathComponent("Sources/DreaMail/Info.plist"))
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(
@@ -59,16 +59,14 @@ final class AIFeaturesTests: XCTestCase {
         XCTAssertFalse(try ForkIdentityTests.repoFile("project.yml").contains("DREAMAIL_AI_FEATURES"))
     }
 
-    /// `make install` and `make release` build apps that leave this Mac. A
-    /// Config/Local.xcconfig with DREAMAIL_AI_FEATURES = YES (it is needed
-    /// there for the signing team) must not reach them: both pass the tracked
+    /// `make install` and `make release` build the owner's stable app with
+    /// AI on (DEC-160), whatever Config/Local.xcconfig says: both pass the
     /// value on the xcodebuild command line, which wins over every xcconfig,
     /// and check the built Info.plist before installing or publishing.
-    func testInstallAndReleaseTakeTheSwitchFromTheTrackedConfigurationOnly() throws {
+    func testInstallAndReleaseShipAIOn() throws {
         let makefile = try ForkIdentityTests.repoFile("Makefile")
-        XCTAssertTrue(makefile.contains(
-            "TRACKED_AI_FEATURES := $(shell awk -F= '/^[ \\t]*DREAMAIL_AI_FEATURES[ \\t]*=/"))
-        XCTAssertTrue(makefile.contains("Config/Signing.xcconfig)\nSHIP_AI_FLAGS = DREAMAIL_AI_FEATURES=$(TRACKED_AI_FEATURES)\n"))
+        XCTAssertTrue(makefile.contains("\nSHIP_AI_FEATURES = YES\n"))
+        XCTAssertTrue(makefile.contains("SHIP_AI_FLAGS = DREAMAIL_AI_FEATURES=$(SHIP_AI_FEATURES)\n"))
 
         func recipe(_ target: String) throws -> String {
             let start = try XCTUnwrap(makefile.range(of: "\n\(target):"), target)
