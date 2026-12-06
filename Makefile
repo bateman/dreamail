@@ -328,6 +328,10 @@ ui-test-ci:
 # UI_CHAT=1: the Chat job, the same way: DREAMAIL_CHAT=YES on this command
 # line and the classes in Tests/DreaMailUITests/ChatSwitch/
 # (`python3 .github/scripts/ui-shards.py chat`).
+# UI_AI=1: the AI job, the same way: DREAMAIL_AI_FEATURES=YES on this
+# command line and the classes in Tests/DreaMailUITests/AISwitch/
+# (`python3 .github/scripts/ui-shards.py ai`). The UI-test build answers
+# every AI request with its fake model (DemoLLM), never the network.
 # UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
 # that must not exist yet, instead of under DerivedData's Logs/Test.
 # A hung test fails alone after UI_TEST_ALLOWANCE seconds, with a spindump
@@ -357,6 +361,8 @@ ui-test: gen
 		flags=$$(python3 .github/scripts/ui-shards.py calendar) || exit 1; \
 	elif [ "$(UI_CHAT)" = "1" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py chat) || exit 1; \
+	elif [ "$(UI_AI)" = "1" ]; then \
+		flags=$$(python3 .github/scripts/ui-shards.py ai) || exit 1; \
 	elif [ -n "$(UI_SHARD)" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py flags "$(UI_SHARD)" "$(UI_SHARDS)") || exit 1; \
 	else \
@@ -369,6 +375,7 @@ ui-test: gen
 		$(UI_PACKAGE_FLAGS) DREAMAIL_DEBUG_BUNDLE_ID=$(UI_TEST_BUNDLE_ID) $(UI_TEST_SIGN_FLAGS) \
 		$(if $(filter 1,$(UI_CALENDAR)),DREAMAIL_CALENDAR=YES) \
 		$(if $(filter 1,$(UI_CHAT)),DREAMAIL_CHAT=YES) \
+		$(if $(filter 1,$(UI_AI)),DREAMAIL_AI_FEATURES=YES) \
 		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).

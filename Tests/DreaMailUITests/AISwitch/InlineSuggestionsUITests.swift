@@ -1,10 +1,12 @@
 import XCTest
 
-/// Writing suggestions (PR A3) with the demo provider: no network, no model.
-/// `DREAMAIL_DEMO_AI_SUGGEST` makes the demo inbox answer every request with
-/// `InlineSuggestions.demoSuggestion`; the setting is the launch argument.
+/// Writing suggestions (PR A3) in a build with the AI switch on (`make
+/// ui-test UI_AI=1`). The UI-test build answers with its fake model
+/// (DemoLLM.suggestion): no provider, no network. The setting is the launch
+/// argument.
 final class InlineSuggestionsUITests: XCTestCase {
     private let typed = "Thanks for the update"
+    // DemoLLM.suggestion (the app's, not linked into this target).
     private let suggestion = " and I will send you the details tomorrow."
 
     private func launchDemo(settingOn: Bool) -> XCUIApplication {
@@ -12,7 +14,6 @@ final class InlineSuggestionsUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
-        app.launchEnvironment["DREAMAIL_DEMO_AI_SUGGEST"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",

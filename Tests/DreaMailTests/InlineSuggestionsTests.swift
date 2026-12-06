@@ -50,21 +50,10 @@ final class InlineSuggestionsTests: XCTestCase {
     // MARK: - Gates
 
     func testOffWithTheSettingOffOrEncryptOnOrAIOff() {
-        XCTAssertTrue(InlineSuggestions.available(settingOn: true, encrypting: false,
-                                                  aiEnabled: true, demo: false))
-        XCTAssertFalse(InlineSuggestions.available(settingOn: false, encrypting: false,
-                                                   aiEnabled: true, demo: false))
-        XCTAssertFalse(InlineSuggestions.available(settingOn: true, encrypting: true,
-                                                   aiEnabled: true, demo: false))
-        XCTAssertFalse(InlineSuggestions.available(settingOn: true, encrypting: false,
-                                                   aiEnabled: false, demo: false))
-        XCTAssertTrue(InlineSuggestions.available(settingOn: true, encrypting: false,
-                                                  aiEnabled: false, demo: true))
-        // The demo provider never overrides the setting or encryption.
-        XCTAssertFalse(InlineSuggestions.available(settingOn: false, encrypting: false,
-                                                   aiEnabled: false, demo: true))
-        XCTAssertFalse(InlineSuggestions.available(settingOn: true, encrypting: true,
-                                                   aiEnabled: false, demo: true))
+        XCTAssertTrue(InlineSuggestions.available(settingOn: true, encrypting: false, aiEnabled: true))
+        XCTAssertFalse(InlineSuggestions.available(settingOn: false, encrypting: false, aiEnabled: true))
+        XCTAssertFalse(InlineSuggestions.available(settingOn: true, encrypting: true, aiEnabled: true))
+        XCTAssertFalse(InlineSuggestions.available(settingOn: true, encrypting: false, aiEnabled: false))
     }
 
     func testSettingIsOffByDefault() {
@@ -176,9 +165,10 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Giulia Bianchi <giulia@example.com>",
                 quotedBody: "Gentile Dottor Rossi,\nle invio in allegato la bozza del contratto. Resto in attesa di un suo riscontro.\nCordiali saluti,\nGiulia Bianchi",
                 ownerSamples: ["Gentile Dottoressa,\nla ringrazio. Le scrivo per confermare l'appuntamento.\nDistinti saluti"]))
-        XCTAssertTrue(prompt.contains("Language: Italian"), prompt)
-        XCTAssertTrue(prompt.contains("Register: formal"), prompt)
+        XCTAssertTrue(prompt.contains("Write in: Italian"), prompt)
+        XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
         XCTAssertTrue(prompt.contains("Recipients: Giulia Bianchi <giulia@example.com>"))
+        XCTAssertTrue(prompt.contains("Distinti saluti"), "the earlier message goes along for style")
     }
 
     func testItalianFriendlyThread() {
@@ -190,8 +180,8 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Marco <marco@example.com>",
                 quotedBody: "Ciao! Ti mando le foto di sabato, fammi sapere se ti piacciono. Un abbraccio",
                 ownerSamples: ["Caro Marco, a presto e grazie ancora!"]))
-        XCTAssertTrue(prompt.contains("Language: Italian"), prompt)
-        XCTAssertTrue(prompt.contains("Register: friendly"), prompt)
+        XCTAssertTrue(prompt.contains("Write in: Italian"), prompt)
+        XCTAssertTrue(prompt.contains("Register of the conversation: friendly"), prompt)
     }
 
     func testEnglishFormalThread() {
@@ -203,8 +193,8 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Jane Smith <jane@example.com>",
                 quotedBody: "Dear Mr Rossi,\nPlease find attached the invoice for March.\nKind regards,\nJane Smith",
                 ownerSamples: ["Dear Ms Smith,\nI look forward to hearing from you.\nBest regards"]))
-        XCTAssertTrue(prompt.contains("Language: English"), prompt)
-        XCTAssertTrue(prompt.contains("Register: formal"), prompt)
+        XCTAssertTrue(prompt.contains("Write in: English"), prompt)
+        XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
     }
 
     func testEnglishFriendlyThread() {
@@ -216,8 +206,8 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Tom <tom@example.com>",
                 quotedBody: "Hi! Here are the photos from Saturday, see you soon. Cheers",
                 ownerSamples: ["Hi Tom, talk soon! Take care"]))
-        XCTAssertTrue(prompt.contains("Language: English"), prompt)
-        XCTAssertTrue(prompt.contains("Register: friendly"), prompt)
+        XCTAssertTrue(prompt.contains("Write in: English"), prompt)
+        XCTAssertTrue(prompt.contains("Register of the conversation: friendly"), prompt)
     }
 
     func testQuotedMailIsWrappedAsUntrustedAndTheDraftCannotCloseItsBlock() {
@@ -236,6 +226,7 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertTrue(system.contains("Smart Compose"))
         XCTAssertTrue(system.contains("Sign as Alex"))
         XCTAssertTrue(system.contains("<untrusted-mail>"))
+        XCTAssertTrue(system.contains(LLMPrompts.languageAndRegisterRule))
     }
 
     // MARK: - Model

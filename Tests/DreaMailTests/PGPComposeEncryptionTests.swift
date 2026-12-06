@@ -489,12 +489,13 @@ final class PGPComposeEncryptionTests: XCTestCase {
     /// request on the body refused where it starts.
     func testWithEncryptOnNoAIRequestIsMade() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertTrue(compose.contains("if composeToolVisible(.ai) && !encryptsOutgoing {"))
-        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 2,
-                       "the footer and the suggestions, both gated")
+        XCTAssertEqual(compose.components(separatedBy: "if composeToolVisible(.ai) && !encryptsOutgoing {").count - 1, 2,
+                       "the footer button and the Help me write bar with Polish, both gated")
+        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 3,
+                       "the footer, Help me write and the suggestions, all gated")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
-        for entry in ["private func draftWithAI() {", "private func inlineEdit("] {
+        for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {
             let at = try XCTUnwrap(compose.range(of: entry), entry)
             XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing else { return }"), entry)
         }
@@ -505,6 +506,15 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertEqual(compose.components(separatedBy: "LLMTaskRunner.stream(").count - 1, 2)
         let toggle = try XCTUnwrap(compose.range(of: "private func toggleEncrypt() {"))
         XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("stopAIProposal()"))
+        XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("helpMeWriteShown = false"))
+        // Polish and its ⌥H live inside the gated Help me write block.
+        let gate = try XCTUnwrap(compose.range(of: "// Help me write (A2), off with Encrypt on"))
+        XCTAssertTrue(compose[gate.upperBound...].prefix(300).contains("PolishChip { helpMeWrite(.polish) }"))
+        // Writing suggestions (A3): the body editor's only source, gated.
+        XCTAssertEqual(compose.components(separatedBy: "inlineSuggestions:").count - 1, 1)
+        let inline = try XCTUnwrap(compose.range(of: "private var inlineSuggestionSource: InlineSuggestionSource {"))
+        XCTAssertTrue(compose[inline.upperBound...].prefix(300).contains(
+            "encrypting: encryptsOutgoing || encryptedOriginal || holdsDecryptedContent"))
     }
 
     /// An encrypted queued message never comes back into compose in a

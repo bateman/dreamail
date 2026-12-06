@@ -365,9 +365,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         private func suggestInput(_ textView: ComposeBodyTextView) {
             guard suggestionSource != nil else { return }
             if suggestions == nil {
-                let controller = InlineSuggestionController(
-                    fetch: InlineSuggestions.usesDemoProvider
-                        ? InlineSuggestions.demoFetch : InlineSuggestions.liveFetch)
+                let controller = InlineSuggestionController(fetch: InlineSuggestions.liveFetch)
                 controller.onSuggestion = { [weak textView] text in
                     textView?.suggestionText = text
                 }

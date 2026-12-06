@@ -62,6 +62,7 @@ enum LLMTaskRunner {
         guard enabled else {
             return AsyncThrowingStream { $0.finish(throwing: LLMClientError.aiDisabled) }
         }
+        if DemoLLM.isActive() { return DemoLLM.stream(task: task, prompt: prompt) }
         guard let resolved = resolved ?? resolve(task) else {
             return AsyncThrowingStream { continuation in
                 continuation.finish()

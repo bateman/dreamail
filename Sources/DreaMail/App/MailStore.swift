@@ -4553,20 +4553,25 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// The account's latest sent messages to any of `emails`, newest first,
-    /// with bodies: the style samples of writing suggestions.
-    func recentSentMessages(accountId: String, to emails: [String], limit: Int) -> [Message] {
-        let wanted = Set(emails.map { $0.lowercased() }.filter { $0.contains("@") })
-        guard !accountId.isEmpty, !wanted.isEmpty, limit > 0 else { return [] }
+    /// The newest messages `accountId` sent to any of `recipients` (To or
+    /// Cc), bodies hydrated: Help me write reads their language and
+    /// register (owner's decision 5).
+    func sentMessages(accountId: String, to recipients: [String], limit: Int = 3) -> [Message] {
+        let addresses = Array(Set(recipients.map {
+            MessageParser.emailAddress($0).lowercased()
+        }.filter { $0.contains("@") })).sorted()
+        guard !addresses.isEmpty, limit > 0 else { return [] }
+        let match = addresses.map { _ in "instr(lower(toHeader || ' ' || ccHeader), ?) > 0" }
+            .joined(separator: " OR ")
         return (try? db.read { db in
-            let headers = try Message
+            let sent = try Message
                 .filter(Column("accountId") == accountId)
-                .filter(Column("labelIds").like("%SENT%"))
-                .filter(wanted.map { Column("toHeader").like("%\($0)%") }.joined(operator: .or))
+                .filter(sql: "(' ' || labelIds || ' ') LIKE '% SENT %' AND (\(match))",
+                        arguments: StatementArguments(addresses))
                 .order(Column("date").desc)
                 .limit(limit)
                 .fetchAll(db)
-            return try Self.hydrateBodies(headers, db: db)
+            return try Self.hydrateBodies(sent, db: db)
         }) ?? []
     }
 

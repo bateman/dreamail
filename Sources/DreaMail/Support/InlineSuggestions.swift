@@ -32,29 +32,17 @@ enum InlineSuggestions {
     /// Most characters of the draft sent, counted back from the caret.
     static let prefixLimit = 2_000
     static let quotedLimit = 3_000
-    static let sampleLimit = 600
     static let sampleCount = 3
     static let maxSuggestionLength = 120
     /// Output cap for local models (`num_predict`); hosted ones are asked
     /// for one short sentence in the prompt.
     static let maxOutputTokens = 48
 
-    /// UI tests run with the AI switch off: in the demo inbox, with this
-    /// environment variable, suggestions come from `demoFetch` and nothing
-    /// is sent anywhere.
-    static var usesDemoProvider: Bool {
-        let env = ProcessInfo.processInfo.environment
-        return env["DREAMAIL_UI_TEST"] == "1" && env["DREAMAIL_DEMO"] == "1"
-            && env["DREAMAIL_DEMO_AI_SUGGEST"] == "1"
-    }
-    static let demoSuggestion = " and I will send you the details tomorrow."
-
     /// Never with Encrypt on (or decrypted mail in the draft), never with the
-    /// setting off, never with AI off unless the demo provider stands in.
+    /// setting off, never with the AI switch off.
     static func available(settingOn: Bool, encrypting: Bool,
-                          aiEnabled: Bool = AIFeatures.isEnabled,
-                          demo: Bool = usesDemoProvider) -> Bool {
-        (aiEnabled || demo) && settingOn && !encrypting
+                          aiEnabled: Bool = AIFeatures.isEnabled) -> Bool {
+        aiEnabled && settingOn && !encrypting
     }
 
     /// The text sent for a suggestion, or nil when the caret is not at the
@@ -95,23 +83,17 @@ enum InlineSuggestions {
         return text.trimmingCharacters(in: .whitespaces).isEmpty ? "" : text
     }
 
-    /// Authored text of a message, without its quoted trail, capped.
-    static func authoredText(of message: Message, limit: Int) -> String {
-        let raw = ThreadExporter.bodyPlain(message)
-        let authored = (QuotedReply.splitText(raw)?.head ?? raw)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return String(authored.prefix(limit))
-    }
-
     static func context(subject: String, recipients: [String], original: Message?,
                         ownerMessages: [Message]) -> InlineSuggestionContext {
         InlineSuggestionContext(
             subject: subject, recipients: recipients,
             quotedFrom: original?.fromHeader ?? "",
-            quotedBody: original.map { authoredText(of: $0, limit: quotedLimit) } ?? "",
-            ownerSamples: ownerMessages.prefix(sampleCount)
-                .map { authoredText(of: $0, limit: sampleLimit) }
-                .filter { !$0.isEmpty })
+            quotedBody: original.map {
+                String(LLMPrompts.authoredText($0).trimmingCharacters(in: .whitespacesAndNewlines)
+                    .prefix(quotedLimit))
+            } ?? "",
+            // `styleContext` trims and caps each one.
+            ownerSamples: ownerMessages.prefix(sampleCount).map(LLMPrompts.authoredText))
     }
 
     static let liveFetch: InlineSuggestionController.Fetch = { prompt in
@@ -123,11 +105,6 @@ enum InlineSuggestions {
             text += piece
         }
         return text
-    }
-
-    static let demoFetch: InlineSuggestionController.Fetch = { _ in
-        try await Task.sleep(for: .milliseconds(150))
-        return demoSuggestion
     }
 }
 
