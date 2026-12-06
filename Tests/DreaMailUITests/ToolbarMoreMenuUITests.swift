@@ -118,8 +118,13 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         // items of the same names (Snooze, Move to…). A closed menu's items
         // have an empty frame (run 47507985966: "Move to…" read as
         // `menuAction:` with an empty frame), so take the one on screen.
+        // run 47618163920: the menu was open on screen, yet this app proxy never
+        // listed its items (its AX element for the pop-up was stale, "Failed to
+        // lookup parent ... kAXErrorInvalidUIElement"); so a miss swaps the
+        // proxy for a fresh one, which asks the app for its menus again.
+        var menuApp = app
         func menuRow(_ name: String) -> XCUIElement {
-            let all = app.menuItems.matching(NSPredicate(
+            let all = menuApp.menuItems.matching(NSPredicate(
                 format: "label == %@ OR title == %@", name, name))
             return all.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? all.firstMatch
         }
@@ -127,10 +132,12 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         // Click again until it shows, as SignatureMenuUITests does for the
         // compose menu opened the same way: a first click can be lost while
         // the window is still taking the focus.
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = Date().addingTimeInterval(20)
         repeat {
             more.click()
-            opened = UITestWait.until(2) {
+            // Long enough for a pop-up that is slow to show; a second click
+            // while it is open would only land on the menu.
+            opened = UITestWait.until(5) {
                 let r = menuRow("Copy as Markdown")
                 return r.exists && !r.frame.isEmpty
             }
@@ -141,7 +148,15 @@ final class ToolbarMoreMenuUITests: XCTestCase {
                 miss.name = "More menu missing"
                 miss.lifetime = .keepAlways
                 add(miss)
-                app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+                menuApp = XCUIApplication(bundleIdentifier: "io.github.bateman.DreaMail.uitest")
+                opened = UITestWait.until(2) {
+                    let r = menuRow("Copy as Markdown")
+                    return r.exists && !r.frame.isEmpty
+                }
+                if !opened {
+                    menuApp.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+                    Thread.sleep(forTimeInterval: 1)
+                }
             }
         } while !opened && Date() < deadline
         XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
