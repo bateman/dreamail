@@ -29,6 +29,7 @@ enum LLMTaskRunner {
             case .triage: taskName = "triage"
             case .askAI: taskName = "Ask AI"
             case .handle: taskName = "Handle with AI"
+            case .suggest: taskName = "writing suggestions"
             }
             return "No model configured for \(taskName). Check Settings → AI."
         }
@@ -61,6 +62,7 @@ enum LLMTaskRunner {
         guard enabled else {
             return AsyncThrowingStream { $0.finish(throwing: LLMClientError.aiDisabled) }
         }
+        if DemoLLM.isActive() { return DemoLLM.stream(task: task, prompt: prompt) }
         guard let resolved = resolved ?? resolve(task) else {
             return AsyncThrowingStream { continuation in
                 continuation.finish()

@@ -19,7 +19,10 @@ DREAMAIL_CALENDAR=YES: no shard runs them (the last one skips them too).
 CI's Calendar job builds with the switch on and runs them with the classes
 in CALENDAR_ALSO (`calendar`), and `check-calendar` fails when one of them
 ran no test. The same for Tests/DreaMailUITests/ChatSwitch/ and
-DREAMAIL_CHAT=YES: CI's Chat job (`chat`, `check-chat`).
+DREAMAIL_CHAT=YES: CI's Chat job (`chat`, `check-chat`). The classes under
+Tests/DreaMailUITests/AISwitch/ need DREAMAIL_AI_FEATURES=YES: the Chat job
+builds with that switch on too and runs them with its own, so the two
+switches share one macOS runner.
 
 Usage:
   ui-shards.py flags SHARD COUNT   xcodebuild arguments for shard SHARD of COUNT
@@ -27,7 +30,7 @@ Usage:
   ui-shards.py show COUNT          the split, with the expected time per shard
   ui-shards.py calendar            xcodebuild arguments for the Calendar job
   ui-shards.py check-calendar LOG
-  ui-shards.py chat                xcodebuild arguments for the Chat job
+  ui-shards.py chat                xcodebuild arguments for the Chat job (Chat and AI classes)
   ui-shards.py check-chat LOG
 """
 
@@ -43,7 +46,9 @@ TARGET = "DreaMailUITests"
 SWITCH_DIR = "CalendarSwitch"
 # Classes that need DREAMAIL_CHAT=YES live in this folder.
 CHAT_DIR = "ChatSwitch"
-SWITCH_DIRS = (SWITCH_DIR, CHAT_DIR)
+# Classes that need DREAMAIL_AI_FEATURES=YES live in this folder.
+AI_DIR = "AISwitch"
+SWITCH_DIRS = (SWITCH_DIR, CHAT_DIR, AI_DIR)
 # Run again in the Calendar job, with the panel in the build: the three-pane
 # divider rules (C-100) must hold with the panel's code there.
 CALENDAR_ALSO = ["SplitDividerUITests"]
@@ -170,20 +175,25 @@ def main(argv: list[str]) -> int:
         durations = read_durations()
         switch_classes = find_classes(switch=True)
         chat_classes = find_classes(switch=True, folder=CHAT_DIR)
+        ai_classes = find_classes(switch=True, folder=AI_DIR)
+        chat_job = sorted(chat_classes + ai_classes)
         if command == "flags" and len(args) == 2:
             index, count = shard_index(*args)
             print(" ".join(flags(split(classes, durations, count), index,
-                                 switch_classes + chat_classes)))
+                                 switch_classes + chat_classes + ai_classes)))
             return 0
         if command == "chat" and not args:
             if not chat_classes:
                 print(f"::error::no XCTestCase class found in {SOURCES / CHAT_DIR}", file=sys.stderr)
                 return 1
-            print(" ".join(f"-only-testing:{TARGET}/{name}" for name in chat_classes))
+            if not ai_classes:
+                print(f"::error::no XCTestCase class found in {SOURCES / AI_DIR}", file=sys.stderr)
+                return 1
+            print(" ".join(f"-only-testing:{TARGET}/{name}" for name in chat_job))
             return 0
         if command == "check-chat" and len(args) == 1:
             log = Path(args[0]).read_text(errors="replace")
-            return check_calendar(log, chat_classes, job="Chat")
+            return check_calendar(log, chat_job, job="Chat")
         if command == "calendar" and not args:
             if not switch_classes:
                 print(f"::error::no XCTestCase class found in {SOURCES / SWITCH_DIR}", file=sys.stderr)

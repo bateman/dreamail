@@ -470,8 +470,11 @@ enum ChatMarkup {
                     out.append(suffix)
                 }
             case .mention(let name):
+                // Google Chat web: the name in the accent colour, not bold.
                 var piece = AttributedString(name)
-                piece.font = .body.bold()
+                piece.font = .body
+                piece.foregroundColor = .accentColor
+                piece.appKit.foregroundColor = .controlAccentColor
                 out.append(piece)
             }
         }

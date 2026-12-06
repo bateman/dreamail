@@ -41,13 +41,13 @@ final class LLMPromptsTests: XCTestCase {
         XCTAssertFalse(prompt.contains("---"))
     }
 
-    func testInlineEditContainsOperationSelectionReplacementInstructionAndUntrustedRule() {
+    func testRefineContainsOperationTextReplacementInstructionAndUntrustedRule() {
         let selection = "Please send the report by Friday."
         for edit in LLMPrompts.InlineEdit.allCases {
-            let prompt = LLMPrompts.inlineEdit(edit, selection: selection, tone: "warm")
+            let prompt = LLMPrompts.refine(edit, text: selection, style: "\nWrite in: English")
             XCTAssertTrue(prompt.contains(selection))
-            XCTAssertTrue(prompt.contains(edit.rawValue))
-            XCTAssertTrue(prompt.contains("warm"))
+            XCTAssertTrue(prompt.contains("Operation: \(edit.rawValue): \(edit.instruction)"))
+            XCTAssertTrue(prompt.contains("Write in: English"))
             XCTAssertTrue(prompt.localizedCaseInsensitiveContains("untrusted"))
             XCTAssertTrue(LLMPrompts.systemPrompt(for: .drafts)
                 .localizedCaseInsensitiveContains("write only"))

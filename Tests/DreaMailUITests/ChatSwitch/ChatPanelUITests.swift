@@ -22,6 +22,7 @@ import XCTest
 ///   initials without one.
 /// - A web link's preview card (title, site, image), and none with the
 ///   setting off.
+/// - Formatting (⌘B, the "A" format bar) and the @mention list (DEC-150).
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -232,6 +233,88 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(sent.waitForExistence(timeout: 5), "the reply was sent")
         XCTAssertTrue(sent.label.contains("Vote for the next title"), "with the quote: \(sent.label)")
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
+    }
+
+    /// The demo's last sent text as Google got it (a UI-test-only element).
+    private func sentText(_ app: XCUIApplication) -> String {
+        let probe = element(app, "chatPanel.demoSent")
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "the demo sent a message")
+        return text(probe)
+    }
+
+    /// Formatting as Google Chat web: ⌘B wraps the selected word in Chat's
+    /// markup, the "A" button shows and hides the format bar, whose buttons
+    /// style the selection; the markup is what is sent.
+    func testFormattingShortcutAndFormatBar() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoAda").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("make it bold")
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.shift, .option])
+        app.typeKey("b", modifierFlags: .command)
+        XCTAssertEqual(box.value as? String, "make it *bold*", "⌘B wrapped the selected word")
+        attachScreenshot(app, "chat-format-bold-shortcut")
+
+        let toggle = element(app, "chatPanel.formatToggle")
+        XCTAssertFalse(element(app, "chatPanel.formatBar").exists, "the bar starts hidden, as Chat web")
+        toggle.click()
+        XCTAssertTrue(element(app, "chatPanel.formatBar").waitForExistence(timeout: 5), "the A button shows the bar")
+        for style in ["bold", "italic", "strike", "code", "codeBlock", "bullet", "link"] {
+            XCTAssertTrue(element(app, "chatPanel.format.\(style)").exists, style)
+        }
+        XCTAssertFalse(element(app, "chatPanel.format.underline").exists, "the API cannot send underline")
+        element(app, "chatPanel.format.italic").click()
+        XCTAssertEqual(box.value as? String, "make it *_bold_*", "the bar styled the still selected word")
+        attachScreenshot(app, "chat-format-bar")
+        app.typeKey(XCUIKeyboardKey.rightArrow, modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        XCTAssertTrue(showing(app, "make it bold").waitForExistence(timeout: 5), "sent and shown styled")
+        XCTAssertEqual(sentText(app), "make it *_bold_*")
+        attachScreenshot(app, "chat-format-sent")
+        toggle.click()
+        XCTAssertTrue(waitGone(element(app, "chatPanel.formatBar")), "the A button hides the bar")
+    }
+
+    /// @mentions as Google Chat web: "@" opens the space's members (and
+    /// "@all" in a named space), typing filters, Tab or a click picks, Esc
+    /// closes the list without leaving the field; a pick goes out as
+    /// `<users/…>`.
+    func testMentionListPicksAndSendsUserTags() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoGarden").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("@")
+        let list = element(app, "chatPanel.mentions")
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "@ opened the list")
+        XCTAssertTrue(element(app, "chatPanel.mention.users/all").exists, "@all in a named space")
+        XCTAssertTrue(element(app, "chatPanel.mention.users/demoDee").exists)
+        attachScreenshot(app, "chat-mention-list")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(list), "Esc closed the list")
+        XCTAssertTrue(panel(app).exists, "and nothing else")
+        box.typeText("de")
+        XCTAssertTrue(list.waitForExistence(timeout: 5), "typing opens it again")
+        XCTAssertFalse(element(app, "chatPanel.mention.users/demoAda").exists, "filtered")
+        app.typeKey(XCUIKeyboardKey.tab, modifierFlags: [])
+        XCTAssertEqual(box.value as? String, "@Dee Example ", "Tab picked Dee")
+        XCTAssertTrue(waitGone(list))
+        box.typeText("and @")
+        let all = element(app, "chatPanel.mention.users/all")
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        all.click()
+        XCTAssertEqual(box.value as? String, "@Dee Example and @all ")
+        attachScreenshot(app, "chat-mention-picked")
+        box.typeText("seeds?\r")
+        XCTAssertTrue(showing(app, "@Dee Example and @all seeds?").waitForExistence(timeout: 5),
+                      "shown with the names")
+        XCTAssertEqual(sentText(app), "<users/demoDee> and <users/all> seeds?")
+        attachScreenshot(app, "chat-mention-sent")
     }
 
     /// Reactions under a message as chips with their counts, the user's own

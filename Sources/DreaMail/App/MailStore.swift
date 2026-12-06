@@ -4553,6 +4553,29 @@ struct ComposeRequest: Identifiable {
         }
     }
 
+    /// The newest messages `accountId` sent to any of `recipients` (whole
+    /// To or Cc addresses), bodies hydrated, never an encrypted one: Help me
+    /// write reads their language and register (owner's decision 5).
+    func sentMessages(accountId: String, to recipients: [String], limit: Int = 3) async -> [Message] {
+        let addresses = HelpMeWrite.addresses(recipients)
+        guard !addresses.isEmpty, limit > 0 else { return [] }
+        let sorted = addresses.sorted()
+        // A cheap substring prefilter; isStyleSample then matches whole addresses.
+        let match = sorted.map { _ in "instr(lower(toHeader || ' ' || ccHeader), ?) > 0" }
+            .joined(separator: " OR ")
+        return (try? await db.read { db in
+            let candidates = try Message
+                .filter(Column("accountId") == accountId)
+                .filter(sql: "(' ' || labelIds || ' ') LIKE '% SENT %' AND IFNULL(isEncrypted, 0) = 0 AND (\(match))",
+                        arguments: StatementArguments(sorted))
+                .order(Column("date").desc)
+                .limit(limit * 10)
+                .fetchAll(db)
+            let kept = candidates.filter { HelpMeWrite.isStyleSample($0, to: addresses) }.prefix(limit)
+            return try Self.hydrateBodies(Array(kept), db: db)
+        }) ?? []
+    }
+
     nonisolated private static func hydrateBodies(_ messages: [Message], db: Database) throws -> [Message] {
         guard !messages.isEmpty else { return [] }
         let ids = messages.map(\.id)

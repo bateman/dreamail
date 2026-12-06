@@ -300,6 +300,7 @@ struct GChatMembership: Decodable, Sendable {
 
 struct GChatMembershipPage: Decodable, Sendable {
     let memberships: [GChatMembership]?
+    var nextPageToken: String? = nil
 }
 
 /// One message: what the conversation shows, nothing else is stored
@@ -426,8 +427,10 @@ actor ChatClient {
     /// window a conversation's opening and the daily reconciliation read.
     static let pollWindow = 50
     static let cacheWindow = 200
-    /// One page of members: enough to name a DM or a group chat.
+    /// Members per page; the first names a DM or a group chat, more serve
+    /// the @mention list of a big space, up to `maxMemberPages` (1,000).
     static let memberPage = 100
+    static let maxMemberPages = 10
     /// Only what the list shows and the cache keeps (§9.3).
     static let spaceFields = "spaces(name,spaceType,singleUserBotDm,lastActiveTime,displayName,"
         + "spaceHistoryState,membershipCount),nextPageToken"
@@ -480,13 +483,21 @@ actor ChatClient {
         return Array((page.messages ?? []).prefix(pageSize))
     }
 
-    /// The first page of a space's members.
+    /// A space's members, following `nextPageToken` up to `maxMemberPages`.
     func members(space: String) async throws -> [GChatUser] {
         guard grant.canReadMembers else { throw ChatError.notGranted }
         guard Self.isSpaceName(space) else { throw ChatError.badResponse }
-        let page: GChatMembershipPage = try await send(
-            "GET", "/\(space)/members", query: ["pageSize": String(Self.memberPage)])
-        return (page.memberships ?? []).prefix(Self.memberPage).compactMap(\.member)
+        var all: [GChatUser] = []
+        var pageToken: String?
+        for _ in 0..<Self.maxMemberPages {
+            var query = ["pageSize": String(Self.memberPage)]
+            query["pageToken"] = pageToken
+            let page: GChatMembershipPage = try await send("GET", "/\(space)/members", query: query)
+            all += (page.memberships ?? []).prefix(Self.memberPage).compactMap(\.member)
+            guard let next = page.nextPageToken, !next.isEmpty else { break }
+            pageToken = next
+        }
+        return all
     }
 
     /// Marks the space read up to `time` (RFC 3339). Google moves a time

@@ -35,6 +35,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
     /// Gmail-style grey suffix drawn after the caret (greeting autocomplete).
     /// Not part of the model string — Tab in ComposeView commits it.
     var ghostText: String = ""
+    /// Writing suggestions (Settings → AI): nil in editors that never offer
+    /// them (the signature editor).
+    var inlineSuggestions: InlineSuggestionSource? = nil
     var formatTarget: ComposeBodyFormatTarget?
     var fontSize: CGFloat = 14
     /// Files dropped on the body (Finder / other apps) — attach, don't insert
@@ -123,6 +126,13 @@ struct ComposeBodyEditor: NSViewRepresentable {
         // string/RTF/image registrations and break text drags into the body.
         // NSTextView already accepts .fileURL; performDragOperation intercepts.
         textView.ghostText = ghostText
+        context.coordinator.suggestionSource = inlineSuggestions
+        textView.onAcceptSuggestion = { [weak coord = context.coordinator] in
+            coord?.acceptSuggestion() ?? false
+        }
+        textView.onDismissSuggestion = { [weak coord = context.coordinator] in
+            coord?.suggestions?.cancel()
+        }
         context.coordinator.bindFormatTarget()
         Coordinator.highlight(textView, fontSize: fontSize)
 
@@ -194,6 +204,11 @@ struct ComposeBodyEditor: NSViewRepresentable {
         if textView.ghostText != ghostText {
             textView.ghostText = ghostText
         }
+        context.coordinator.suggestionSource = inlineSuggestions
+        // Encrypt turned on, the setting turned off, the `/` picker opened.
+        if inlineSuggestions?.isAvailable() != true {
+            context.coordinator.suggestions?.cancel(clearingCache: true)
+        }
 
         // Only programmatically *take* focus (e.g. focusBody after prefill).
         // Never resign here: isFocused tracks first-responder, and blur-on-
@@ -213,6 +228,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         case underline, numbered, indentMore, indentLess, removeFormatting
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         var isFocused: Binding<Bool>
@@ -224,6 +240,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
         var fontSize: CGFloat = 14
         var onTextHeightChange: ((CGFloat) -> Void)?
         var appliedSpellOptions: ComposeSpellCheck.Options?
+        var suggestionSource: InlineSuggestionSource?
+        /// Made on the first edit of an editor that offers suggestions.
+        private(set) var suggestions: InlineSuggestionController?
         private var reportedTextHeight: CGFloat = -1
         private var frameObserver: NSObjectProtocol?
 
@@ -337,7 +356,64 @@ struct ComposeBodyEditor: NSViewRepresentable {
             if let body = textView as? ComposeBodyTextView {
                 body.invalidateGhostDisplay()
                 body.needsDisplay = true
+                suggestInput(body)
             }
+        }
+
+        /// Restarts the suggestion pause on an edit or caret move; a
+        /// programmatic rewrite (a prefill, an AI draft) only hides it.
+        private func suggestInput(_ textView: ComposeBodyTextView) {
+            // No work per keystroke with the setting off, and no cached ghost
+            // once Encrypt is on.
+            guard suggestionSource?.isAvailable() == true else {
+                suggestions?.cancel(clearingCache: true)
+                return
+            }
+            if suggestions == nil {
+                let controller = InlineSuggestionController(fetch: InlineSuggestions.liveFetch)
+                controller.onSuggestion = { [weak textView] text in
+                    guard let textView else { return }
+                    textView.suggestionText = text
+                    guard !text.isEmpty else { return }
+                    NSAccessibility.post(element: textView, notification: .announcementRequested,
+                                         userInfo: [
+                                            .announcement: "Suggestion: \(text). Tab to accept",
+                                            .priority: NSAccessibilityPriorityLevel.low.rawValue,
+                                         ])
+                }
+                suggestions = controller
+            }
+            // An input method composing text (marked text) owns the caret.
+            guard !isProgrammaticUpdate, !textView.hasMarkedText(),
+                  textView.selectedRange().length == 0 else {
+                suggestions?.cancel()
+                return
+            }
+            suggestions?.inputChanged(
+                text: textView.string, caretUTF16: textView.selectedRange().location
+            ) { [weak self, weak textView] prefix in
+                // Read again after the pause: greeting completion wins, and
+                // the body must still have focus.
+                guard let self, let textView, let source = self.suggestionSource,
+                      source.isAvailable(), textView.ghostText.isEmpty, !textView.hasMarkedText(),
+                      textView.window?.firstResponder === textView else { return nil }
+                let context = await source.context()
+                // Encrypt may have come on while the earlier messages were read.
+                guard self.suggestionSource?.isAvailable() == true else { return nil }
+                return LLMPrompts.inlineSuggestion(prefix: prefix, context: context)
+            }
+        }
+
+        /// Tab or → with a suggestion showing: insert it as typed text (one
+        /// undo step, and the next suggestion pause starts from there).
+        func acceptSuggestion() -> Bool {
+            guard let textView, textView.ghostText.isEmpty,
+                  let text = suggestions?.accept() else { return false }
+            // Its own undo step: ⌘Z takes back the suggestion, not the typing.
+            textView.breakUndoCoalescing()
+            textView.insertText(text, replacementRange: textView.selectedRange())
+            textView.breakUndoCoalescing()
+            return true
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
@@ -348,6 +424,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             // Selection moves the ghost anchor (or hides it when length > 0).
             // Property `ghostText` may be unchanged, so didSet won't redraw.
             textView.invalidateGhostDisplay()
+            suggestInput(textView)
         }
 
         func apply(_ action: FormatAction) {
@@ -664,6 +741,66 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
             if oldValue != ghostText { invalidateGhostDisplay() }
         }
     }
+    /// Grey writing suggestion after the caret. The greeting ghost wins.
+    var suggestionText: String = "" {
+        didSet {
+            guard oldValue != suggestionText else { return }
+            invalidateGhostDisplay()
+            updateSuggestionMarker()
+        }
+    }
+    var onAcceptSuggestion: (() -> Bool)?
+    var onDismissSuggestion: (() -> Void)?
+    /// What is drawn after the caret.
+    var displayedGhost: String {
+        InlineSuggestions.ghost(greeting: ghostText, suggestion: suggestionText)
+    }
+    /// The ghost is only drawn, so this clear label carries the suggestion
+    /// to VoiceOver and UI tests.
+    private var suggestionMarker: NSTextField?
+
+    private func updateSuggestionMarker() {
+        guard !suggestionText.isEmpty else {
+            suggestionMarker?.removeFromSuperview()
+            suggestionMarker = nil
+            return
+        }
+        let marker = suggestionMarker ?? NSTextField(labelWithString: "")
+        marker.stringValue = suggestionText
+        marker.textColor = .clear
+        marker.setAccessibilityLabel("Suggestion, press Tab to accept")
+        marker.setAccessibilityIdentifier("compose.inlineSuggestion")
+        marker.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
+        if marker.superview == nil { addSubview(marker) }
+        suggestionMarker = marker
+    }
+
+    /// A text view does not list its subviews to accessibility on its own.
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren() ?? []
+        guard let suggestionMarker else { return children }
+        return children + [suggestionMarker]
+    }
+
+    /// Gmail: Tab accepts; → accepts too (the ghost only shows at the end
+    /// of a line). Any other key hides the suggestion.
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        let accepts = plain && (event.keyCode == 48 || event.keyCode == 124)
+        if !suggestionText.isEmpty, !accepts { onDismissSuggestion?() }
+        super.keyDown(with: event)
+    }
+
+    override func insertTab(_ sender: Any?) {
+        if !suggestionText.isEmpty, onAcceptSuggestion?() == true { return }
+        super.insertTab(sender)
+    }
+
+    override func moveRight(_ sender: Any?) {
+        if !suggestionText.isEmpty, onAcceptSuggestion?() == true { return }
+        super.moveRight(sender)
+    }
+
     /// Last rect where ghost text was painted — invalidated on move/clear so
     /// partial dirty-rects after delete can't leave a double image.
     private var lastGhostRect: NSRect = .null
@@ -676,7 +813,10 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
 
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { onFocusChange?(false) }
+        if ok {
+            onFocusChange?(false)
+            onDismissSuggestion?()
+        }
         return ok
     }
 
@@ -699,7 +839,7 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         invalidateGhostDisplay()
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         // New caret/selection may need ghost at a different anchor.
-        if !ghostText.isEmpty { needsDisplay = true }
+        if !displayedGhost.isEmpty { needsDisplay = true }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -709,7 +849,7 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
 
     /// Gmail-style tertiary label ghost after a zero-length caret.
     private func drawGhostText() {
-        guard !ghostText.isEmpty else {
+        guard !displayedGhost.isEmpty else {
             lastGhostRect = .null
             return
         }
@@ -782,14 +922,14 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         }
         // Flipped view: draw(at:) treats y as the top of the string's box when
         // using NSStringDrawing with default (we center within line height).
-        let size = (ghostText as NSString).size(withAttributes: attrs)
+        let size = (displayedGhost as NSString).size(withAttributes: attrs)
         let lineH = lm.extraLineFragmentRect.height > 0
             ? lm.extraLineFragmentRect.height
             : font.boundingRectForFont.height
         let y = drawPoint.y + max(0, (lineH - size.height) / 2)
         let originDraw = NSPoint(x: drawPoint.x, y: y)
         lastGhostRect = NSRect(origin: originDraw, size: size)
-        (ghostText as NSString).draw(at: originDraw, withAttributes: attrs)
+        (displayedGhost as NSString).draw(at: originDraw, withAttributes: attrs)
     }
 
     // MARK: - File drag → attachments

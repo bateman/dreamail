@@ -675,6 +675,25 @@ class UIShardsTests(TempFiles):
             self.assertEqual(ui_shards.check_calendar("", ["ChatUITests"], job="Chat"), 1)
         self.assertIn("ChatUITests is part of the Chat UI job but ran no test", out.getvalue())
 
+    def test_ai_switch_classes_stay_out_of_the_shards(self):
+        root = Path(self._dir.name)
+        (root / "AISwitch").mkdir()
+        self.write("Plain.swift", "final class PlainUITests: XCTestCase {}\n")
+        self.write("AISwitch/Write.swift", "final class WriteUITests: XCTestCase {}\n")
+        self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
+        self.assertEqual(ui_shards.find_classes(root, switch=True, folder="AISwitch"), ["WriteUITests"])
+
+    def test_the_chat_job_runs_the_ai_classes_too(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(ui_shards.main(["chat"]), 0)
+        flags = out.getvalue().split()
+        self.assertIn("-only-testing:DreaMailUITests/ChatPanelUITests", flags)
+        self.assertIn("-only-testing:DreaMailUITests/HelpMeWriteUITests", flags)
+        self.assertNotIn("HelpMeWriteUITests", ui_shards.find_classes())
+        makefile = (REPO / "Makefile").read_text()
+        self.assertIn("$(if $(filter 1,$(UI_CHAT)),DREAMAIL_AI_FEATURES=YES)", makefile)
+
     def test_repository_has_the_chat_classes(self):
         self.assertIn("ChatPanelUITests", ui_shards.find_classes(switch=True, folder="ChatSwitch"))
         self.assertNotIn("ChatPanelUITests", ui_shards.find_classes())

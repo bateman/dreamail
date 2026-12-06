@@ -505,7 +505,8 @@ private struct ChatPanelMessageRow: View {
     }
 
     var body: some View {
-        let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax)
+        let blocks = message.text.isEmpty ? [] : ChatMarkup.parse(message.text, syntax: message.syntax,
+                                                                  name: { shell.mentionName(spaceId, user: $0) })
         let reactions = shell.reactions(of: message)
         // Google Chat's layout: the sender's photo beside a group's first
         // message; the group's other messages keep its column empty.
@@ -1056,7 +1057,7 @@ private struct ChatComposeBox: View {
     var body: some View {
         let text = shell.drafts[space.id] ?? ""
         let files = shell.uploads[space.id] ?? []
-        let tooLong = text.utf8.count > ChatShell.maxBytes
+        let tooLong = shell.wireText(space.id).utf8.count > ChatShell.maxBytes
         // A file past the limit, or a Send uploading, holds the arrow too.
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
             || files.contains { $0.file == nil } || shell.uploadingSend.contains(space.id)
@@ -1079,6 +1080,8 @@ private struct ChatComposeBox: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("chatPanel.replyThread")
             }
+            if shell.mention?.spaceId == space.id, shell.mentionListShown { mentionList }
+            if shell.formatBarShown { formatBar }
             HStack(alignment: .bottom, spacing: 6) {
                 // Google Chat web's "+": only what the API can send.
                 Menu {
@@ -1107,6 +1110,15 @@ private struct ChatComposeBox: View {
                 .help("Emoji")
                 .accessibilityLabel("Emoji")
                 .accessibilityIdentifier("chatPanel.emoji")
+                Button { shell.formatBarShown.toggle() } label: {
+                    Image(systemName: "textformat").font(.system(size: 14))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(shell.formatBarShown ? Color.accentColor : Color.secondary)
+                .help(shell.formatBarShown ? "Hide formatting options" : "Show formatting options")
+                .accessibilityLabel("Formatting options")
+                .accessibilityValue(shell.formatBarShown ? "shown" : "hidden")
+                .accessibilityIdentifier("chatPanel.formatToggle")
                 TextField(space.historyOff ? "History is off" : "History is on", text: Binding(
                     get: { shell.drafts[space.id] ?? "" },
                     set: { shell.drafts[space.id] = $0 }), axis: .vertical)
@@ -1133,8 +1145,16 @@ private struct ChatComposeBox: View {
                 Text("Message too long").font(.caption).foregroundStyle(.red)
                     .padding(.horizontal, 12)
             }
+            if UITestCalendarProbe.isOn, let sent = shell.demoSentText {
+                Text(sent).font(.system(size: 1)).opacity(0.01).accessibilityIdentifier("chatPanel.demoSent")
+            }
         }
         .padding(10)
+        .onChange(of: text) {
+            let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
+            shell.noteComposeChange(space.id, text: text,
+                                    caret: field?.selectedRange().location ?? (text as NSString).length)
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { shell.attach(urls: urls, to: space.id) }
         }
@@ -1153,6 +1173,75 @@ private struct ChatComposeBox: View {
                 (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
             }
         }
+    }
+
+    /// Google Chat web's format bar: the styles Chat's markup can send.
+    private var formatBar: some View {
+        HStack(spacing: 2) {
+            ForEach(ChatCompose.Style.allCases, id: \.self) { style in
+                Button {
+                    focused = true
+                    shell.format(style, in: space.id, textView: NSApp.keyWindow?.firstResponder as? NSTextView)
+                } label: {
+                    Image(systemName: style.symbol).font(.system(size: 13)).frame(width: 26, height: 22)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(style.title)
+                .accessibilityLabel(style.title)
+                .accessibilityIdentifier("chatPanel.format.\(style.rawValue)")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.formatBar")
+    }
+
+    /// Chat web's @mention list above the field: name and photo, the
+    /// highlighted row as the keys move it (↑/↓, Return or Tab, Esc).
+    private var mentionList: some View {
+        let candidates = shell.mentionCandidates
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(candidates.enumerated()), id: \.element.user) { index, member in
+                Button {
+                    shell.pickMention(member, textView: NSApp.keyWindow?.firstResponder as? NSTextView)
+                    focused = true
+                } label: {
+                    HStack(spacing: 8) {
+                        if member == .all {
+                            Image(systemName: "person.3.fill").frame(width: 24, height: 24)
+                                .foregroundStyle(.secondary)
+                            Text("@all").font(.body.weight(.medium))
+                            Text("Notify everyone").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            AccountAvatarView(name: member.name, key: member.user, size: 24,
+                                              photo: shell.avatar(accountId: space.accountId, user: member.user))
+                                .accessibilityHidden(true)
+                            Text(member.name).lineLimit(1)
+                            if let hint = member.hint {
+                                Text(hint).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(index == shell.mention?.highlighted ? Color.accentColor.opacity(0.18) : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(member == .all ? "@all, notify everyone"
+                                    : [member.name, member.hint].compactMap { $0 }.joined(separator: " "))
+                .accessibilityAddTraits(index == shell.mention?.highlighted ? .isSelected : [])
+                .accessibilityIdentifier("chatPanel.mention.\(member.user)")
+            }
+        }
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.mentions")
     }
 
     private func send(disabled: Bool) {
