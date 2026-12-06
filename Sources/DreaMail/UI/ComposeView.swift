@@ -179,6 +179,8 @@ struct ComposeView: View {
     /// and re-decode the provider list from UserDefaults on every keystroke.
     @State private var suggestionsModelName: String?
     @AppStorage(MailStore.suggestRepliesKey) private var suggestRepliesEnabled = true
+    @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
+    @State private var inlineRepliedCache: Message?
     /// Body focus is a plain Bool (not FocusState) because the body is an
     /// AppKit NSTextView — FocusState doesn't attach to NSViewRepresentable.
     @State private var bodyFocused = false
@@ -1489,6 +1491,7 @@ struct ComposeView: View {
                               caretUTF16: $bodyCaretUTF16,
                               selection: $bodySelection,
                               ghostText: greetingGhostText,
+                              inlineSuggestions: inlineSuggestionSource,
                               formatTarget: formatTarget, fontSize: 14 * fontScale,
                               onFilesDropped: { ingestDroppedFiles($0) },
                               onTextHeightChange: { bodyTextHeight = $0 })
@@ -3111,6 +3114,38 @@ struct ComposeView: View {
     /// Grey suffix passed into the body editor (empty when no suggestion).
     private var greetingGhostText: String {
         greetingSuggestion?.ghost ?? ""
+    }
+
+    /// Writing suggestions (Settings → AI). Never with Encrypt on, while the
+    /// account's Sign-and-encrypt default is still pending, or with decrypted
+    /// mail in the draft. Both closures are read when used (each edit, and
+    /// again after the pause), never from an earlier snapshot.
+    private var inlineSuggestionSource: InlineSuggestionSource {
+        InlineSuggestionSource(
+            isAvailable: {
+                InlineSuggestions.available(
+                    settingOn: writingSuggestions,
+                    encrypting: encryptsOutgoing || holdsPlaintextForPGPDefault
+                        || encryptedOriginal || holdsDecryptedContent)
+                    && !slashActive && !didFinish
+            },
+            context: {
+                // Help me write's per-compose cache (From + recipient chips),
+                // read off the main thread; the replied message is quoted.
+                let past = await helpMeWritePastMessages(excluding: Set(original.map { [$0.id] } ?? []))
+                return InlineSuggestions.context(
+                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage(),
+                    ownerSamples: past)
+            })
+    }
+
+    /// The message replied to, with its body: read once per compose.
+    private func inlineRepliedMessage() -> Message? {
+        guard let original else { return nil }
+        if let cached = inlineRepliedCache, cached.id == original.id { return cached }
+        let replied = store.messagesWithBodies(ids: [original.id]).first ?? original
+        inlineRepliedCache = replied
+        return replied
     }
 
     /// Tab accept for the greeting ghost. Returns true when it handled Tab.

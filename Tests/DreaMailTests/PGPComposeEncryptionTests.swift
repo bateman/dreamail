@@ -517,6 +517,18 @@ final class PGPComposeEncryptionTests: XCTestCase {
         // Polish and its ⌥H live inside the gated Help me write block.
         let gate = try XCTUnwrap(compose.range(of: "// Help me write (A2), off with Encrypt on"))
         XCTAssertTrue(compose[gate.upperBound...].prefix(400).contains("PolishChip { helpMeWrite(.polish) }"))
+        // Writing suggestions (A3): the body editor's only source, gated.
+        XCTAssertEqual(compose.components(separatedBy: "inlineSuggestions:").count - 1, 1)
+        let inline = try XCTUnwrap(compose.range(of: "private var inlineSuggestionSource: InlineSuggestionSource {"))
+        let gateText = compose[inline.upperBound...].prefix(400)
+        XCTAssertTrue(gateText.contains("isAvailable: {"), "read when used, not a snapshot")
+        // Checked again after the earlier messages are read, before the request.
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        let read = try XCTUnwrap(editor.range(of: "let context = await source.context()"))
+        XCTAssertTrue(editor[read.upperBound...].prefix(200).contains(
+            "guard self.suggestionSource?.isAvailable() == true else { return nil }"))
+        XCTAssertTrue(gateText.contains(
+            "encrypting: encryptsOutgoing || holdsPlaintextForPGPDefault\n                        || encryptedOriginal || holdsDecryptedContent"))
     }
 
     /// An encrypted queued message never comes back into compose in a
