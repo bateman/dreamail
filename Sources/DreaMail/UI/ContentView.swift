@@ -2617,7 +2617,9 @@ struct SearchResultsPanel: View {
     /// Contacts shown in the panel: matches while typing, top senders when the
     /// query is empty (so `/` opens a full panel immediately).
     private var shownContacts: [MailStore.Contact] {
-        trimmedSearch.isEmpty ? Array(store.contacts.prefix(3)) : contactPreview
+        trimmedSearch.isEmpty
+            ? Array((store.activeAccountId.map { store.contactsByAccount[$0] ?? [] } ?? store.contacts).prefix(3))
+            : contactPreview
     }
 
     private var rows: [Row] {
@@ -2698,9 +2700,11 @@ struct SearchResultsPanel: View {
         }
         // Contact mining can finish after the panel opened with a typed query;
         // re-filter so matches aren't stuck empty until the next keystroke.
+        // An account switch with the panel open re-scopes contacts and threads.
+        .onChange(of: store.activeAccountId) { refreshThreadPreview() }
         .onChange(of: store.contacts) {
             guard !trimmedSearch.isEmpty else { return }
-            contactPreview = store.contactSuggestions(for: trimmedSearch)
+            contactPreview = store.contactSuggestions(for: trimmedSearch, accountId: store.activeAccountId)
         }
         // The empty-query "latest threads" must track the list (it can reload
         // right after ✕ clears a committed search, in either observer order).
@@ -2890,7 +2894,7 @@ struct SearchResultsPanel: View {
         // Contacts: in-memory, update immediately once per keystroke (not in
         // `body`). Threads: debounce, then FTS off the main thread. Keep the
         // previous thread rows until the new ones arrive (no flicker).
-        contactPreview = store.contactSuggestions(for: q)
+        contactPreview = store.contactSuggestions(for: q, accountId: store.activeAccountId)
         // Short queries skip FTS (too broad); clear stale multi-char results.
         if q.count < ThreadTypeahead.minimumQueryLength {
             threadPreview = []

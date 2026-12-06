@@ -529,4 +529,23 @@ final class PeopleContactsTests: XCTestCase {
             XCTAssertEqual(error as? ContactsError, expected, file: file, line: line)
         }
     }
+
+    func testSuggestionsStayInTheAccountInView() {
+        let saved = [PeopleContact(name: "Pia", email: "pia@example.com", source: .saved, starred: false, accountId: "p"),
+                     PeopleContact(name: "Walt", email: "walt@example.com", source: .saved, starred: false, accountId: "w")]
+        let other = [PeopleContact(name: "Olga", email: "olga@example.com", source: .other, starred: false, accountId: "w")]
+        let personalMined = [ContactMiner.Contact(name: "Mia", email: "mia@example.com", weight: 1)]
+        func emails(_ account: String?, mined: [ContactMiner.Contact]) -> Set<String> {
+            Set(ContactSuggestions.suggestions(saved: saved, mined: mined, other: other, matching: "example",
+                                               accountId: account).map(\.email))
+        }
+        XCTAssertEqual(emails("p", mined: personalMined), ["pia@example.com", "mia@example.com"])
+        XCTAssertEqual(Set(ContactSuggestions.suggestions(saved: saved, mined: [], other: other, matching: "walt",
+                                                          accountId: "p").map(\.email)), [],
+                       "a name match must not skip the account filter")
+        XCTAssertEqual(Set(ContactSuggestions.suggestions(saved: saved, mined: [], other: other, matching: "olga",
+                                                          accountId: "p").map(\.email)), [])
+        XCTAssertEqual(emails(nil, mined: personalMined),
+                       ["pia@example.com", "walt@example.com", "olga@example.com", "mia@example.com"])
+    }
 }

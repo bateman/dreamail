@@ -500,4 +500,18 @@ final class ContactMinerTests: XCTestCase {
             into: &weights, excluding: [])
         XCTAssertEqual(Set(weights.keys), ["dana@example.com"])
     }
+
+    func testRankingKeepsEachAccountsContactsApart() {
+        var personal: ContactMiner.WeightMap = [:]
+        var work: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(messages: [msg(rowid: 1, from: "Ann <ann@x.com>")], into: &personal, excluding: [])
+        ContactMiner.merge(messages: [msg(rowid: 2, from: "Bob <bob@x.com>"), msg(rowid: 3, from: "Ann <ann@x.com>")],
+                           into: &work, excluding: [])
+        let ranking = ContactMiner.ranking(from: ["p": personal, "w": work])
+        XCTAssertEqual(ranking.byAccount["p"]?.map(\.email), ["ann@x.com"])
+        XCTAssertEqual(Set(ranking.byAccount["w"]?.map(\.email) ?? []), ["ann@x.com", "bob@x.com"])
+        XCTAssertEqual(ranking.all.first?.email, "ann@x.com")
+        XCTAssertEqual(ranking.all.first?.weight, 2, "the unified list sums the accounts")
+        XCTAssertEqual(Set(ranking.all.map(\.email)), ["ann@x.com", "bob@x.com"])
+    }
 }
