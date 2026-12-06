@@ -95,9 +95,10 @@ The Calendar side panel's UI job (*UI tests with Google Calendar on*,
 `make ui-test UI_CALENDAR=1`) runs on the same image, on every event. So
 does the Google Chat panel's (*UI tests with Google Chat on*,
 `make ui-test UI_CHAT=1`, classes in `Tests/DreaMailUITests/ChatSwitch/`),
-and the AI features' (*UI tests with AI on*, `make ui-test UI_AI=1`,
-classes in `Tests/DreaMailUITests/AISwitch/`, answered by the UI-test
-build's fake model, `DemoLLM`, never the network).
+and the same job runs the AI features' classes in
+`Tests/DreaMailUITests/AISwitch/` (`UI_CHAT=1` also builds with
+`DREAMAIL_AI_FEATURES=YES`; the UI-test build answers with its fake model,
+`DemoLLM`, never the network).
 
 ## Code layout
 

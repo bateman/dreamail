@@ -6,7 +6,10 @@ import SwiftUI
 struct HelpMeWriteBar: View {
     @Binding var prompt: String
     var focused: FocusState<Bool>.Binding
+    /// Undo / Redo shown: a version exists.
     let hasVersion: Bool
+    /// Refine offered: a version exists and the body has text.
+    let canRefine: Bool
     let canUndo: Bool
     let canRedo: Bool
     let working: Bool
@@ -23,14 +26,14 @@ struct HelpMeWriteBar: View {
 
     private func submit() {
         guard !working else { return }
-        if !hasVersion { create() } else if hasPrompt { refine(nil) }
+        if !canRefine { create() } else if hasPrompt { refine(nil) }
     }
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "sparkles").foregroundStyle(.accentForeground)
                 .accessibilityHidden(true)
-            TextField(hasVersion ? "Refine: say what to change" : "Help me write", text: $prompt)
+            TextField(canRefine ? "Refine: say what to change" : "Help me write", text: $prompt)
                 .textFieldStyle(.plain)
                 .focused(focused)
                 .onSubmit(submit)
@@ -41,7 +44,7 @@ struct HelpMeWriteBar: View {
                 Button("Stop", action: stop)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("compose.helpMeWrite.stop")
-            } else if hasVersion {
+            } else if canRefine {
                 if hasPrompt {
                     Button("Refine") { refine(nil) }
                         .buttonStyle(.plain)

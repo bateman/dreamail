@@ -4553,25 +4553,26 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// The newest messages `accountId` sent to any of `recipients` (To or
-    /// Cc), bodies hydrated: Help me write reads their language and
-    /// register (owner's decision 5).
-    func sentMessages(accountId: String, to recipients: [String], limit: Int = 3) -> [Message] {
-        let addresses = Array(Set(recipients.map {
-            MessageParser.emailAddress($0).lowercased()
-        }.filter { $0.contains("@") })).sorted()
+    /// The newest messages `accountId` sent to any of `recipients` (whole
+    /// To or Cc addresses), bodies hydrated, never an encrypted one: Help me
+    /// write reads their language and register (owner's decision 5).
+    func sentMessages(accountId: String, to recipients: [String], limit: Int = 3) async -> [Message] {
+        let addresses = HelpMeWrite.addresses(recipients)
         guard !addresses.isEmpty, limit > 0 else { return [] }
-        let match = addresses.map { _ in "instr(lower(toHeader || ' ' || ccHeader), ?) > 0" }
+        let sorted = addresses.sorted()
+        // A cheap substring prefilter; isStyleSample then matches whole addresses.
+        let match = sorted.map { _ in "instr(lower(toHeader || ' ' || ccHeader), ?) > 0" }
             .joined(separator: " OR ")
-        return (try? db.read { db in
-            let sent = try Message
+        return (try? await db.read { db in
+            let candidates = try Message
                 .filter(Column("accountId") == accountId)
-                .filter(sql: "(' ' || labelIds || ' ') LIKE '% SENT %' AND (\(match))",
-                        arguments: StatementArguments(addresses))
+                .filter(sql: "(' ' || labelIds || ' ') LIKE '% SENT %' AND IFNULL(isEncrypted, 0) = 0 AND (\(match))",
+                        arguments: StatementArguments(sorted))
                 .order(Column("date").desc)
-                .limit(limit)
+                .limit(limit * 10)
                 .fetchAll(db)
-            return try Self.hydrateBodies(sent, db: db)
+            let kept = candidates.filter { HelpMeWrite.isStyleSample($0, to: addresses) }.prefix(limit)
+            return try Self.hydrateBodies(Array(kept), db: db)
         }) ?? []
     }
 
