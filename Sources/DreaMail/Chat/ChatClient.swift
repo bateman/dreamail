@@ -239,6 +239,9 @@ struct GChatUser: Decodable, Equatable, Sendable {
     let displayName: String?
     /// "HUMAN" | "BOT".
     let type: String?
+    /// With user authentication, only in a message's `sender`, annotations
+    /// and memberships, for people who share a space or have prior affinity.
+    var avatarUrl: String? = nil
 }
 
 struct GChatMembership: Decodable, Sendable {
