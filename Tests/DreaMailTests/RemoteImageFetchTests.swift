@@ -248,7 +248,7 @@ final class RemoteImageFetchTests: XCTestCase {
         defer { session.finishTasksAndInvalidate() }
         let transport = RemoteImageTransport.streaming(session: session, resolve: Self.publicResolver)
         let (data, _) = try await transport.fetch(RemoteImageFetchPolicy.request(for: URL(string: url)!),
-                                                  RemoteImageFetchPolicy.maxImageBytes)
+                                                  RemoteImageFetchPolicy.maxImageBytes, false)
         XCTAssertEqual(data.count, RemoteImageFetchPolicy.maxImageBytes + 1)
     }
 
@@ -304,7 +304,7 @@ final class RemoteImageFetchTests: XCTestCase {
         let urls = (0..<10).map { "https://img.example.com/\($0).png" }
         let png = Self.image()
         let probe = ConcurrencyProbe()
-        let transport = RemoteImageTransport(fetch: { request, _ in
+        let transport = RemoteImageTransport(fetch: { request, _, _ in
             probe.enter()
             try await Task.sleep(nanoseconds: 20_000_000)
             probe.leave()
@@ -321,7 +321,7 @@ final class RemoteImageFetchTests: XCTestCase {
         let urls = (0..<20).map { "https://img.example.com/\($0).png" }
         let png = Self.image(width: 64, height: 64)
         let counter = ConcurrencyProbe()
-        let transport = RemoteImageTransport(fetch: { request, _ in
+        let transport = RemoteImageTransport(fetch: { request, _, _ in
             counter.enter()
             return (png, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                          headerFields: ["Content-Type": "image/png"])!)

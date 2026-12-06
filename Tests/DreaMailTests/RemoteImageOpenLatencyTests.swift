@@ -806,7 +806,7 @@ final class RemoteImageOpenLatencyTests: XCTestCase {
         XCTAssertNil(pane.checks["m"])
 
         let calls = Counter()
-        let transport = RemoteImageTransport(fetch: { request, _ in
+        let transport = RemoteImageTransport(fetch: { request, _, _ in
             calls.increment()
             return (Data(), HTTPURLResponse(url: request.url!, statusCode: 404,
                                             httpVersion: nil, headerFields: [:])!)
@@ -842,7 +842,7 @@ final class RemoteImageOpenLatencyTests: XCTestCase {
         let store = RemoteImageStore(db: pool, flushDelayNanoseconds: 1_000_000)
 
         let started = Counter()
-        let transport = RemoteImageTransport(fetch: { _, _ in
+        let transport = RemoteImageTransport(fetch: { _, _, _ in
             started.increment()
             try await Task.sleep(nanoseconds: 120_000_000_000)
             throw URLError(.timedOut)

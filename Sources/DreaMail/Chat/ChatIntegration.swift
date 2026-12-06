@@ -44,6 +44,8 @@ final class ChatIntegration {
         var deleteRefreshToken: @Sendable (_ accountId: String) -> OSStatus
         /// GIFs' hosts, under the remote-image rules (DEC-144).
         var gifTransport: RemoteImageTransport = .live
+        /// Linked web pages and their images, under the same rules (DEC-147).
+        var linkTransport: RemoteImageTransport = .live
         /// People's photos: the account photo's own session (no token, no
         /// cookies, no redirects).
         var avatarTransport: AccountPhotoTransport = .live
@@ -108,6 +110,8 @@ final class ChatIntegration {
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
     @ObservationIgnored var avatarsLoaded = false
+    /// Link previews being fetched, by "account|url": each once at a time.
+    @ObservationIgnored var linkPreviewsLoading: Set<String> = []
     @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
 
