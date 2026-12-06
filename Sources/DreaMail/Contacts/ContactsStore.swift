@@ -101,7 +101,8 @@ enum ContactsStore {
     static func contacts(_ db: Database) throws -> [PeopleContact] {
         try ContactRecord.fetchAll(db).flatMap { row in
             row.addresses.split(separator: "\n").map {
-                PeopleContact(name: row.name, email: String($0), source: row.source, starred: row.starred)
+                PeopleContact(name: row.name, email: String($0), source: row.source, starred: row.starred,
+                              accountId: row.accountId)
             }
         }
     }

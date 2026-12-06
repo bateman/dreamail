@@ -565,6 +565,10 @@ struct ContentView: View {
         // overlay below draws above it.
         .overlay(alignment: .bottomTrailing) {
             if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
+            if ContactsPanelShell.shared.panelShown { contactsPanel }
+        }
+        .onChange(of: ChatShell.shared.panelShown) { _, shown in
+            if shown { ContactsPanelShell.shared.panelShown = false }
         }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
@@ -1087,6 +1091,31 @@ struct ContentView: View {
                    value: presentation)
     }
 
+    /// The collapsed Chat or Contacts bar's click: makes room by minimizing
+    /// a floating compose card; when nothing is left to free, `fallback`
+    /// (Chat: full screen beside it).
+    private func makeRoomForPanel(fallback: () -> Void = {}) {
+        if let request = store.composeRequest, !store.composeFinishing, !store.composeMinimized,
+           ComposePlacement.resolvedPresentation(request.presentation,
+                                                 paneHeight: readingPaneFrame.height) == .floating {
+            store.composeFullScreen = false
+            store.composeMode = .minimized
+        } else {
+            fallback()
+        }
+    }
+
+    /// The Contacts card, in the Chat card's place (never both at once).
+    private var contactsPanel: some View {
+        let host = CGSize(width: max(0, composeHostFrame.width - calendarComposeInset),
+                          height: composeHostFrame.height)
+        let frame = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: composeSpan)
+        return ContactsPanelView(shell: .shared, frame: frame, onExpand: { makeRoomForPanel() })
+            .padding(.bottom, frame.bottom)
+            .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
     /// The Chat card, placed by `ChatPanelLayout` left of the compose card.
     /// Its collapsed bar opens it again by minimizing the compose card.
     private var chatPanel: some View {
@@ -1097,16 +1126,7 @@ struct ContentView: View {
         let frame = ChatPanelLayout.frame(host: host, fullScreen: shell.fullScreen,
                                           composeSpan: composeSpan)
         return ChatPanelView(shell: shell, frame: frame, onExpand: {
-            // Make room by minimizing a floating compose card; when nothing
-            // is left to free, open Chat full screen beside it.
-            if let request = store.composeRequest, !store.composeFinishing, !store.composeMinimized,
-               ComposePlacement.resolvedPresentation(request.presentation,
-                                                     paneHeight: readingPaneFrame.height) == .floating {
-                store.composeFullScreen = false
-                store.composeMode = .minimized
-            } else {
-                shell.fullScreen = true
-            }
+            makeRoomForPanel { shell.fullScreen = true }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1463,6 +1483,8 @@ private extension ContentView {
                     return nil
                 }
             }
+            // Esc in the Contacts panel clears its search, then closes it.
+            if event.keyCode == 53, ContactsPanelShell.shared.escape() { return nil }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {
