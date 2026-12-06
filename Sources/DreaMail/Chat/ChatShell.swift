@@ -280,8 +280,14 @@ final class ChatShell {
     static let shared: ChatShell = {
         // Copies of files attached in a previous run.
         ChatUpload.sweep()
-        return ChatShell(demo: DemoSeed.isActive, integration: DemoSeed.isActive ? nil : .shared)
+        let shell = ChatShell(demo: DemoSeed.isActive, integration: DemoSeed.isActive ? nil : .shared)
+        shell.contactPhotos = DemoSeed.isActive ? ContactsDemo.integration.photos : ContactsIntegration.shared.photos
+        return shell
     }()
+
+    /// Where a person without a Chat photo finds one: their Google
+    /// contact's (DEC-161). Nil in tests.
+    @ObservationIgnored var contactPhotos: ContactPhotos?
 
     var panelShown = false {
         didSet {
@@ -533,11 +539,12 @@ final class ChatShell {
 
     func space(_ id: String) -> ChatSpaceItem? { spaces.first { $0.id == id } }
 
-    /// A person's stored photo (the demo's drawn ones); nil: initials.
+    /// A person's stored photo (the demo's drawn ones), else their Google
+    /// contact's (DEC-161); nil: initials.
     func avatar(accountId: String, user: String?) -> NSImage? {
         guard let user else { return nil }
         let key = accountId + "|" + user
-        return integration.map { $0.avatars[key] } ?? demoAvatars[key]
+        return (integration.map { $0.avatars[key] } ?? demoAvatars[key]) ?? contactPhotos?.photo(chatUser: user)
     }
 
     func toggle() { panelShown.toggle() }

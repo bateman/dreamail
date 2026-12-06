@@ -2468,7 +2468,8 @@ struct MessageCard: View {
         return MessageRowDate.text(message.date, style: style, now: now)
     }
 
-    /// The account's photo for the user's own mail, else an initial disc.
+    /// The account's photo for the user's own mail, else the sender's
+    /// contact photo, else an initial disc.
     @ViewBuilder
     private var senderAvatar: some View {
         let choice = MessageAvatar.resolve(
@@ -2491,8 +2492,23 @@ struct MessageCard: View {
                               photo: store.accountPhotos[accountId],
                               decorative: true)
         case .initial(let name, let key):
+            // A contact's Google photo (DEC-161), only for a From that
+            // passed DMARC for its own domain.
+            let email = MessageParser.emailAddress(message.fromHeader)
+            let domain = message.senderAuthDomain ?? store.senderAuthDomains[message.id]
+            let hasContact = store.peopleContacts.photos.hasSource(email: email)
             AccountAvatarView(name: name, key: key, size: metrics.avatarSize,
+                              photo: MessageAvatar.contactPhotoAllowed(
+                                  senderEmail: email, senderAuth: message.senderAuth,
+                                  authenticatedDomain: domain)
+                                  ? store.peopleContacts.photos.photo(email: email) : nil,
                               decorative: true)
+                .task(id: "\(message.id)|\(hasContact)") {
+                    guard MessageAvatar.needsSenderAuthDomain(
+                        senderAuth: message.senderAuth, authenticatedDomain: domain,
+                        senderHasContactPhoto: hasContact) else { return }
+                    await store.backfillSenderAuthDomain(message)
+                }
         }
     }
 

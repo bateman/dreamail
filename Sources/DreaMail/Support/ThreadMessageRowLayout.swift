@@ -145,7 +145,8 @@ enum MessageRowDate {
 /// borrow the user's photo. Own mail shows the message's account's stored
 /// Google photo when there is one, else that account's initial disc.
 /// Everyone else gets an initial disc in a stable colour keyed by their
-/// address. No photo is ever fetched for other senders.
+/// address, which the row replaces with their Google Contacts photo when
+/// one is cached (DEC-161, contacts only: nothing is looked up for others).
 enum MessageAvatar: Equatable {
     /// The stored profile photo of this account.
     case accountPhoto(accountId: String)
@@ -200,5 +201,26 @@ enum MessageAvatar: Equatable {
                             key: account)
         }
         return .initial(name: shownName, key: email.isEmpty ? shownName : email)
+    }
+
+    /// Whether `senderEmail` may show its contact's photo (DEC-161): only
+    /// on an aligned DMARC pass for that address's own domain, so a forged
+    /// or second From address never borrows a known face. Fails closed:
+    /// no verdict, or a row from before v99, shows initials.
+    static func contactPhotoAllowed(senderEmail: String, senderAuth: Bool?,
+                                    authenticatedDomain: String?) -> Bool {
+        guard senderAuth == true, let authenticatedDomain, !authenticatedDomain.isEmpty,
+              let at = senderEmail.lastIndex(of: "@") else { return false }
+        let domain = senderEmail[senderEmail.index(after: at)...]
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        return domain == authenticatedDomain.lowercased()
+    }
+
+    /// A message cached before v99 has its DMARC pass but not the domain
+    /// it vouched for: worth one metadata read only when it passed and its
+    /// sender has a contact photo to show (`MailStore.backfillSenderAuthDomain`).
+    static func needsSenderAuthDomain(senderAuth: Bool?, authenticatedDomain: String?,
+                                      senderHasContactPhoto: Bool) -> Bool {
+        senderAuth == true && authenticatedDomain == nil && senderHasContactPhoto
     }
 }
