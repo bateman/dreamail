@@ -13,7 +13,13 @@ struct GPerson: Decodable, Sendable {
     /// Saved contacts only: the "starred" system group marks a favourite.
     let memberships: [Membership]?
 
-    struct Metadata: Decodable, Sendable { let deleted: Bool? }
+    struct Metadata: Decodable, Sendable {
+        let deleted: Bool?
+        /// Where the person comes from; a `PROFILE` source carries the
+        /// Google account id, the id Chat names the person by (`users/{id}`).
+        var sources: [Source]? = nil
+        struct Source: Decodable, Sendable { let type: String?; let id: String? }
+    }
     struct Name: Decodable, Sendable { let displayName: String? }
     struct Email: Decodable, Sendable { let value: String? }
     struct Photo: Decodable, Sendable {
@@ -45,6 +51,8 @@ struct PeopleEntry: Equatable, Sendable {
     var addresses: [String]
     var photoURL: String?
     var starred: Bool
+    /// The Google account id of a contact with a Google profile.
+    var profileId: String? = nil
 }
 
 /// What one sync of one source brought back.
@@ -193,8 +201,10 @@ enum PeopleClient {
         let starred = (person.memberships ?? []).contains {
             $0.contactGroupMembership?.contactGroupResourceName == "contactGroups/starred"
         }
+        let profileId = (person.metadata?.sources ?? []).first { $0.type == "PROFILE" }?.id
+            .flatMap { $0.count <= 64 && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? $0 : nil }
         return .keep(PeopleEntry(resourceName: resourceName,
                                  name: ContactMiner.isUsableDisplayName(name, email: addresses[0]) ? name : "",
-                                 addresses: addresses, photoURL: photo, starred: starred))
+                                 addresses: addresses, photoURL: photo, starred: starred, profileId: profileId))
     }
 }

@@ -76,6 +76,10 @@ final class MailStore {
     /// Each account's own Google profile photo, decoded from the database
     /// (`loadAccountPhotos`). Missing: the initial disc is drawn.
     var accountPhotos: [String: NSImage] = [:]
+    /// DMARC-pass domains read again for messages cached before v99, by
+    /// message id (`backfillSenderAuthDomain`, DEC-161).
+    var senderAuthDomains: [String: String] = [:]
+    @ObservationIgnored var senderAuthBackfills: Set<String> = []
     @ObservationIgnored var accountPhotoData: [String: Data] = [:]
     @ObservationIgnored var loadedPhotoAccountIds: Set<String> = []
     @ObservationIgnored var photoRefreshTasks: [String: AccountPhotoRefreshHandle] = [:]
@@ -4528,7 +4532,7 @@ struct ComposeRequest: Identifiable {
                                bccHeader, subject, date, snippet,
                                '' AS bodyText, NULL AS bodyHTML,
                                messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                               senderAuth, replyToHeader, isEncrypted, isPGPMIME
+                               senderAuth, senderAuthDomain, replyToHeader, isEncrypted, isPGPMIME
                         FROM message
                         WHERE threadId = ?
                         ORDER BY date

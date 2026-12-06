@@ -11,7 +11,29 @@ enum ContactsDemo {
     static let saved: [(id: String, name: String, email: String, starred: Bool)] = [
         ("c1", "Sam Saved", "sam.saved@example.com", true),
         ("c2", "Robin Contact", "robin.contact@example.com", false),
+        ("c3", "Sam Taylor", "sam@example.com", false),
+        ("c4", "Dee Example", "dee@example.com", false),
     ]
+    /// Who has a photo (DEC-161), by id, drawn here and served by
+    /// `photoTransport`; Robin and the others show initials. Dee's Google
+    /// profile is Chat's `users/demoDee`, who has no Chat photo: hers comes
+    /// from Contacts.
+    static let photos: [String: (CGFloat, CGFloat, CGFloat)] = [
+        "c1": (0.20, 0.60, 0.30), "c3": (0.80, 0.45, 0.10), "c4": (0.55, 0.35, 0.20), "o1": (0.30, 0.45, 0.80),
+    ]
+    static let profiles = ["c4": "demoDee"]
+    static let photoHost = "https://lh3.googleusercontent.com/demo-contact-"
+
+    /// The demo's photo host, in memory: never the network.
+    static let photoTransport = AccountPhotoTransport { request, _ in
+        guard let url = request.url, url.absoluteString.hasPrefix(photoHost),
+              let color = photos[String(url.absoluteString.dropFirst(photoHost.count))],
+              let png = ChatDemo.portrait(color) else {
+            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!)
+        }
+        return (png, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                     headerFields: ["Content-Type": "image/png"])!)
+    }
     static let other: [(id: String, name: String, email: String)] = [
         ("o1", "Olive Other", "olive.other@example.com"),
         ("o2", "", "noreply.other@example.com"),
@@ -34,7 +56,8 @@ enum ContactsDemo {
             send: { try reply($0) },
             readRefreshToken: { _ in .value("demo") },
             refresh: { _ in ("demo", 3_600) },
-            deleteRefreshToken: { _ in errSecSuccess }))
+            deleteRefreshToken: { _ in errSecSuccess },
+            photoTransport: photoTransport))
     }
 
     /// The schema in memory, with the demo account connected.
@@ -57,12 +80,12 @@ enum ContactsDemo {
         let key: String
         if url.path.hasSuffix("/people/me/connections") {
             key = "connections"
-            people = saved.map { person(resource: "people/\($0.id)", name: $0.name, email: $0.email,
+            people = saved.map { person(id: $0.id, resource: "people/\($0.id)", name: $0.name, email: $0.email,
                                         starred: $0.starred) }
         } else if url.path.hasSuffix("/otherContacts") {
             key = "otherContacts"
-            people = other.map { person(resource: "otherContacts/\($0.id)", name: $0.name, email: $0.email,
-                                        starred: false) }
+            people = other.map { person(id: $0.id, resource: "otherContacts/\($0.id)", name: $0.name,
+                                        email: $0.email, starred: false) }
         } else {
             return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!)
         }
@@ -70,8 +93,11 @@ enum ContactsDemo {
         return (body, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
     }
 
-    private static func person(resource: String, name: String, email: String, starred: Bool) -> [String: Any] {
+    private static func person(id: String, resource: String, name: String, email: String,
+                               starred: Bool) -> [String: Any] {
         var person: [String: Any] = ["resourceName": resource, "emailAddresses": [["value": email]]]
+        if photos[id] != nil { person["photos"] = [["url": photoHost + id]] }
+        if let profile = profiles[id] { person["metadata"] = ["sources": [["type": "PROFILE", "id": profile]]] }
         if !name.isEmpty { person["names"] = [["displayName": name]] }
         if starred {
             person["memberships"] = [["contactGroupMembership": ["contactGroupResourceName": "contactGroups/starred"]]]

@@ -889,7 +889,7 @@ actor ThreadDetailRepository {
                        bccHeader, subject, date, snippet,
                        '' AS bodyText, NULL AS bodyHTML,
                        messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                       senderAuth, replyToHeader, deliveredTo, isEncrypted, isPGPMIME,
+                       senderAuth, senderAuthDomain, replyToHeader, deliveredTo, isEncrypted, isPGPMIME,
                        listUnsubscribe, listUnsubscribePost, precedence,
                        reactionEmoji, reactionTo
                 FROM message

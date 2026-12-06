@@ -30,6 +30,9 @@ struct ContactRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Se
     var addresses: String
     var photoURL: String?
     var starred: Bool
+    /// v99: the Google account id of a contact with a Google profile, the
+    /// id Chat names the person by (DEC-161).
+    var profileId: String?
 }
 
 enum ContactsStore {
@@ -88,7 +91,8 @@ enum ContactsStore {
         for entry in outcome.upserts {
             try ContactRecord(accountId: accountId, resourceName: entry.resourceName, source: source,
                               name: entry.name, addresses: entry.addresses.joined(separator: "\n"),
-                              photoURL: entry.photoURL, starred: entry.starred).save(db)
+                              photoURL: entry.photoURL, starred: entry.starred,
+                              profileId: entry.profileId).save(db)
         }
         switch source {
         case .saved: account.savedSyncToken = outcome.nextSyncToken
@@ -112,6 +116,7 @@ enum ContactsStore {
     /// Disconnect and account removal: the account's row, and through it
     /// every contact.
     static func forget(_ db: Database, accountId: String) throws {
+        // Photos (`contactPhoto`) cascade with each contact.
         try db.execute(sql: "DELETE FROM contact WHERE accountId = ?", arguments: [accountId])
         try db.execute(sql: "DELETE FROM contactAccount WHERE accountId = ?", arguments: [accountId])
     }

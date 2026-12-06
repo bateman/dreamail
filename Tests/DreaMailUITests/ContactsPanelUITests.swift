@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The Contacts panel (K3): the rail button above the gear, the panel with
@@ -73,6 +74,45 @@ final class ContactsPanelUITests: XCTestCase {
         let chip = element(app, "addressChip.To.robin.contact@example.com")
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "compose opened with the address in To")
         attachScreenshot(app, "contacts-panel-compose")
+    }
+
+    /// DEC-161: contacts' Google photos in the panel and beside their mail
+    /// in the conversation (Sam Saved and Sam Taylor have one in
+    /// `ContactsDemo`), initials for the others.
+    func testContactPhotosInThePanelAndTheConversation() {
+        let app = launch()
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        let sam = element(app, "contactsPanel.row.sam.saved@example.com")
+        XCTAssertTrue(sam.waitForExistence(timeout: 10))
+        XCTAssertTrue(UITestWait.until { self.headPixels(sam) > 20 }, "Sam Saved's photo in the panel")
+        attachScreenshot(app, "contacts-panel-photos")
+        element(app, "contactsPanel.close").click()
+        XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "the panel closed")
+
+        let row = app.descendants(matching: .any).matching(identifier: "threadRow.you@example.com:t11").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.waitForExistence(timeout: 5))
+        let message = element(app, "messageRowFrame")
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(UITestWait.until { self.headPixels(message) > 20 },
+                      "Sam Taylor's photo beside his messages")
+        attachScreenshot(app, "conversation-contact-photo")
+    }
+
+    /// Pixels of the demo portraits' head (`ChatDemo.portrait`): a pale,
+    /// warm, barely saturated color no initial disc has.
+    private func headPixels(_ element: XCUIElement) -> Int {
+        guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
+        var count = 0
+        for x in stride(from: 0, to: rep.pixelsWide, by: 1) {
+            for y in 0..<rep.pixelsHigh {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if (0.04...0.14).contains(c.hueComponent), (0.08...0.22).contains(c.saturationComponent),
+                   c.brightnessComponent > 0.9 { count += 1 }
+            }
+        }
+        return count
     }
 
     func testEscClearsTheSearchThenClosesThePanel() {
