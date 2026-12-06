@@ -276,12 +276,19 @@ final class ChatIntegration {
                  open.map { try ChatStore.mentionMembers(db, accountId: $0.accountId, space: $0.space) })
         }
         guard let read else { return }
-        spaces = read.0.filter { connected.contains($0.accountId) }
-        polledAt = Dictionary(read.1.compactMap { row in row.polledAt.map { (row.accountId, $0) } },
-                              uniquingKeysWith: { a, _ in a })
+        // Set only when changed: the open conversation is read every 3 s,
+        // and a read that changed nothing must not redraw the panel.
+        let listed = read.0.filter { connected.contains($0.accountId) }
+        if spaces != listed { spaces = listed }
+        let polled = Dictionary(read.1.compactMap { row in row.polledAt.map { (row.accountId, $0) } },
+                                uniquingKeysWith: { a, _ in a })
+        if polledAt != polled { polledAt = polled }
         if let open, let list = read.2, openKey.map({ $0 == open }) == true {
-            messages = [open.accountId + "|" + open.space: list]
-            members = [open.accountId + "|" + open.space: read.3 ?? []]
+            let key = open.accountId + "|" + open.space
+            let shown = [key: list]
+            if messages != shown { messages = shown }
+            let people = [key: read.3 ?? []]
+            if members != people { members = people }
         }
         if !avatarsLoaded { await loadAvatars() }
     }
@@ -331,6 +338,11 @@ final class ChatIntegration {
             _ = await Task.detached(priority: .utility) { AttachmentCache.removeChat(accountId: accountId) }.value
             await reload()
         case .http(let code, _)? where code >= 500:
+            skipRound(accountId)
+        case .http(let code, _)? where code >= 400:
+            // A request Google keeps refusing (400, 409…): named, and backed
+            // off, not sent again every 3 s.
+            failures[accountId] = Self.message(for: error)
             skipRound(accountId)
         default:
             if error is CancellationError { break }

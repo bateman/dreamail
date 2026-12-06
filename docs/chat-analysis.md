@@ -498,7 +498,7 @@ Per account with Chat connected:
 
 | State | What is polled | Every |
 |---|---|---|
-| Chat panel open, app frontmost | The open conversation: `messages.list` with `createTime > newest cached` | 10 s |
+| Chat panel open, app frontmost, window visible | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
 | same | `spaces.list` (all pages), then read state and new messages for spaces whose `lastActiveTime` moved | 30 s |
 | App frontmost, Chat not on screen | `spaces.list` and changed spaces | 60 s (`PollCadence.active`) |
 | App in background | same | 180 s (`PollCadence.background`) |
@@ -508,12 +508,12 @@ Per account with Chat connected:
 - Each interval varies by ±25 %, as Calendar does.
 - Opening Chat, waking the Mac and the app becoming active each poll at
   once.
-- **Cost, Chat on screen:** about 6 + 2 + 4k requests a minute per
-  account, with k = spaces changed per poll (read state and messages, two
+- **Cost, Chat on screen:** about 20 + 2 + 4k requests a minute per
+  account (DEC-152; 6 + 6 + 2 + 4k before), with k = spaces changed per poll (read state and messages, two
   polls a minute). That is far below 3,000 per
   project per minute for a few users, and below 15 reads per second per
   space. With 100 test users (the Testing cap) all on screen at once it is
-  about 1,000 a minute [A: worst case].
+  about 2,500 a minute [A: worst case].
 - **429, `RESOURCE_EXHAUSTED`, or 403 with a rate-limit reason:** the
   account's pause, truncated exponential backoff from 2 s up to 64 s with
   jitter, Retry-After if larger but capped at 15 minutes. The quota is per
@@ -982,7 +982,7 @@ https://support.google.com/mail/answer/7655718 (section 4).
 | The owner's personal project cannot configure the Chat app, so sending and mark-read are impossible (§1, item 2) | Part of C-129; same outcome as above (DEC-116) |
 | Restricted scope: weekly re-consent in Testing, verification before any public release | Same as Gmail today; stated in Settings' help text. No server, so no security assessment clause [A] |
 | Disconnect leaves the grant live at Google | Revoke when C-129 shows it is safe for Gmail; otherwise say so in Settings (section 14) |
-| Polling latency (up to 10 s on screen, about 4 min in background) feels slow next to Gmail's push | Cadence table 9.2; the owner can tighten it within quota; Events API rejected for cause (9.1) |
+| Polling latency (up to 3 s for the open conversation, 37 s for the list on screen, about 4 min in background) feels slow next to Gmail's push | Cadence table 9.2; the owner can tighten it within quota; Events API rejected for cause (9.1) |
 | Quota is per project, shared by all test users | At most 100 users; 9.2's worst case, counted per bucket (message reads, read-state reads), stays well below 3,000 each; backoff per account |
 | Unread disagreement with Google for thread replies | Stated limit (12); C-131; thread read state with threads |
 | Message text from others (links, look-alike text, bidi tricks) | Native rendering, link host shown, invisible characters stripped (11) |
@@ -1044,7 +1044,7 @@ Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
    accounts; ⌥⌘J. DEC-118. **Changed by the owner on 3 December 2026:**
    a Chat panel docked like the compose card replaces the Chat mode;
    the mail columns stay (10.2).
-4. **Polling:** 10 s open conversation and 30 s list with Chat on screen,
+4. **Polling:** 3 s open conversation (DEC-152) and 30 s list with Chat on screen,
    60 s app active, 180 s background, 300 s Low Power; per-account
    backoff up to 64 s. DEC-119.
 5. **Cache:** newest 200 messages per conversation, at most 30 days;

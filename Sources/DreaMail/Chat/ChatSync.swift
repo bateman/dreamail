@@ -3,11 +3,14 @@ import GRDB
 
 // MARK: - Cadence
 
-/// How often Chat is read (§9.2, DEC-119). Polling, not push: the Workspace
-/// Events API needs a Pub/Sub server (§9.1).
+/// How often Chat is read (§9.2, DEC-119, DEC-152). Polling, not push: the
+/// Workspace Events API needs a Pub/Sub server (§9.1).
 enum ChatPolling {
-    /// The open conversation, with the panel on screen and the app frontmost.
-    static let openConversation: TimeInterval = 10
+    /// The open conversation, with the panel on screen and the app
+    /// frontmost: one messages.list a tick, 20 a minute (DEC-152).
+    static let openConversation: TimeInterval = 3
+    /// The same in Low Power Mode, as before DEC-152.
+    static let openConversationLowPower: TimeInterval = 10
     /// The list, with the panel on screen and the app frontmost.
     static let panelList: TimeInterval = 30
     /// The retention rules run this often, network or not (§9.3).
@@ -25,6 +28,13 @@ enum ChatPolling {
         if lowPower { return PollCadence.lowPower }
         guard appActive else { return PollCadence.background }
         return panelShown ? panelList : PollCadence.active
+    }
+
+    /// The open conversation's period; nil while the panel is hidden or
+    /// the app is not frontmost: then only the list polls (`listInterval`).
+    static func openInterval(panelShown: Bool, appActive: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelShown, appActive else { return nil }
+        return lowPower ? openConversationLowPower : openConversation
     }
 
     /// `interval` ±25 % (`fraction` in −1…1, random in the app), as
@@ -150,14 +160,18 @@ extension ChatIntegration {
                                                           lowPower: ctx.lowPower)
                     nextList = now().addingTimeInterval(ChatPolling.jittered(period,
                                                                              fraction: .random(in: -1...1)))
-                    nextOpen = now().addingTimeInterval(ChatPolling.openConversation)
-                } else if let open = ctx.openSpace, ctx.panelShown, ctx.appActive, now() >= nextOpen {
+                    nextOpen = now().addingTimeInterval(ctx.lowPower ? ChatPolling.openConversationLowPower
+                                                                     : ChatPolling.openConversation)
+                } else if let open = ctx.openSpace,
+                          let period = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
+                                                                lowPower: ctx.lowPower),
+                          now() >= nextOpen {
                     await refreshOpen(open)
                     let after = context()
                     if after.openSpace == open, after.panelShown, after.appActive {
                         await markRead(open)
                     }
-                    nextOpen = now().addingTimeInterval(ChatPolling.openConversation)
+                    nextOpen = now().addingTimeInterval(period)
                 }
             }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -234,11 +248,14 @@ extension ChatIntegration {
         if isCurrent(accountId, started) { await reload() }
     }
 
-    /// The open conversation between list polls: its newest messages.
+    /// The open conversation between list polls: its newest messages, one
+    /// messages.list (new ones, edits, reactions and deletions of the last
+    /// 50). Not its read state: the panel marks it read, the list poll
+    /// reads it.
     func refreshOpen(_ key: ChatSpaceItem.Key) async {
         let accountId = key.accountId
         guard status(for: accountId) == .connected, !isPaused(accountId) else { return }
-        await read(key, pageSize: ChatClient.pollWindow)
+        await read(key, pageSize: ChatClient.pollWindow, readState: false)
     }
 
     /// Opening a conversation: its cached messages at once, then the whole
@@ -256,7 +273,7 @@ extension ChatIntegration {
         members = [:]
     }
 
-    private func read(_ key: ChatSpaceItem.Key, pageSize: Int) async {
+    private func read(_ key: ChatSpaceItem.Key, pageSize: Int, readState: Bool = true) async {
         let accountId = key.accountId
         let started = generation[accountId, default: 0]
         let tokens = tokenSource(accountId)
@@ -271,7 +288,7 @@ extension ChatIntegration {
             guard let account = found.0, let row = found.1, isCurrent(accountId, started) else { return }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
             try await refreshSpace(client, grant: grant, accountId: accountId, row: row, pageSize: pageSize,
-                                   userName: account.userName, started: started)
+                                   readState: readState, userName: account.userName, started: started)
         } catch {
             if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
         }
@@ -282,11 +299,12 @@ extension ChatIntegration {
     /// conversation being opened, for @mentions; daily), and
     /// with `pageSize` its newest messages. A 404: the space is gone.
     private func refreshSpace(_ client: ChatClient, grant: ChatGrant, accountId: String, row: ChatSpaceRecord,
-                              pageSize: Int?, userName: String?, started: Int) async throws {
+                              pageSize: Int?, readState: Bool = true, userName: String?,
+                              started: Int) async throws {
         let db = deps.database()
         let space = row.name
         do {
-            if grant.canReadReadState {
+            if readState, grant.canReadReadState {
                 let read = try await client.readState(space: space).flatMap(ChatClient.parseTime)
                 guard isCurrent(accountId, started) else { return }
                 try await db.write {
