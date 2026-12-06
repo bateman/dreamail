@@ -20,7 +20,7 @@ struct InlineSuggestionSource {
     /// Setting on, AI available, no encryption, no `/` picker. Read on
     /// every edit and again after the pause.
     var isAvailable: () -> Bool
-    var context: () -> InlineSuggestionContext
+    var context: @MainActor () async -> InlineSuggestionContext
 }
 
 /// Gmail Smart Compose-style writing suggestions (PR A3): after a pause at
@@ -91,7 +91,7 @@ enum InlineSuggestions {
     }
 
     static func context(subject: String, recipients: [String], original: Message?,
-                        ownerMessages: [Message]) -> InlineSuggestionContext {
+                        ownerSamples: [String]) -> InlineSuggestionContext {
         InlineSuggestionContext(
             subject: subject, recipients: recipients,
             quotedFrom: original?.fromHeader ?? "",
@@ -100,7 +100,7 @@ enum InlineSuggestions {
                     .prefix(quotedLimit))
             } ?? "",
             // `styleContext` trims and caps each one.
-            ownerSamples: ownerMessages.prefix(sampleCount).map(LLMPrompts.authoredText))
+            ownerSamples: Array(ownerSamples.prefix(sampleCount)))
     }
 
     static let liveFetch: InlineSuggestionController.Fetch = { prompt in
@@ -162,7 +162,7 @@ final class InlineSuggestionController {
     /// ends a word. `prompt` is asked after the pause, and nil means "not
     /// now" (setting off, encryption, greeting ghost showing, no focus).
     func inputChanged(text: String, caretUTF16: Int,
-                      prompt: @escaping @MainActor (String) -> String?) {
+                      prompt: @escaping @MainActor (String) async -> String?) {
         let input = Input(text: text, caret: caretUTF16)
         guard input != lastInput else { return }
         stop()
@@ -181,7 +181,7 @@ final class InlineSuggestionController {
                 return
             }
             if let until = self.pausedUntil, self.now() < until { return }
-            guard let request = prompt(prefix) else { return }
+            guard let request = await prompt(prefix), !Task.isCancelled else { return }
             do {
                 let text = InlineSuggestions.cleaned(try await self.fetch(request))
                 guard !Task.isCancelled else { return }

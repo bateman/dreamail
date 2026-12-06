@@ -249,7 +249,7 @@ class CheckWorkflowsTests(TempFiles):
         self.assertIn('actions/runs/$RUN_ID/cancel"', body)
         self.assertIn("RUN_ID: ${{ github.run_id }}", body)
         # The UI jobs do not wait for the unit job.
-        for job in ("ui-test", "ui-test-calendar", "ui-test-chat", "ui-test-ai"):
+        for job in ("ui-test", "ui-test-calendar", "ui-test-chat"):
             self.assertIn("    needs: changes\n", jobs[job], job)
         self.assertRegex(jobs["ci-result"], r"(?m)^    needs: \[.*\bstop-on-unit-failure\b.*\]$")
 
@@ -682,14 +682,17 @@ class UIShardsTests(TempFiles):
         self.write("AISwitch/Write.swift", "final class WriteUITests: XCTestCase {}\n")
         self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
         self.assertEqual(ui_shards.find_classes(root, switch=True, folder="AISwitch"), ["WriteUITests"])
+
+    def test_the_chat_job_runs_the_ai_classes_too(self):
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(ui_shards.check_calendar("", ["WriteUITests"], job="AI"), 1)
-        self.assertIn("WriteUITests is part of the AI UI job but ran no test", out.getvalue())
-
-    def test_repository_has_the_ai_classes(self):
-        self.assertIn("HelpMeWriteUITests", ui_shards.find_classes(switch=True, folder="AISwitch"))
+            self.assertEqual(ui_shards.main(["chat"]), 0)
+        flags = out.getvalue().split()
+        self.assertIn("-only-testing:DreaMailUITests/ChatPanelUITests", flags)
+        self.assertIn("-only-testing:DreaMailUITests/HelpMeWriteUITests", flags)
         self.assertNotIn("HelpMeWriteUITests", ui_shards.find_classes())
+        makefile = (REPO / "Makefile").read_text()
+        self.assertIn("$(if $(filter 1,$(UI_CHAT)),DREAMAIL_AI_FEATURES=YES)", makefile)
 
     def test_repository_has_the_chat_classes(self):
         self.assertIn("ChatPanelUITests", ui_shards.find_classes(switch=True, folder="ChatSwitch"))
@@ -813,13 +816,12 @@ class RunCIReuseTests(TempFiles):
 
     FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
             ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success"),
-            ("UI tests with Google Calendar on", "success"), ("UI tests with Google Chat on", "success"),
-            ("UI tests with AI on", "success")]
+            ("UI tests with Google Calendar on", "success"), ("UI tests with Google Chat on", "success")]
 
     def test_run_without_the_calendar_job_passed_is_not_reused(self):
         for conclusion in ("failure", "skipped", None):
             with self.subTest(calendar=conclusion):
-                jobs = self.FULL[:-3] + self.FULL[-2:] + (
+                jobs = self.FULL[:-2] + self.FULL[-1:] + (
                     [("UI tests with Google Calendar on", conclusion)] if conclusion else [])
                 result, dispatched = self.run_ci([self.green(13, "push")], {13: jobs})
                 self.assertTrue(dispatched, "a run without the Calendar UI job passed was reused")
@@ -828,19 +830,10 @@ class RunCIReuseTests(TempFiles):
     def test_run_without_the_chat_job_passed_is_not_reused(self):
         for conclusion in ("failure", "skipped", None):
             with self.subTest(chat=conclusion):
-                jobs = self.FULL[:-2] + self.FULL[-1:] + (
+                jobs = self.FULL[:-1] + (
                     [("UI tests with Google Chat on", conclusion)] if conclusion else [])
                 result, dispatched = self.run_ci([self.green(14, "push")], {14: jobs})
                 self.assertTrue(dispatched, "a run without the Chat UI job passed was reused")
-                self.assertEqual(result.returncode, 2)
-
-    def test_run_without_the_ai_job_passed_is_not_reused(self):
-        for conclusion in ("failure", "skipped", None):
-            with self.subTest(ai=conclusion):
-                jobs = self.FULL[:-1] + (
-                    [("UI tests with AI on", conclusion)] if conclusion else [])
-                result, dispatched = self.run_ci([self.green(15, "push")], {15: jobs})
-                self.assertTrue(dispatched, "a run without the AI UI job passed was reused")
                 self.assertEqual(result.returncode, 2)
 
     def test_push_run_with_every_shard_passed_is_reused(self):
@@ -912,7 +905,7 @@ class CIWorkflowShapeTests(unittest.TestCase):
         # The UI shards run on every event, skipped only with the unit tests
         # for a docs-only change.
         condition = "${{ !cancelled() && needs.changes.outputs.build != 'false' }}"
-        for name in ("test", "ui-test", "ui-test-calendar", "ui-test-chat", "ui-test-ai"):
+        for name in ("test", "ui-test", "ui-test-calendar", "ui-test-chat"):
             with self.subTest(job=name):
                 body = self.job(name)
                 self.assertIn("    needs: changes\n", body)

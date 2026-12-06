@@ -88,6 +88,24 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(controller.suggestion, "")
     }
 
+    /// The context is read asynchronously; an edit while it is read drops
+    /// the request before anything is sent.
+    func testAnEditWhileTheContextIsReadSendsNothingStale() async {
+        let fake = FakeFetch()
+        let controller = InlineSuggestionController(debounce: .milliseconds(10), fetch: fake.fetch)
+        var asked: [String] = []
+        controller.inputChanged(text: "See you", caretUTF16: 7) { prefix in
+            asked.append(prefix)
+            try? await Task.sleep(for: .milliseconds(300))
+            return prefix
+        }
+        await waitUntil { asked == ["See you"] }
+        controller.inputChanged(text: "See you,", caretUTF16: 8) { $0 }
+        await settle(.milliseconds(500))
+        XCTAssertEqual(fake.prompts, [], "the stale request was dropped after its context")
+        XCTAssertEqual(controller.suggestion, "")
+    }
+
     func testGreetingGhostWinsOverASuggestion() {
         XCTAssertEqual(InlineSuggestions.ghost(greeting: "", suggestion: " and more"), " and more")
         XCTAssertEqual(InlineSuggestions.ghost(greeting: "i Alice, ", suggestion: " and more"),

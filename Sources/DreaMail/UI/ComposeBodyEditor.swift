@@ -397,7 +397,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 guard let self, let textView, let source = self.suggestionSource,
                       source.isAvailable(), textView.ghostText.isEmpty, !textView.hasMarkedText(),
                       textView.window?.firstResponder === textView else { return nil }
-                return LLMPrompts.inlineSuggestion(prefix: prefix, context: source.context())
+                let context = await source.context()
+                // Encrypt may have come on while the earlier messages were read.
+                guard self.suggestionSource?.isAvailable() == true else { return nil }
+                return LLMPrompts.inlineSuggestion(prefix: prefix, context: context)
             }
         }
 

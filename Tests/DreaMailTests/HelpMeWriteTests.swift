@@ -46,6 +46,52 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertFalse(history.canRedo)
     }
 
+    func testAnEmptiedBodyCreatesAgainInsteadOfRefining() {
+        XCTAssertTrue(HelpMeWrite.refines(preset: false, hasVersion: true, headIsEmpty: false))
+        XCTAssertTrue(HelpMeWrite.refines(preset: true, hasVersion: false, headIsEmpty: false))
+        XCTAssertFalse(HelpMeWrite.refines(preset: false, hasVersion: true, headIsEmpty: true))
+        XCTAssertFalse(HelpMeWrite.refines(preset: true, hasVersion: true, headIsEmpty: true))
+        XCTAssertFalse(HelpMeWrite.refines(preset: false, hasVersion: false, headIsEmpty: false))
+    }
+
+    /// Only the request's own stop notice blocks a version, not any error
+    /// left on screen; the earlier messages are read in the task, cached.
+    func testComposeKeepsOnlyTheStopNoticeAndReadsEarlierMessagesOffTheMainPath() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("applyAIVersion(result, stopNotice: aiStopNotice)"))
+        let apply = try XCTUnwrap(compose.range(of: "private func applyAIVersion(_ result: ComposeAIProposal, stopNotice: String?) {"))
+        XCTAssertTrue(compose[apply.upperBound...].prefix(120).contains("if let stopNotice {"))
+        XCTAssertFalse(compose.contains("if let notice = error {"))
+        XCTAssertTrue(compose.contains("aiStopNotice = notice"))
+        let fetch = try XCTUnwrap(compose.range(of: "private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {"))
+        let body = compose[fetch.upperBound...].prefix(700)
+        XCTAssertTrue(body.contains("let recipients = toTokens + ccTokens"), "chips only, never half-typed text")
+        XCTAssertTrue(body.contains("if let cached = pastMessagesCache, cached.key == key { return cached.texts }"))
+        XCTAssertTrue(body.contains("await store.sentMessages("))
+    }
+
+    // MARK: Earlier messages to the recipients
+
+    func testOnlyWholeAddressesOfSentUnencryptedMessagesCount() {
+        let ann = HelpMeWrite.addresses(["Ann <Ann@Example.com>", "half-typed"])
+        XCTAssertEqual(ann, ["ann@example.com"])
+        func sent(to: String, cc: String = "", labels: String = "SENT",
+                  encrypted: Bool? = nil) -> Message {
+            var m = message("x", labels: labels)
+            m.toHeader = to
+            m.ccHeader = cc
+            m.isEncrypted = encrypted
+            return m
+        }
+        XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "ann@example.com"), to: ann))
+        XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "bob@example.com", cc: "\"Ann B\" <ANN@example.com>"), to: ann))
+        XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "joann@example.com"), to: ann), "ann@ is not joann@")
+        XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com.evil"), to: ann))
+        XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", encrypted: true), to: ann))
+        XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "INBOX"), to: ann))
+        XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "IMPORTANT SENT"), to: ann))
+    }
+
     // MARK: Polish
 
     func testPolishIsOfferedFromTwelveWords() {
@@ -153,6 +199,9 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertEqual(LLMPrompts.styleContext(hint: HelpMeWrite.StyleHint(), pastMessages: []), "")
         // A marker inside another word does not count ("chiaro", "hiking").
         XCTAssertNil(HelpMeWrite.register(of: "chiaro, hiking"))
+        // Only the first 4,000 characters are read.
+        let padding = String(repeating: "x ", count: HelpMeWrite.registerSampleLimit / 2)
+        XCTAssertEqual(HelpMeWrite.register(of: "Ciao Marco " + padding + "Gentile Gentile"), .informal)
     }
 
     func testTheDraftingRulesNameTheGreetingsOfBothLanguages() {

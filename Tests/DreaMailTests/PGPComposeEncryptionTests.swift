@@ -485,11 +485,12 @@ final class PGPComposeEncryptionTests: XCTestCase {
                                  "fits the reserved status slot")
     }
 
-    /// AI off with Encrypt on (analysis 6.6): no entry shown, and every
-    /// request on the body refused where it starts.
+    /// AI off with Encrypt on (analysis 6.6), and while a plaintext copy
+    /// waits for the OpenPGP default: no entry shown, and every request on
+    /// the body refused where it starts and again before it is sent.
     func testWithEncryptOnNoAIRequestIsMade() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertEqual(compose.components(separatedBy: "if composeToolVisible(.ai) && !encryptsOutgoing {").count - 1, 2,
+        XCTAssertEqual(compose.components(separatedBy: "if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {").count - 1, 2,
                        "the footer button and the Help me write bar with Polish, both gated")
         XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 3,
                        "the footer, Help me write and the suggestions, all gated")
@@ -497,10 +498,16 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
         for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {
             let at = try XCTUnwrap(compose.range(of: entry), entry)
-            XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing else { return }"), entry)
+            XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"), entry)
         }
         let start = try XCTUnwrap(compose.range(of: "private func startAIProposal("))
-        XCTAssertTrue(compose[start.upperBound...].prefix(300).contains("guard !encryptsOutgoing else { return }"))
+        let starts = compose[start.upperBound...].prefix(2_000)
+        XCTAssertTrue(starts.prefix(400).contains("guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
+        // Checked again after the earlier messages are read, before the request.
+        let resumed = try XCTUnwrap(starts.range(of: "await helpMeWritePastMessages(excluding: ids)"))
+        let send = try XCTUnwrap(starts.range(of: "LLMTaskRunner.stream("))
+        XCTAssertTrue(starts[resumed.upperBound..<send.lowerBound]
+            .contains("!encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
         // Every streamed request on the body goes through startAIProposal;
         // the only other one is the suggestions (thread text, gated above).
         XCTAssertEqual(compose.components(separatedBy: "LLMTaskRunner.stream(").count - 1, 2)
@@ -509,12 +516,17 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("helpMeWriteShown = false"))
         // Polish and its ⌥H live inside the gated Help me write block.
         let gate = try XCTUnwrap(compose.range(of: "// Help me write (A2), off with Encrypt on"))
-        XCTAssertTrue(compose[gate.upperBound...].prefix(300).contains("PolishChip { helpMeWrite(.polish) }"))
+        XCTAssertTrue(compose[gate.upperBound...].prefix(400).contains("PolishChip { helpMeWrite(.polish) }"))
         // Writing suggestions (A3): the body editor's only source, gated.
         XCTAssertEqual(compose.components(separatedBy: "inlineSuggestions:").count - 1, 1)
         let inline = try XCTUnwrap(compose.range(of: "private var inlineSuggestionSource: InlineSuggestionSource {"))
         let gateText = compose[inline.upperBound...].prefix(400)
         XCTAssertTrue(gateText.contains("isAvailable: {"), "read when used, not a snapshot")
+        // Checked again after the earlier messages are read, before the request.
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        let read = try XCTUnwrap(editor.range(of: "let context = await source.context()"))
+        XCTAssertTrue(editor[read.upperBound...].prefix(200).contains(
+            "guard self.suggestionSource?.isAvailable() == true else { return nil }"))
         XCTAssertTrue(gateText.contains(
             "encrypting: encryptsOutgoing || holdsPlaintextForPGPDefault\n                        || encryptedOriginal || holdsDecryptedContent"))
     }

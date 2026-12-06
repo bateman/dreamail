@@ -98,6 +98,10 @@ struct ComposeView: View {
     @State private var helpMeWritePrompt = ""
     @FocusState private var helpMeWriteFocused: Bool
     @State private var helpMeWriteHistory = HelpMeWrite.History()
+    /// The stop notice (length cut, refusal) of the request in flight.
+    @State private var aiStopNotice: String?
+    /// The account's earlier messages to the chips, keyed by From and chips.
+    @State private var pastMessagesCache: (key: String, texts: [String])?
     @State private var aiTask: Task<Void, Never>?
     @State private var aiGeneration = 0
     @State private var error: String?
@@ -176,6 +180,7 @@ struct ComposeView: View {
     @State private var suggestionsModelName: String?
     @AppStorage(MailStore.suggestRepliesKey) private var suggestRepliesEnabled = true
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
+    @State private var inlineRepliedCache: Message?
     /// Body focus is a plain Bool (not FocusState) because the body is an
     /// AppKit NSTextView — FocusState doesn't attach to NSViewRepresentable.
     @State private var bodyFocused = false
@@ -1670,9 +1675,10 @@ struct ComposeView: View {
                     .accessibilityIdentifier("composeError")
             }
 
-            // Help me write (A2), off with Encrypt on: the text would go to
-            // the provider in cleartext (analysis 6.6).
-            if composeToolVisible(.ai) && !encryptsOutgoing {
+            // Help me write (A2), off with Encrypt on and while the OpenPGP
+            // default may still turn it on: the text would go to the
+            // provider in cleartext (analysis 6.6).
+            if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
                 if offersPolish {
                     PolishChip { helpMeWrite(.polish) }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1682,6 +1688,7 @@ struct ComposeView: View {
                     HelpMeWriteBar(
                         prompt: $helpMeWritePrompt, focused: $helpMeWriteFocused,
                         hasVersion: helpMeWriteHistory.hasVersion,
+                        canRefine: helpMeWriteHistory.hasVersion && !authoredHeadIsEmpty,
                         canUndo: helpMeWriteHistory.canUndo,
                         canRedo: helpMeWriteHistory.canRedo,
                         working: drafting,
@@ -1797,7 +1804,7 @@ struct ComposeView: View {
                     // Opens Help me write's prompt bar. AI off with Encrypt
                     // on: the text would go to the provider in cleartext
                     // (analysis 6.6).
-                    if composeToolVisible(.ai) && !encryptsOutgoing {
+                    if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
                         footerButton(
                             drafting ? "hourglass" : ComposeToolbarItem.ai.systemImage,
                             help: ComposeToolbarItem.ai.help,
@@ -2870,13 +2877,16 @@ struct ComposeView: View {
     /// version). The result replaces the authored head; the text before it
     /// stays one Undo away.
     private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {
-        guard !drafting, !didFinish, !encryptsOutgoing else { return }
+        guard !drafting, !didFinish, !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
         let head = authoredHead
         let headIsEmpty = head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let instruction = helpMeWritePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let refining = edit != nil || helpMeWriteHistory.hasVersion
+        let refining = HelpMeWrite.refines(preset: edit != nil, hasVersion: helpMeWriteHistory.hasVersion,
+                                           headIsEmpty: headIsEmpty)
         if refining {
-            guard !headIsEmpty, edit != nil || !instruction.isEmpty else { return }
+            guard edit != nil || !instruction.isEmpty else { return }
+        } else if edit != nil {
+            return
         } else if original == nil && instruction.isEmpty && headIsEmpty {
             error = "Say what to write, or write some notes first."
             helpMeWriteFocused = true
@@ -2891,43 +2901,56 @@ struct ComposeView: View {
                 conversation = [store.messagesWithBodies(ids: [original.id]).first ?? original]
             }
         }
-        let inThread = Set(conversation.map(\.id))
-        let past = store.sentMessages(accountId: fromAccountId, to: aiRecipients)
-            .filter { !inThread.contains($0.id) }
-            .map(LLMPrompts.authoredText)
-        let hint = HelpMeWrite.styleHint(
-            conversation: conversation.map(LLMPrompts.authoredText).joined(separator: "\n"),
-            pastMessages: past.joined(separator: "\n"),
-            notes: instruction + "\n" + head)
-        let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
-        let prompt: String
-        if refining {
-            prompt = LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
-        } else {
+        let conversationText = conversation.map(LLMPrompts.authoredText).joined(separator: "\n")
+        let threadContext = original.map { original in
+            LLMPrompts.threadContext(
+                subject: original.subject, messages: conversation,
+                characterBudget: resolved?.config.kind == .ollama
+                    ? LLMPrompts.localThreadContextBudget : LLMPrompts.hostedThreadContextBudget)
+        }
+        let recipients = aiRecipients
+        let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
+        let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
+            let hint = HelpMeWrite.styleHint(conversation: conversationText,
+                                             pastMessages: past.joined(separator: "\n"),
+                                             notes: instruction + "\n" + head)
+            let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
+            if refining {
+                return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
+            }
             let intent = instruction.isEmpty ? head
                 : headIsEmpty ? instruction : "\(instruction)\n\nExisting draft / notes:\n\(head)"
-            if let original {
-                let budget = resolved?.config.kind == .ollama
-                    ? LLMPrompts.localThreadContextBudget : LLMPrompts.hostedThreadContextBudget
-                prompt = LLMPrompts.draftThread(
-                    context: LLMPrompts.threadContext(
-                        subject: original.subject, messages: conversation, characterBudget: budget),
-                    intent: intent, userEmail: fromEmail,
-                    recipients: aiRecipients, forwarding: request.forward, style: style)
-            } else {
-                prompt = LLMPrompts.draftNew(intent: intent, userEmail: fromEmail, subject: subject,
-                                             recipients: aiRecipients, style: style)
+            if let threadContext {
+                return LLMPrompts.draftThread(context: threadContext, intent: intent, userEmail: from,
+                                              recipients: recipients, forwarding: forwarding, style: style)
             }
+            return LLMPrompts.draftNew(intent: intent, userEmail: from, subject: subjectLine,
+                                       recipients: recipients, style: style)
         }
-        startAIProposal(prompt: prompt,
-                        range: NSRange(location: 0, length: (head as NSString).length),
-                        resolved: resolved)
+        startAIProposal(range: NSRange(location: 0, length: (head as NSString).length),
+                        resolved: resolved, excluding: Set(conversation.map(\.id)),
+                        prompt: makePrompt)
     }
 
-    private func startAIProposal(prompt: String, range: NSRange,
-                                 resolved: LLMTaskRunner.Resolved?) {
+    /// The account's earlier messages to the recipient chips, for the style
+    /// context: read off the main thread, once per compose while the From
+    /// account and the chips stay the same.
+    private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {
+        let recipients = toTokens + ccTokens
+        let key = ([fromAccountId] + HelpMeWrite.addresses(recipients).sorted()).joined(separator: "\u{1e}")
+        if let cached = pastMessagesCache, cached.key == key { return cached.texts }
+        let texts = await store.sentMessages(accountId: fromAccountId, to: recipients)
+            .filter { !ids.contains($0.id) }
+            .map(LLMPrompts.authoredText)
+        pastMessagesCache = (key, texts)
+        return texts
+    }
+
+    private func startAIProposal(range: NSRange, resolved: LLMTaskRunner.Resolved?,
+                                 excluding ids: Set<String>,
+                                 prompt makePrompt: @escaping @MainActor @Sendable ([String]) -> String) {
         // Every AI request on the body starts here: none with Encrypt on.
-        guard !encryptsOutgoing else { return }
+        guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
         guard let proposal = ComposeAIProposal(body: body_, range: range) else { return }
         stopAIProposal()
         dismissSuggestions()
@@ -2935,14 +2958,21 @@ struct ComposeView: View {
         helpMeWriteShown = true
         helpMeWriteFocused = false
         aiProposal = proposal
+        aiStopNotice = nil
         error = nil
         aiTask = Task { @MainActor in
+            let past = await helpMeWritePastMessages(excluding: ids)
+            guard !Task.isCancelled, aiGeneration == generation, !didFinish,
+                  !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
+            let prompt = makePrompt(past)
             var result = proposal
             do {
                 for try await piece in LLMTaskRunner.stream(
                     task: .drafts, prompt: prompt, using: resolved,
                     onNotice: { notice in
-                        if aiGeneration == generation { error = notice }
+                        guard aiGeneration == generation else { return }
+                        aiStopNotice = notice
+                        error = notice
                     }) {
                     guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
                     result.text += piece
@@ -2950,7 +2980,7 @@ struct ComposeView: View {
                 guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
                 aiProposal = nil
                 aiTask = nil
-                applyAIVersion(result)
+                applyAIVersion(result, stopNotice: aiStopNotice)
             } catch {
                 guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
                 aiProposal = nil
@@ -2963,9 +2993,9 @@ struct ComposeView: View {
     /// Puts a finished version in place of the authored head and adds it
     /// to the versions. A stop notice (length cut, refusal) or a body edited
     /// meanwhile leaves the text as it is.
-    private func applyAIVersion(_ result: ComposeAIProposal) {
-        if let notice = error {
-            error = notice + " Your text is unchanged."
+    private func applyAIVersion(_ result: ComposeAIProposal, stopNotice: String?) {
+        if let stopNotice {
+            error = stopNotice + " Your text is unchanged."
             return
         }
         var version = result
@@ -3100,13 +3130,22 @@ struct ComposeView: View {
                     && !slashActive && !didFinish
             },
             context: {
-                let replied = original.map { store.messagesWithBodies(ids: [$0.id]).first ?? $0 }
+                // Help me write's per-compose cache (From + recipient chips),
+                // read off the main thread; the replied message is quoted.
+                let past = await helpMeWritePastMessages(excluding: Set(original.map { [$0.id] } ?? []))
                 return InlineSuggestions.context(
-                    subject: subject, recipients: aiRecipients, original: replied,
-                    ownerMessages: store.sentMessages(
-                        accountId: fromAccountId, to: aiRecipients,
-                        limit: InlineSuggestions.sampleCount))
+                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage(),
+                    ownerSamples: past)
             })
+    }
+
+    /// The message replied to, with its body: read once per compose.
+    private func inlineRepliedMessage() -> Message? {
+        guard let original else { return nil }
+        if let cached = inlineRepliedCache, cached.id == original.id { return cached }
+        let replied = store.messagesWithBodies(ids: [original.id]).first ?? original
+        inlineRepliedCache = replied
+        return replied
     }
 
     /// Tab accept for the greeting ghost. Returns true when it handled Tab.

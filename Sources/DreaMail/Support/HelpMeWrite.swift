@@ -63,6 +63,27 @@ enum HelpMeWrite {
         }
     }
 
+    /// Refine (a preset, or the instruction once a version exists) needs
+    /// text: on an emptied body the bar creates again.
+    static func refines(preset: Bool, hasVersion: Bool, headIsEmpty: Bool) -> Bool {
+        !headIsEmpty && (preset || hasVersion)
+    }
+
+    /// Lowercased bare addresses of recipient chips.
+    static func addresses(_ recipients: [String]) -> Set<String> {
+        Set(recipients.map { MessageParser.emailAddress($0).lowercased() }.filter { $0.contains("@") })
+    }
+
+    /// A sent, unencrypted message with one of `addresses` as a whole To or
+    /// Cc address ("ann@x" never matches "joann@x").
+    static func isStyleSample(_ message: Message, to addresses: Set<String>) -> Bool {
+        guard message.isEncrypted != true,
+              message.labelIds.split(separator: " ").contains("SENT") else { return false }
+        return MessageParser.splitAddresses(message.toHeader + "," + message.ccHeader).contains {
+            addresses.contains(MessageParser.emailAddress($0).lowercased())
+        }
+    }
+
     enum Register: String, Equatable {
         case formal, informal
     }
@@ -99,33 +120,33 @@ enum HelpMeWrite {
 
     // Greetings, closings and forms of address that mark a register in
     // Italian and English mail. "Caro/Cara" is friendly; "Gentile" formal.
-    private static let formalMarkers = [
+    private static let formalMarkers = markerRegex([
         "gentile", "gentili", "gentilissimo", "gentilissima", "egregio", "egregia",
         "spettabile", "cordiali saluti", "distinti saluti", "cordialmente",
         "la ringrazio", "la saluto", "resto a sua disposizione", "in attesa di un suo",
         "dear", "kind regards", "best regards", "yours sincerely", "sincerely",
         "yours faithfully", "i would be grateful", "please find attached",
-    ]
-    private static let informalMarkers = [
+    ])
+    private static let informalMarkers = markerRegex([
         "ciao", "caro", "cara", "cari", "care", "un abbraccio", "a presto", "baci",
         "un saluto", "grazie mille", "ti ringrazio", "fammi sapere",
         "hi", "hey", "cheers", "thanks!", "talk soon", "see you", "let me know", "xx",
-    ]
+    ])
+
+    /// One alternation; letters around a marker make it another word ("chiaro").
+    private static func markerRegex(_ markers: [String]) -> NSRegularExpression {
+        let alternatives = markers.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        return try! NSRegularExpression(pattern: "(?<![\\p{L}])(?:\(alternatives))(?![\\p{L}])")
+    }
+
+    /// Most characters the register check reads.
+    static let registerSampleLimit = 4_000
 
     static func register(of text: String) -> Register? {
-        let lower = text.lowercased()
-        func hits(_ markers: [String]) -> Int {
-            markers.reduce(0) { count, marker in
-                let escaped = NSRegularExpression.escapedPattern(for: marker)
-                // Letters around the marker make it another word ("chiaro").
-                let pattern = "(?<![\\p{L}])\(escaped)(?![\\p{L}])"
-                guard let regex = try? NSRegularExpression(pattern: pattern) else { return count }
-                return count + regex.numberOfMatches(
-                    in: lower, range: NSRange(lower.startIndex..., in: lower))
-            }
-        }
-        let formal = hits(formalMarkers)
-        let informal = hits(informalMarkers)
+        let lower = String(text.prefix(registerSampleLimit)).lowercased()
+        let range = NSRange(lower.startIndex..., in: lower)
+        let formal = formalMarkers.numberOfMatches(in: lower, range: range)
+        let informal = informalMarkers.numberOfMatches(in: lower, range: range)
         if formal == informal { return nil }
         return formal > informal ? .formal : .informal
     }
