@@ -1,0 +1,54 @@
+import SwiftUI
+
+/// Settings → Accounts, one account: connect or disconnect Google Contacts
+/// (DEC-145). Connected, address suggestions add the account's saved
+/// contacts and "Other contacts".
+struct ContactsAccountSettings: View {
+    @Environment(MailStore.self) private var store
+    let accountId: String
+    @State private var confirmingDisconnect = false
+
+    private var contacts: ContactsIntegration { .shared }
+
+    var body: some View {
+        let status = contacts.status(for: accountId)
+        let busy = contacts.connecting.contains(accountId)
+        HStack {
+            Label("Google Contacts", systemImage: "person.2")
+            switch status {
+            case .notConnected:
+                Text("Not connected").font(.caption).foregroundStyle(.secondary)
+            case .connected:
+                Text("Connected").font(.caption).foregroundStyle(.secondary)
+            case .needsConsent:
+                Label("Needs permission again", systemImage: "exclamationmark.triangle.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("Google no longer accepts this account's Contacts access (revoked or expired). Reconnect to use it again.")
+                    .accessibilityLabel("Google Contacts needs your permission again")
+            }
+            Spacer()
+            if status != .connected {
+                Button(busy ? "Connecting…" : (status == .notConnected ? "Connect…" : "Reconnect…")) {
+                    Task { await store.connectContacts(accountId: accountId) }
+                }
+                .disabled(busy)
+                .help("Suggest your saved Google contacts and \"Other contacts\" when you type an address.")
+                .accessibilityIdentifier("settings.contacts.connect")
+            }
+            if status != .notConnected {
+                Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
+                    .disabled(busy)
+            }
+        }
+        .confirmationDialog("Disconnect Google Contacts?", isPresented: $confirmingDisconnect) {
+            Button("Disconnect \(accountId)", role: .destructive) {
+                Task { await store.disconnectContacts(accountId: accountId) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("DreaMail forgets the Contacts sign-in and the contacts it copied for this account. Mail is not affected.")
+        }
+    }
+}

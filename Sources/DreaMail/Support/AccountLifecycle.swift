@@ -117,6 +117,8 @@ enum AccountLifecycle {
         try CalendarStore.forget(db, accountId: id)
         // Google Chat's cache (spaces, members, messages): same.
         try ChatStore.forget(db, accountId: id)
+        // Google Contacts' cache: same.
+        try ContactsStore.forget(db, accountId: id)
         // Signatures and their defaults: same.
         try SignatureStore.forget(db, accountId: id)
         // OpenPGP identities, certificates and secret-key flags: same. The
