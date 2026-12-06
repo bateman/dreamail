@@ -7,6 +7,26 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
+- **The installed app updates itself from this fork's releases.** Release
+  builds made with `DREAMAIL_UPDATE_CHANNEL = bateman/dreamail` in
+  `Config/Local.xcconfig` check `bateman/dreamail` once a day; the Debug
+  build never does. The updater now refuses a release without `SHA256SUMS`,
+  a download over 200 MB and an archive with over 20,000 entries or over
+  1 GB unpacked: checked on the zip's directory, then on what extraction
+  actually writes, which is stopped past either limit. `make release`
+  refuses an app whose update channel is not the repository it publishes
+  to, and a signing certificate named with an e-mail address unless
+  `ACCEPT_SIGNER_ADDRESS=1` is passed. Installed and
+  released builds now include the AI features, OpenPGP, Google Calendar and
+  Google Chat; no AI provider or key is built in.
+
+- **About shows which build you run.** The version line now reads e.g.
+  "Version 0.7.0 (build 1489 · e4310306, 6 Dec 2026)": the build number is
+  the commit count, followed by the commit and its date, set at every
+  build. The release version and in-app updates are unchanged.
+
 - **Old invitations in a conversation can no longer be answered.** When the
   organizer moves or cancels an event in a later message, the earlier
   invitation card disables Accept, Decline and Maybe and says "This
