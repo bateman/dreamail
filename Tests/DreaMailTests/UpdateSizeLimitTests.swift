@@ -76,6 +76,50 @@ final class UpdateSizeLimitTests: XCTestCase {
         XCTAssertThrowsError(try UpdateChecker.checkArchiveSize(notAZip))
     }
 
+    /// The zip's directory can lie: this one declares 1,000 bytes per entry
+    /// and unpacks 3 MB. The pre-check believes it; extraction must not.
+    func testArchiveThatLiesAboutItsSizeIsStoppedDuringExtraction() throws {
+        let dir = scratch.appendingPathComponent("Bomb", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(count: 3_000_000).write(to: dir.appendingPathComponent("zeros"))
+        let honest = scratch.appendingPathComponent("honest.zip")
+        let pack = Process()
+        pack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        pack.arguments = ["-c", "-k", "--keepParent", dir.path, honest.path]
+        try pack.run()
+        pack.waitUntilExit()
+        XCTAssertEqual(pack.terminationStatus, 0)
+
+        // Central directory header: signature PK\1\2, uncompressed size at +24.
+        var bytes = [UInt8](try Data(contentsOf: honest))
+        var patched = 0
+        for i in 0..<(bytes.count - 28)
+        where bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 1 && bytes[i + 3] == 2 {
+            bytes.replaceSubrange((i + 24)..<(i + 28), with: [0xE8, 0x03, 0, 0])
+            patched += 1
+        }
+        XCTAssertGreaterThan(patched, 0)
+        let lying = scratch.appendingPathComponent("lying.zip")
+        try Data(bytes).write(to: lying)
+
+        XCTAssertNoThrow(try UpdateChecker.checkArchiveSize(lying, maxBytes: 1_000_000),
+                         "the directory declares a few KB")
+        let out = scratch.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try UpdateChecker.unzip(lying, into: out, maxBytes: 1_000_000)) {
+            XCTAssertEqual($0 as? UpdateChecker.UpdateError, .archiveTooLarge)
+        }
+
+        let fine = scratch.appendingPathComponent("fine", isDirectory: true)
+        try FileManager.default.createDirectory(at: fine, withIntermediateDirectories: true)
+        XCTAssertNoThrow(try UpdateChecker.unzip(lying, into: fine, maxBytes: 4_000_000))
+        let many = scratch.appendingPathComponent("many", isDirectory: true)
+        try FileManager.default.createDirectory(at: many, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try UpdateChecker.unzip(lying, into: many, maxEntries: 1)) {
+            XCTAssertEqual($0 as? UpdateChecker.UpdateError, .archiveTooLarge)
+        }
+    }
+
     // MARK: - Checksum required
 
     func testReleaseWithoutAChecksumIsRefused() async throws {

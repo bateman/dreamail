@@ -248,6 +248,25 @@ define check_update_channel
 	@echo "Update channel in the built app matches the release repository."
 endef
 
+# The signing certificate's name is embedded in every public release zip, and
+# an Apple Development certificate is often named after the Apple ID's e-mail
+# address. The owner accepted that (DEC-160); a release still refuses unless
+# it is accepted on the command line. The name itself is never printed.
+define check_signer_address
+	@for b in "$(1)" "$(1)/Contents/Library/DreaMailRelauncher.app"; do \
+		if codesign -dvv "$$b" 2>&1 | grep '^Authority=' | grep -q '@'; then \
+			if [ "$(ACCEPT_SIGNER_ADDRESS)" != "1" ]; then \
+				echo "Refusing release: the signing certificate's name contains an e-mail"; \
+				echo "address, which every downloaded zip would show. Sign with a certificate"; \
+				echo "whose name has none, or accept it: make release ACCEPT_SIGNER_ADDRESS=1"; \
+				exit 1; \
+			fi; \
+			echo "The signing certificate's name contains an e-mail address (accepted)."; \
+			break; \
+		fi; \
+	done
+endef
+
 define check_ship_app
 	@codesign --verify --deep --strict "$(1)" || { \
 		echo "Refusing release: the built app's code signature does not verify."; \
@@ -454,6 +473,7 @@ install: gen require-stable-signing
 	$(call check_pgp_switch,$(RELEASE_APP))
 	$(call check_calendar_switch,$(RELEASE_APP))
 	$(call check_chat_switch,$(RELEASE_APP))
+	@echo "Update channel in the built app: '$$(plutil -extract DreaMailUpdateChannel raw "$(RELEASE_APP)/Contents/Info.plist" 2>/dev/null)' (empty: no automatic updates)."
 	rm -rf /Applications/DreaMail.app
 	ditto "$(RELEASE_APP)" /Applications/DreaMail.app
 	@echo "Installed DreaMail.app → /Applications (your daily driver)."
@@ -567,6 +587,7 @@ release: require-pushed test ui-test-ci
 	$(call check_calendar_switch,$(SHIP_APP))
 	$(call check_chat_switch,$(SHIP_APP))
 	$(call check_update_channel,$(SHIP_APP))
+	$(call check_signer_address,$(SHIP_APP))
 	$(call check_ship_app,$(SHIP_APP))
 	cd $(SHIP_DIR) && \
 		ditto -c -k --keepParent DreaMail.app $(ZIP_NAME) && \

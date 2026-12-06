@@ -74,17 +74,36 @@ final class UpdateWorkDirectoryTests: XCTestCase {
         let now = Date()
         let other = try makeDir("SomeoneElsesCache", in: root,
                                 created: now.addingTimeInterval(-90_000))
-        let file = root.appendingPathComponent("DreaMailUpdate-notadirectory")
-        XCTAssertTrue(FileManager.default.createFile(atPath: file.path,
+        let otherFile = root.appendingPathComponent("SomeoneElsesFile")
+        XCTAssertTrue(FileManager.default.createFile(atPath: otherFile.path,
                                                      contents: Data("x".utf8)))
-        try FileManager.default.setAttributes([.creationDate: now.addingTimeInterval(-90_000)],
-                                              ofItemAtPath: file.path)
+        try FileManager.default.setAttributes([.creationDate: now.addingTimeInterval(-90_000),
+                                               .modificationDate: now.addingTimeInterval(-90_000)],
+                                              ofItemAtPath: otherFile.path)
 
         UpdateChecker.sweepStaleWorkDirectories(in: root, olderThan: 3_600, now: now)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path),
-                      "only directories the update pipeline creates should be swept")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: otherFile.path))
+    }
+
+    /// A download interrupted by a crash leaves a plain file behind.
+    func testSweepRemovesAStalePartialDownloadButKeepsARecentOne() throws {
+        let root = try scratchRoot()
+        let now = Date()
+        let stale = root.appendingPathComponent("DreaMailUpdate-download-old.zip")
+        let recent = root.appendingPathComponent("DreaMailUpdate-download-new.zip")
+        for file in [stale, recent] {
+            XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data("x".utf8)))
+        }
+        try FileManager.default.setAttributes([.creationDate: now.addingTimeInterval(-90_000),
+                                               .modificationDate: now.addingTimeInterval(-90_000)],
+                                              ofItemAtPath: stale.path)
+
+        UpdateChecker.sweepStaleWorkDirectories(in: root, olderThan: 3_600, now: now)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path))
     }
 
     // MARK: - Failures inside the pipeline

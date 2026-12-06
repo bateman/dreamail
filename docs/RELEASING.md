@@ -115,8 +115,15 @@ everyone." This doc is about `make release`.
    builds Release, zips the app, writes **SHA256SUMS**, and creates the GitHub
    release. It will refuse to proceed if tests fail.
    ```sh
-   make release
+   make release ACCEPT_SIGNER_ADDRESS=1
    ```
+   `ACCEPT_SIGNER_ADDRESS=1` is needed while the signing certificate's name
+   contains an e-mail address (an Apple Development certificate is usually
+   named after the Apple ID): that name is embedded in every public release
+   zip. The owner accepted it (DEC-160); without the flag `make release`
+   refuses, and it never prints the name. A certificate whose name contains
+   no e-mail address needs no flag.
+
    This runs, in order:
    - `make test` (gate — must pass)
    - `make ui-test-ci` (gate — must pass): the CI workflow on GitHub for the
@@ -132,7 +139,10 @@ everyone." This doc is about `make release`.
      app passes `codesign --verify --deep --strict`; its
      `CFBundleShortVersionString` equals the tag version; its Team ID equals
      `DEVELOPMENT_TEAM`; its `DreaMailUpdateChannel` equals the repository
-     `gh` publishes to; AI, OpenPGP, Calendar and Chat are on. None of these need Developer ID or notarization.
+     `gh` publishes to; AI, OpenPGP, Calendar and Chat are on; the signing
+     certificate's name contains no e-mail address, or it was accepted with
+     `ACCEPT_SIGNER_ADDRESS=1`. None of these need Developer ID or
+     notarization.
    - `ditto -c -k --keepParent DreaMail.app DreaMail-<version>.zip`
    - `shasum -a 256 … > SHA256SUMS`
    - `gh release create v<version> DreaMail-<version>.zip SHA256SUMS --generate-notes`
@@ -144,9 +154,11 @@ everyone." This doc is about `make release`.
    ```
    Running apps pick it up within ~a day, or immediately via **Settings →
    Updates → Check for Updates**. The updater downloads the zip (refused past
-   200 MB), checks SHA-256 against `SHA256SUMS` (a release without it is
-   refused), checks the zip's entry count and unpacked size before
-   extracting, then verifies code signature / Team ID / notarization before
+   200 MB, counted on the bytes received), checks SHA-256 against
+   `SHA256SUMS` (required, at most 64 KB), extracts with the entry count and
+   unpacked size capped (20,000 entries, 1 GB: checked on the zip's
+   directory first, then on what is actually written, stopping `ditto` past
+   either), then verifies code signature / Team ID / notarization before
    swapping the bundle over the running app and relaunching
    (`UpdateInstaller.swift`). Only a declined permission grant or a failed
    swap falls back to revealing the app in Finder.

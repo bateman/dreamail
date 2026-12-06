@@ -436,7 +436,6 @@ final class UpdateChecker: ObservableObject {
         /// The scratch directory `appURL` lives in. Whoever finishes with the
         /// bundle deletes it; nothing else may.
         let workDirectory: URL
-        let checksumVerified: Bool
         let teamID: String?
         let notarized: Bool
     }
@@ -561,17 +560,20 @@ final class UpdateChecker: ObservableObject {
         // Required, as in scripts/update-dreamail.sh: `make release` always
         // publishes one, so a release without it is not ours.
         guard let checksumURL else { throw UpdateError.checksumMissing }
-        let (sumsData, sumsResp) = try await URLSession.shared.data(from: checksumURL)
-        if let sumsCode = (sumsResp as? HTTPURLResponse)?.statusCode {
+        let (sumsBytes, sumsResp) = try await URLSession.shared.bytes(from: checksumURL)
+        // Only a local file (the tests) has no HTTP status; a web answer must be 2xx.
+        if !checksumURL.isFileURL {
+            let sumsCode = (sumsResp as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(sumsCode) else { throw UpdateError.badHTTP(sumsCode) }
         }
-        let text = String(data: sumsData, encoding: .utf8) ?? ""
+        let sumsFile = work.appendingPathComponent("SHA256SUMS")
+        try await save(sumsBytes, to: sumsFile, limit: maxChecksumBytes)
+        let text = (try? String(contentsOf: sumsFile, encoding: .utf8)) ?? ""
         guard let expected = parseChecksum(text, assetName: assetName) else {
             throw UpdateError.checksumMissingForAsset
         }
         let actual = try sha256Hex(ofFile: zipPath)
         guard actual == expected.lowercased() else { throw UpdateError.checksumMismatch }
-        let checksumVerified = true
 
         try checkArchiveSize(zipPath)
         let extractDir = work.appendingPathComponent("extract", isDirectory: true)
@@ -613,13 +615,11 @@ final class UpdateChecker: ObservableObject {
            !runs(minimumSystemVersion: minimum, on: ProcessInfo.processInfo.operatingSystemVersion) {
             throw UpdateError.requiresNewerMacOS(minimum: minimum)
         }
-        let trust = try evaluateTrust(updateApp: appURL, runningApp: runningAppURL,
-                                      officialRelease: checksumVerified)
+        let trust = try evaluateTrust(updateApp: appURL, runningApp: runningAppURL)
         // Deliberately not quarantined here: an in-place install has already
         // cleared stronger checks than Gatekeeper would apply. Only the
         // manual-install fallback tags it (see `revealForManualInstall`).
         return VerifyResult(appURL: appURL, workDirectory: work,
-                            checksumVerified: checksumVerified,
                             teamID: trust.teamID, notarized: trust.notarized)
     }
 
@@ -645,9 +645,9 @@ final class UpdateChecker: ObservableObject {
         guard let entries = try? fm.contentsOfDirectory(
             at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
         else { return }
+        // Directories and the partial downloads saved next to them.
         for url in entries where url.lastPathComponent.hasPrefix(workPrefix) {
-            guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isDirectory == true else { continue }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)) else { continue }
             let stamp = values.contentModificationDate ?? values.creationDate ?? now
             guard now.timeIntervalSince(stamp) > age else { continue }
             removeWorkDirectory(url)
@@ -694,6 +694,7 @@ final class UpdateChecker: ObservableObject {
     nonisolated static let maxDownloadBytes: Int64 = 200_000_000
     nonisolated static let maxArchiveEntries = 20_000
     nonisolated static let maxUnpackedBytes: Int64 = 1_000_000_000
+    nonisolated static let maxChecksumBytes: Int64 = 64_000
 
     /// Writes a download to `file`, counting the bytes actually received:
     /// a missing or false Content-Length does not lift the cap.
@@ -723,6 +724,8 @@ final class UpdateChecker: ObservableObject {
     /// Reads the zip's central directory (`zipinfo -t`) before anything is
     /// extracted, and refuses an archive with too many entries or too many
     /// bytes once unpacked. A directory that does not parse is refused too.
+    /// Only a cheap pre-check: the directory can lie, so `unzip` enforces the
+    /// same limits on what it actually writes.
     nonisolated static func checkArchiveSize(
         _ zip: URL, maxEntries: Int = maxArchiveEntries, maxBytes: Int64 = maxUnpackedBytes
     ) throws {
@@ -754,15 +757,45 @@ final class UpdateChecker: ObservableObject {
 
     // MARK: - Unzip / find
 
-    nonisolated static func unzip(_ zip: URL, into destination: URL) throws {
+    /// Extracts with `ditto`, measuring what it has written every 50 ms and
+    /// once more at the end: past `maxEntries` or `maxBytes` it is stopped and
+    /// the archive refused, whatever the zip's directory declared.
+    nonisolated static func unzip(_ zip: URL, into destination: URL,
+                                  maxEntries: Int = maxArchiveEntries,
+                                  maxBytes: Int64 = maxUnpackedBytes) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         proc.arguments = ["-x", "-k", zip.path, destination.path]
         try proc.run()
+        func overLimit() -> Bool {
+            let written = extractedSize(of: destination)
+            return written.entries > maxEntries || written.bytes > maxBytes
+        }
+        while proc.isRunning {
+            if overLimit() {
+                proc.terminate()
+                proc.waitUntilExit()
+                throw UpdateError.archiveTooLarge
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
         proc.waitUntilExit()
+        guard !overLimit() else { throw UpdateError.archiveTooLarge }
         guard proc.terminationStatus == 0 else {
             throw UpdateError.unzipFailed(proc.terminationStatus)
         }
+    }
+
+    /// Entries and logical bytes under `root`, links not followed.
+    nonisolated static func extractedSize(of root: URL) -> (entries: Int, bytes: Int64) {
+        var entries = 0
+        var bytes: Int64 = 0
+        let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])
+        while let url = walker?.nextObject() as? URL {
+            entries += 1
+            bytes += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return (entries, bytes)
     }
 
     /// `CFBundleShortVersionString` of a bundle on disk — the same string
@@ -915,15 +948,11 @@ final class UpdateChecker: ObservableObject {
     ///   publisher satisfies it (F-01). `UpdateChecker` is already inert for
     ///   such a build; this is the same rule at the trust layer.
     /// - Apple Development builds retain Team ID continuity.
-    nonisolated static func evaluateTrust(updateApp: URL, runningApp: URL,
-                                          officialRelease: Bool) throws -> TrustOutcome {
+    nonisolated static func evaluateTrust(updateApp: URL, runningApp: URL) throws -> TrustOutcome {
         let runningTeam = teamIdentifier(of: runningApp)
         let updateTeam = teamIdentifier(of: updateApp)
         let notarized = isNotarized(updateApp)
         let developerID = isDeveloperID(updateApp)
-        // Reserved for callers that want a stricter future checksum policy;
-        // identity and notarization rules below apply to every executable.
-        _ = officialRelease
 
         if let runningTeam {
             guard let updateTeam else { throw UpdateError.adHocDowngrade }
