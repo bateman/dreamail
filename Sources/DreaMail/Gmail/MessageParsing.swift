@@ -105,6 +105,7 @@ enum MessageParser {
             isUnread: labels.contains("UNREAD"),
             hasAttachment: !attachments.isEmpty,
             senderAuth: senderAuthenticated(g),
+            senderAuthDomain: dmarcPassDomain(g),
             // Empty string (not nil) so a parse is distinguishable from a
             // pre-v37 row that has never recorded these headers.
             listUnsubscribe: header("List-Unsubscribe"),
@@ -165,11 +166,7 @@ enum MessageParser {
     /// envelope sender) — a quoted local part like `"dmarc=pass"@evil.example`
     /// or `"x;dmarc=pass"@evil.example` must not satisfy it.
     static func senderAuthenticated(_ g: GMessage) -> Bool? {
-        guard let raw = g.payload?.headers?
-            .first(where: {
-                $0.name.caseInsensitiveCompare("Authentication-Results") == .orderedSame
-            })?
-            .value else { return nil }
+        guard let raw = authenticationResults(g) else { return nil }
         let results = strippingCommentsAndQuotedStrings(raw.lowercased())
         guard let verdict = results.range(
             of: #"(?:^|;)\s*dmarc\s*=\s*([a-z0-9-]+)"#,
@@ -179,6 +176,33 @@ enum MessageParser {
             .last?
             .trimmingCharacters(in: .whitespaces)
         return value == "pass"
+    }
+
+    private static func authenticationResults(_ g: GMessage) -> String? {
+        g.payload?.headers?
+            .first { $0.name.caseInsensitiveCompare("Authentication-Results") == .orderedSame }?
+            .value
+    }
+
+    /// The `header.from` domain of the first header's DMARC result when it
+    /// is `pass` (DEC-161), else nil: the From domain DMARC vouched for.
+    /// Same trust rules as `senderAuthenticated`: first header only,
+    /// comments and quoted strings stripped, the first `dmarc=` clause.
+    static func dmarcPassDomain(_ g: GMessage) -> String? {
+        guard let raw = authenticationResults(g) else { return nil }
+        return dmarcPassDomain(results: raw)
+    }
+
+    static func dmarcPassDomain(results raw: String) -> String? {
+        let results = strippingCommentsAndQuotedStrings(raw.lowercased())
+        guard let clause = results.split(separator: ";").first(where: {
+            $0.range(of: #"^\s*dmarc\s*="#, options: .regularExpression) != nil
+        }), clause.range(of: #"^\s*dmarc\s*=\s*pass(\s|$)"#, options: .regularExpression) != nil,
+              let match = clause.range(of: #"(^|\s)header\.from\s*=\s*[a-z0-9.-]+"#, options: .regularExpression)
+        else { return nil }
+        let domain = clause[match].split(separator: "=", maxSplits: 1).last?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        return domain.isEmpty || domain.count > 253 ? nil : domain
     }
 
     /// Removes parenthesized CFWS comments (nested) and double-quoted

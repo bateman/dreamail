@@ -159,6 +159,10 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// (pre-v29 rows). Guards VIP auto-load of remote images against
     /// From-header spoofing.
     var senderAuth: Bool? = nil
+    /// The From domain an aligned DMARC pass vouched for (`header.from`,
+    /// v99); nil without a pass and for rows from before v99. A contact's
+    /// photo shows only for an address in this domain (DEC-161).
+    var senderAuthDomain: String? = nil
     /// RFC 2369 `List-Unsubscribe` (v37). nil = not yet recorded (pre-v37
     /// rows); empty = parsed, no header. Drives the Gmail-style Unsubscribe
     /// control in the reading pane.
@@ -3279,6 +3283,12 @@ final class AppDatabase: @unchecked Sendable {
         // to Gmail, moved to the Outbox at launch if it survived (DEC-157).
         m.registerMigration("v98") { db in
             try DraftRecovery.createTable(db)
+        }
+        // v99: contacts' Google account ids, and their photos, fetched only
+        // for people shown and cascading with each contact (DEC-161).
+        m.registerMigration("v99") { db in
+            try ContactPhotoStore.migrate(db)
+            try db.alter(table: "message") { t in t.add(column: "senderAuthDomain", .text) }
         }
         return m
     }

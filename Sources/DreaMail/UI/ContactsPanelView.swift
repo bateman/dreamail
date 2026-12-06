@@ -168,7 +168,9 @@ struct ContactsPanelView: View {
                     store.openCompose(.init(replyTo: nil, prefillTo: row.email))
                 } label: {
                     HStack(spacing: 10) {
-                        AccountAvatarView(name: row.title, key: row.email, size: 28, decorative: true)
+                        AccountAvatarView(name: row.title, key: row.email, size: 28,
+                                          photo: store.peopleContacts.photos.photo(email: row.email),
+                                          decorative: true)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 4) {
                                 Text(row.title).lineLimit(1)
