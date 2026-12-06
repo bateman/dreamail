@@ -179,8 +179,10 @@ trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
 # Fixed local names: nothing the release chose reaches ditto as a path.
-fetch -o release.zip "$ZIP_URL"
-fetch -o SHA256SUMS "$SUMS_URL"
+# Same caps as the app (F-08); curl also stops a transfer that passes them
+# without announcing its size.
+fetch --max-filesize 200000000 -o release.zip "$ZIP_URL"
+fetch --max-filesize 64000 -o SHA256SUMS "$SUMS_URL"
 
 printf 'Verifying checksum…\n'
 # SHA256SUMS may list assets we didn't download; take the line for ours.

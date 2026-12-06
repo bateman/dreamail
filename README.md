@@ -308,10 +308,11 @@ compose, Settings).
 
 ## AI (optional)
 
-**In this fork the AI features and the MCP server are switched off.** The
-switch is a build setting (`DREAMAIL_AI_FEATURES` in
-[`Config/Signing.xcconfig`](Config/Signing.xcconfig)) whose tracked value is
-empty: no AI control is shown, no model provider, custom endpoint or Ollama
+**In a build from source the AI features and the MCP server are switched
+off** (the owner's `make install` and `make release` builds turn them on,
+with no provider or key built in). The switch is a build setting
+(`DREAMAIL_AI_FEATURES` in [`Config/Signing.xcconfig`](Config/Signing.xcconfig))
+whose tracked value is empty: no AI control is shown, no model provider, custom endpoint or Ollama
 daemon is contacted, no stored provider key is read, and the MCP server never
 starts, whatever an earlier build stored. Set `DREAMAIL_AI_FEATURES = YES` in
 `Config/Local.xcconfig` to build them in; the rest of this section and the

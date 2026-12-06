@@ -17,7 +17,7 @@ final class CalendarFeaturesTests: XCTestCase {
         XCTAssertFalse(CalendarFeatures.isEnabled, "the test bundle is built from the tracked config")
     }
 
-    func testTrackedConfigurationShipsWithCalendarOff() throws {
+    func testTrackedConfigurationLeavesCalendarOff() throws {
         let plistData = try Data(contentsOf: ForkIdentityTests.repoRoot
             .appendingPathComponent("Sources/DreaMail/Info.plist"))
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(
@@ -34,13 +34,13 @@ final class CalendarFeaturesTests: XCTestCase {
         XCTAssertFalse(try ForkIdentityTests.repoFile("project.yml").contains("DREAMAIL_CALENDAR"))
     }
 
-    /// Like the AI switch: install and release pass the tracked value on the
-    /// command line and check the built app before shipping it.
-    func testInstallAndReleaseTakeTheSwitchFromTheTrackedConfigurationOnly() throws {
+    /// Install and release turn Calendar on (DEC-160) on the command line,
+    /// so Local.xcconfig cannot change it, and check the built app before
+    /// shipping it.
+    func testInstallAndReleaseShipCalendarOn() throws {
         let makefile = try ForkIdentityTests.repoFile("Makefile")
-        XCTAssertTrue(makefile.contains(
-            "TRACKED_CALENDAR := $(shell awk -F= '/^[ \\t]*DREAMAIL_CALENDAR[ \\t]*=/"))
-        XCTAssertTrue(makefile.contains("SHIP_CALENDAR_FLAGS = DREAMAIL_CALENDAR=$(TRACKED_CALENDAR)\n"))
+        XCTAssertTrue(makefile.contains("\nSHIP_CALENDAR = YES\n"))
+        XCTAssertTrue(makefile.contains("SHIP_CALENDAR_FLAGS = DREAMAIL_CALENDAR=$(SHIP_CALENDAR)\n"))
         XCTAssertTrue(makefile.contains(
             "plutil -extract DreaMailCalendar raw \"$(1)/Contents/Info.plist\""))
 

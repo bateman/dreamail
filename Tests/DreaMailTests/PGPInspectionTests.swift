@@ -205,8 +205,8 @@ final class PGPInspectionTests: XCTestCase {
 
     /// Info.plist only forwards the build setting, the tracked xcconfig sets
     /// it to empty before Local.xcconfig, project.yml cannot override it,
-    /// and builds that leave the Mac take the tracked value and check it.
-    func testTrackedConfigurationShipsWithItOff() throws {
+    /// and builds that leave the Mac turn it on (DEC-160) and check it.
+    func testTrackedConfigurationLeavesItOffAndShippingBuildsTurnItOn() throws {
         let plistData = try Data(contentsOf: ForkIdentityTests.repoRoot
             .appendingPathComponent("Sources/DreaMail/Info.plist"))
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(
@@ -223,7 +223,8 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertFalse(try ForkIdentityTests.repoFile("project.yml").contains("DREAMAIL_PGP"))
 
         let makefile = try ForkIdentityTests.repoFile("Makefile")
-        XCTAssertTrue(makefile.contains("SHIP_PGP_FLAGS = DREAMAIL_PGP=$(TRACKED_PGP)\n"))
+        XCTAssertTrue(makefile.contains("\nSHIP_PGP = YES\n"))
+        XCTAssertTrue(makefile.contains("SHIP_PGP_FLAGS = DREAMAIL_PGP=$(SHIP_PGP)\n"))
         XCTAssertEqual(makefile.components(separatedBy: "$(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS)").count - 1,
                        makefile.components(separatedBy: "$(SHIP_AI_FLAGS)").count - 1,
                        "every shipping build passes both switches")

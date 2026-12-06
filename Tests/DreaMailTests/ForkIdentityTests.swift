@@ -109,8 +109,23 @@ final class ForkIdentityTests: XCTestCase {
             .filter { !$0.hasPrefix("//") && $0.hasPrefix("DREAMAIL_UPDATE_CHANNEL") }
         XCTAssertEqual(assignments, ["DREAMAIL_UPDATE_CHANNEL ="])
 
-        // A target setting would silently override the xcconfig.
-        XCTAssertFalse(try Self.repoFile("project.yml").contains("DREAMAIL_UPDATE_CHANNEL"))
+        // A target setting overrides the xcconfig: project.yml may only
+        // empty the channel, and only for Debug, so Release (make install,
+        // make release) reads it from Local.xcconfig.
+        let yml = try Self.repoFile("project.yml").split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let settings = yml.indices.filter {
+            !yml[$0].hasPrefix("#") && yml[$0].contains("DREAMAIL_UPDATE_CHANNEL")
+        }
+        XCTAssertEqual(settings.map { yml[$0] }, ["DREAMAIL_UPDATE_CHANNEL: \"\""])
+    }
+
+    func testDebugBuildNeverHasAnUpdateChannel() throws {
+        let yml = try Self.repoFile("project.yml").split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        let setting = try XCTUnwrap(yml.firstIndex(of: "DREAMAIL_UPDATE_CHANNEL: \"\""))
+        let config = yml[..<setting].last { $0 == "Debug:" || $0 == "Release:" }
+        XCTAssertEqual(config, "Debug:")
     }
 
     // MARK: - Helpers

@@ -209,7 +209,7 @@ final class UpdateScriptTests: XCTestCase {
     }
 
     private static func zipCall(_ version: String) -> String {
-        "-fsSL --proto =https --proto-redir =https -o release.zip \(zipURL(version))"
+        "-fsSL --proto =https --proto-redir =https --max-filesize 200000000 -o release.zip \(zipURL(version))"
     }
 
     private static let scriptPath = ForkIdentityTests.repoRoot
