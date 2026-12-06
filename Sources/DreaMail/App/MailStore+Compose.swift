@@ -878,7 +878,8 @@ extension MailStore {
                    silent: Bool = false,
                    syncAfter: Bool? = nil,
                    composingRequestId: UUID? = nil,
-                   signatureStyle: ComposeSignatureStyle? = nil) async throws -> Message? {
+                   signatureStyle: ComposeSignatureStyle? = nil,
+                   recoveryCopy: LocalDraft? = nil) async throws -> Message? {
         let shouldSync = syncAfter ?? !silent
         guard !demoMode else {
             if !silent { showNotice("Drafts aren't saved in the demo inbox") }
@@ -923,13 +924,23 @@ extension MailStore {
             // When createDraft 404s on a stale threadId we retry without it;
             // the stand-in must then use Gmail's *new* thread, not the dead one.
             var keptExistingThread = gmailThreadId != nil
-            do {
-                created = try await gmail.createDraft(raw: raw, threadId: gmailThreadId)
-            } catch {
-                // Same 404 fallback as send: stale draft thread → save as new.
-                guard gmailThreadId != nil, SendThreading.isNotFound(error) else { throw error }
-                created = try await gmail.createDraft(raw: raw, threadId: nil)
-                keptExistingThread = false
+            // The card's text is on disk before Gmail is asked, and its copy
+            // goes as soon as Gmail has it, so a crash in what follows cannot
+            // upload it a second time (DEC-157).
+            let copy = composingRequestId.flatMap { id in
+                recoveryCopy.map { DraftRecovery.Copy(id: id, draft: $0, attachments: attachments) }
+            }
+            created = try await DraftRecovery.guarding(
+                copy, in: db, scrub: { AppDatabase.shared.scheduleScrub() }
+            ) {
+                do {
+                    return try await gmail.createDraft(raw: raw, threadId: gmailThreadId)
+                } catch {
+                    // Same 404 fallback as send: stale draft thread → save as new.
+                    guard gmailThreadId != nil, SendThreading.isNotFound(error) else { throw error }
+                    keptExistingThread = false
+                    return try await gmail.createDraft(raw: raw, threadId: nil)
+                }
             }
             let newLocalId = "\(apiAccountId):\(created.message.id)"
             // Claim the new id for the open editor before its row can appear
@@ -1074,6 +1085,24 @@ extension MailStore {
         guard cacheAcceptsWrites(silent: silent) else { return .failed }
         // Set when Gmail was reachable but refused the save on the close path.
         var rejection: Error?
+        // The Outbox row, also the card's recovery copy (DEC-157). The files
+        // are encoded inside the database write that stores them, off main.
+        let now = Date()
+        var row = local ?? LocalDraft(
+            id: nil, accountId: accountId, fromEmail: fromEmail,
+            toHeader: to, ccHeader: cc, bccHeader: bcc, subject: subject, body: body,
+            replyToMessageId: message?.id, forward: forward, forwardAll: forwardAll,
+            replacingDraftId: draft?.id, attachmentsJSON: Data(),
+            createdAt: now, updatedAt: now, signatureStyle: signatureStyle?.storageValue)
+        row.accountId = accountId
+        row.fromEmail = fromEmail
+        row.toHeader = to; row.ccHeader = cc; row.bccHeader = bcc
+        row.subject = subject; row.body = body
+        row.replyToMessageId = message?.id
+        row.forward = forward; row.forwardAll = forwardAll
+        row.replacingDraftId = draft?.id
+        row.signatureStyle = signatureStyle?.storageValue
+        row.updatedAt = now
         if !isOffline {
             do {
                 guard let saved = try await saveDraft(
@@ -1082,7 +1111,8 @@ extension MailStore {
                     attachments: attachments, replacing: draft, silent: silent,
                     syncAfter: syncAfter,
                     composingRequestId: composingRequestId,
-                    signatureStyle: signatureStyle) else { return .failed }
+                    signatureStyle: signatureStyle,
+                    recoveryCopy: row) else { return .failed }
                 if let local { deleteLocalDraft(local, silent: true) }
                 isOffline = false
                 return .uploaded(saved)
@@ -1093,30 +1123,13 @@ extension MailStore {
                 else { rejection = error }
             }
         }
-        let now = Date()
-        var row = local ?? LocalDraft(
-            id: nil, accountId: accountId, fromEmail: fromEmail,
-            toHeader: to, ccHeader: cc, bccHeader: bcc, subject: subject, body: body,
-            replyToMessageId: message?.id, forward: forward, forwardAll: forwardAll,
-            replacingDraftId: draft?.id,
-            attachmentsJSON: ScheduledSend.encodeAttachments(attachments),
-            createdAt: now, updatedAt: now, signatureStyle: signatureStyle?.storageValue)
-        row.accountId = accountId
-        row.fromEmail = fromEmail
-        row.toHeader = to; row.ccHeader = cc; row.bccHeader = bcc
-        row.subject = subject; row.body = body
-        row.replyToMessageId = message?.id
-        row.forward = forward; row.forwardAll = forwardAll
-        row.replacingDraftId = draft?.id
-        row.attachmentsJSON = ScheduledSend.encodeAttachments(attachments)
-        row.signatureStyle = signatureStyle?.storageValue
-        row.updatedAt = now
         let stored: LocalDraft
         let pending = row
         do {
             stored = try await db.write { db -> LocalDraft in
                 try AccountLifecycle.requireLiveAccount(db, id: pending.accountId)
                 var saved = pending
+                saved.attachmentsJSON = ScheduledSend.encodeAttachments(attachments)
                 // Update in place only while the row is still there. The
                 // reconnect flush (or a Discard) can retire it between two
                 // autosaves; `update` would then throw and the composer would
@@ -1134,12 +1147,15 @@ extension MailStore {
                     try saved.insert(db)
                     saved.id = db.lastInsertedRowID
                 }
+                // The Outbox holds the text now; its recovery copy goes.
+                if let composingRequestId { try DraftRecovery.delete(db, id: composingRequestId) }
                 return saved
             }
         } catch {
             if !silent { lastError = "Draft not saved: \(error.localizedDescription)" }
             return .failed
         }
+        if composingRequestId != nil { AppDatabase.shared.scheduleScrub() }
         reloadLocalDrafts()
         if let rejection {
             // `saveDraft` bannered "Draft not saved"; the text is in the Outbox now.
@@ -1148,6 +1164,28 @@ extension MailStore {
             showNotice(OfflinePolicy.localDraftNotice)
         }
         return .keptLocally(stored)
+    }
+
+    // MARK: - Recovery copies (DEC-157)
+
+    /// The card closed, erased its text, or Encrypt went on (or may): its
+    /// copy goes at once. Written (and deleted once Gmail has the draft) by
+    /// `saveDraft` through `DraftRecovery.guarding`.
+    func deleteDraftRecoveryCopy(_ id: UUID) {
+        guard (try? db.write({ try DraftRecovery.delete($0, id: id) })) == true else { return }
+        AppDatabase.shared.scheduleScrub()
+    }
+
+    /// At launch, before the Outbox uploads: the copies a crash or force
+    /// quit left behind become Outbox drafts (`DraftRecovery.moveToOutbox`).
+    func recoverDraftCopies() {
+        guard !demoMode, cacheAcceptsWrites(silent: true) else { return }
+        do {
+            _ = try db.write { try DraftRecovery.moveToOutbox($0) }
+            AppDatabase.shared.scheduleScrub()
+        } catch {
+            NSLog("DreaMail: draft recovery copies not moved (%@)", DiagnosticLog.describe(error))
+        }
     }
 
     // MARK: - Outbox (drafts saved offline)
