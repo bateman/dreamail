@@ -32,6 +32,8 @@ struct TokenAddressField: View {
     /// Chips drawn as errors (red, with a mark): addresses the owner
     /// cannot use, e.g. a calendar guest that is not an address.
     var invalid: Set<String> = []
+    /// The account whose contacts complete: the draft's From. nil = every account.
+    var accountId: String? = nil
     var placeholder = "Add recipients"
     /// An SF Symbol in place of the label text (the calendar editor's
     /// icon column); `label` still names the field for accessibility.
@@ -494,7 +496,7 @@ struct TokenAddressField: View {
     private var suggestions: [MailStore.Contact] {
         let token = draft.trimmingCharacters(in: .whitespaces)
         guard !token.isEmpty else { return [] }
-        return store.contactSuggestions(for: token).filter { !tokens.contains($0.email) }
+        return store.contactSuggestions(for: token, accountId: accountId).filter { !tokens.contains($0.email) }
     }
 
     private func displayName(_ email: String) -> String {

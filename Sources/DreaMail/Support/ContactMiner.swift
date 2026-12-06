@@ -17,6 +17,8 @@ enum ContactMiner {
     /// One message's address headers + SQLite rowid for high-water marks.
     struct MessageHeaders: Equatable {
         var rowid: Int64
+        /// The account the message belongs to; suggestions stay per account.
+        var accountId: String = ""
         var fromHeader: String
         var toHeader: String
         var ccHeader: String
@@ -179,6 +181,30 @@ enum ContactMiner {
                 .sorted { $0.weight > $1.weight }
                 .prefix(limit)
         )
+    }
+
+    /// The published lists: every account together, and one per account.
+    struct Ranking: Equatable {
+        var all: [Contact] = []
+        var byAccount: [String: [Contact]] = [:]
+    }
+
+    /// Ranks each account's own map, and the sum of them for the views that
+    /// span accounts (unified inbox, VIP settings).
+    static func ranking(from byAccount: [String: WeightMap],
+                        excluding ownAddresses: Set<String> = [],
+                        limit: Int = 2000) -> Ranking {
+        var combined: WeightMap = [:]
+        for map in byAccount.values {
+            for (email, value) in map {
+                let prev = combined[email] ?? ("", 0, false)
+                let chosen = preferredName(current: prev.name, currentFromSelf: prev.nameFromSelf,
+                                           candidate: value.name, candidateFromSelf: value.nameFromSelf)
+                combined[email] = (chosen.name, prev.weight + value.weight, chosen.fromSelf)
+            }
+        }
+        return Ranking(all: ranked(from: combined, excluding: ownAddresses, limit: limit),
+                       byAccount: byAccount.mapValues { ranked(from: $0, excluding: ownAddresses, limit: limit) })
     }
 
     /// Prefix/substring match for live search and address fields.

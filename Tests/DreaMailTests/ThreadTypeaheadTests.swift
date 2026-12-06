@@ -148,4 +148,24 @@ final class ThreadTypeaheadTests: XCTestCase {
             messageIdHeader: "<\(gmailId)@x>", referencesHeader: "",
             labelIds: labels, isUnread: false, hasAttachment: false).insert(db)
     }
+
+    func testAccountScopeKeepsOtherAccountsOut() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try Account(id: "w@x.com", displayName: "W", historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+            try self.seed(db, gmailId: "t1", subject: "Invoice personal", date: Date())
+            var t = try XCTUnwrap(MailThread.fetchOne(db, key: "\(self.account):t1"))
+            t.id = "w@x.com:t2"; t.accountId = "w@x.com"; t.gmailThreadId = "t2"; t.subject = "Invoice work"
+            try t.insert(db)
+            try Message(id: "w@x.com:t2:m1", accountId: "w@x.com", gmailId: "t2m", threadId: t.id,
+                        fromHeader: "F <f@x.com>", toHeader: "me@x.com", ccHeader: "", subject: "Invoice work",
+                        date: Date(), snippet: "sn", bodyText: "body", bodyHTML: nil,
+                        messageIdHeader: "<t2@x>", referencesHeader: "",
+                        labelIds: "INBOX", isUnread: false, hasAttachment: false).insert(db)
+        }
+        let all = try q.read { try ThreadTypeahead.fetch(db: $0, query: "Invoice") }
+        let mine = try q.read { try ThreadTypeahead.fetch(db: $0, query: "Invoice", accountId: self.account) }
+        XCTAssertEqual(Set(all.map(\.accountId)), [account, "w@x.com"])
+        XCTAssertEqual(mine.map(\.accountId), [account])
+    }
 }
