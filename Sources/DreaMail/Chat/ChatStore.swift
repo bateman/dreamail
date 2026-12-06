@@ -134,7 +134,7 @@ struct ChatLinkPreviewRecord: Codable, FetchableRecord, PersistableRecord, Equat
     var byteCount: Int
 
     var preview: ChatLinkPreview? {
-        title.map { ChatLinkPreview(siteName: siteName ?? "", title: $0, summary: summary, image: imageData) }
+        title.map { ChatLinkPreview(siteName: siteName, title: $0, summary: summary, image: imageData) }
     }
 }
 
@@ -285,7 +285,7 @@ enum ChatStore {
                                 at: Date, budget: Int = ChatLinkPreviews.budgetBytes) throws {
         guard try ChatAccountRecord.exists(db, key: accountId) else { return }
         let bytes = (preview?.image?.count ?? 0) + url.utf8.count + (preview?.title.utf8.count ?? 0)
-            + (preview?.siteName.utf8.count ?? 0) + (preview?.summary?.utf8.count ?? 0)
+            + (preview?.siteName?.utf8.count ?? 0) + (preview?.summary?.utf8.count ?? 0)
         try ChatLinkPreviewRecord(accountId: accountId, url: url, fetchedAt: at, title: preview?.title,
                                   siteName: preview?.siteName, summary: preview?.summary,
                                   imageData: preview?.image, byteCount: bytes).save(db)
@@ -296,6 +296,27 @@ enum ChatStore {
                     FROM googleChatLinkPreview)
                 WHERE total > ?)
             """, arguments: [budget])
+    }
+
+    /// "Deleted means gone": a preview no cached message of its account
+    /// links to any more (deleted, expired, purged) goes too.
+    static func purgeUnlinkedPreviews(_ db: Database) throws {
+        let stored = try Row.fetchAll(db, sql: "SELECT accountId, url FROM googleChatLinkPreview")
+        guard !stored.isEmpty else { return }
+        var linked: Set<String> = []
+        for row in try Row.fetchAll(db, sql: """
+            SELECT accountId, text FROM googleChatMessage WHERE text LIKE '%https:%'
+            """) {
+            let accountId: String = row["accountId"], text: String = row["text"]
+            for url in ChatMarkup.linkURLs(ChatMarkup.parse(text, syntax: .chat)) {
+                if let key = ChatLinkPreviews.normalized(url) { linked.insert(accountId + "|" + key) }
+            }
+        }
+        for row in stored {
+            let accountId: String = row["accountId"], url: String = row["url"]
+            guard !linked.contains(accountId + "|" + url) else { continue }
+            _ = try ChatLinkPreviewRecord.deleteOne(db, key: ["accountId": accountId, "url": url])
+        }
     }
 
     // MARK: Photos
@@ -624,6 +645,7 @@ enum ChatStore {
             """, arguments: [now.addingTimeInterval(-lostGrantLifetime)])
         try db.execute(sql: "DELETE FROM googleChatLinkPreview WHERE fetchedAt < ?",
                        arguments: [now.addingTimeInterval(-ChatLinkPreviews.lifetime)])
+        try purgeUnlinkedPreviews(db)
         // Photos of people no cached member row or message names any more.
         try db.execute(sql: """
             DELETE FROM googleChatAvatar

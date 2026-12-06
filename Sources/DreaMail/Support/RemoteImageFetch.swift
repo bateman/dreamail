@@ -347,8 +347,9 @@ enum RemoteImageFetchFailure: String, Sendable, CaseIterable {
 /// transport through a stub `URLProtocol`, or replace it outright.
 struct RemoteImageTransport: Sendable {
     /// Fetch at most `maxBytes + 1` bytes of the body; a declared larger
-    /// body is not read. Redirects are the transport's to police.
-    var fetch: @Sendable (_ request: URLRequest, _ maxBytes: Int) async throws -> (Data, URLResponse)
+    /// body is not read, unless `head` (its start is wanted: a page's
+    /// head). Redirects are the transport's to police.
+    var fetch: @Sendable (_ request: URLRequest, _ maxBytes: Int, _ head: Bool) async throws -> (Data, URLResponse)
     /// DNS for the private-address check.
     var resolve: @Sendable (String) async -> [[UInt8]]?
 
@@ -358,14 +359,14 @@ struct RemoteImageTransport: Sendable {
     static func streaming(session: URLSession,
                           resolve: @escaping @Sendable (String) async -> [[UInt8]]?)
         -> RemoteImageTransport {
-        RemoteImageTransport(fetch: { request, maxBytes in
+        RemoteImageTransport(fetch: { request, maxBytes, head in
             let guardian = RemoteImageRedirectGuard(resolve: resolve)
             let (bytes, response) = try await session.bytes(for: request, delegate: guardian)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 bytes.task.cancel()
                 return (Data(), response)
             }
-            if response.expectedContentLength > Int64(maxBytes) {
+            if !head, response.expectedContentLength > Int64(maxBytes) {
                 bytes.task.cancel()
                 return (Data(), response)
             }
@@ -542,7 +543,7 @@ enum RemoteImageFetcher {
         defer { Task { await RemoteImageFetchGate.shared.release() } }
         try Task.checkCancellation()
         let (data, response) = try await transport.fetch(
-            RemoteImageFetchPolicy.request(for: url, accept: accept), maxBytes)
+            RemoteImageFetchPolicy.request(for: url, accept: accept), maxBytes, truncating)
         guard let http = response as? HTTPURLResponse else { throw RemoteImageFetchError.badStatus }
         if (300..<400).contains(http.statusCode) { throw RemoteImageFetchError.redirected }
         if http.statusCode >= 500 || http.statusCode == 408 || http.statusCode == 429 {
@@ -557,13 +558,9 @@ enum RemoteImageFetcher {
                 throw RemoteImageFetchError.redirected
             }
         }
-        // shortcut: a declared larger body is never read (the transport's
-        // rule), so a page announcing more than `maxBytes` has no preview;
-        // read its head too if common pages turn out to.
-        if http.expectedContentLength > Int64(maxBytes) { throw RemoteImageFetchError.tooLarge }
-        if data.count > maxBytes {
-            guard truncating else { throw RemoteImageFetchError.tooLarge }
-            return (Data(data.prefix(maxBytes)), http)
+        if truncating { return (Data(data.prefix(maxBytes)), http) }
+        if http.expectedContentLength > Int64(maxBytes) || data.count > maxBytes {
+            throw RemoteImageFetchError.tooLarge
         }
         return (data, http)
     }

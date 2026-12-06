@@ -365,7 +365,7 @@ final class ChatPanelUITests: XCTestCase {
         element(app, "chatPanel.row.spaces/demoGarden").click()
         let card = element(app, "chatPanel.linkPreview")
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the preview card shows")
-        XCTAssertTrue(card.label.hasPrefix("Lake Loop & Ridge Trail, Example Trails"), card.label)
+        XCTAssertTrue(card.label.hasPrefix("Lake Loop & Ridge Trail, trails.example.org · Example Trails"), card.label)
         XCTAssertTrue(card.label.contains("8 km walk"), "its description: \(card.label)")
         let withImage = NSPredicate(format: "value == %@", "With image")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: withImage, object: card)],

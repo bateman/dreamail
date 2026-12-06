@@ -593,12 +593,17 @@ private struct ChatPanelMessageRow: View {
     /// when the row shows (DEC-147); nothing until there is a preview.
     private func linkPreview(_ url: String) -> some View {
         let shown = shell.linkPreviews[ChatShell.linkPreviewKey(accountId: accountId, url: url)]
+        // The link's real host first, as Google Chat web shows the domain;
+        // the page's own site name only beside it.
+        let host = ChatLinkPreviews.host(of: url)
+        let site = [host, shown?.preview.siteName.flatMap { $0.lowercased() == host ? nil : $0 }]
+            .compactMap { $0 }.joined(separator: " · ")
         return Group {
-            if let shown, let target = ChatLinkRule.display(url: url, text: nil)?.url {
+            if let shown, !host.isEmpty, let target = ChatLinkRule.display(url: url, text: nil)?.url {
                 Link(destination: target) {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(shown.preview.siteName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(site).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             Text(shown.preview.title).font(.callout.weight(.semibold))
                                 .foregroundStyle(Color.accentColor).lineLimit(2)
                             if let summary = shown.preview.summary {
@@ -623,7 +628,7 @@ private struct ChatPanelMessageRow: View {
                 .padding(.top, 2)
                 .help(target.absoluteString)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel([shown.preview.title, shown.preview.siteName, shown.preview.summary]
+                .accessibilityLabel([shown.preview.title, site, shown.preview.summary]
                     .compactMap { $0 }.joined(separator: ", "))
                 .accessibilityValue(shown.image == nil ? "" : "With image")
                 .accessibilityAddTraits(.isLink)

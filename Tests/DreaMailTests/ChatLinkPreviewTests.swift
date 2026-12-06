@@ -76,7 +76,8 @@ final class ChatLinkPreviewTests: XCTestCase {
             <META NAME="twitter:title" CONTENT="Tweet title"><meta name=twitter:image content=//cdn.example.net/a.png>
             """), pageURL: URL(string: "https://www.blog.example.com/p")!))
         XCTAssertEqual(twitter.title, "Tweet title")
-        XCTAssertEqual(twitter.siteName, "blog.example.com", "the host, without www.")
+        XCTAssertNil(twitter.siteName, "no og:site_name: the card shows the host alone")
+        XCTAssertEqual(ChatLinkPreviews.host(of: "https://www.blog.example.com/p"), "blog.example.com")
         XCTAssertEqual(twitter.imageURL, "https://cdn.example.net/a.png", "protocol-relative resolved")
         XCTAssertNil(twitter.summary)
         let plain = try XCTUnwrap(ChatLinkPreviews.parse(Self.html("<title>\n  Just a  title\n</title>"),
@@ -115,11 +116,33 @@ final class ChatLinkPreviewTests: XCTestCase {
         let filler = String(repeating: "<!-- padding padding padding -->", count: 40_000)  // ~1.3 MB
         let late = Self.html(filler + "<title>Too late</title>")
         XCTAssertGreaterThan(late.count, ChatLinkPreviews.maxPageBytes * 2)
-        XCTAssertNil(ChatLinkPreviews.parse(late, pageURL: Self.pageURL), "a head past 512 KB is not read")
+        XCTAssertNil(ChatLinkPreviews.parse(late, pageURL: Self.pageURL), "a head past the cap is not read")
         let early = Self.html("<title>Early</title>", body: filler)
         let started = Date()
         XCTAssertEqual(ChatLinkPreviews.parse(early, pageURL: Self.pageURL)?.title, "Early")
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
+
+    /// Tags left open (`<meta <meta …`, `<title <title …`) must not make the
+    /// scan quadratic: 512 KB of them parse in well under a second.
+    func testUnclosedTagsDoNotBlowUpTheScan() {
+        for opener in ["<meta ", "<title ", "<meta charset=x <meta "] {
+            let page = Data(String(repeating: opener, count: 512 * 1_024 / opener.count).utf8)
+            let started = Date()
+            XCTAssertNil(ChatLinkPreviews.parse(page, pageURL: Self.pageURL))
+            XCTAssertLessThan(Date().timeIntervalSince(started), 1, opener)
+        }
+    }
+
+    func testCharsetFromTheServerOrTheMetaTagElseUTF8() throws {
+        let latin = try XCTUnwrap("<title>Perché</title>".data(using: .isoLatin1))
+        XCTAssertEqual(ChatLinkPreviews.parse(latin, pageURL: Self.pageURL, charset: "iso-8859-1")?.title, "Perché")
+        let tagged = try XCTUnwrap("<meta charset=\"ISO-8859-1\"><title>Perché</title>".data(using: .isoLatin1))
+        XCTAssertEqual(ChatLinkPreviews.parse(tagged, pageURL: Self.pageURL)?.title, "Perché")
+        XCTAssertEqual(ChatLinkPreviews.parse(Data("<title>Perché</title>".utf8), pageURL: Self.pageURL)?.title,
+                       "Perché")
+        XCTAssertEqual(ChatLinkPreviews.parse(Data("<title>Perché</title>".utf8), pageURL: Self.pageURL,
+                                              charset: "no-such-charset")?.title, "Perché")
     }
 
     // MARK: - Fetch (real URLSession, stub protocol)
@@ -143,7 +166,7 @@ final class ChatLinkPreviewTests: XCTestCase {
         defer { session.finishTasksAndInvalidate() }
         let preview = try await ChatLinkPreviews.fetch(Self.page, transport: transport)
         XCTAssertEqual(preview?.title, "Story")
-        XCTAssertEqual(preview?.siteName, "news.example.com")
+        XCTAssertNil(preview?.siteName ?? nil)
         let thumb = try XCTUnwrap(preview?.image)
         let size = try XCTUnwrap(NSImage(data: thumb)?.representations.first)
         XCTAssertLessThanOrEqual(max(size.pixelsWide, size.pixelsHigh), ChatLinkPreviews.thumbnailSide, "downscaled")
@@ -169,7 +192,6 @@ final class ChatLinkPreviewTests: XCTestCase {
         defer { session.finishTasksAndInvalidate() }
         let preview = try await ChatLinkPreviews.fetch(Self.page, transport: transport)
         XCTAssertEqual(preview?.title, "Moved")
-        XCTAssertEqual(preview?.siteName, "news.example.com")
         XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.value(forHTTPHeaderField: "Accept") },
                        [ChatLinkPreviews.acceptHeader, ChatLinkPreviews.acceptHeader])
     }
@@ -212,6 +234,13 @@ final class ChatLinkPreviewTests: XCTestCase {
         XCTAssertEqual(cut?.title, "Big")
         let pdf = try await ChatLinkPreviews.fetch("https://news.example.com/file.pdf", transport: transport)
         XCTAssertNil(pdf)
+        // A page that declares its length beyond the cap is cut too.
+        RemoteStubProtocol.state.reset([
+            Self.page: .init(status: 200, headers: ["Content-Type": "text/html", "Content-Length": "\(big.count)"],
+                             body: big),
+        ])
+        let declared = try await ChatLinkPreviews.fetch(Self.page, transport: transport)
+        XCTAssertEqual(declared?.title, "Big")
     }
 
     // MARK: - Cache
@@ -222,14 +251,21 @@ final class ChatLinkPreviewTests: XCTestCase {
         private let lock = NSLock()
         private var count = 0
         var titled = true
+        /// Set: the page names an image, answered with this status.
+        var imageStatus: Int?
         var requests: Int { lock.withLock { count } }
         var transport: RemoteImageTransport {
-            RemoteImageTransport(fetch: { [self] request, _ in
-                let titled = lock.withLock { () -> Bool in
+            RemoteImageTransport(fetch: { [self] request, _, _ in
+                let (titled, imageStatus) = lock.withLock { () -> (Bool, Int?) in
                     count += 1
-                    return self.titled
+                    return (self.titled, self.imageStatus)
                 }
-                let body = ChatLinkPreviewTests.html(titled ? "<title>Cached</title>" : "")
+                if request.url?.path == "/i.png" {
+                    return (Data(), HTTPURLResponse(url: request.url!, statusCode: imageStatus ?? 404,
+                                                    httpVersion: nil, headerFields: ["Content-Type": "image/png"])!)
+                }
+                let image = imageStatus == nil ? "" : "<meta property=\"og:image\" content=\"/i.png\">"
+                let body = ChatLinkPreviewTests.html((titled ? "<title>Cached</title>" : "") + image)
                 return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                               headerFields: ["Content-Type": "text/html"])!)
             }, resolve: { _ in [[93, 184, 216, 34]] })
@@ -281,6 +317,25 @@ final class ChatLinkPreviewTests: XCTestCase {
         XCTAssertEqual(web.requests, 3)
     }
 
+    /// An image that fails for a reason that may pass (503) saves nothing:
+    /// no image-less card for a week. A refused one (404) is "no image".
+    func testAnImageFailureThatMayPassStoresNothing() async throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        let web = FakeWeb()
+        web.imageStatus = 503
+        let chat = integration(h, web: web, clock: LinkClock(Self.clock))
+        let failed = await chat.linkPreview(accountId: Self.account, url: Self.page)
+        XCTAssertNil(failed)
+        XCTAssertEqual(web.requests, 2, "the page and its image")
+        XCTAssertEqual(try h.count("googleChatLinkPreview"), 0)
+        web.imageStatus = 404
+        let refused = await chat.linkPreview(accountId: Self.account, url: Self.page)
+        XCTAssertEqual(refused?.title, "Cached")
+        XCTAssertNil(refused?.image)
+        XCTAssertEqual(try h.count("googleChatLinkPreview"), 1)
+    }
+
     func testSettingOffMeansNoRequestAndNoCard() async throws {
         UserDefaults.standard.set(false, forKey: ChatLinkPreviews.enabledKey)
         let h = try Harness()
@@ -315,14 +370,33 @@ final class ChatLinkPreviewTests: XCTestCase {
         }
     }
 
+    /// A cached message linking to `urls`.
+    private func seedLinks(_ h: Harness, _ urls: [String]) throws {
+        try h.seedSpace()
+        try h.db.write { db in
+            try db.execute(sql: "UPDATE googleChatMessage SET text = ?",
+                           arguments: ["see " + urls.joined(separator: " and ")])
+        }
+    }
+
     func testEveryPurgeOfTheChatCacheTakesThePreviews() throws {
         let h = try Harness()
         try h.connectedAccount()
+        let old = "https://news.example.com/old"
+        // The message spells the link differently from its normalized key.
+        try seedLinks(h, ["https://NEWS.example.com/story#top", old])
         try store(h, Self.page, at: Self.clock)
-        try store(h, "https://news.example.com/old", at: Self.clock.addingTimeInterval(-ChatLinkPreviews.lifetime - 60))
+        try store(h, old, at: Self.clock.addingTimeInterval(-ChatLinkPreviews.lifetime - 60))
+        try store(h, "https://news.example.com/unlinked", at: Self.clock)
         try h.db.write { try ChatStore.purge($0, now: Self.clock) }
         XCTAssertEqual(try h.db.read { try String.fetchAll($0, sql: "SELECT url FROM googleChatLinkPreview") },
-                       [Self.page], "the hourly purge drops expired ones")
+                       [Self.page], "the hourly purge drops expired ones and those no message links to")
+        // Deleted means gone: the message goes, its preview with it.
+        try h.db.write { db in
+            try db.execute(sql: "DELETE FROM googleChatMessage")
+            try ChatStore.purge(db, now: Self.clock)
+        }
+        XCTAssertEqual(try h.count("googleChatLinkPreview"), 0)
         for purge: (Database) throws -> Void in [
             { try ChatStore.purgeAtLaunch($0, enabled: false, now: Self.clock) },   // Chat off
             { try ChatStore.forget($0, accountId: Self.account) },                  // disconnect

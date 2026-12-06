@@ -238,7 +238,7 @@ enum ChatDemo {
     /// it is resolved as a real one) and the image, drawn here; 404 for
     /// anything else. Every name "resolves" to a public address. Never the
     /// network.
-    static let linkTransport = RemoteImageTransport(fetch: { request, _ in
+    static let linkTransport = RemoteImageTransport(fetch: { request, _, _ in
         let url = request.url ?? URL(string: linkPage)!
         func reply(_ status: Int, _ type: String, _ body: Data?) -> (Data, URLResponse) {
             (body ?? Data(), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
