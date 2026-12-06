@@ -51,8 +51,11 @@ class MultilingualSpellTextView: NSTextView {
                             options: [NSSpellChecker.OptionKey: Any] = [:]) {
         guard let languages = spellLanguages, !languages.isEmpty,
               checkingTypes & Self.spellingType != 0 else {
-            queuedRuns.removeAll()
-            runInFlight = nil
+            // A check without spelling (links, say) leaves pending spelling runs alone.
+            if spellLanguages == nil {
+                queuedRuns.removeAll()
+                runInFlight = nil
+            }
             forwardCheck(in: range, types: checkingTypes, options: options)
             return
         }
@@ -69,6 +72,7 @@ class MultilingualSpellTextView: NSTextView {
                              types: run.isCapped ? types & ~Self.grammarType : types,
                              options: runOptions)
         }
+        queuedEdit = editCount
         forwardNextRun()
     }
 
@@ -82,10 +86,23 @@ class MultilingualSpellTextView: NSTextView {
     /// view when a later one is made, so its paragraph would stay unchecked.
     private var queuedRuns: [QueuedRun] = []
     private var runInFlight: NSRange?
+    /// Bumped on every text change; the queued ranges belong to `queuedEdit`.
+    /// shortcut: counts edits that call didChangeText (typing, paste, the
+    /// editors' own replacements), not a bare `string =`; the length check
+    /// below still catches text that shrank.
+    private var editCount = 0
+    private var queuedEdit = 0
+
+    override func didChangeText() {
+        editCount &+= 1
+        super.didChangeText()
+    }
 
     private func forwardNextRun() {
-        // Past the end: the text shrank since the split; its edit brings a new check.
-        guard let run = queuedRuns.first, NSMaxRange(run.range) <= currentText.length else {
+        // The text changed since the split: the ranges may have moved, and
+        // the edit brings a new check.
+        guard let run = queuedRuns.first, queuedEdit == editCount,
+              NSMaxRange(run.range) <= currentText.length else {
             queuedRuns.removeAll()
             runInFlight = nil
             return
