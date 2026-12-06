@@ -1,4 +1,5 @@
 import GRDB
+import Observation
 import XCTest
 
 /// Google Chat, PR 3 (`docs/chat-analysis.md` §9, §12, §14, §21): the cache
@@ -387,10 +388,127 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(ChatPolling.listInterval(panelShown: false, appActive: true, lowPower: false), 60)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: false, lowPower: false), 180)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: true, lowPower: true), 300)
-        XCTAssertEqual(ChatPolling.openConversation, 10)
+        XCTAssertEqual(ChatPolling.openConversation, 3)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: -1), 45)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 1), 75)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 7), 75)
+    }
+
+    /// DEC-152: 3 s with the panel on screen and the app frontmost, 10 s in
+    /// Low Power, never hidden or in the background (the list alone polls).
+    func testOpenConversationCadence() {
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: false), 3)
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: true), 10)
+        XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: true, lowPower: false))
+        XCTAssertNil(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: false))
+        XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: false, lowPower: true))
+    }
+
+    /// The open conversation's tick: one messages.list of the newest 50 (no
+    /// read state), merged into the cache by name: a message read again is
+    /// one row, a new one is added, an edit and a reaction change the row.
+    func testOpenPollIsOneMessagesReadAndMergesByName() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("A")]
+        fake.messages = ["spaces/A": [Self.message("A", "1", from: "users/2", at: "2026-12-01T10:00:00Z", text: "a")]]
+        let h = try harness(fake)
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/A")
+        await h.chat.refresh(accountId: Self.account)
+        await h.chat.open(key)
+        let before = h.net.requests.count
+        fake.messages = ["spaces/A": [
+            Self.message("A", "2", from: "users/2", at: "2026-12-01T10:01:00Z", text: "b"),
+            Self.message("A", "1", from: "users/2", at: "2026-12-01T10:00:00Z", text: "a, edited",
+                         extra: #","lastUpdateTime":"2026-12-01T10:02:00Z","emojiReactionSummaries":[{"emoji":{"unicode":"👍"},"reactionCount":2}]"#),
+        ]]
+        await h.chat.refreshOpen(key)
+        let tick = h.net.requests.dropFirst(before)
+        XCTAssertEqual(tick.map { $0.url!.path }, ["/v1/spaces/A/messages"], "one call a tick")
+        XCTAssertEqual(tick.first.flatMap { ChatStubTransport.query($0, "pageSize") }, "50")
+        await h.chat.refreshOpen(key)
+        XCTAssertEqual(try h.count("googleChatMessage"), 2, "read again, not added again")
+        let shown = try XCTUnwrap(h.chat.messages[Self.account + "|spaces/A"])
+        XCTAssertEqual(shown.map(\.text), ["a, edited", "b"])
+        XCTAssertEqual(shown.first?.edited, true)
+        XCTAssertEqual(shown.first?.reactions.first?.count, 2)
+    }
+
+    /// A 429 on the open conversation's tick pauses the account with the
+    /// shared backoff: the next ticks send nothing until it ends.
+    func testOpenPollBacksOffOnARateLimit() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("A")]
+        let h = try harness(fake)
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/A")
+        await h.chat.refresh(accountId: Self.account)
+        fake.status = ["/v1/spaces/A/messages": 429]
+        await h.chat.refreshOpen(key)
+        XCTAssertTrue(h.chat.isPaused(Self.account))
+        let before = h.net.requests.count
+        await h.chat.refreshOpen(key)
+        XCTAssertEqual(h.net.requests.count, before, "paused: no request")
+    }
+
+    /// A request Google keeps refusing with a 4xx is named and backed off
+    /// (two in a row), not sent again every 3 s.
+    func testOpenPollBacksOffOnAPersistent4xx() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("A")]
+        let h = try harness(fake)
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/A")
+        await h.chat.refresh(accountId: Self.account)
+        fake.status = ["/v1/spaces/A/messages": 400]
+        await h.chat.refreshOpen(key)
+        XCTAssertFalse(h.chat.isPaused(Self.account), "one skips a round")
+        XCTAssertNotNil(h.chat.failures[Self.account])
+        await h.chat.refreshOpen(key)
+        XCTAssertTrue(h.chat.isPaused(Self.account))
+        let before = h.net.requests.count
+        await h.chat.refreshOpen(key)
+        XCTAssertEqual(h.net.requests.count, before, "paused: no request")
+    }
+
+    /// A read that brings back what is cached writes nothing (no row,
+    /// no `reconciledAt`); a changed message is written.
+    func testAnUnchangedReadWritesNothing() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("A")]
+        fake.messages = ["spaces/A": [Self.message("A", "1", from: "users/2", at: "2026-12-01T10:00:00.123456Z", text: "a",
+                                                   extra: #","lastUpdateTime":"2026-12-01T10:05:00.5Z","emojiReactionSummaries":[{"emoji":{"unicode":"👍"},"reactionCount":1}]"#)]]
+        let h = try harness(fake)
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/A")
+        await h.chat.refresh(accountId: Self.account)
+        await h.chat.open(key)
+        let before = try await h.db.write { $0.totalChangesCount }
+        await h.chat.refreshOpen(key)
+        let after = try await h.db.write { $0.totalChangesCount }
+        XCTAssertEqual(after, before, "nothing written")
+        fake.messages = ["spaces/A": [Self.message("A", "1", from: "users/2", at: "2026-12-01T10:00:00.123456Z", text: "a!")]]
+        await h.chat.refreshOpen(key)
+        let changed = try await h.db.write { $0.totalChangesCount }
+        XCTAssertGreaterThan(changed, after)
+        XCTAssertEqual(h.chat.messages[Self.account + "|spaces/A"]?.map(\.text), ["a!"])
+    }
+
+    /// An unchanged read does not set the panel's state again (no redraw
+    /// every 3 s).
+    func testAnUnchangedReadLeavesTheStateAlone() async throws {
+        let fake = FakeChat()
+        fake.spaces = [Self.space("A")]
+        fake.messages = ["spaces/A": [Self.message("A", "1", from: "users/2", at: "2026-12-01T10:00:00Z", text: "a")]]
+        let h = try harness(fake)
+        let key = ChatSpaceItem.Key(accountId: Self.account, space: "spaces/A")
+        await h.chat.refresh(accountId: Self.account)
+        await h.chat.open(key)
+        final class Flag: @unchecked Sendable { var set = false }
+        let changed = Flag()
+        withObservationTracking({ _ = (h.chat.messages, h.chat.spaces) }, onChange: { changed.set = true })
+        await h.chat.refreshOpen(key)
+        XCTAssertFalse(changed.set)
+        fake.messages["spaces/A"]?.insert(Self.message("A", "2", from: "users/2", at: "2026-12-01T10:01:00Z",
+                                                       text: "b"), at: 0)
+        await h.chat.refreshOpen(key)
+        XCTAssertTrue(changed.set)
     }
 
     func testBackoff() {
