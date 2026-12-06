@@ -431,7 +431,8 @@ Aggiornato il 25 novembre 2026.
 
 - Creazione e modifica dei filtri server-side.
 - Gestione dei colori delle label: la visualizzazione con i colori di Gmail è fatta (PR #25); resta la modifica dei colori su Gmail dall'app.
-- Verifica ICS/RSVP su inviti reali e gap analysis rispetto a Postie.
+- Verifica ICS/RSVP su inviti reali.
+- Gap analysis rispetto a Postie: fatta ([analisi](plans/2026-12-05-postie-gap-analysis.md)).
 - Snooze: richiede prima una scelta di progetto (allineamento con Gmail Web e mobile).
 
 Avviata dal proprietario il 25 novembre 2026, prima che il cancello fosse completato: ogni step va comunque provato su un account reale, e i passi di prova stanno nel corpo di ciascuna PR.
