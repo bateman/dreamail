@@ -416,6 +416,11 @@ struct ChatConversationView: View {
                 }
                 .onAppear { scrollToEnd(proxy, messages) }
                 .onChange(of: messages.count) { scrollToEnd(proxy, messages) }
+                // ↑ may open a message scrolled out of sight.
+                .onChange(of: shell.editing) { _, open in
+                    guard let open, open.spaceId == space.id else { return }
+                    withAnimation { proxy.scrollTo(open.messageId) }
+                }
             }
             .accessibilityIdentifier("chatPanel.conversation")
             if let notice = shell.reactionNotice[space.id] {

@@ -82,6 +82,9 @@ struct ChatMessageRecord: Codable, FetchableRecord, PersistableRecord, Equatable
     var richLinks: [ChatRichLink]? = nil
     /// Images, files, Drive files and GIFs (v92; stored as JSON, nil without any).
     var attachments: [ChatAttachment]? = nil
+    /// Who each "@Name" in `text` mentions, in order (v97; JSON). Nil in
+    /// rows read before, and for a text without "@" (DEC-154).
+    var mentions: [ChatCompose.Pick]? = nil
 }
 
 /// A message's image as the panel shows it (v92): an uploaded image's
@@ -214,6 +217,13 @@ enum ChatStore {
     }
 
     /// v91: each message's rich links (Drive, Meet, Calendar, Chat, Gmail).
+    /// v97: who each message's @mentions name, to edit it (DEC-154).
+    static func addMentionsColumn(_ db: Database) throws {
+        try db.alter(table: ChatMessageRecord.databaseTableName) { t in
+            t.add(column: "mentions", .text)
+        }
+    }
+
     static func addRichLinksColumn(_ db: Database) throws {
         try db.alter(table: ChatMessageRecord.databaseTableName) { t in
             t.add(column: "richLinks", .text)
@@ -432,9 +442,15 @@ enum ChatStore {
 
     /// The text Google now has for an edited message, shown "Edited" at
     /// once; the next read brings Google's copy.
-    static func saveEdited(_ db: Database, accountId: String, name: String, text: String, at: Date) throws {
-        try db.execute(sql: "UPDATE googleChatMessage SET text = ?, updated = ? WHERE accountId = ? AND name = ?",
-                       arguments: [ChatText.body(text), at, accountId, name])
+    static func saveEdited(_ db: Database, accountId: String, name: String, text: String,
+                           mentions: [ChatCompose.Pick]?, at: Date) throws {
+        guard var row = try ChatMessageRecord.fetchOne(db, key: ["accountId": accountId, "name": name]) else { return }
+        row.text = ChatText.body(text)
+        row.mentions = mentions
+        row.updated = at
+        try row.update(db)
+        // A link taken out of the text takes its preview along.
+        try purgeUnlinkedPreviews(db)
     }
 
     /// A deleted message goes with its images (cascade) and the link
@@ -637,7 +653,26 @@ enum ChatStore {
             threadName: message.thread?.name.flatMap { ChatClient.isThreadName($0, in: space) ? $0 : nil },
             reactions: Optional(ChatReactions.summaries(message)).flatMap { $0.isEmpty ? nil : $0 },
             richLinks: rich.links.isEmpty ? nil : rich.links,
-            attachments: attachments.isEmpty ? nil : attachments)
+            attachments: attachments.isEmpty ? nil : attachments,
+            mentions: mentions(message, text: message.text ?? ""))
+    }
+
+    /// Google's USER_MENTION annotations as picks: the "@Name" each covers
+    /// (a UTF-16 range into `text`) and whom it names, in text order. Nil
+    /// for a text without "@".
+    static func mentions(_ message: GChatMessage, text: String) -> [ChatCompose.Pick]? {
+        guard text.contains("@") else { return nil }
+        let units = Array(text.utf16)
+        return (message.annotations ?? [])
+            .filter { $0.type == "USER_MENTION" }
+            .sorted { ($0.startIndex ?? 0) < ($1.startIndex ?? 0) }
+            .compactMap { annotation -> ChatCompose.Pick? in
+                guard let user = annotation.userMention?.user?.name, user.hasPrefix("users/"),
+                      let start = annotation.startIndex, let length = annotation.length,
+                      start >= 0, length > 1, start + length <= units.count else { return nil }
+                let token = String(decoding: units[start..<start + length], as: UTF16.self)
+                return token.hasPrefix("@") ? ChatCompose.Pick(token: token, user: user) : nil
+            }
     }
 
     // MARK: Purges
@@ -770,7 +805,7 @@ enum ChatStore {
                 edited: record.updated != nil, placeholder: record.placeholder,
                 threadReply: record.threadReply, threadName: record.threadName,
                 reactions: record.reactions ?? [], richLinks: record.richLinks ?? [],
-                attachments: record.attachments ?? [],
+                attachments: record.attachments ?? [], mentions: record.mentions,
                 unread: !own && record.created > (row.lastRead ?? .distantPast))
         }
     }

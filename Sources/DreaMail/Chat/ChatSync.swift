@@ -327,8 +327,10 @@ extension ChatIntegration {
                 }
             }
             if let pageSize {
+                let change = changes[accountId, default: 0]
                 let list = try await client.messages(space: space, pageSize: pageSize)
-                guard isCurrent(accountId, started) else { return }
+                // An edit or delete meanwhile: this list may show the old text or the deleted row.
+                guard isCurrent(accountId, started), changes[accountId, default: 0] == change else { return }
                 let at = now()
                 try await db.write {
                     try ChatStore.saveMessages($0, accountId: accountId, space: space, messages: list,
@@ -482,13 +484,17 @@ extension ChatIntegration {
         try await requireOwn(key, message)
         let accountId = key.accountId
         let started = generation[accountId, default: 0]
+        changes[accountId, default: 0] += 1
+        defer { changes[accountId, default: 0] += 1 }
         let edited = try await withClient(key, allowed: \.canEditOwn) {
             try await $0.updateText(message: message, text: text)
         }
         guard isCurrent(accountId, started) else { return }
         let at = edited.lastUpdateTime.flatMap(ChatClient.parseTime) ?? now()
+        let saved = edited.text ?? text
+        let mentions = ChatStore.mentions(edited, text: saved)
         try? await deps.database().write {
-            try ChatStore.saveEdited($0, accountId: accountId, name: message, text: edited.text ?? text, at: at)
+            try ChatStore.saveEdited($0, accountId: accountId, name: message, text: saved, mentions: mentions, at: at)
         }
         await reload()
     }
@@ -500,9 +506,16 @@ extension ChatIntegration {
         let row = try await requireOwn(key, message)
         let accountId = key.accountId
         let started = generation[accountId, default: 0]
+        changes[accountId, default: 0] += 1
+        defer { changes[accountId, default: 0] += 1 }
+        deletedMessages.insert(message)
         do {
             try await withClient(key, allowed: \.canEditOwn) { try await $0.deleteMessage(message) }
-        } catch ChatError.http(404, _) {}
+        } catch ChatError.http(404, _) {
+        } catch {
+            deletedMessages.remove(message)
+            throw error
+        }
         guard isCurrent(accountId, started) else { return }
         try? await deps.database().write { try ChatStore.deleteMessage($0, accountId: accountId, name: message) }
         let refs = (row.attachments ?? []).map(\.ref)
@@ -654,9 +667,12 @@ extension ChatIntegration {
             name = typed
         default: name = attachment.name
         }
-        return try await AttachmentCache.copy(
+        let url = try await AttachmentCache.copy(
             named: name, in: dir,
-            mayStore: { self.isCurrent(accountId, started) && self.status(for: accountId) == .connected },
+            mayStore: {
+                self.isCurrent(accountId, started) && self.status(for: accountId) == .connected
+                    && !self.deletedMessages.contains(message)
+            },
             download: {
                 if attachment.kind == .gif {
                     guard let data = await self.image(key, message: message, attachment: attachment) else {
@@ -669,6 +685,14 @@ extension ChatIntegration {
                 }
                 return attachment.kind == .image ? try ChatAttachments.checkedImage(data, for: attachment) : data
             })
+        // Deleted while the copy was written: it goes too.
+        guard !deletedMessages.contains(message) else {
+            _ = await Task.detached(priority: .utility) {
+                AttachmentCache.removeChat(accountId: accountId, message: message, refs: [attachment.ref])
+            }.value
+            throw CancellationError()
+        }
+        return url
     }
 
     /// One write or on-demand read for a connected account, with a grant

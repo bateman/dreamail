@@ -342,14 +342,159 @@ final class ChatEditDeleteTests: XCTestCase {
         XCTAssertNil(shell.editing, "no own message there")
     }
 
-    func testEditableTextPicksItsMentionsAgain() {
+    /// From the message's own mentions: whom each names, whoever is cached.
+    func testEditableTextTakesItsMentionsFromTheMessage() throws {
+        let ann1 = ChatMember(user: "users/1", name: "Ann"), ann2 = ChatMember(user: "users/2", name: "Ann")
+        let picks: [ChatCompose.Pick] = [.init(token: "@Ann", user: "users/2"), .init(token: "@Zoe", user: "users/9")]
+        let shown = try XCTUnwrap(ChatCompose.editable("Hi @Ann and @Zoe, mail@x.com", mentions: picks,
+                                                       members: [ann1, ann2]))
+        XCTAssertEqual(shown.picks, picks, "two Anns: the one mentioned; Zoe is not cached")
+        XCTAssertEqual(ChatCompose.wire(shown.draft, picks: shown.picks), "Hi <users/2> and <users/9>, mail@x.com")
+
+        let plain = try XCTUnwrap(ChatCompose.editable("ask @Ann", mentions: [], members: [ann1]))
+        XCTAssertEqual(plain.picks, [], "a plain @Ann never mentioned stays text")
+        XCTAssertEqual(ChatCompose.wire(plain.draft, picks: plain.picks), "ask @Ann")
+        XCTAssertNil(ChatCompose.editable("@Ann and @Ann", mentions: [.init(token: "@Ann", user: "users/1")],
+                                          members: []), "which @Ann is the mention cannot be told")
+    }
+
+    /// Rows cached before the mentions were kept: by members' names, only
+    /// where each "@" names one cached person.
+    func testEditableTextFallsBackToMembersOnlyWhenUnambiguous() throws {
         let ada = ChatMember(user: "users/1", name: "Ada Lovelace"), al = ChatMember(user: "users/2", name: "Ada")
-        let shown = ChatCompose.editable("Hi @Ada Lovelace and @Ada, mail@Adams.com", members: [al, ada])
-        XCTAssertEqual(shown.draft, "Hi @Ada Lovelace and @Ada, mail@Adams.com")
+        let shown = try XCTUnwrap(ChatCompose.editable("Hi @Ada Lovelace and @Ada", mentions: nil,
+                                                       members: [al, ada]))
         XCTAssertEqual(shown.picks, [.init(token: "@Ada Lovelace", user: "users/1"), .init(token: "@Ada", user: "users/2")])
-        XCTAssertEqual(ChatCompose.wire(shown.draft, picks: shown.picks),
-                       "Hi <users/1> and <users/2>, mail@Adams.com")
-        XCTAssertTrue(ChatCompose.editable("no mentions", members: [ada]).picks.isEmpty)
+        XCTAssertEqual(ChatCompose.editable("no mentions", mentions: nil, members: [])?.picks, [])
+        let twin = ChatMember(user: "users/3", name: "Ada")
+        XCTAssertNil(ChatCompose.editable("Hi @Ada", mentions: nil, members: [al, twin]), "two people named Ada")
+        XCTAssertNil(ChatCompose.editable("Hi @Zoe", mentions: nil, members: [al]), "not in the member cache")
+    }
+
+    /// Google's USER_MENTION ranges are UTF-16 units into the text.
+    func testStoredMentionsComeFromGooglesAnnotations() throws {
+        let json = #"""
+        {"name":"spaces/OLD/messages/m","text":"👋 @Ann and @Bo","annotations":[
+          {"type":"USER_MENTION","startIndex":12,"length":3,"userMention":{"user":{"name":"users/2"}}},
+          {"type":"USER_MENTION","startIndex":3,"length":4,"userMention":{"user":{"name":"users/1"}}},
+          {"type":"RICH_LINK","startIndex":0,"length":2}]}
+        """#
+        let message = try JSONDecoder().decode(GChatMessage.self, from: Data(json.utf8))
+        XCTAssertEqual(ChatStore.mentions(message, text: message.text ?? ""),
+                       [.init(token: "@Ann", user: "users/1"), .init(token: "@Bo", user: "users/2")])
+        XCTAssertNil(ChatStore.mentions(message, text: "no at sign"))
+    }
+
+    // MARK: - Races and refusals
+
+    /// A list read that started before an edit or a delete never writes
+    /// back the old text, nor the deleted row.
+    @MainActor
+    func testAStaleListNeverUndoesAnEditOrADelete() async throws {
+        for deleting in [false, true] {
+            let h = try fullHarness()
+            try h.seedSpace()
+            try insertOwn(h)
+            let list = #"""
+            {"messages":[
+              {"name":"spaces/OLD/messages/1","sender":{"name":"users/2"},"createTime":"2026-12-01T09:00:00Z","text":"cached"},
+              {"name":"spaces/OLD/messages/own","sender":{"name":"users/1"},"createTime":"2026-12-01T09:01:00Z","text":"mine https://example.com/page"}]}
+            """#
+            h.net.respond = { request, _ in
+                switch request.httpMethod {
+                case "GET": return (200, list, [:])
+                case "PATCH": return (200, #"{"name":"spaces/OLD/messages/own","text":"fixed"}"#, [:])
+                default: return (200, "{}", [:])
+                }
+            }
+            let space = space
+            h.net.onRequest = { [h] request in
+                guard request.httpMethod == "GET", request.url!.path == "/v1/spaces/OLD/messages" else { return }
+                h.net.onRequest = nil
+                if deleting {
+                    try? await h.chat.deleteMessage(space, message: "spaces/OLD/messages/own")
+                } else {
+                    try? await h.chat.editMessage(space, message: "spaces/OLD/messages/own", text: "fixed")
+                }
+            }
+            await h.chat.refreshOpen(space)
+            XCTAssertTrue(h.net.requests.contains { $0.httpMethod == (deleting ? "DELETE" : "PATCH") })
+            if deleting {
+                XCTAssertNil(try ownRow(h), "not brought back")
+            } else {
+                XCTAssertEqual(try ownRow(h)?.text, "fixed", "not the old text")
+            }
+        }
+    }
+
+    /// A file copy written while its message is deleted is not kept.
+    @MainActor
+    func testAFileCopyRacingADeleteIsNotKept() async throws {
+        let h = try fullHarness()
+        try h.seedSpace()
+        try insertOwn(h)
+        addTeardownBlock { AttachmentCache.removeChat(accountId: Self.account) }
+        let file = ChatAttachment(kind: .file, name: "a.txt", contentType: "text/plain", ref: "media/own-2")
+        h.net.respond = { request, _ in request.httpMethod == "GET" ? (200, "data", [:]) : (200, "{}", [:]) }
+        let space = space
+        h.net.onRequest = { [h] request in
+            guard request.url!.path.hasPrefix("/v1/media/") else { return }
+            h.net.onRequest = nil
+            try? await h.chat.deleteMessage(space, message: "spaces/OLD/messages/own")
+        }
+        do {
+            _ = try await h.chat.file(space, message: "spaces/OLD/messages/own", attachment: file)
+            XCTFail("the copy is refused")
+        } catch {}
+        let dir = AttachmentCache.chatDirectory(accountId: Self.account, message: "spaces/OLD/messages/own",
+                                                ref: "media/own-2")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    /// Google keeps a message that has replies: the row comes back and the
+    /// notice says why, with no "Try again".
+    @MainActor
+    func testDeletingAMessageWithRepliesSaysWhy() async throws {
+        let h = try fullHarness()
+        try h.seedSpace()
+        try insertOwn(h)
+        h.chat.noteGrant(ChatGrant(scopes: Set(ChatScope.consent)), accountId: Self.account)
+        await h.chat.reload()
+        let id = Self.account + "|spaces/OLD"
+        let shell = ChatShell(demo: false, integration: h.chat)
+        let own = ChatMessageItem(id: "spaces/OLD/messages/own", senderName: "You", isOwn: true,
+                                  created: ChatConnectTests.clock, text: "mine")
+        h.chat.messages[id] = [own]
+        h.net.respond = { _, _ in
+            (400, #"{"error":{"code":400,"status":"FAILED_PRECONDITION"}}"#, [:])
+        }
+        await shell.delete(own, in: id)
+        XCTAssertEqual(h.net.requests.last?.httpMethod, "DELETE")
+        XCTAssertEqual(shell.reactionNotice[id], "Messages with replies can't be deleted.")
+        XCTAssertTrue(shell.messages[id]?.contains { $0.id == own.id } ?? false)
+        XCTAssertNotNil(try ownRow(h))
+    }
+
+    /// Saving what was there sends nothing, mentions included.
+    @MainActor
+    func testUnchangedSaveWithAMentionSendsNothing() async throws {
+        let h = try fullHarness()
+        try h.seedSpace()
+        h.chat.noteGrant(ChatGrant(scopes: Set(ChatScope.consent)), accountId: Self.account)
+        await h.chat.reload()
+        let id = Self.account + "|spaces/OLD"
+        let shell = ChatShell(demo: false, integration: h.chat)
+        let own = ChatMessageItem(id: "spaces/OLD/messages/own", senderName: "You", isOwn: true,
+                                  created: ChatConnectTests.clock, text: "Thanks @Ada",
+                                  mentions: [.init(token: "@Ada", user: "users/2")])
+        h.chat.messages[id] = [own]
+        shell.startEdit(own, in: id)
+        XCTAssertEqual(shell.mentionPicks[ChatShell.editKey(id)], own.mentions)
+        let sent = h.net.requests.count
+        await shell.saveEdit()
+        XCTAssertNil(shell.editing)
+        XCTAssertEqual(h.net.requests.count, sent, "no PATCH")
+        XCTAssertEqual(shell.messages[id]?.first?.edited, false, "no Edited")
     }
 
     // MARK: - Helpers

@@ -3270,6 +3270,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v96") { db in
             try ChatSchedule.createTable(db)
         }
+        // v97: who each cached Chat message's @mentions name, so editing it
+        // keeps them (DEC-154).
+        m.registerMigration("v97") { db in
+            try ChatStore.addMentionsColumn(db)
+        }
         return m
     }
 }

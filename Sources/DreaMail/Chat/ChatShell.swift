@@ -66,6 +66,8 @@ struct ChatMessageItem: Identifiable, Equatable, Sendable {
     var richLinks: [ChatRichLink] = []
     /// Images, files, Drive files and GIFs (DEC-144).
     var attachments: [ChatAttachment] = []
+    /// Who each "@Name" mentions, in order; nil where unknown (DEC-154).
+    var mentions: [ChatCompose.Pick]? = nil
     var state: State = .sent
     /// From someone else, after the read time: the "Unread" line goes
     /// above the first one (§10.4).
@@ -1143,11 +1145,17 @@ extension ChatShell {
     }
 
     /// Chat web's Edit: the user's own sent messages with text. Not one
-    /// whose links became chips: their addresses are not in the cached
-    /// text, and saving it would drop them.
+    /// whose links became chips (their addresses are not in the cached
+    /// text, and saving it would drop them), nor one whose @mentions cannot
+    /// be told apart.
     func canEdit(_ message: ChatMessageItem, in id: String) -> Bool {
         canChangeOwn(id) && message.isOwn && message.state == .sent && !message.text.isEmpty
             && message.richLinks.isEmpty && !deletedIds.contains(message.id)
+            && editable(message, in: id) != nil
+    }
+
+    private func editable(_ message: ChatMessageItem, in id: String) -> (draft: String, picks: [ChatCompose.Pick])? {
+        ChatCompose.editable(message.text, mentions: message.mentions, members: members(id))
     }
 
     /// Chat web's Delete: the user's own sent messages only, never others'
@@ -1160,8 +1168,8 @@ extension ChatShell {
     func startEdit(_ message: ChatMessageItem, in id: String) {
         guard canEdit(message, in: id) else { return }
         cancelEdit()
+        guard let shown = editable(message, in: id) else { return }
         let key = Self.editKey(id)
-        let shown = ChatCompose.editable(message.text, members: members(id))
         drafts[key] = shown.draft
         mentionPicks[key] = shown.picks
         editing = Editing(spaceId: id, messageId: message.id)
@@ -1200,8 +1208,10 @@ extension ChatShell {
         let text = wireText(key).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= Self.maxBytes else { return }
         cancelEdit()
-        guard text != message.text else { return }
-        editedText[message.id] = text
+        // As typed, "@Name" and all: what Google's text will read.
+        let shown = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard shown != message.text else { return }
+        editedText[message.id] = shown
         reactionNotice[open.spaceId] = nil
         let name = ChatReactions.messageName(message.id, space: space.name)
         var done = false
@@ -1209,9 +1219,14 @@ extension ChatShell {
             done = (try? await integration.editMessage(space.key, message: name, text: text)) != nil
         } else if let transport {
             done = await Self.demoChange(message: name, text: text, transport: transport)
-            if done { updateDemo(open.spaceId, message.id) { $0.text = text; $0.edited = true } }
+            if done {
+                updateDemo(open.spaceId, message.id) {
+                    $0.text = shown; $0.edited = true; $0.mentions = shown.contains("@") ? picks : nil
+                }
+            }
         }
-        editedText[message.id] = nil
+        // A later save of the same message may be showing its own text.
+        if editedText[message.id] == shown { editedText[message.id] = nil }
         guard done else {
             if editing == nil, space.id == openedId {
                 drafts[key] = typed
@@ -1233,8 +1248,15 @@ extension ChatShell {
         reactionNotice[id] = nil
         let name = ChatReactions.messageName(message.id, space: space.name)
         var done = false
+        var notice = "Couldn't delete the message. Try again."
         if let integration {
-            done = (try? await integration.deleteMessage(space.key, message: name)) != nil
+            do {
+                try await integration.deleteMessage(space.key, message: name)
+                done = true
+            } catch ChatError.http(400, "FAILED_PRECONDITION") {
+                // Google keeps a message that has replies (no `force`).
+                notice = "Messages with replies can't be deleted."
+            } catch {}
         } else if let transport {
             done = await Self.demoChange(message: name, text: nil, transport: transport)
             if done, let index = demoMessages[id]?.firstIndex(where: { $0.id == message.id }) {
@@ -1243,7 +1265,7 @@ extension ChatShell {
         }
         guard done else {
             deletedIds.remove(message.id)
-            showNotice("Couldn't delete the message. Try again.", in: id)
+            showNotice(notice, in: id)
             return
         }
         // Memory: its images, who reacted, and its links' previews.

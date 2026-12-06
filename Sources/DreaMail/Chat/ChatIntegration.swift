@@ -98,6 +98,11 @@ final class ChatIntegration {
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
     @ObservationIgnored var generation: [String: Int] = [:]
+    /// Bumped when an edit or a delete starts and ends: a message list read
+    /// meanwhile may predate it and is not stored (DEC-154).
+    @ObservationIgnored var changes: [String: Int] = [:]
+    /// Messages deleted (or being deleted) here: no file copy is kept for them.
+    @ObservationIgnored var deletedMessages: Set<String> = []
     /// Accounts whose read states were all read since launch (§12).
     @ObservationIgnored var swept: Set<String> = []
     /// Accounts with a list poll running: one at a time per account.
