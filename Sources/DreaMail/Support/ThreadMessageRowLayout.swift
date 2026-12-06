@@ -215,4 +215,12 @@ enum MessageAvatar: Equatable {
             .trimmingCharacters(in: .whitespaces).lowercased()
         return domain == authenticatedDomain.lowercased()
     }
+
+    /// A message cached before v99 has its DMARC pass but not the domain
+    /// it vouched for: worth one metadata read only when it passed and its
+    /// sender has a contact photo to show (`MailStore.backfillSenderAuthDomain`).
+    static func needsSenderAuthDomain(senderAuth: Bool?, authenticatedDomain: String?,
+                                      senderHasContactPhoto: Bool) -> Bool {
+        senderAuth == true && authenticatedDomain == nil && senderHasContactPhoto
+    }
 }

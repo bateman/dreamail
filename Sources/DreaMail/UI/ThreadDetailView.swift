@@ -2495,12 +2495,20 @@ struct MessageCard: View {
             // A contact's Google photo (DEC-161), only for a From that
             // passed DMARC for its own domain.
             let email = MessageParser.emailAddress(message.fromHeader)
+            let domain = message.senderAuthDomain ?? store.senderAuthDomains[message.id]
+            let hasContact = store.peopleContacts.photos.hasSource(email: email)
             AccountAvatarView(name: name, key: key, size: metrics.avatarSize,
                               photo: MessageAvatar.contactPhotoAllowed(
                                   senderEmail: email, senderAuth: message.senderAuth,
-                                  authenticatedDomain: message.senderAuthDomain)
+                                  authenticatedDomain: domain)
                                   ? store.peopleContacts.photos.photo(email: email) : nil,
                               decorative: true)
+                .task(id: "\(message.id)|\(hasContact)") {
+                    guard MessageAvatar.needsSenderAuthDomain(
+                        senderAuth: message.senderAuth, authenticatedDomain: domain,
+                        senderHasContactPhoto: hasContact) else { return }
+                    await store.backfillSenderAuthDomain(message)
+                }
         }
     }
 

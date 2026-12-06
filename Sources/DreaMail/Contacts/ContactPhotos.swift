@@ -171,6 +171,9 @@ final class ContactPhotos {
         return shown(key)
     }
 
+    /// Whether the address has a contact with a photo URL (nothing fetched).
+    func hasSource(email: String) -> Bool { byEmail[Self.normalized(email)] != nil }
+
     /// The photo of Chat's `users/{id}`: the contact whose Google profile
     /// has that id (the Chat API gives no address).
     func photo(chatUser: String?) -> NSImage? {
@@ -267,5 +270,20 @@ final class ContactPhotos {
         // Only the decoded image stays in memory.
         attempt.imageData = nil
         sources[source.key]?.stored = attempt
+    }
+}
+
+extension MessageAvatar {
+    /// Stores the domain read again from Gmail's headers for a message whose
+    /// pass was recorded without it; "" when the header no longer shows a
+    /// pass with a domain (checked, no photo: `contactPhotoAllowed` refuses
+    /// it). Nothing else is changed, and a domain already known stays.
+    static func storeSenderAuthDomain(_ db: Database, messageId: String, from g: GMessage) throws -> String? {
+        let domain = MessageParser.dmarcPassDomain(g) ?? ""
+        try db.execute(sql: """
+            UPDATE message SET senderAuthDomain = ?
+            WHERE id = ? AND senderAuth = 1 AND senderAuthDomain IS NULL
+            """, arguments: [domain, messageId])
+        return db.changesCount > 0 ? domain : nil
     }
 }

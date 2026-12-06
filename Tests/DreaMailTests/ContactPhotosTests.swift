@@ -185,10 +185,11 @@ final class ContactPhotosTests: XCTestCase {
         }
         try AppDatabase.migrator.migrate(db)
         let tokens = try await db.read {
-            try Row.fetchOne($0, sql: "SELECT savedSyncToken, otherSyncToken FROM contactAccount")
+            try String.fetchAll($0, sql: """
+                SELECT coalesce(savedSyncToken, '-') || coalesce(otherSyncToken, '-') FROM contactAccount
+                """)
         }
-        XCTAssertNil(tokens?["savedSyncToken"] as String?)
-        XCTAssertNil(tokens?["otherSyncToken"] as String?)
+        XCTAssertEqual(tokens, ["--"], "both sync tokens cleared")
 
         let stub = Self.stub()
         let contacts = P.integration(db, stub: stub)
@@ -265,6 +266,71 @@ final class ContactPhotosTests: XCTestCase {
         await waitForImage(contacts, 10)
         XCTAssertEqual(counter.value, 10)
         XCTAssertEqual(contacts.photos.images.count, 10)
+    }
+
+    func testBackfillStoresTheDomainOnlyForAPassRecordedWithoutIt() throws {
+        let db = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(db)
+        func message(_ id: String, auth: Bool?, domain: String? = nil) -> Message {
+            Message(id: id, accountId: "ron@x.com", gmailId: id, threadId: "ron@x.com:t1",
+                    fromHeader: "Boss <boss@trusted.com>", toHeader: "ron@x.com", ccHeader: "", bccHeader: "",
+                    subject: "s", date: Date(), snippet: "", bodyText: "", bodyHTML: nil,
+                    messageIdHeader: "<\(id)@x>", referencesHeader: "", labelIds: "INBOX", isUnread: false,
+                    hasAttachment: false, senderAuth: auth, senderAuthDomain: domain)
+        }
+        func headers(_ results: String) throws -> GMessage {
+            try JSONDecoder().decode(GMessage.self, from: JSONSerialization.data(withJSONObject: [
+                "id": "m", "threadId": "t1",
+                "payload": ["headers": [["name": "Authentication-Results", "value": results]]]]))
+        }
+        let pass = try headers("mx.google.com; dmarc=pass (p=REJECT) header.from=trusted.com")
+        try db.write { db in
+            try db.execute(sql: """
+                INSERT INTO account (id, displayName, senderName) VALUES ('ron@x.com', 'R', '');
+                INSERT INTO thread (id, accountId, gmailThreadId, subject, snippet, fromDisplay, lastDate,
+                    isUnread, isStarred, inInbox, inTrash, labelIds, participants, messageCount, hasAttachment,
+                    inSent, inDrafts, inPromotions, inSocial, fromEmail)
+                VALUES ('ron@x.com:t1', 'ron@x.com', 't1', 's', 'sn', 'B', '2026-01-02 00:00:00', 0, 0, 1, 0,
+                    'INBOX', 'B', 4, 0, 0, 0, 0, 0, 'boss@trusted.com')
+                """)
+            for row in [message("old", auth: true), message("failed", auth: false), message("unknown", auth: nil),
+                        message("known", auth: true, domain: "trusted.com"), message("gone", auth: true)] {
+                try row.insert(db)
+            }
+            XCTAssertEqual(try MessageAvatar.storeSenderAuthDomain(db, messageId: "old", from: pass), "trusted.com")
+            XCTAssertNil(try MessageAvatar.storeSenderAuthDomain(db, messageId: "failed", from: pass),
+                         "no recorded pass: nothing stored")
+            XCTAssertNil(try MessageAvatar.storeSenderAuthDomain(db, messageId: "unknown", from: pass))
+            XCTAssertNil(try MessageAvatar.storeSenderAuthDomain(db, messageId: "known", from: try headers(
+                "mx.google.com; dmarc=pass header.from=evil.example")), "a known domain stays")
+            XCTAssertEqual(try MessageAvatar.storeSenderAuthDomain(db, messageId: "gone", from: try headers(
+                "mx.google.com; dmarc=fail header.from=trusted.com")), "", "checked: no pass now, no photo")
+        }
+        let stored = try db.read {
+            try Dictionary(uniqueKeysWithValues: Message.fetchAll($0).map { ($0.id, $0.senderAuthDomain) })
+        }
+        XCTAssertEqual(stored["old"], "trusted.com")
+        XCTAssertEqual(stored["failed"], .some(nil))
+        XCTAssertEqual(stored["unknown"], .some(nil))
+        XCTAssertEqual(stored["known"], "trusted.com")
+        XCTAssertEqual(stored["gone"], "")
+        XCTAssertTrue(MessageAvatar.contactPhotoAllowed(senderEmail: "boss@trusted.com", senderAuth: true,
+                                                        authenticatedDomain: stored["old"] ?? nil))
+        XCTAssertFalse(MessageAvatar.contactPhotoAllowed(senderEmail: "boss@trusted.com", senderAuth: true,
+                                                         authenticatedDomain: stored["gone"] ?? nil))
+    }
+
+    func testBackfillIsAskedOnlyForAPassWithoutDomainFromAContactWithAPhoto() {
+        XCTAssertTrue(MessageAvatar.needsSenderAuthDomain(senderAuth: true, authenticatedDomain: nil,
+                                                          senderHasContactPhoto: true))
+        XCTAssertFalse(MessageAvatar.needsSenderAuthDomain(senderAuth: true, authenticatedDomain: nil,
+                                                           senderHasContactPhoto: false), "no contact photo")
+        XCTAssertFalse(MessageAvatar.needsSenderAuthDomain(senderAuth: true, authenticatedDomain: "",
+                                                           senderHasContactPhoto: true), "already checked")
+        XCTAssertFalse(MessageAvatar.needsSenderAuthDomain(senderAuth: false, authenticatedDomain: nil,
+                                                           senderHasContactPhoto: true), "no pass")
+        XCTAssertFalse(MessageAvatar.needsSenderAuthDomain(senderAuth: nil, authenticatedDomain: nil,
+                                                           senderHasContactPhoto: true), "no verdict")
     }
 
     // MARK: - Cleanup

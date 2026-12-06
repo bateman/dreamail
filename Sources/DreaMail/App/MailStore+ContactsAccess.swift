@@ -50,6 +50,23 @@ extension MailStore {
         }
     }
 
+    /// DEC-161: a message cached before v99 recorded its DMARC pass but not
+    /// the domain; when it is shown and its sender has a contact photo, one
+    /// `format=metadata` read (headers only) stores that domain. Once per
+    /// message (a failure is not retried this session); until known, the
+    /// photo stays off (fail closed).
+    func backfillSenderAuthDomain(_ message: Message) async {
+        guard !demoMode, message.senderAuth == true, message.senderAuthDomain == nil,
+              senderAuthDomains[message.id] == nil,
+              senderAuthBackfills.insert(message.id).inserted else { return }
+        guard let fetched = try? await client(for: message.accountId)
+            .getMessage(id: message.gmailId, format: "metadata") else { return }
+        let stored = try? await db.write {
+            try MessageAvatar.storeSenderAuthDomain($0, messageId: message.id, from: fetched)
+        }
+        if let stored { senderAuthDomains[message.id] = stored }
+    }
+
     /// Account removal: the integration's memory of the account goes with
     /// it (DEC-019). The rows and the Keychain token go with the purge.
     func forgetContacts(accountId: String) {
