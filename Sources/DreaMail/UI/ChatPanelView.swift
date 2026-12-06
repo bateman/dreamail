@@ -1125,19 +1125,23 @@ private struct ChatPanelNotices: View {
     @ViewBuilder
     private func content(_ lines: [String]) -> some View {
         if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line).lineLimit(2)
+            // One stack: inside TimelineView two sibling views were laid
+            // over each other, and the divider crossed the text.
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).lineLimit(2)
+                    }
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chatPanel.notice")
+                Divider()
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("chatPanel.notice")
-            Divider()
         }
     }
 
