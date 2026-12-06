@@ -332,6 +332,9 @@ ui-test-ci:
 # in Tests/DreaMailUITests/AISwitch/: one macOS job for both switches. The
 # UI-test build answers every AI request with its fake model (DemoLLM),
 # never the network.
+# UI_ONLY="Class[/testMethod] ...": only those tests, for a quick local
+# check of a fix; with UI_CHAT=1 or UI_CALENDAR=1 the app keeps that switch
+# on. CI never sets it.
 # UI_RESULT_BUNDLE=<path> (CI sets it) writes the .xcresult there, a path
 # that must not exist yet, instead of under DerivedData's Logs/Test.
 # A hung test fails alone after UI_TEST_ALLOWANCE seconds, with a spindump
@@ -357,7 +360,9 @@ ui-test: gen
 	# UI_SHARDS has no default: a shard number without its count fails here
 	# instead of guessing one.
 	flags=""; \
-	if [ "$(UI_CALENDAR)" = "1" ]; then \
+	if [ -n "$(UI_ONLY)" ]; then \
+		for t in $(UI_ONLY); do flags="$$flags -only-testing:DreaMailUITests/$$t"; done; \
+	elif [ "$(UI_CALENDAR)" = "1" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py calendar) || exit 1; \
 	elif [ "$(UI_CHAT)" = "1" ]; then \
 		flags=$$(python3 .github/scripts/ui-shards.py chat) || exit 1; \
