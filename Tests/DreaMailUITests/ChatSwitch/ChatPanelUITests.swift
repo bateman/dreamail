@@ -23,6 +23,8 @@ import XCTest
 /// - A web link's preview card (title, site, image), and none with the
 ///   setting off.
 /// - Formatting (⌘B, the "A" format bar) and the @mention list (DEC-150).
+/// - Schedule send from the menu beside Send: the Scheduled row, Send now
+///   and Cancel (DEC-153).
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -315,6 +317,60 @@ final class ChatPanelUITests: XCTestCase {
                       "shown with the names")
         XCTAssertEqual(sentText(app), "<users/demoDee> and <users/all> seeds?")
         attachScreenshot(app, "chat-mention-sent")
+    }
+
+    /// Schedule send as Google Chat web: the menu beside Send, a preset
+    /// time; the message waits in a "Scheduled" row (when, Edit, Send now,
+    /// Cancel) that says this Mac sends it. Send now posts it; Cancel drops
+    /// one.
+    func testScheduleSendFromTheSendMenu() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        let options = element(app, "chatPanel.sendOptions")
+        XCTAssertTrue(options.exists, "the menu beside Send")
+        XCTAssertFalse(options.isEnabled, "off while the field is empty")
+
+        func schedule(_ message: String) {
+            box.click()
+            box.typeText(message)
+            options.click()
+            let item = app.menuItems["Schedule send"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.click()
+            let preset = app.sheets.firstMatch.buttons.matching(
+                NSPredicate(format: "label BEGINSWITH %@", "Tomorrow morning")).firstMatch
+            XCTAssertTrue(preset.waitForExistence(timeout: 5), "the presets of mail's Schedule send")
+            attachScreenshot(app, "chat-schedule-picker")
+            preset.click()
+        }
+
+        schedule("See you at the market")
+        let row = element(app, "chatPanel.scheduled.row")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the Scheduled row")
+        XCTAssertTrue(row.label.contains("See you at the market"), row.label)
+        XCTAssertTrue(row.label.contains("Sends tomorrow at"), row.label)
+        XCTAssertEqual(box.value as? String ?? "", "", "the field cleared")
+        XCTAssertTrue(element(app, "chatPanel.scheduled").label.contains("DreaMail must be open")
+                      || app.staticTexts["Sends from this Mac; DreaMail must be open"].exists,
+                      "it says who sends it")
+        XCTAssertFalse(showing(app, "See you at the market").exists, "not sent yet")
+        attachScreenshot(app, "chat-scheduled-row")
+
+        element(app, "chatPanel.scheduled.sendNow").click()
+        XCTAssertTrue(showing(app, "See you at the market").waitForExistence(timeout: 5), "Send now posted it")
+        XCTAssertTrue(waitGone(row), "and the row went")
+        XCTAssertEqual(sentText(app), "See you at the market")
+        attachScreenshot(app, "chat-scheduled-sent-now")
+
+        schedule("Never mind")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        element(app, "chatPanel.scheduled.cancel").click()
+        XCTAssertTrue(waitGone(row), "Cancel dropped it")
+        XCTAssertFalse(showing(app, "Never mind").exists, "never sent")
+        attachScreenshot(app, "chat-scheduled-cancelled")
     }
 
     /// Reactions under a message as chips with their counts, the user's own

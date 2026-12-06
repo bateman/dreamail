@@ -38,6 +38,8 @@ extension MailStore {
     /// once.
     func startChatSync() {
         guard chatUIEnabled else { return }
+        // Created now, not at the first poll: its scheduled messages' timer.
+        _ = ChatShell.shared
         let chat = ChatIntegration.shared
         chat.startSync { [weak self] in
             let shell = ChatShell.shared

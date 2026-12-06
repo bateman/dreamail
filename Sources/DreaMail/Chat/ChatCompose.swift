@@ -215,7 +215,7 @@ enum ChatCompose {
 
 
     /// One @mention picked from the list: the "@Name" it wrote and whom.
-    struct Pick: Equatable, Sendable {
+    struct Pick: Codable, Equatable, Sendable {
         let token: String
         let user: String
     }

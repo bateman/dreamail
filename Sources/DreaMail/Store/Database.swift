@@ -3265,6 +3265,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v95") { db in
             try ChatStore.addLinkPreviews(db)
         }
+        // v96: Chat messages scheduled to send later from this Mac, cascading
+        // from the Chat account (DEC-153).
+        m.registerMigration("v96") { db in
+            try ChatSchedule.createTable(db)
+        }
         return m
     }
 }
