@@ -13,7 +13,7 @@ final class SearchSuggestionsAccountScopeUITests: XCTestCase {
         app.typeText(text)
     }
 
-    func testSuggestionsFollowTheAccountInView() {
+    private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -26,6 +26,21 @@ final class SearchSuggestionsAccountScopeUITests: XCTestCase {
         addTeardownBlock { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        return app
+    }
+
+    /// A saved Google contact is matched by name only ("sam saved" is not in
+    /// its address): the other account must not show it either.
+    func testNameMatchStaysInTheAccountInView() {
+        let app = launch()
+        element(app, "accountRail.account.zoe@example.com").click()
+        search(app, "sam saved")
+        XCTAssertTrue(app.staticTexts["No contacts or threads match"].appears(timeout: 5))
+        XCTAssertFalse(app.staticTexts["CONTACTS"].exists)
+    }
+
+    func testSuggestionsFollowTheAccountInView() {
+        let app = launch()
 
         // The empty account: nothing of the other one's.
         let zoe = element(app, "accountRail.account.zoe@example.com")

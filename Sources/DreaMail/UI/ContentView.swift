@@ -2700,6 +2700,8 @@ struct SearchResultsPanel: View {
         }
         // Contact mining can finish after the panel opened with a typed query;
         // re-filter so matches aren't stuck empty until the next keystroke.
+        // An account switch with the panel open re-scopes contacts and threads.
+        .onChange(of: store.activeAccountId) { refreshThreadPreview() }
         .onChange(of: store.contacts) {
             guard !trimmedSearch.isEmpty else { return }
             contactPreview = store.contactSuggestions(for: trimmedSearch, accountId: store.activeAccountId)

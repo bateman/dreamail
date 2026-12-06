@@ -46,7 +46,7 @@ enum ContactSuggestions {
         // `mined` is already the account's own list; Google contacts carry theirs.
         func matches(_ contact: PeopleContact) -> Bool {
             (accountId == nil || contact.accountId == accountId)
-                && contact.email.contains(q) || contact.nameKey.contains(q)
+                && (contact.email.contains(q) || contact.nameKey.contains(q))
         }
         var seen = ownAddresses
         var out: [ContactMiner.Contact] = []

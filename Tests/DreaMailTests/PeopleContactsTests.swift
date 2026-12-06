@@ -540,6 +540,11 @@ final class PeopleContactsTests: XCTestCase {
                                                accountId: account).map(\.email))
         }
         XCTAssertEqual(emails("p", mined: personalMined), ["pia@example.com", "mia@example.com"])
+        XCTAssertEqual(Set(ContactSuggestions.suggestions(saved: saved, mined: [], other: other, matching: "walt",
+                                                          accountId: "p").map(\.email)), [],
+                       "a name match must not skip the account filter")
+        XCTAssertEqual(Set(ContactSuggestions.suggestions(saved: saved, mined: [], other: other, matching: "olga",
+                                                          accountId: "p").map(\.email)), [])
         XCTAssertEqual(emails(nil, mined: personalMined),
                        ["pia@example.com", "walt@example.com", "olga@example.com", "mia@example.com"])
     }
