@@ -549,6 +549,7 @@ struct CalendarEventEditor: View {
                             set: { draft.guests = CalendarGuestChips.guests(chips: $0) }),
             draft: $guestInput,
             invalid: CalendarGuestChips.invalid(draft.guests),
+            accountId: draft.accountId.isEmpty ? nil : draft.accountId,
             placeholder: "Add guests",
             icon: "person.2",
             fieldIdentifier: "calendarEditorGuests",

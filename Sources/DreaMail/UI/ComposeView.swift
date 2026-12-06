@@ -1442,6 +1442,7 @@ struct ComposeView: View {
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
                               unreadable: unreadableRecipients,
                               invalid: Self.invalidChips(toTokens),
+                              accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
                               // has recipients — the body keeps focus there.
@@ -1473,12 +1474,14 @@ struct ComposeView: View {
                 TokenAddressField(label: "Cc", tokens: $ccTokens, draft: $ccDraft,
                                   unreadable: unreadableRecipients,
                                   invalid: Self.invalidChips(ccTokens),
+                              accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: ccFocusRequest)
                     .zIndex(2)
             }
             if showBcc || !bccTokens.isEmpty {
                 TokenAddressField(label: "Bcc", tokens: $bccTokens, draft: $bccDraft,
                                   invalid: Self.invalidChips(bccTokens),
+                              accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: bccFocusRequest)
                     .zIndex(1)
             }
