@@ -121,6 +121,7 @@ enum DiagnosticLog {
             case .noRefreshToken: return "error=noRefreshToken"
             case .keychainUnavailable(_, let status): return "error=keychainUnavailable status=\(status)"
             case .partialFetch(let n): return "error=partialFetch failed=\(n)"
+            case .repeatedPageToken: return "error=repeatedPageToken"
             }
         }
         if let d = error as? DecodingError { return describe(decoding: d) }

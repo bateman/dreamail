@@ -6,7 +6,7 @@ import GRDB
 actor SyncEngine {
     private let client: GmailClient
     private let accountId: String
-    private let db = AppDatabase.shared.dbPool
+    private let db: any DatabaseWriter
     /// Serializes passes. A caller that arrives mid-pass waits for one
     /// shared follow-up pass, so its own change is never answered by a pass
     /// that started before it.
@@ -43,8 +43,15 @@ actor SyncEngine {
     static let reconcileListLimit = 200_000
 
     init(accountId: String) {
+        self.init(accountId: accountId, client: GmailClient.shared(accountEmail: accountId),
+                  db: AppDatabase.shared.dbPool)
+    }
+
+    /// Tests pass a stub-backed client and an in-memory database.
+    init(accountId: String, client: GmailClient, db: any DatabaseWriter) {
         self.accountId = accountId
-        self.client = GmailClient.shared(accountEmail: accountId)
+        self.client = client
+        self.db = db
     }
 
     // MARK: - Reading-pane cache invalidation
@@ -942,6 +949,7 @@ actor SyncEngine {
         -> (ids: Set<String>, complete: Bool) {
         var result = Set<String>()
         var pageToken: String?
+        var tokens = PageTokens()
         var listed = 0
         repeat {
             // Ids only — no per-page downloads — so the largest page Gmail
@@ -953,7 +961,7 @@ actor SyncEngine {
             let ids = (page.messages ?? []).map(\.id)
             result.formUnion(ids)
             listed += ids.count
-            pageToken = page.nextPageToken
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil && listed < limit
         return (result, pageToken == nil)
     }
@@ -1294,6 +1302,7 @@ actor SyncEngine {
             var writeBuffer: [PendingUpsert] = []
             writeBuffer.reserveCapacity(Self.writeChunkSize)
             var pageToken: String?
+            var tokens = PageTokens()
             var fetched = 0
             var retryExhausted = 0
             var listedGmailIds = Set<String>()
@@ -1365,7 +1374,7 @@ actor SyncEngine {
                     // advancing through them would strand this page forever.
                     pageToken = nil
                 } else {
-                    pageToken = page.nextPageToken
+                    pageToken = try tokens.next(page.nextPageToken)
                     reachedLastPage = page.nextPageToken == nil
                 }
             } while pageToken != nil && !cap.reached
@@ -1543,6 +1552,7 @@ actor SyncEngine {
 
         for query in queries {
             var pageToken: String?
+            var tokens = PageTokens()
             var listed = 0
             repeat {
                 // Most listed ids already have their attachments, so this
@@ -1575,7 +1585,7 @@ actor SyncEngine {
                     repaired += report.messages.count
                     progress?("\(label) \(repaired) messages…")
                 }
-                pageToken = page.nextPageToken
+                pageToken = try tokens.next(page.nextPageToken)
                 if listed >= limit && pageToken != nil {
                     // Hit the listed-id cap with more pages remaining — do not
                     // claim the pass finished cleanly.
@@ -1603,14 +1613,19 @@ actor SyncEngine {
         commitSlice: ((String) async throws -> Void)? = nil
     ) async throws -> String {
         var pageToken: String?
+        var tokens = PageTokens()
         var latest = historyId
         var items: [GHistoryList.Item] = []
         repeat {
             let page = try await client.history(since: historyId, pageToken: pageToken)
             items += page.history ?? []
-            if let h = page.historyId { latest = h }
-            pageToken = page.nextPageToken
+            // DEC-158: an unusable id is not adopted; the pass goes on.
+            if let h = page.historyId, Self.acceptsHistoryId(h, over: latest) { latest = h }
+            pageToken = try tokens.next(page.nextPageToken)
         } while pageToken != nil
+        // A rejected page id must not take the checkpoint back past the
+        // slices committed below: the last record read is a valid id too.
+        if let last = items.last?.id, Self.acceptsHistoryId(last, over: latest) { latest = last }
 
         // Commit after every slice: a rate limit later in the run then costs
         // one slice, not the whole range, and the next pass resumes from
@@ -1643,6 +1658,14 @@ actor SyncEngine {
             }
         }
         return latest
+    }
+
+    /// A history id Gmail sent may replace `saved` only if it is a number
+    /// and not lower: ids are decimal strings, compared as numbers. Pure — tested.
+    static func acceptsHistoryId(_ received: String, over saved: String) -> Bool {
+        guard let new = UInt64(received) else { return false }
+        guard let old = UInt64(saved) else { return true }
+        return new >= old
     }
 
     /// Durable progress marker for a partially completed catch-up.
