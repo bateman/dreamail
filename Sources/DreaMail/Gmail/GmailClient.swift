@@ -328,7 +328,16 @@ actor GmailClient {
         registry.client(accountEmail: accountEmail)
     }
 
-    private var base: String { "https://gmail.googleapis.com/gmail/v1/users/me" }
+    private nonisolated static let base = "https://gmail.googleapis.com/gmail/v1/users/me"
+
+    /// A request URL. Ids in `path` are already `pathSegment`-encoded.
+    nonisolated static func url(path: String, query: [String: String]) -> URL {
+        var comps = URLComponents(string: base + path)!
+        if !query.isEmpty {
+            comps.setGoogleQueryItems(query.sorted { $0.key < $1.key }.map { .init(name: $0.key, value: $0.value) })
+        }
+        return comps.url!
+    }
 
     private func validToken() async throws -> String {
         if let testAccessToken { return testAccessToken }
@@ -405,11 +414,7 @@ actor GmailClient {
         var rateAttempt = 0
         while true {
             try await pace(units: cost)
-            var comps = URLComponents(string: base + path)!
-            if !query.isEmpty {
-                comps.queryItems = query.map { .init(name: $0.key, value: $0.value) }
-            }
-            var req = URLRequest(url: comps.url!)
+            var req = URLRequest(url: Self.url(path: path, query: query))
             req.httpMethod = method
             req.setValue("Bearer \(try await validToken())", forHTTPHeaderField: "Authorization")
             if let jsonBody {
@@ -692,7 +697,7 @@ actor GmailClient {
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(id)", query: ["format": format])
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": format])
         return try await Self.decodeMessageOffActor(data)
     }
 
@@ -701,7 +706,7 @@ actor GmailClient {
     /// keeps it in memory only; it is never stored.
     func getRawMessage(id: String) async throws -> Data {
         struct Raw: Decodable { let raw: String }
-        let data = try await requestData("GET", "/messages/\(id)", query: ["format": "raw"])
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": "raw"])
         // Up to ~47 MB of JSON and base64: decoded off the actor, like
         // `decodeMessageOffActor`.
         let bytes = await Task.detached(priority: .userInitiated) { () -> Data? in
@@ -715,7 +720,7 @@ actor GmailClient {
     /// Single attempt for `fetchOneClassified`, which runs its own retry loop.
     /// Retrying here too would multiply attempts (3 x 3) under a quota penalty.
     private func getMessageOnce(id: String, format: String) async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(id)", query: ["format": format],
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": format],
                                          retryRateLimit: false)
         return try await Self.decodeMessageOffActor(data)
     }
@@ -1131,7 +1136,7 @@ actor GmailClient {
         var body: [String: Any] = [:]
         if !add.isEmpty { body["addLabelIds"] = add }
         if !remove.isEmpty { body["removeLabelIds"] = remove }
-        let _: GMessage = try await request("POST", "/messages/\(id)/modify", jsonBody: body)
+        let _: GMessage = try await request("POST", "/messages/\(Self.pathSegment(id))/modify", jsonBody: body)
     }
 
     func modifyThread(id: String, add: [String] = [], remove: [String] = []) async throws {
@@ -1139,12 +1144,12 @@ actor GmailClient {
         var body: [String: Any] = [:]
         if !add.isEmpty { body["addLabelIds"] = add }
         if !remove.isEmpty { body["removeLabelIds"] = remove }
-        let _: ThreadResp = try await request("POST", "/threads/\(id)/modify", jsonBody: body)
+        let _: ThreadResp = try await request("POST", "/threads/\(Self.pathSegment(id))/modify", jsonBody: body)
     }
 
     func trashThread(id: String) async throws {
         struct ThreadResp: Decodable { let id: String }
-        let _: ThreadResp = try await request("POST", "/threads/\(id)/trash")
+        let _: ThreadResp = try await request("POST", "/threads/\(Self.pathSegment(id))/trash")
     }
 
     /// `messages.batchModify`: labels on exactly these messages (at most
@@ -1213,13 +1218,13 @@ actor GmailClient {
     }
 
     func deleteDraft(id: String) async throws {
-        try await requestVoid("DELETE", "/drafts/\(id)")
+        try await requestVoid("DELETE", "/drafts/\(Self.pathSegment(id))")
     }
 
     /// Downloads an attachment's bytes.
     func getAttachment(messageId: String, attachmentId: String) async throws -> Data {
         struct Body: Decodable { let data: String? }
-        let body: Body = try await request("GET", "/messages/\(messageId)/attachments/\(attachmentId)")
+        let body: Body = try await request("GET", "/messages/\(Self.pathSegment(messageId))/attachments/\(Self.pathSegment(attachmentId))")
         guard let b64 = body.data, let data = MessageParser.decodeBase64URLData(b64) else {
             throw GmailError.http(0, "attachment payload missing")
         }

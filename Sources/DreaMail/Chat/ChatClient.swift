@@ -832,11 +832,7 @@ actor ChatClient {
         guard var comps = URLComponents(string: base) else { throw ChatError.badResponse }
         comps.percentEncodedPath += path
         if !query.isEmpty {
-            comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-            // `+` is a space for Google's form decoding; page tokens can
-            // contain one.
-            comps.percentEncodedQuery = comps.percentEncodedQuery?
-                .replacingOccurrences(of: "+", with: "%2B")
+            comps.setGoogleQueryItems(query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) })
         }
         guard let url = comps.url else { throw ChatError.badResponse }
         return url
