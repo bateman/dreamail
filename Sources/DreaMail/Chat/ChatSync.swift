@@ -444,6 +444,109 @@ extension ChatIntegration {
         return ChatReactions.fromList(page.reactions, more: page.more, summary: summary, me: known.0, names: known.1)
     }
 
+    // MARK: Attachments (DEC-144)
+
+    /// Downloads in flight at once: Google allows 15 reads a second per
+    /// space, shared with message reads, and a 429 pauses the account.
+    static let maxMediaReads = 3
+    /// Downloads start at least this far apart: with the polling's reads
+    /// they stay well under Google's 15 a second per space.
+    static let mediaSpacing: TimeInterval = 0.15
+
+    /// An image of a cached message: from the cache, else downloaded once
+    /// (media.download, or the GIF's host under the remote-image rules),
+    /// checked, downscaled and kept. One that can never be shown (too
+    /// large, not an image, refused by the rules) is remembered as such and
+    /// not downloaded again. Nil on any failure: the tile stays empty.
+    func image(_ key: ChatSpaceItem.Key, message: String, attachment: ChatAttachment) async -> Data? {
+        let accountId = key.accountId
+        guard attachment.isImage, message.hasPrefix(key.space + "/messages/"),
+              status(for: accountId) == .connected else { return nil }
+        if let row = try? await deps.database().read({
+            try ChatStore.image($0, accountId: accountId, message: message, ref: attachment.ref)
+        }) {
+            return row.data.isEmpty ? nil : row.data
+        }
+        // The real clock: the injected one stands still in the tests.
+        while mediaReads >= Self.maxMediaReads || Date().timeIntervalSince(lastMediaStart) < Self.mediaSpacing,
+              !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard !Task.isCancelled else { return nil }
+        mediaReads += 1
+        lastMediaStart = Date()
+        defer { mediaReads -= 1 }
+        let started = generation[accountId, default: 0]
+        // Nil with `refused` false: a failure that may pass (offline, 429).
+        var kept: (data: Data, mimeType: String)?
+        var refused = false
+        if attachment.kind == .gif {
+            // Already checked and capped (2 MB) by the fetcher: kept as
+            // served, so it still moves.
+            do {
+                let gif = try await RemoteImageFetcher.fetch(attachment.ref, transport: deps.gifTransport)
+                kept = (gif.data, gif.mimeType)
+            } catch {
+                refused = RemoteImageFetcher.isRefusal(error)
+            }
+        } else {
+            do {
+                let data = try await withClient(key, allowed: \.canReadMessages) {
+                    try await $0.media(resourceName: attachment.ref, maxBytes: ChatAttachments.maxImageBytes)
+                }
+                kept = await Task.detached(priority: .utility) { ChatAttachments.thumbnail(data) }.value
+                refused = kept == nil
+            } catch {
+                refused = (error as? ChatError) == .tooLarge
+            }
+        }
+        guard isCurrent(accountId, started), kept != nil || refused else { return nil }
+        let at = now()
+        let mark = kept ?? (Data(), ChatStore.refusedImage)
+        try? await deps.database().write { db in
+            try ChatStore.saveImage(db, accountId: accountId, message: message, ref: attachment.ref,
+                                    mimeType: mark.1, data: mark.0, at: at)
+        }
+        return kept?.data
+    }
+
+    /// The private copy of an uploaded file or image (a GIF: the bytes
+    /// shown), downloaded once into the attachment cache, to open or to
+    /// show in Quick Look.
+    func file(_ key: ChatSpaceItem.Key, message: String, attachment: ChatAttachment) async throws -> URL {
+        let accountId = key.accountId
+        guard attachment.kind != .drive, message.hasPrefix(key.space + "/messages/") else {
+            throw ChatError.badResponse
+        }
+        let started = generation[accountId, default: 0]
+        let dir = AttachmentCache.chatDirectory(accountId: accountId, message: message, ref: attachment.ref)
+        // An image's copy is named by its checked type, never the sender's
+        // name: Quick Look must read it as an image.
+        let name: String
+        switch attachment.kind {
+        case .gif: name = "image.gif"
+        case .image:
+            guard let typed = ChatAttachments.imageCopyName(attachment) else { throw ChatError.badResponse }
+            name = typed
+        default: name = attachment.name
+        }
+        return try await AttachmentCache.copy(
+            named: name, in: dir,
+            mayStore: { self.isCurrent(accountId, started) && self.status(for: accountId) == .connected },
+            download: {
+                if attachment.kind == .gif {
+                    guard let data = await self.image(key, message: message, attachment: attachment) else {
+                        throw ChatError.badResponse
+                    }
+                    return data
+                }
+                let data = try await self.withClient(key, allowed: \.canReadMessages) {
+                    try await $0.media(resourceName: attachment.ref, maxBytes: ChatAttachments.maxFileBytes)
+                }
+                return attachment.kind == .image ? try ChatAttachments.checkedImage(data, for: attachment) : data
+            })
+    }
+
     /// One write or on-demand read for a connected account, with a grant
     /// that `allowed`. While the account is paused (a 429 or failures in a
     /// row) nothing is sent: the backoff holds for these too. A grant

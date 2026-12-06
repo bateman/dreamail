@@ -1578,7 +1578,7 @@ extension MailStore {
                     let dest = Self.availableAttachmentURL(
                         in: dir, filename: MessageParser.safeFilename(att.filename))
                     try data.write(to: dest, options: .atomic)
-                    Self.markQuarantined(dest)
+                    AttachmentCache.markQuarantined(dest)
                 }
                 await MainActor.run {
                     showNotice("Saved \(attachments.count) attachments")

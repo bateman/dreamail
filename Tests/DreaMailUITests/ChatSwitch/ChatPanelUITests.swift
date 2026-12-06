@@ -15,6 +15,8 @@ import XCTest
 /// - Reactions: chips with counts that toggle the user's own, the hover
 ///   bar's quick reactions and its "+" emoji grid.
 /// - Full screen and back.
+/// - Images in a grid of thumbnails that open Quick Look; file and Drive
+///   cards with name and type.
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
@@ -268,6 +270,50 @@ final class ChatPanelUITests: XCTestCase {
         // elements): the unit tests check the link itself.
         XCTAssertFalse(bare.label.contains("<"), "no raw markup: \(bare.label)")
         attachScreenshot(app, "chat-bare-link")
+    }
+
+    /// Two images show as a grid of two thumbnails, loaded from the demo's
+    /// media.download; a file and a Drive file show as cards with name and
+    /// type; a click on a thumbnail opens the full image in Quick Look.
+    func testImagesGridFileCardsAndViewer() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoCy").click()
+        XCTAssertTrue(element(app, "chatPanel.images").waitForExistence(timeout: 5), "the image grid shows")
+        let tiles = app.buttons.matching(identifier: "chatPanel.image")
+        XCTAssertEqual(tiles.count, 2, "two thumbnails")
+        let first = tiles.element(boundBy: 0), second = tiles.element(boundBy: 1)
+        for tile in [first, second] {
+            let shown = NSPredicate(format: "value == %@", "Shown")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: shown, object: tile)],
+                                          timeout: 10), .completed, "the thumbnail loaded: \(tile.label)")
+        }
+        let card = panel(app).frame, a = first.frame, b = second.frame
+        XCTAssertTrue(card.contains(a) && card.contains(b), "inside the card: \(card) \(a) \(b)")
+        XCTAssertEqual(a.minY, b.minY, accuracy: 1, "side by side")
+        XCTAssertEqual(a.width, b.width, accuracy: 1)
+        XCTAssertLessThanOrEqual(a.maxX, b.minX + 1, "\(a) \(b)")
+        XCTAssertEqual(first.label, "Image, lake.png")
+
+        let file = element(app, "chatPanel.file")
+        XCTAssertTrue(file.waitForExistence(timeout: 5), "the file card shows")
+        XCTAssertTrue(file.label.hasPrefix("tickets.pdf, "), file.label)
+        XCTAssertTrue(file.label.contains("PDF"), "its type: \(file.label)")
+        let drive = element(app, "chatPanel.driveFile")
+        XCTAssertTrue(drive.exists, "the Drive card shows")
+        XCTAssertEqual(drive.label, "Trip plan, Google Docs")
+        attachScreenshot(app, "chat-images-and-files")
+
+        first.click()
+        // The system panel names itself, not the file.
+        let viewer = app.windows.matching(NSPredicate(format: "title == %@", "Quick Look")).firstMatch
+        XCTAssertTrue(viewer.waitForExistence(timeout: 10), "Quick Look shows the image")
+        let shot = XCTAttachment(screenshot: viewer.screenshot())
+        shot.name = "chat-image-viewer"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(viewer), "Esc closes the viewer")
     }
 
     /// Many reactions wrap onto more lines inside the card, never clipped.
