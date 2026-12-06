@@ -7,6 +7,73 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- **Link previews in Google Chat.** A message with a web link shows a
+  card with the link's site, the page's title, description and image, as
+  in Google Chat. To build it the Mac contacts the linked site when the message is
+  shown, without cookies and only over HTTPS to public addresses; turn it
+  off in Settings → Appearance → Google Chat. Previews are kept in the
+  encrypted cache for a week and go with the Chat connection or the
+  account.
+
+- **Contacts panel.** A Contacts button in the account rail, above Chat,
+  opens a panel with your saved Google contacts (starred first) and
+  "Other contacts", with a search field. Clicking a contact starts a new
+  message to the address. Without Google Contacts connected the panel offers
+  "Connect contacts". Read-only.
+
+- **Sender photos in Google Chat.** Each group of messages starts with the
+  sender's round Google photo, and direct messages show it in the list.
+  People without a photo keep their initial. Photos are fetched without
+  your sign-in, kept in the encrypted cache, refreshed daily, and go with
+  the Chat connection or the account.
+
+- **Images and files in Google Chat.** Photos sent in a conversation show
+  as thumbnails; click one to see it full size in Quick Look. Other files
+  show as a card with their icon, name and type: click to download and
+  open them. Google Drive files open in the browser, and GIFs show too.
+  Thumbnails are kept in the encrypted cache and go with the message, the
+  Chat connection or the account.
+
+- **Address suggestions from Google Contacts.** Settings → Accounts → Google
+  Contacts → Connect… gives DreaMail read access to the account's saved
+  contacts and "Other contacts" (a separate consent per account). Typing in
+  To, Cc or Bcc then suggests them too: saved contacts first, starred ones
+  on top, then people from your mail, then other contacts. Without the
+  consent suggestions work as before. Contacts are kept in the encrypted
+  database, deleted on disconnect or account removal, and never sent to AI
+  or MCP.
+
+- **Links in Google Chat.** Google Drive, Meet, Calendar, Chat and Gmail
+  links in a message show as a chip with the object's icon and the link;
+  click it to open it in the browser. Web addresses typed in a message are
+  now clickable links. Nothing is fetched to build them, so a chip shows no
+  file title.
+
+- **Edit model prices.** Settings → AI has a "Model prices" section: the
+  input and output price per million tokens of each model from your own API
+  keys, with Reset to the shipped default. The 30-day usage summary uses
+  your prices.
+
+- **Address suggestions include Bcc recipients.** People you only blind-copied
+  on mail you sent now show up when you type in To, Cc or Bcc, as in Gmail.
+
+- **Reactions in Google Chat.** Messages in the Chat panel show their
+  reactions as chips with counts, your own highlighted; hover a chip to see
+  who reacted, click it to add or remove yours. Hover a message for three
+  quick reactions (your most used) and a "+" that opens the emoji picker
+  with search. A reaction shows at once and goes back, with a notice, if
+  Google refuses it. Accounts connected without the reactions permission
+  see reactions read-only.
+
+- **Send messages in Google Chat.** The Chat panel's conversations now have
+  Google Chat's compose field: "History is on" or "History is off", an emoji
+  button and a send arrow. Return sends and Shift+Return starts a new line.
+  A message shows at once; if it cannot be sent it stays, marked "Not sent",
+  with Retry. Hover a message for Reply, which quotes it (in a named space
+  the reply goes in its thread), and for Copy text. Chat now asks for
+  permission to send messages and reactions: accounts connected before keep
+  reading and are asked to reconnect.
+
 - **React to mail sent from your aliases.** A message sent from one of your
   send-as aliases now takes a reaction, as in Gmail web; the reaction goes
   to the alias and to the message's other recipients. In the emoji grid the
