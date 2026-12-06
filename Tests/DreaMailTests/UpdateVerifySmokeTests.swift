@@ -44,6 +44,16 @@ final class UpdateVerifySmokeTests: XCTestCase {
         try UpdateChecker.verifyCodeSignature(of: found!)
     }
 
+    /// A SHA256SUMS next to `zip` that lists it under `assetName`: the
+    /// updater refuses a release without one.
+    static func checksumFile(for zip: URL, assetName: String) throws -> URL {
+        let sums = zip.deletingLastPathComponent()
+            .appendingPathComponent("SHA256SUMS-\(UUID().uuidString)")
+        try "\(UpdateChecker.sha256Hex(ofFile: zip))  \(assetName)\n"
+            .write(to: sums, atomically: true, encoding: .utf8)
+        return sums
+    }
+
     /// Prefer Debug, then Release products under the project's DerivedData:
     /// `make build` (and CI, which builds before it tests) refreshes Debug,
     /// while the Release product is whatever `make install` last left there

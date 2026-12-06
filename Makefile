@@ -26,8 +26,8 @@
 #   make docs-collect  fold the docs/pending/ fragments into CHANGELOG.md,
 #                  the plan and the decision register (consolidation PR).
 #   make release   build Release, zip the app, publish a GitHub release
-#                  (only builds with DREAMAIL_UPDATE_CHANNEL set look at them;
-#                  the tracked configuration leaves it empty).
+#                  (only Release builds with DREAMAIL_UPDATE_CHANNEL set in
+#                  Config/Local.xcconfig look at them; Debug never does).
 #
 # All build output lands in ./build/dd.noindex (git-ignored). The `.noindex`
 # suffix is the one mechanism macOS reliably honors: Spotlight skips any path
@@ -155,85 +155,97 @@ endef
 # but only on each user's Mac, after the release is already out. None of
 # these need Developer ID or notarization; an Apple Development (free Personal
 # Team) build passes all three. $(1) is the .app to check.
-# AI features and the MCP server in builds that leave this Mac (install,
-# release): always the TRACKED value from Config/Signing.xcconfig, passed on
-# the command line so an untracked Local.xcconfig (needed there for the
-# signing team, and symlinked into worktrees) cannot turn them on. A local
-# Debug build may still set DREAMAIL_AI_FEATURES in Local.xcconfig.
-TRACKED_AI_FEATURES := $(shell awk -F= '/^[ \t]*DREAMAIL_AI_FEATURES[ \t]*=/ {gsub(/[ \t]/, "", $$2); print $$2; exit}' Config/Signing.xcconfig)
-SHIP_AI_FLAGS = DREAMAIL_AI_FEATURES=$(TRACKED_AI_FEATURES)
-# OpenPGP support (step 4B): the same rule, for the same reason.
-TRACKED_PGP := $(shell awk -F= '/^[ \t]*DREAMAIL_PGP[ \t]*=/ {gsub(/[ \t]/, "", $$2); print $$2; exit}' Config/Signing.xcconfig)
-SHIP_PGP_FLAGS = DREAMAIL_PGP=$(TRACKED_PGP)
+# AI and the MCP server, OpenPGP, Google Calendar and Google Chat in builds
+# that leave this Mac (install, release): always ON (the owner's choice for
+# the stable app, DEC-160), passed on the command line so Local.xcconfig
+# cannot change them, and each checked in the built app below. The tracked
+# Config/Signing.xcconfig keeps them off for Debug builds, CI and anyone who
+# clones the repo. No AI provider or key is built in: the user sets them at
+# runtime.
+SHIP_AI_FEATURES = YES
+SHIP_AI_FLAGS = DREAMAIL_AI_FEATURES=$(SHIP_AI_FEATURES)
+SHIP_PGP = YES
+SHIP_PGP_FLAGS = DREAMAIL_PGP=$(SHIP_PGP)
 
-# The built app must carry exactly the tracked switch value.
+# The built app must carry exactly the shipped switch value.
 define check_ai_switch
 	@built=$$(plutil -extract DreaMailAIFeatures raw "$(1)/Contents/Info.plist" 2>/dev/null) || { \
 		echo "Refusing: the built app has no DreaMailAIFeatures key in its Info.plist."; \
 		exit 1; \
 	}; \
-	if [ "$$built" != "$(TRACKED_AI_FEATURES)" ]; then \
-		echo "Refusing: the built app has DreaMailAIFeatures='$$built', but the tracked"; \
-		echo "configuration says '$(TRACKED_AI_FEATURES)'. Builds that leave this Mac"; \
-		echo "take the AI switch from Config/Signing.xcconfig only."; \
+	if [ "$$built" != "$(SHIP_AI_FEATURES)" ]; then \
+		echo "Refusing: the built app has DreaMailAIFeatures='$$built', but builds that"; \
+		echo "leave this Mac ship AI as '$(SHIP_AI_FEATURES)' (SHIP_AI_FEATURES in the Makefile)."; \
 		exit 1; \
 	fi
-	@echo "AI features in the built app: '$(TRACKED_AI_FEATURES)' (tracked configuration)."
+	@echo "AI features in the built app: '$(SHIP_AI_FEATURES)'."
 endef
 
-# Google Calendar integration (step 4A), same rule as the AI switch: builds
-# that leave this Mac take DREAMAIL_CALENDAR from Config/Signing.xcconfig
-# only, and the built app must carry exactly that value.
-TRACKED_CALENDAR := $(shell awk -F= '/^[ \t]*DREAMAIL_CALENDAR[ \t]*=/ {gsub(/[ \t]/, "", $$2); print $$2; exit}' Config/Signing.xcconfig)
-SHIP_CALENDAR_FLAGS = DREAMAIL_CALENDAR=$(TRACKED_CALENDAR)
+# Google Calendar integration (step 4A): ON in shipping builds, as OpenPGP.
+SHIP_CALENDAR = YES
+SHIP_CALENDAR_FLAGS = DREAMAIL_CALENDAR=$(SHIP_CALENDAR)
 
 define check_calendar_switch
 	@built=$$(plutil -extract DreaMailCalendar raw "$(1)/Contents/Info.plist" 2>/dev/null) || { \
 		echo "Refusing: the built app has no DreaMailCalendar key in its Info.plist."; \
 		exit 1; \
 	}; \
-	if [ "$$built" != "$(TRACKED_CALENDAR)" ]; then \
-		echo "Refusing: the built app has DreaMailCalendar='$$built', but the tracked"; \
-		echo "configuration says '$(TRACKED_CALENDAR)'. Builds that leave this Mac"; \
-		echo "take the Calendar switch from Config/Signing.xcconfig only."; \
+	if [ "$$built" != "$(SHIP_CALENDAR)" ]; then \
+		echo "Refusing: the built app has DreaMailCalendar='$$built', but builds that"; \
+		echo "leave this Mac ship Calendar as '$(SHIP_CALENDAR)' (SHIP_CALENDAR in the Makefile)."; \
 		exit 1; \
 	fi
-	@echo "Google Calendar in the built app: '$(TRACKED_CALENDAR)' (tracked configuration)."
+	@echo "Google Calendar in the built app: '$(SHIP_CALENDAR)'."
 endef
 
-# Google Chat integration (DEC-116), same rule: builds that leave this Mac
-# take DREAMAIL_CHAT from Config/Signing.xcconfig only, and the built app
-# must carry exactly that value.
-TRACKED_CHAT := $(shell awk -F= '/^[ \t]*DREAMAIL_CHAT[ \t]*=/ {gsub(/[ \t]/, "", $$2); print $$2; exit}' Config/Signing.xcconfig)
-SHIP_CHAT_FLAGS = DREAMAIL_CHAT=$(TRACKED_CHAT)
+# Google Chat integration (DEC-116): ON in shipping builds, as OpenPGP.
+SHIP_CHAT = YES
+SHIP_CHAT_FLAGS = DREAMAIL_CHAT=$(SHIP_CHAT)
 
 define check_chat_switch
 	@built=$$(plutil -extract DreaMailChat raw "$(1)/Contents/Info.plist" 2>/dev/null) || { \
 		echo "Refusing: the built app has no DreaMailChat key in its Info.plist."; \
 		exit 1; \
 	}; \
-	if [ "$$built" != "$(TRACKED_CHAT)" ]; then \
-		echo "Refusing: the built app has DreaMailChat='$$built', but the tracked"; \
-		echo "configuration says '$(TRACKED_CHAT)'. Builds that leave this Mac"; \
-		echo "take the Chat switch from Config/Signing.xcconfig only."; \
+	if [ "$$built" != "$(SHIP_CHAT)" ]; then \
+		echo "Refusing: the built app has DreaMailChat='$$built', but builds that"; \
+		echo "leave this Mac ship Chat as '$(SHIP_CHAT)' (SHIP_CHAT in the Makefile)."; \
 		exit 1; \
 	fi
-	@echo "Google Chat in the built app: '$(TRACKED_CHAT)' (tracked configuration)."
+	@echo "Google Chat in the built app: '$(SHIP_CHAT)'."
 endef
 
-# The built app must carry exactly the tracked OpenPGP switch value.
+# The built app must carry exactly the shipped OpenPGP switch value.
 define check_pgp_switch
 	@built=$$(plutil -extract DreaMailPGP raw "$(1)/Contents/Info.plist" 2>/dev/null) || { \
 		echo "Refusing: the built app has no DreaMailPGP key in its Info.plist."; \
 		exit 1; \
 	}; \
-	if [ "$$built" != "$(TRACKED_PGP)" ]; then \
-		echo "Refusing: the built app has DreaMailPGP='$$built', but the tracked"; \
-		echo "configuration says '$(TRACKED_PGP)'. Builds that leave this Mac"; \
-		echo "take the OpenPGP switch from Config/Signing.xcconfig only."; \
+	if [ "$$built" != "$(SHIP_PGP)" ]; then \
+		echo "Refusing: the built app has DreaMailPGP='$$built', but builds that"; \
+		echo "leave this Mac ship OpenPGP as '$(SHIP_PGP)' (SHIP_PGP in the Makefile)."; \
 		exit 1; \
 	fi
-	@echo "OpenPGP in the built app: '$(TRACKED_PGP)' (tracked configuration)."
+	@echo "OpenPGP in the built app: '$(SHIP_PGP)'."
+endef
+
+# A release is only useful to the installs that read its repository: the
+# built app's update channel must name the repository gh publishes to.
+# Set it once in Config/Local.xcconfig (docs/RELEASING.md).
+define check_update_channel
+	@repo=$$(gh repo view --json nameWithOwner -q .nameWithOwner) || { \
+		echo "Refusing release: gh cannot tell which repository it publishes to."; \
+		exit 1; \
+	}; \
+	built=$$(plutil -extract DreaMailUpdateChannel raw "$(1)/Contents/Info.plist" 2>/dev/null); \
+	if [ -z "$$repo" ] || [ "$$built" != "$$repo" ]; then \
+		echo "Refusing release: the built app's update channel is '$$built', but this"; \
+		echo "release goes to '$$repo'. Installed copies would never see it. Set"; \
+		echo "  DREAMAIL_UPDATE_CHANNEL = $$repo"; \
+		echo "in Config/Local.xcconfig."; \
+		exit 1; \
+	fi
+	@echo "Update channel in the built app matches the release repository."
 endef
 
 define check_ship_app
@@ -554,6 +566,7 @@ release: require-pushed test ui-test-ci
 	$(call check_pgp_switch,$(SHIP_APP))
 	$(call check_calendar_switch,$(SHIP_APP))
 	$(call check_chat_switch,$(SHIP_APP))
+	$(call check_update_channel,$(SHIP_APP))
 	$(call check_ship_app,$(SHIP_APP))
 	cd $(SHIP_DIR) && \
 		ditto -c -k --keepParent DreaMail.app $(ZIP_NAME) && \
@@ -563,7 +576,7 @@ release: require-pushed test ui-test-ci
 		$(SHIP_DIR)/$(ZIP_NAME) \
 		$(SHIP_DIR)/SHA256SUMS \
 		--title "DreaMail $(VERSION)" --generate-notes
-	@echo "Released v$(VERSION) with SHA256SUMS — apps built with DREAMAIL_UPDATE_CHANNEL set to this repo will offer it within a day."
+	@echo "Released v$(VERSION) with SHA256SUMS — installed Release apps on this channel will offer it within a day."
 
 # Reclaim all build output — the local ./build tree plus any stray per-project
 # DerivedData caches Xcode may have left in ~/Library.

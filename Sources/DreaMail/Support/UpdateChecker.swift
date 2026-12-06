@@ -4,7 +4,7 @@ import Security
 import CryptoKit
 
 /// Checks GitHub Releases for a newer version of the app. "Install and
-/// Relaunch" downloads the release zip, verifies SHA-256 (when published),
+/// Relaunch" downloads the release zip, verifies the published SHA-256 (required),
 /// code signature, Team ID continuity, and notarization for Developer ID
 /// builds, then hands the verified bundle to `UpdateInstaller`, which swaps it
 /// over the running app and restarts. Verification failures open the release
@@ -448,6 +448,9 @@ final class UpdateChecker: ObservableObject {
         case unzipFailed(Int32)
         case checksumMismatch
         case checksumMissingForAsset
+        case checksumMissing
+        case downloadTooLarge
+        case archiveTooLarge
         case versionMismatch(expected: String, found: String?)
         case teamMismatch(expected: String, found: String?)
         case adHocDowngrade
@@ -465,6 +468,9 @@ final class UpdateChecker: ObservableObject {
             case .unzipFailed(let c): return "unzip failed (exit \(c))"
             case .checksumMismatch: return "SHA-256 did not match the published checksum"
             case .checksumMissingForAsset: return "checksum file did not list this zip"
+            case .checksumMissing: return "the release publishes no SHA256SUMS"
+            case .downloadTooLarge: return "the download is larger than any DreaMail release"
+            case .archiveTooLarge: return "the archive unpacks to more than any DreaMail release"
             case .versionMismatch(let exp, let found):
                 return "release \(exp) contains DreaMail \(found ?? "of unknown version")"
             case .teamMismatch(let exp, let found):
@@ -481,7 +487,7 @@ final class UpdateChecker: ObservableObject {
         }
     }
 
-    /// Full install pipeline: download zip → optional SHA-256 → extract →
+    /// Full install pipeline: download zip (size-capped) → SHA-256 → size check → extract →
     /// version pinning → signature + Team ID + notarization policy →
     /// verified app URL.
     nonisolated static func downloadAndVerifyApp(
@@ -495,9 +501,15 @@ final class UpdateChecker: ObservableObject {
         // its own directory. Zips are tens of MB, and they used to pile up.
         sweepStaleWorkDirectories()
 
-        let (tempFile, resp) = try await URLSession.shared.download(from: zipURL)
+        let (bytes, resp) = try await URLSession.shared.bytes(from: zipURL)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else { throw UpdateError.badHTTP(code) }
+        guard resp.expectedContentLength <= maxDownloadBytes else { throw UpdateError.downloadTooLarge }
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(workPrefix)download-\(UUID().uuidString).zip")
+        // Moved into the work directory on success; gone either way.
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        try await save(bytes, to: tempFile)
 
         return try await stageAndVerify(
             downloadedZip: tempFile,
@@ -546,20 +558,22 @@ final class UpdateChecker: ObservableObject {
         if fm.fileExists(atPath: zipPath.path) { try fm.removeItem(at: zipPath) }
         try fm.moveItem(at: tempFile, to: zipPath)
 
-        var checksumVerified = false
-        if let checksumURL {
-            let (sumsData, sumsResp) = try await URLSession.shared.data(from: checksumURL)
-            let sumsCode = (sumsResp as? HTTPURLResponse)?.statusCode ?? 0
+        // Required, as in scripts/update-dreamail.sh: `make release` always
+        // publishes one, so a release without it is not ours.
+        guard let checksumURL else { throw UpdateError.checksumMissing }
+        let (sumsData, sumsResp) = try await URLSession.shared.data(from: checksumURL)
+        if let sumsCode = (sumsResp as? HTTPURLResponse)?.statusCode {
             guard (200..<300).contains(sumsCode) else { throw UpdateError.badHTTP(sumsCode) }
-            let text = String(data: sumsData, encoding: .utf8) ?? ""
-            guard let expected = parseChecksum(text, assetName: assetName) else {
-                throw UpdateError.checksumMissingForAsset
-            }
-            let actual = try sha256Hex(ofFile: zipPath)
-            guard actual == expected.lowercased() else { throw UpdateError.checksumMismatch }
-            checksumVerified = true
         }
+        let text = String(data: sumsData, encoding: .utf8) ?? ""
+        guard let expected = parseChecksum(text, assetName: assetName) else {
+            throw UpdateError.checksumMissingForAsset
+        }
+        let actual = try sha256Hex(ofFile: zipPath)
+        guard actual == expected.lowercased() else { throw UpdateError.checksumMismatch }
+        let checksumVerified = true
 
+        try checkArchiveSize(zipPath)
         let extractDir = work.appendingPathComponent("extract", isDirectory: true)
         try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
         try unzip(zipPath, into: extractDir)
@@ -671,6 +685,71 @@ final class UpdateChecker: ObservableObject {
             if base == wanted || name.lowercased() == wanted { return hash }
         }
         return bareHex
+    }
+
+    // MARK: - Size limits (F-08)
+
+    /// Far above any real release (tens of MB zipped, a few thousand files),
+    /// low enough that a hostile asset cannot fill the disk.
+    nonisolated static let maxDownloadBytes: Int64 = 200_000_000
+    nonisolated static let maxArchiveEntries = 20_000
+    nonisolated static let maxUnpackedBytes: Int64 = 1_000_000_000
+
+    /// Writes a download to `file`, counting the bytes actually received:
+    /// a missing or false Content-Length does not lift the cap.
+    nonisolated static func save<Bytes: AsyncSequence>(
+        _ bytes: Bytes, to file: URL, limit: Int64 = maxDownloadBytes
+    ) async throws where Bytes.Element == UInt8 {
+        guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        var buffer = Data()
+        buffer.reserveCapacity(1 << 16)
+        var total: Int64 = 0
+        for try await byte in bytes {
+            total += 1
+            guard total <= limit else { throw UpdateError.downloadTooLarge }
+            buffer.append(byte)
+            if buffer.count == 1 << 16 {
+                try handle.write(contentsOf: buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        try handle.write(contentsOf: buffer)
+    }
+
+    /// Reads the zip's central directory (`zipinfo -t`) before anything is
+    /// extracted, and refuses an archive with too many entries or too many
+    /// bytes once unpacked. A directory that does not parse is refused too.
+    nonisolated static func checkArchiveSize(
+        _ zip: URL, maxEntries: Int = maxArchiveEntries, maxBytes: Int64 = maxUnpackedBytes
+    ) throws {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/zipinfo")
+        proc.arguments = ["-t", zip.path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let totals = parseZipTotals(String(decoding: output, as: UTF8.self))
+        else { throw UpdateError.unzipFailed(proc.terminationStatus) }
+        guard totals.entries <= maxEntries, totals.bytes <= maxBytes else {
+            throw UpdateError.archiveTooLarge
+        }
+    }
+
+    /// "117 files, 4955350 bytes uncompressed, 1982549 bytes compressed:  60.0%"
+    nonisolated static func parseZipTotals(_ text: String) -> (entries: Int, bytes: Int64)? {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 4, words[1].hasPrefix("file"),
+              words[3] == "bytes", let entries = Int(words[0]),
+              let bytes = Int64(words[2].trimmingCharacters(in: [","])) else { return nil }
+        return (entries, bytes)
     }
 
     // MARK: - Unzip / find

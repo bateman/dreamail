@@ -24,7 +24,7 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertFalse(ChatFeatures.isEnabled, "the test bundle is built from the tracked config")
     }
 
-    func testTrackedConfigurationShipsWithChatOff() throws {
+    func testTrackedConfigurationLeavesChatOffAndShippingBuildsTurnItOn() throws {
         let plistData = try Data(contentsOf: ForkIdentityTests.repoRoot
             .appendingPathComponent("Sources/DreaMail/Info.plist"))
         let plist = try XCTUnwrap(PropertyListSerialization.propertyList(
@@ -41,9 +41,10 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertFalse(try ForkIdentityTests.repoFile("project.yml").contains("DREAMAIL_CHAT"))
 
         let makefile = try ForkIdentityTests.repoFile("Makefile")
-        XCTAssertTrue(makefile.contains("SHIP_CHAT_FLAGS = DREAMAIL_CHAT=$(TRACKED_CHAT)\n"))
+        XCTAssertTrue(makefile.contains("\nSHIP_CHAT = YES\n"))
+        XCTAssertTrue(makefile.contains("SHIP_CHAT_FLAGS = DREAMAIL_CHAT=$(SHIP_CHAT)\n"))
         XCTAssertEqual(makefile.components(separatedBy: "$(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS)").count - 1, 3,
-                       "install and both release builds take the tracked Chat value")
+                       "install and both release builds turn Chat on")
         XCTAssertTrue(makefile.contains("$(call check_chat_switch,$(RELEASE_APP))"))
         XCTAssertTrue(makefile.contains("$(call check_chat_switch,$(SHIP_APP))"))
     }

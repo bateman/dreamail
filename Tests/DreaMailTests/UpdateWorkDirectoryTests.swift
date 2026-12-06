@@ -99,7 +99,7 @@ final class UpdateWorkDirectoryTests: XCTestCase {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: notAZip,
                 assetName: "DreaMail-1.0.0.zip",
-                checksumURL: nil,
+                checksumURL: try UpdateVerifySmokeTests.checksumFile(for: notAZip, assetName: "DreaMail-1.0.0.zip"),
                 expectedVersion: "1.0.0",
                 runningAppURL: Bundle.main.bundleURL,
                 workRoot: root)
@@ -129,7 +129,7 @@ final class UpdateWorkDirectoryTests: XCTestCase {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: zip,
                 assetName: "DreaMail-99.99.99.zip",
-                checksumURL: nil,
+                checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
                 expectedVersion: "99.99.99",
                 runningAppURL: app,
                 workRoot: root)
