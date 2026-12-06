@@ -423,6 +423,11 @@ struct ChatConversationView: View {
                     .padding(.vertical, 4)
                     .accessibilityIdentifier("chatPanel.reactionNotice")
             }
+            let scheduled = shell.scheduled(in: space.id)
+            if !scheduled.isEmpty {
+                Divider()
+                ChatScheduledList(shell: shell, rows: scheduled)
+            }
             Divider()
             ChatComposeBox(shell: shell, space: space)
         }
@@ -1053,6 +1058,7 @@ private struct ChatComposeBox: View {
     let space: ChatSpaceItem
     @FocusState private var focused: Bool
     @State private var picking = false
+    @State private var scheduling = false
 
     var body: some View {
         let text = shell.drafts[space.id] ?? ""
@@ -1137,6 +1143,22 @@ private struct ChatComposeBox: View {
                 .help(canSend ? "Send message" : shell.sendOffReason(space.id))
                 .accessibilityLabel("Send message")
                 .accessibilityIdentifier("chatPanel.send")
+                // Google Chat web's menu beside Send.
+                let scheduleOff = shell.scheduleOffReason(space.id)
+                Menu {
+                    Button("Schedule send") { scheduling = true }
+                        .accessibilityIdentifier("chatPanel.scheduleSend")
+                } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(scheduleOff != nil || tooLong
+                          || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help(scheduleOff ?? "More send options")
+                .accessibilityLabel("More send options")
+                .accessibilityIdentifier("chatPanel.sendOptions")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1154,6 +1176,17 @@ private struct ChatComposeBox: View {
             let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
             shell.noteComposeChange(space.id, text: text,
                                     caret: field?.selectedRange().location ?? (text as NSString).length)
+        }
+        .sheet(isPresented: $scheduling) {
+            // The mail compose's picker: presets, or a typed time.
+            DatePickSheet(
+                placeholder: "Send when? — try \"tomorrow 9am\", \"mon\", \"3:45pm\"",
+                presets: SendSchedule.allCases.map { .init(title: $0.title, date: $0.date()) },
+                footnote: ChatSchedule.footnote,
+                minDate: Date()
+            ) { date in
+                if let date { shell.schedule(space.id, at: date) }
+            }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { shell.attach(urls: urls, to: space.id) }
@@ -1248,6 +1281,54 @@ private struct ChatComposeBox: View {
         guard shell.canSend(space.id), !disabled else { return }
         let id = space.id
         Task { await shell.send(id) }
+    }
+}
+
+// MARK: - Scheduled messages
+
+/// Google Chat web's scheduled messages above the field: the text, when it
+/// sends (or why it did not), Edit, Send now (Retry) and Cancel; and that
+/// this Mac sends them (DEC-153).
+private struct ChatScheduledList: View {
+    let shell: ChatShell
+    let rows: [ChatScheduledRecord]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Label("Scheduled", systemImage: "clock").font(.caption.weight(.semibold))
+                Spacer(minLength: 4)
+                Text(ChatSchedule.footnote).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            ForEach(rows) { row($0) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chatPanel.scheduled")
+    }
+
+    private func row(_ row: ChatScheduledRecord) -> some View {
+        let when = row.failure ?? "Sends " + SendSchedule.describe(row.sendAt)
+        return HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ChatText.line(row.draft)).lineLimit(1)
+                Text(when).font(.caption).foregroundStyle(row.failure == nil ? Color.secondary : Color.red)
+            }
+            Spacer(minLength: 4)
+            Button("Edit") { shell.editScheduled(row) }
+                .accessibilityIdentifier("chatPanel.scheduled.edit")
+            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.sendScheduledNow(row) } }
+                .disabled(!shell.canSend(row.spaceId))
+                .accessibilityIdentifier("chatPanel.scheduled.sendNow")
+            Button("Cancel") { shell.cancelScheduled(row) }
+                .accessibilityIdentifier("chatPanel.scheduled.cancel")
+        }
+        .buttonStyle(.borderless)
+        .font(.callout)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Scheduled: \(ChatText.line(row.draft)), \(when)")
+        .accessibilityIdentifier("chatPanel.scheduled.row")
     }
 }
 
