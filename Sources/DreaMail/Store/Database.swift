@@ -3275,6 +3275,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v97") { db in
             try ChatStore.addMentionsColumn(db)
         }
+        // v98: a copy of each compose card's text, written before every save
+        // to Gmail, moved to the Outbox at launch if it survived (DEC-157).
+        m.registerMigration("v98") { db in
+            try DraftRecovery.createTable(db)
+        }
         return m
     }
 }
