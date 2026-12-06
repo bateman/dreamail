@@ -1,0 +1,49 @@
+import XCTest
+
+/// The search dropdown suggests contacts and mail of the account in view
+/// only; the unified view suggests every account's. Demo inbox: the mailbox
+/// is "you@example.com"'s (Priya writes there), the second account is empty.
+final class SearchSuggestionsAccountScopeUITests: XCTestCase {
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func search(_ app: XCUIApplication, _ text: String) {
+        app.typeKey("/", modifierFlags: [])
+        app.typeText(text)
+    }
+
+    func testSuggestionsFollowTheAccountInView() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
+                                "-NSQuitAlwaysKeepsWindows", "NO", "-threadOpenStyle", "readingPane"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        // The empty account: nothing of the other one's.
+        let zoe = element(app, "accountRail.account.zoe@example.com")
+        XCTAssertTrue(zoe.appears(timeout: 10))
+        zoe.click()
+        search(app, "priya")
+        XCTAssertTrue(app.staticTexts["No contacts or threads match"].appears(timeout: 5),
+                      "the other account's contact and mail must not be suggested")
+        XCTAssertFalse(app.staticTexts["CONTACTS"].exists)
+
+        // Back to the account that has them, then every account.
+        app.typeKey(.escape, modifierFlags: [])
+        element(app, "accountRail.account.you@example.com").click()
+        search(app, "priya")
+        XCTAssertTrue(app.staticTexts["CONTACTS"].appears(timeout: 5), "the account's own contact is suggested")
+        app.typeKey(.escape, modifierFlags: [])
+        element(app, "accountRail.all").click()
+        search(app, "priya")
+        XCTAssertTrue(app.staticTexts["CONTACTS"].appears(timeout: 5), "the unified view suggests all")
+    }
+}

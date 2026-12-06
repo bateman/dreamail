@@ -2586,10 +2586,12 @@ struct ComposeRequest: Identifiable {
     typealias Contact = ContactMiner.Contact
 
     private(set) var contacts: [Contact] = []
+    /// The same mined contacts per account, for views of one account.
+    private(set) var contactsByAccount: [String: [Contact]] = [:]
     /// Full weight map kept in memory so incremental passes merge correctly
     /// (the published list is only the top 2000).
     @ObservationIgnored
-    private var contactWeights: ContactMiner.WeightMap = [:]
+    private var contactWeights: [String: ContactMiner.WeightMap] = [:]
     /// Bumped by every mining pass; a pass commits its weight map only if no
     /// newer pass started after it (the newer one began from the same base
     /// map and high-water mark, so the older result is simply superseded).
@@ -2760,7 +2762,7 @@ struct ComposeRequest: Identifiable {
             : Int64(UserDefaults.standard.integer(forKey: Self.contactsHighWaterKey))
         // Copy-on-write: the pass mutates its own copy off-main; the live map
         // is only replaced on commit.
-        let base: ContactMiner.WeightMap = full ? [:] : contactWeights
+        let base: [String: ContactMiner.WeightMap] = full ? [:] : contactWeights
         let ownAddresses = ownEmailAddresses
         contactsRebuildGeneration += 1
         let generation = contactsRebuildGeneration
@@ -2776,20 +2778,20 @@ struct ComposeRequest: Identifiable {
             // materializing every message's headers first: the launch pass
             // touches the whole table, and the array was pure peak memory.
             // Termination interrupts the pool, which ends the cursor early.
-            let mined: (weights: ContactMiner.WeightMap, maxSeen: Int64, rows: Int)?
+            let mined: (weights: [String: ContactMiner.WeightMap], maxSeen: Int64, rows: Int)?
             mined = try? await pool.read {
-                db -> (weights: ContactMiner.WeightMap, maxSeen: Int64, rows: Int) in
+                db -> (weights: [String: ContactMiner.WeightMap], maxSeen: Int64, rows: Int) in
                 let sql: String
                 let args: StatementArguments
                 if afterRowId > 0 {
                     sql = """
-                        SELECT rowid, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
+                        SELECT rowid, accountId, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
                         WHERE rowid > ? ORDER BY rowid
                         """
                     args = [afterRowId]
                 } else {
                     sql = """
-                        SELECT rowid, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
+                        SELECT rowid, accountId, fromHeader, toHeader, ccHeader, bccHeader, labelIds FROM message
                         ORDER BY rowid
                         """
                     args = []
@@ -2801,8 +2803,12 @@ struct ComposeRequest: Identifiable {
                 batch.reserveCapacity(512)
                 func flush() {
                     // Own addresses are kept in the map; `ranked` drops them.
-                    let seen = ContactMiner.merge(messages: batch, into: &weights,
-                                                  excluding: [])
+                    var seen: Int64 = 0
+                    for (account, messages) in Dictionary(grouping: batch, by: \.accountId) {
+                        seen = max(seen, ContactMiner.merge(messages: messages,
+                                                            into: &weights[account, default: [:]],
+                                                            excluding: []))
+                    }
                     if seen > maxSeen { maxSeen = seen }
                     batch.removeAll(keepingCapacity: true)
                 }
@@ -2810,6 +2816,7 @@ struct ComposeRequest: Identifiable {
                 while let row = try cursor.next() {
                     batch.append(ContactMiner.MessageHeaders(
                         rowid: row["rowid"],
+                        accountId: row["accountId"],
                         fromHeader: row["fromHeader"],
                         toHeader: row["toHeader"],
                         ccHeader: row["ccHeader"],
@@ -2828,7 +2835,7 @@ struct ComposeRequest: Identifiable {
             // The steady state after every sync: no new rows since the last
             // pass. Nothing to merge, so nothing to rank or publish.
             if mined.rows == 0 && !full { return }
-            let ranked = ContactMiner.ranked(from: mined.weights, excluding: ownAddresses)
+            let ranked = ContactMiner.ranking(from: mined.weights, excluding: ownAddresses)
             await MainActor.run { [weak self] in
                 guard let self, !self.isShuttingDown,
                       generation == self.contactsRebuildGeneration else { return }
@@ -2863,7 +2870,7 @@ struct ComposeRequest: Identifiable {
         // Pure CPU on a snapshot — no database access, so it needs no
         // termination tracking.
         Task.detached(priority: .utility) { [weak self] in
-            let ranked = ContactMiner.ranked(from: weights, excluding: ownAddresses)
+            let ranked = ContactMiner.ranking(from: weights, excluding: ownAddresses)
             await MainActor.run { [weak self] in
                 guard let self, !self.isShuttingDown,
                       generation == self.contactsRankGeneration else { return }
@@ -2874,8 +2881,9 @@ struct ComposeRequest: Identifiable {
 
     /// Assign only on change: `contacts` is observed by every address field,
     /// and an incremental pass usually ranks to the same list.
-    private func publishContacts(_ ranked: [Contact]) {
-        if contacts != ranked { contacts = ranked }
+    private func publishContacts(_ ranked: ContactMiner.Ranking) {
+        if contacts != ranked.all { contacts = ranked.all }
+        if contactsByAccount != ranked.byAccount { contactsByAccount = ranked.byAccount }
     }
 
     /// Stop timers, cancel and await active database Tasks, flush a pending
@@ -3019,8 +3027,10 @@ struct ComposeRequest: Identifiable {
         await Notifier.clearBadge()
     }
 
-    /// Top matches for an address-field token.
-    func contactSuggestions(for query: String) -> [Contact] {
+    /// Top matches for an address-field token. `accountId` keeps to one
+    /// account's contacts (the account in view, the draft's From); nil = every
+    /// account (unified view, VIPs, which are not per account).
+    func contactSuggestions(for query: String, accountId: String? = nil) -> [Contact] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard q.count >= 1 else { return [] }
         // Main-thread filter of the in-memory contacts list — if `search.contacts`
@@ -3031,8 +3041,10 @@ struct ComposeRequest: Identifiable {
         // without a Contacts consent both lists are empty.
         let people = peopleContacts
         return PerfMetrics.measure(.searchContacts, meta: "qLen=\(q.count)") {
-            ContactSuggestions.suggestions(saved: people.saved, mined: contacts, other: people.other,
-                                           matching: q, excluding: ownEmailAddresses, limit: 6)
+            ContactSuggestions.suggestions(
+                saved: people.saved, mined: accountId.map { contactsByAccount[$0] ?? [] } ?? contacts,
+                other: people.other, matching: q, excluding: ownEmailAddresses,
+                accountId: accountId, limit: 6)
         }
     }
 
@@ -3041,11 +3053,12 @@ struct ComposeRequest: Identifiable {
     /// reader instead of blocking the main thread while SQLCipher decrypts.
     /// SQL lives in `ThreadTypeahead` (shared with unit tests).
     func threadSuggestions(for query: String, limit: Int = 5) async -> [MailThread] {
+        let account = activeAccountId
         let q = query.trimmingCharacters(in: .whitespaces)
         guard q.count >= ThreadTypeahead.minimumQueryLength else { return [] }
         return await PerfMetrics.measureAsync(.searchPreview, meta: "qLen=\(q.count)") {
             (try? await db.read { db in
-                try ThreadTypeahead.fetch(db: db, query: q, limit: limit)
+                try ThreadTypeahead.fetch(db: db, query: q, limit: limit, accountId: account)
             }) ?? []
         }
     }

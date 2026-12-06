@@ -1654,7 +1654,7 @@ struct FilterBar: View {
                     .onSubmit { apply(field) }
                 if field == .from {
                     // Sender suggestions with favicons.
-                    ForEach(store.contactSuggestions(for: fieldDraft), id: \.email) { contact in
+                    ForEach(store.contactSuggestions(for: fieldDraft, accountId: store.activeAccountId), id: \.email) { contact in
                         Button {
                             store.chips.senderContains = contact.email
                             store.chips.senderExclude = fieldExclude
