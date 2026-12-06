@@ -213,6 +213,48 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertEqual(ada.placeholderValue, "History is on")
     }
 
+    /// Gmail's Chat bar: the field first, then Formatting, Emoji and Upload inside
+    /// it, and outside it the split Send (schedule caret, then arrow), on one line; the header carries the member count
+    /// and "Open in Google Chat", with no row of its own.
+    func testComposerBarOrderAndHeader() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBooks").click()
+        XCTAssertTrue(element(app, "chatPanel.compose").waitForExistence(timeout: 5))
+        let ids = ["chatPanel.compose", "chatPanel.formatToggle", "chatPanel.emoji", "chatPanel.add",
+                   "chatPanel.sendOptions", "chatPanel.send"]
+        let frames = ids.map { element(app, $0).frame }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThan(left.midX, right.midX, "the bar's order: \(ids)")
+        }
+        let lines = frames.dropFirst().map(\.midY)
+        XCTAssertLessThan(lines.max()! - lines.min()!, 3, "icons share one line")
+        let header = ["chatPanel.title", "chatPanel.info", "chatPanel.openInChat", "chatPanel.fullScreen",
+                      "chatPanel.close"].map { element(app, $0).frame.midX }
+        XCTAssertEqual(header, header.sorted(), "header order: title, info, open in Chat, expand, close")
+        attachScreenshot(app, "chat-composer-bar")
+        element(app, "chatPanel.info").click()
+        let popover = element(app, "chatPanel.infoPopover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the (i) opens the conversation info")
+        XCTAssertTrue(app.staticTexts["8 members"].exists, "the member count")
+        XCTAssertTrue(app.staticTexts["History is on"].exists, "the history setting")
+        attachScreenshot(app, "chat-info-popover")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+
+        // The whole pill is the click area, not only the glyph: click near
+        // its top or bottom edge.
+        let box = element(app, "chatPanel.compose")
+        box.click()
+        box.typeText("Edge")
+        element(app, "chatPanel.sendOptions").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).click()
+        XCTAssertTrue(element(app, "chatPanel.scheduleSend").waitForExistence(timeout: 5),
+                      "a click at the caret pill's top edge opens the menu")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        element(app, "chatPanel.send").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).click()
+        XCTAssertTrue(showing(app, "Edge").waitForExistence(timeout: 5),
+                      "a click at the send pill's bottom edge sends")
+    }
+
     /// The hover bar's Reply quotes the message into the field; in a named
     /// space it also answers in the message's thread.
     func testHoverReplyQuotesTheMessage() {
@@ -225,6 +267,7 @@ final class ChatPanelUITests: XCTestCase {
         let reply = element(app, "chatPanel.reply")
         XCTAssertTrue(reply.waitForExistence(timeout: 5), "the hover bar shows Reply")
         XCTAssertTrue(element(app, "chatPanel.more").exists, "and ⋮")
+        XCTAssertTrue(element(app, "chatPanel.addReaction").exists, "and Add reaction")
         attachScreenshot(app, "chat-hover-bar")
         reply.click()
         let box = element(app, "chatPanel.compose")
