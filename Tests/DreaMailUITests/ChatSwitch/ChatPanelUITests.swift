@@ -213,6 +213,27 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertEqual(ada.placeholderValue, "History is on")
     }
 
+    /// Gmail's Chat bar: the field first, then Formatting, Emoji and Upload inside
+    /// it, and outside it the split Send (schedule caret, then arrow), on one line; the header carries the member count
+    /// and "Open in Google Chat", with no row of its own.
+    func testComposerBarOrderAndHeader() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBooks").click()
+        XCTAssertTrue(element(app, "chatPanel.compose").waitForExistence(timeout: 5))
+        let ids = ["chatPanel.compose", "chatPanel.formatToggle", "chatPanel.emoji", "chatPanel.add",
+                   "chatPanel.sendOptions", "chatPanel.send"]
+        let frames = ids.map { element(app, $0).frame }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThan(left.midX, right.midX, "the bar's order: \(ids)")
+        }
+        let lines = frames.dropFirst().map(\.midY)
+        XCTAssertLessThan(lines.max()! - lines.min()!, 3, "icons share one line")
+        XCTAssertTrue(element(app, "chatPanel.subtitle").exists, "the member count sits under the title")
+        XCTAssertTrue(element(app, "chatPanel.openInChat").exists, "Open in Google Chat is a header button")
+        attachScreenshot(app, "chat-composer-bar")
+    }
+
     /// The hover bar's Reply quotes the message into the field; in a named
     /// space it also answers in the message's thread.
     func testHoverReplyQuotesTheMessage() {
@@ -225,6 +246,7 @@ final class ChatPanelUITests: XCTestCase {
         let reply = element(app, "chatPanel.reply")
         XCTAssertTrue(reply.waitForExistence(timeout: 5), "the hover bar shows Reply")
         XCTAssertTrue(element(app, "chatPanel.more").exists, "and ⋮")
+        XCTAssertTrue(element(app, "chatPanel.addReaction").exists, "and Add reaction")
         attachScreenshot(app, "chat-hover-bar")
         reply.click()
         let box = element(app, "chatPanel.compose")
