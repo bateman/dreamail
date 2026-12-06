@@ -160,7 +160,7 @@ final class ContactPhotosTests: XCTestCase {
         XCTAssertEqual(rows.map(\.resourceName), ["otherContacts/o1"], "the oldest went past the cap")
 
         // A row without a photo goes before an older one with a photo.
-        try await db.write { db in
+        _ = try await db.write { db in
             try ContactPhotoStore.save(db, accountId: Self.account, resourceName: "people/c1", url: Self.photo,
                                        image: nil, at: Date(timeIntervalSince1970: 3), maxStored: 1)
         }
