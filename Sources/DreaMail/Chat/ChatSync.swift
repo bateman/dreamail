@@ -253,6 +253,7 @@ extension ChatIntegration {
     func close() {
         openKey = nil
         messages = [:]
+        members = [:]
     }
 
     private func read(_ key: ChatSpaceItem.Key, pageSize: Int) async {
@@ -277,7 +278,8 @@ extension ChatIntegration {
         if isCurrent(accountId, started) { await reload() }
     }
 
-    /// One space: read state, members (DMs and group chats, daily), and
+    /// One space: read state, members (DMs and group chats, and a
+    /// conversation being opened, for @mentions; daily), and
     /// with `pageSize` its newest messages. A 404: the space is gone.
     private func refreshSpace(_ client: ChatClient, grant: ChatGrant, accountId: String, row: ChatSpaceRecord,
                               pageSize: Int?, userName: String?, started: Int) async throws {
@@ -291,13 +293,19 @@ extension ChatIntegration {
                     try ChatStore.saveReadState($0, accountId: accountId, space: space, lastRead: read)
                 }
             }
-            if row.kind != "SPACE", row.displayName.isEmpty, grant.canReadMembers,
-               Self.isDue(row.membersAt, at: now()) {
-                let members = try await client.members(space: space)
+            let naming = row.kind != "SPACE" && row.displayName.isEmpty
+            // On opening (the whole window), not each 10 s refresh: a refusal is asked again only then.
+            let opened = pageSize == ChatClient.cacheWindow
+                && openKey.map { $0.accountId == accountId && $0.space == space } ?? false
+            if naming || opened, grant.canReadMembers, Self.isDue(row.membersAt, at: now()) {
+                // Only for @mentions: a refusal never keeps the messages from loading.
+                let read = naming ? try await client.members(space: space) : try? await client.members(space: space)
                 guard isCurrent(accountId, started) else { return }
-                let at = now()
-                try await db.write {
-                    try ChatStore.saveMembers($0, accountId: accountId, space: space, members: members, at: at)
+                if let members = read {
+                    let at = now()
+                    try await db.write {
+                        try ChatStore.saveMembers($0, accountId: accountId, space: space, members: members, at: at)
+                    }
                 }
             }
             if let pageSize {
