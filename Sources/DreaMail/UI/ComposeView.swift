@@ -552,6 +552,8 @@ struct ComposeView: View {
             if next.draft != draft.wrappedValue { draft.wrappedValue = next.draft }
         }
         guard hasContent else {
+            // Erased text must not come back from the recovery copy.
+            store.deleteDraftRecoveryCopy(request.id)
             draftStatus = .idle
             return
         }
@@ -561,6 +563,8 @@ struct ComposeView: View {
         // default asks, encrypted and signed.
         if holdsPlaintextForPGPDefault {
             guard !silent else {
+                // No cleartext copy while the default may turn Encrypt on.
+                store.deleteDraftRecoveryCopy(request.id)
                 draftStatus = .idle
                 return
             }
@@ -722,6 +726,9 @@ struct ComposeView: View {
     /// `performPersist`.
     @MainActor
     private func performEncryptedPersist(silent: Bool) async {
+        // No cleartext copy outlives Encrypt (DEC-157), whatever follows:
+        // a Gmail save in flight when it went on may have written one.
+        store.deleteDraftRecoveryCopy(request.id)
         // Demo: nowhere to save, and nothing claims it is saved.
         guard !store.demoMode else {
             draftStatus = .idle
@@ -768,8 +775,7 @@ struct ComposeView: View {
             return
         }
         guard let saved = await store.persistEncryptedDraft(row, server: server, outboxCopy: outbox,
-                                                            silent: silent,
-                                                            composingRequestId: request.id) else {
+                                                            silent: silent) else {
             draftStatus = .failed
             return
         }
@@ -3676,6 +3682,9 @@ struct ComposeView: View {
     private func toggleEncrypt() {
         encryptOn.toggle()
         if encryptOn {
+            // The cleartext recovery copy goes now, not with the next save
+            // (DEC-157).
+            store.deleteDraftRecoveryCopy(request.id)
             // A save waiting on its debounce does not go out now, and
             // an AI request in flight stops (analysis 6.6).
             autosaveTask?.cancel()
