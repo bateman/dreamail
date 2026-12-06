@@ -287,6 +287,7 @@ extension MailStore {
         // Always: `syncLabels` can rename/add a Gmail label without touching a
         // single thread row, and the sidebar renders from this.
         await reloadAccountsOffMain()
+        syncPeopleContacts()
         // The steady state for an idle mailbox is "history returned nothing".
         // Re-running the list query, the blocklist scan, the unread diff and
         // the classifier every 60 seconds to reach the same answer was pure

@@ -3254,8 +3254,14 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v93") { db in
             try ChatStore.addAvatars(db)
         }
+        // v94: the Google Contacts cache (DEC-145): connected accounts with
+        // their grant and sync tokens, and their saved and other contacts,
+        // cascading from `account`. Empty without a Contacts consent.
+        m.registerMigration("v94") { db in
+            try ContactsStore.createTables(db)
+        }
         // v95: linked web pages' previews, keyed by account and URL
-        // (DEC-147). v94 is the contacts branch's (K2).
+        // (DEC-147).
         m.registerMigration("v95") { db in
             try ChatStore.addLinkPreviews(db)
         }
