@@ -152,6 +152,8 @@ enum ChatBadge: Equatable {
 /// conversation side by side when both fit.
 enum ChatPanelLayout {
     static let cardWidth: CGFloat = 360
+    /// The Chat card keeps its own height: only compose grew to 580 (0.8.2).
+    static let cardHeight: CGFloat = 500
     /// Between the Chat card and a compose card beside it.
     static let gap: CGFloat = 12
     static let listWidth: CGFloat = 320
@@ -196,7 +198,8 @@ enum ChatPanelLayout {
                          sideBySide: width >= listWidth + conversationMinWidth)
         }
         let measured = host.width > 1
-        let height = ComposePlacement.effectiveFloatingCardHeight(hostHeight: host.height)
+        let height = ComposePlacement.effectiveFloatingCardHeight(
+            hostHeight: host.height, preferred: cardHeight)
         guard let span = composeSpan, span > 0 else {
             let width = measured ? max(0, min(cardWidth, host.width - pad * 2)) : cardWidth
             return Frame(width: width, height: height, trailing: pad, bottom: bottom, sideBySide: false)

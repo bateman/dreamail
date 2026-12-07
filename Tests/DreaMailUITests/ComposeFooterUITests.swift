@@ -1,13 +1,32 @@
 import XCTest
 
 /// A new message keeps its whole bottom bar (format bar, Send) inside the
-/// 500 pt floating card with a tall rendered Gmail signature, also with Cc
-/// and Bcc open, and Full screen makes the card taller and back.
+/// floating card (580 pt, clamped by a short window) with a tall rendered
+/// Gmail signature, also with Cc and Bcc open, and Full screen fills the
+/// host and back.
 /// `DREAMAIL_DEMO_SIGNATURE=long` gives the demo account a signature past
 /// the compose block's height limit.
 final class ComposeFooterUITests: XCTestCase {
     private let gmailName = "you@example.com"
-    private let floatingHeight: CGFloat = 500
+
+    /// The compose host: the window below its toolbar (ContentView's
+    /// ComposeHostFrameKey). The UI-test target cannot import the app.
+    private func hostHeight(_ app: XCUIApplication) -> CGFloat {
+        let toolbar = app.toolbars.firstMatch
+        XCTAssertTrue(toolbar.exists, "the main window has its toolbar")
+        return app.windows.firstMatch.frame.maxY - toolbar.frame.maxY
+    }
+
+    /// `ComposePlacement.effectiveFloatingCardHeight`: preferred 580, less
+    /// the 12 pt top gutter and 16 pt bottom padding, floor 260.
+    private func floatingHeight(_ app: XCUIApplication) -> CGFloat {
+        min(580, max(260, hostHeight(app) - 28))
+    }
+
+    /// `ComposePlacement.fullScreenCardHeight`: the host less the gutters.
+    private func fullScreenHeight(_ app: XCUIApplication) -> CGFloat {
+        max(260, hostHeight(app) - 28)
+    }
 
     private func launchDemo() -> XCUIApplication {
         let app = XCUIApplication()
@@ -40,8 +59,9 @@ final class ComposeFooterUITests: XCTestCase {
         app.typeKey("c", modifierFlags: [])
         let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
         XCTAssertTrue(card.appears(timeout: 5), "a new message opens the floating card")
-        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
-                      "the floating card is \(floatingHeight) pt high, not \(card.frame.height)")
+        let expected = floatingHeight(app)
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - expected) <= 1 },
+                      "the floating card is \(expected) pt high, not \(card.frame.height)")
         return card
     }
 
@@ -100,19 +120,25 @@ final class ComposeFooterUITests: XCTestCase {
             .matching(identifier: "compose.fullScreen").firstMatch
         XCTAssertTrue(fullScreen.appears(timeout: 5), "the header has Full screen")
 
+        // Full screen fills the host's height. In the default 640 pt window
+        // the 580 pt card is already clamped to that height, so it only
+        // grows where the host has room past the floating card.
+        let floating = card.frame
+        let full = fullScreenHeight(app)
         fullScreen.click()
-        XCTAssertTrue(UITestWait.until(5) { card.frame.height > self.floatingHeight + 10 },
-                      "full screen makes the card taller: \(card.frame)")
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - full) <= 1 },
+                      "full screen is \(full) pt high (floating \(floating)): \(card.frame)")
         assertFooterInside(card, "full screen")
 
         fullScreen.click()
-        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
-                      "leaving full screen gives the floating card back: \(card.frame)")
+        XCTAssertTrue(UITestWait.until(5) {
+            abs(card.frame.height - floating.height) <= 1 && abs(card.frame.width - floating.width) <= 1
+        }, "leaving full screen gives the floating card back (\(floating)): \(card.frame)")
         assertFooterInside(card, "back to floating")
     }
 
     /// A draft opened again from Drafts (draft-only: the reading pane stays
-    /// empty) is the same 500 pt floating card, and its Gmail signature
+    /// empty) is the same floating card, and its Gmail signature
     /// (`DemoSeed` t12, saved in Gmail web) is shown once, rendered, with
     /// no copy of it as text in the editor.
     func testAReopenedDraftIsTheFloatingCardWithItsSignatureOnce() {
@@ -143,8 +169,9 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(row.appears(timeout: 10), "the demo draft is in Drafts")
         row.click()
         XCTAssertTrue(card.appears(timeout: 5), "the draft opens in the floating card")
-        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - self.floatingHeight) <= 1 },
-                      "a reopened draft is \(floatingHeight) pt high, not \(card.frame.height)")
+        let expected = floatingHeight(app)
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - expected) <= 1 },
+                      "a reopened draft is \(expected) pt high, not \(card.frame.height)")
         XCTAssertTrue(signature.firstMatch.appears(timeout: 5), "its signature is shown rendered")
         XCTAssertEqual(signature.count, 1, "the signature once")
         // The body editor (by identifier where exposed, as in
@@ -161,6 +188,45 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertFalse(text.contains("-- "), "no signature as text in the editor: \(text)")
         XCTAssertFalse(text.contains("*Example Studio*"), "no Markdown markers: \(text)")
         assertFooterInside(card, "reopened draft")
+    }
+
+    /// A reply with the Gmail signature: the quote pill is there, the body
+    /// editor keeps room above the signature (screenshot in the result bundle).
+    func testReplyWithSignatureLeavesRoomForTheBody() {
+        let app = launchDemo()
+        let thread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(thread.appears(timeout: 10))
+        // The Gmail signature arrives in the background at launch: wait for
+        // it on a new message first, since Esc in the menu loop below would
+        // close an untouched reply.
+        let newCard = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(newCard.appears(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'compose.richSignature' OR label == 'Signature'"))
+            .firstMatch.appears(timeout: 15), "the Gmail signature has arrived")
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { !newCard.exists }, "the untouched message closes")
+        thread.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
+            .appears(timeout: 5), "the conversation is open")
+        app.typeKey("r", modifierFlags: [])
+        // Inline in the reading pane, as Gmail; the floating card where there is none.
+        let card = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+        XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
+        chooseGmailSignature(app)
+        let pill = card.buttons.matching(NSPredicate(format: "label == 'Show quoted text'")).firstMatch
+        XCTAssertTrue(pill.appears(timeout: 5), "the quote is behind the pill")
+        // The body's scroll view carries the identifier.
+        let editor = app.descendants(matching: .any).matching(identifier: "compose.body").firstMatch
+        XCTAssertTrue(editor.exists)
+        XCTAssertGreaterThanOrEqual(editor.frame.height, 60, "the body shows several lines: \(editor.frame)")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "reply-with-signature"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     func testCcBccAndTallSignatureKeepFooter() {

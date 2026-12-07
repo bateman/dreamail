@@ -475,7 +475,7 @@ final class ChatShellTests: XCTestCase {
                                           composeSpan: nil)
         XCTAssertEqual(alone.width, ChatPanelLayout.cardWidth)
         XCTAssertEqual(alone.trailing, pad)
-        XCTAssertEqual(alone.height, ComposePlacement.preferredFloatingCardHeight)
+        XCTAssertEqual(alone.height, ChatPanelLayout.cardHeight)
         XCTAssertFalse(alone.collapsed)
         // The compose card takes the rightmost place; Chat slides left of it.
         let beside = ChatPanelLayout.frame(host: CGSize(width: 1200, height: 800), fullScreen: false,
@@ -763,5 +763,15 @@ final class ChatShellTests: XCTestCase {
             XCTAssertTrue(inlines(text).contains { if case .link = $0 { return true } else { return false } }, text)
         }
         XCTAssertEqual(inlines("xhttps://a.example.com"), [.text("xhttps://a.example.com", [])])
+    }
+
+    func testTheChatCardKeepsItsHeightAndFullScreenIsTallerInTheDefaultWindow() {
+        // The default 640 pt window less the toolbar: compose's 580 card is
+        // clamped here, the Chat card's 500 is not, so Full screen still grows.
+        let host = CGSize(width: 1024, height: 588)
+        let card = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: nil)
+        let full = ChatPanelLayout.frame(host: host, fullScreen: true, composeSpan: nil)
+        XCTAssertEqual(card.height, ChatPanelLayout.cardHeight)
+        XCTAssertGreaterThan(full.height, card.height)
     }
 }
