@@ -175,7 +175,14 @@ enum ChatPanelLayout {
 
     /// `composeSpan`: how far the compose card reaches from the host's
     /// trailing edge (its trailing gutter plus its width), nil when no
-    /// compose card is open.
+    /// compose card is open. `minimized`: the bar where the card would be.
+    static func frame(host: CGSize, fullScreen: Bool, composeSpan: CGFloat?, minimized: Bool) -> Frame {
+        let card = frame(host: host, fullScreen: fullScreen, composeSpan: composeSpan)
+        guard minimized, !card.collapsed else { return card }
+        return Frame(width: max(barMinWidth, min(barWidth, card.width)), height: barHeight, trailing: card.trailing,
+                     bottom: card.bottom, sideBySide: false, collapsed: true)
+    }
+
     static func frame(host: CGSize, fullScreen: Bool, composeSpan: CGFloat?) -> Frame {
         let pad = ComposePlacement.floatingTrailingPadding
         let bottom = ComposePlacement.floatingBottomPadding
@@ -291,14 +298,28 @@ final class ChatShell {
 
     var panelShown = false {
         didSet {
-            if !panelShown { fullScreen = false }
-            if panelShown, !oldValue { integration?.pollNow() }
+            if !panelShown { fullScreen = false; minimized = false }
+            if panelShown, !oldValue { integration?.pollNow(); markSeen() }
         }
     }
     var fullScreen = false
+    /// Only the title bar, as Gmail Chat's minimize: the conversation,
+    /// draft and scroll stay for the session; nothing is marked read.
+    var minimized = false {
+        didSet { if !minimized, oldValue { integration?.pollNow(); markSeen() } }
+    }
+    /// The open card: shown, not minimized. What marks messages read.
+    var panelVisible: Bool { panelShown && !minimized }
+    /// The message at the top of each conversation's view, so a restored
+    /// card shows what it showed (`ChatConversationView`).
+    @ObservationIgnored var scrollAnchors: [String: String] = [:]
     /// The open conversation; nil shows the list.
     var openedId: String? {
-        didSet { if openedId == nil { markReadTask?.cancel(); integration?.close() } }
+        didSet {
+            // Opening a conversation shows its end; only a restore keeps the place.
+            scrollAnchors = [:]
+            if openedId == nil { markReadTask?.cancel(); integration?.close() }
+        }
     }
     /// The compose box's text per conversation, in memory only (§10.5).
     var drafts: [String: String] = [:]
@@ -380,6 +401,8 @@ final class ChatShell {
     static let markReadDwell: UInt64 = 1_000_000_000
     /// The 1 s dwell before an opened conversation is marked read.
     @ObservationIgnored private var markReadTask: Task<Void, Never>?
+    /// `markSeen`'s dwell, apart from `open`'s (which also loads the messages).
+    @ObservationIgnored private var seenTask: Task<Void, Never>?
     /// Messages scheduled to send later, soonest first (DEC-153).
     var scheduledMessages: [ChatScheduledRecord] = []
     /// Scheduled messages posting right now: shown in the outbox meanwhile.
@@ -547,7 +570,8 @@ final class ChatShell {
         return (integration.map { $0.avatars[key] } ?? demoAvatars[key]) ?? contactPhotos?.photo(chatUser: user)
     }
 
-    func toggle() { panelShown.toggle() }
+    /// The rail button and ⌥⌘J: a minimized card opens again, as its bar's click.
+    func toggle() { if minimized { minimized = false } else { panelShown.toggle() } }
 
     /// Opens a conversation: its messages, read again from Google, and
     /// after a 1 s dwell with the app frontmost it is marked read (§12).
@@ -568,11 +592,28 @@ final class ChatShell {
         markReadTask = Task { [weak self] in
             await integration.open(space.key)
             try? await Task.sleep(nanoseconds: Self.markReadDwell)
-            guard let self, !Task.isCancelled, self.openedId == id, self.panelShown,
+            guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
                   NSApp?.isActive ?? false else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
             Task { await integration.markRead(space.key) }
+        }
+    }
+
+    /// Gmail marks a conversation read once it is seen, not only when it
+    /// is picked from the list: the card shown or restored on it, a message
+    /// arriving while it is on screen, the app coming to the front. Not
+    /// while closed, minimized or in the background; the same 1 s dwell
+    /// as `open` (the demo at once).
+    func markSeen() {
+        guard panelVisible, let id = openedId, space(id)?.unread == true else { return }
+        guard integration != nil else { return markRead(id) }
+        seenTask?.cancel()
+        seenTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.markReadDwell)
+            guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
+                  NSApp?.isActive ?? false else { return }
+            self.markRead(id)
         }
     }
 
@@ -601,7 +642,7 @@ final class ChatShell {
     /// window, its whole visible rect within the card. A mail column or the
     /// compose card never fits in it, even where the card covers part of it.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
-        guard panelShown else { return false }
+        guard panelVisible else { return false }
         let responderWindow = (responder as? NSWindow) ?? (responder as? NSView)?.window
         if listFocused, responderWindow != nil, responderWindow === panelWindow { return true }
         guard panelWindowFrame.width > 0, let view = responder as? NSView,
@@ -851,6 +892,43 @@ extension ChatShell {
         let field = textView.flatMap { $0.string == text ? $0 : nil }
         let selection = field?.selectedRange() ?? NSRange(location: (text as NSString).length, length: 0)
         apply(ChatCompose.format(style, text: text, selection: selection), in: id, textView: field)
+    }
+
+    /// An emoticon just typed, as its emoji (`ChatCompose.emoticon`), when
+    /// nothing was typed since: its own undo step, so ⌘Z gives the text back.
+    func convertEmoticon(_ edit: ChatCompose.Edit, in id: String, typed: String, textView: NSTextView) {
+        guard drafts[id] == typed, textView.string == typed else { return }
+        textView.breakUndoCoalescing()
+        Self.swap(textView, at: edit.range.location, old: (typed as NSString).substring(with: edit.range),
+                  new: edit.replacement, caret: edit.selection.location, back: textView.selectedRange().location)
+        textView.breakUndoCoalescing()
+    }
+
+    /// Replaces `old` with `new` through the field (the binding follows),
+    /// with an undo of its own that puts the caret back where it was:
+    /// the text view's would leave the restored ":)" selected, and the next
+    /// key typed would replace it.
+    private static func swap(_ field: NSTextView, at location: Int, old: String, new: String, caret: Int, back: Int) {
+        let range = NSRange(location: location, length: (old as NSString).length)
+        let text = field.string as NSString
+        guard NSMaxRange(range) <= text.length, text.substring(with: range) == old else { return }
+        field.undoManager?.registerUndo(withTarget: field) { field in
+            swap(field, at: location, old: new, new: old, caret: back, back: caret)
+        }
+        field.undoManager?.disableUndoRegistration()
+        field.insertText(new, replacementRange: range)
+        field.undoManager?.enableUndoRegistration()
+        field.setSelectedRange(NSRange(location: caret, length: 0))
+    }
+
+    /// An emoji from the compose box's picker in place of `selection`;
+    /// returns the caret after it.
+    func insert(_ emoji: String, in id: String, replacing selection: NSRange) -> Int {
+        let ns = (drafts[id] ?? "") as NSString
+        let location = min(selection.location, ns.length)
+        let range = NSRange(location: location, length: min(selection.length, ns.length - location))
+        drafts[id] = ns.replacingCharacters(in: range, with: emoji)
+        return location + (emoji as NSString).length
     }
 
     /// Through the field when it is the box's (typing's own path: undo, the

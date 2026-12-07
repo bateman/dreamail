@@ -516,6 +516,64 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(full.trailing + full.width + pad, 1400, "fills the rest, never under compose")
     }
 
+    func testMinimizedIsTheBarWhereTheCardWas() {
+        let host = CGSize(width: 1200, height: 800)
+        let pad = ComposePlacement.floatingTrailingPadding
+        for span: CGFloat? in [nil, pad + 620] {
+            for full in [false, true] {
+                let card = ChatPanelLayout.frame(host: host, fullScreen: full, composeSpan: span)
+                let bar = ChatPanelLayout.frame(host: host, fullScreen: full, composeSpan: span, minimized: true)
+                XCTAssertTrue(bar.collapsed)
+                XCTAssertEqual(bar.height, ChatPanelLayout.barHeight)
+                XCTAssertEqual(bar.width, ChatPanelLayout.barWidth)
+                XCTAssertEqual(bar.trailing, card.trailing)
+                XCTAssertEqual(ChatPanelLayout.frame(host: host, fullScreen: full, composeSpan: span,
+                                                     minimized: false), card)
+            }
+        }
+    }
+
+    func testMinimizeKeepsTheConversationAndCloseForgetsIt() {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        shell.openedId = "spaces/demoAda"
+        shell.drafts["spaces/demoAda"] = "half typed"
+        shell.minimized = true
+        XCTAssertFalse(shell.panelVisible, "nothing is marked read while minimized")
+        XCTAssertFalse(shell.ownsFocus(nil))
+        shell.toggle()
+        XCTAssertTrue(shell.panelShown, "the rail button opens a minimized card, not closes it")
+        XCTAssertFalse(shell.minimized)
+        XCTAssertEqual(shell.openedId, "spaces/demoAda")
+        XCTAssertEqual(shell.drafts["spaces/demoAda"], "half typed")
+        shell.minimized = true
+        shell.panelShown = false
+        XCTAssertFalse(shell.minimized, "Close leaves nothing minimized for the next open")
+    }
+
+    /// Owner's report on 0.8.0: Chat opened from the rail onto the
+    /// conversation left open showed the new reply, and the badge stayed.
+    /// Seen is read (Gmail): showing or restoring the card on it marks it.
+    func testAConversationIsMarkedReadWhenTheCardShowsIt() {
+        let shell = ChatShell(demo: true)
+        func unread(_ name: String) -> Bool { shell.spaces.first { $0.name == name }?.unread ?? false }
+        func id(_ name: String) -> String { shell.spaces.first { $0.name == name }!.id }
+        // Left open on Ada when the panel closed; a reply came meanwhile.
+        shell.openedId = id("spaces/demoAda")
+        XCTAssertTrue(unread("spaces/demoAda"))
+        shell.markSeen()
+        XCTAssertTrue(unread("spaces/demoAda"), "closed: not seen")
+        shell.panelShown = true
+        XCTAssertFalse(unread("spaces/demoAda"), "the card opened on it: read")
+        // Minimized: not seen; restored: read.
+        shell.minimized = true
+        shell.openedId = id("spaces/demoGarden")
+        shell.markSeen()
+        XCTAssertTrue(unread("spaces/demoGarden"), "minimized: not seen")
+        shell.minimized = false
+        XCTAssertFalse(unread("spaces/demoGarden"), "restored on it: read")
+    }
+
     func testTheBarNeverVanishes() {
         // 400 − (316 + 12) − 16 = 56 pt of room: the bar keeps its minimum.
         let tiny = ChatPanelLayout.frame(host: CGSize(width: 400, height: 700), fullScreen: false,
