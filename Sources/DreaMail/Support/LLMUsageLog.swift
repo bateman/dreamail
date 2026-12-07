@@ -6,16 +6,12 @@ enum LLMUsageLog {
         var task: LLMTask
         var promptTokens: Int
         var completionTokens: Int
-        var cacheCreationTokens = 0
-        var cacheReadTokens = 0
     }
 
     private struct Aggregate {
         var task: LLMTask
         var promptTokens = 0
         var completionTokens = 0
-        var cacheCreationTokens = 0
-        var cacheReadTokens = 0
     }
 
     static func summarize(rows: [LLMUsageRow], since: Date) -> [TaskSpend] {
@@ -26,8 +22,6 @@ enum LLMUsageLog {
             var aggregate = aggregates[task.rawValue] ?? Aggregate(task: task)
             aggregate.promptTokens += row.promptTokens
             aggregate.completionTokens += row.completionTokens
-            aggregate.cacheCreationTokens += row.cacheCreationTokens
-            aggregate.cacheReadTokens += row.cacheReadTokens
             aggregates[task.rawValue] = aggregate
         }
 
@@ -35,9 +29,7 @@ enum LLMUsageLog {
             guard let aggregate = aggregates[task.rawValue] else { return nil }
             return TaskSpend(task: aggregate.task,
                              promptTokens: aggregate.promptTokens,
-                             completionTokens: aggregate.completionTokens,
-                             cacheCreationTokens: aggregate.cacheCreationTokens,
-                             cacheReadTokens: aggregate.cacheReadTokens)
+                             completionTokens: aggregate.completionTokens)
         }
     }
 

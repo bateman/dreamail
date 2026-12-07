@@ -76,7 +76,7 @@ final class LLMUsageLogTests: XCTestCase {
         XCTAssertEqual(fetched?.cacheReadTokens, 0)
     }
 
-    func testRowAndSummarizeCarryCacheTokensIntoTotals() {
+    func testRowCarriesCacheTokens() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let config = LLMProviderConfig(id: UUID(), kind: .anthropic, label: "Claude",
                                        baseURL: "https://api.anthropic.com",
@@ -89,9 +89,5 @@ final class LLMUsageLogTests: XCTestCase {
             now: now)
         XCTAssertEqual(row.cacheCreationTokens, 1_000_000)
         XCTAssertEqual(row.cacheReadTokens, 1_000_000)
-        let spends = LLMUsageLog.summarize(rows: [row, row], since: now.addingTimeInterval(-60))
-        XCTAssertEqual(spends.count, 1)
-        XCTAssertEqual(spends[0].cacheCreationTokens, 2_000_000)
-        XCTAssertEqual(spends[0].cacheReadTokens, 2_000_000)
     }
 }

@@ -23,7 +23,9 @@ final class SettingsAIUITests: XCTestCase {
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
 
-        app.typeKey(",", modifierFlags: .command)
+        let gear = app.descendants(matching: .any).matching(identifier: "accountRail.settings").firstMatch
+        XCTAssertTrue(gear.appears(timeout: 10))
+        gear.click()
         let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
         XCTAssertTrue(settings.appears(timeout: 5))
         let pane = settings.descendants(matching: .any).matching(identifier: "settings.pane.ai").firstMatch

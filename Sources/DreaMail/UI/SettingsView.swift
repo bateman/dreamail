@@ -2177,7 +2177,11 @@ struct AISettings: View {
                 }
 
                 Section {
-                    ForEach(LLMTask.allCases, id: \.self) { task in
+                    if providers.isEmpty {
+                        Text("Save an API key above, or turn on Ollama, to pick a model.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(providers.isEmpty ? [] : LLMTask.allCases, id: \.self) { task in
                         TaskModelPicker(task: task, providers: providers,
                                         ollamaModels: Ollama.enabledModels(installed: ollamaModels))
                     }
@@ -2216,7 +2220,9 @@ struct AISettings: View {
 
                 Section {
                     Toggle("Auto-sort new mail", isOn: $autoClassify)
-                    if autoClassify, !ollamaOn {
+                    // Ollama off, and Triage has no model on this Mac or the LAN.
+                    if autoClassify, !ollamaOn,
+                       LLMTaskRunner.resolve(.triage) == nil || triageSendsOffDevice {
                         Text("Auto-sort needs a local model. Turn on “Use Ollama (local models)” above.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -2325,6 +2331,8 @@ struct AISettings: View {
         Task {
             // Before the switch closes the URL: free what DreaMail loaded.
             if !on { await Ollama.unloadAllLoadedByDreaMail() }
+            // Turned back on during the unload: the later choice stands.
+            guard ollamaOn == on else { return }
             Ollama.setEnabled(on)
             providers = LLMProviderStore.load()
             if on {
@@ -2940,7 +2948,7 @@ private struct ProviderEditSheet: View {
                 config: config,
                 sheetConsent: LLMProviderStore.consentToSave(
                     confirmed: confirmedOrigin, saving: customOrigin),
-                typedKey: signsIn ? nil : apiKey)
+                typedKey: signsIn || keyManagedUnderAPIKeys ? nil : apiKey)
             var combined = Set(fetched)
             if let vendor = presetVendor {
                 let preset = LLMProviderStore.hostedPreset(for: vendor)
@@ -2974,7 +2982,7 @@ private struct ProviderEditSheet: View {
             // current origin before the row can move (both the key and the
             // sign-in, whichever this Save replaces).
             LLMProviderStore.pinCredentialOrigins(for: id)
-            var key = apiKey
+            var key = keyManagedUnderAPIKeys ? "" : apiKey // a hidden field saves nothing
             if signsIn {
                 status = "Waiting for browser sign-in…"
                 key = try await LLMOAuthFlow.signInOpenRouter()
