@@ -293,4 +293,20 @@ enum FilterChipOverflow {
     static func split(_ items: [FilterBarItem], shown: Int) -> (visible: [FilterBarItem], hidden: [FilterBarItem]) {
         (Array(items.prefix(shown)).sorted { $0.slot < $1.slot }, Array(items.dropFirst(shown)))
     }
+
+    /// How many chips fit in `available`, `widths` in `split` order: all when
+    /// they fit side by side, else as many as fit beside the "…" button.
+    static func shownCount(widths: [CGFloat], available: CGFloat, spacing: CGFloat,
+                           moreWidth: CGFloat) -> Int {
+        let all = widths.reduce(0, +) + spacing * CGFloat(max(widths.count - 1, 0))
+        if all <= available { return widths.count }
+        var used = moreWidth
+        var shown = 0
+        for width in widths {
+            used += width + spacing
+            if used > available { break }
+            shown += 1
+        }
+        return shown
+    }
 }

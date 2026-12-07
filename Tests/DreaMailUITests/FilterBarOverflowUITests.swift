@@ -26,7 +26,7 @@ final class FilterBarOverflowUITests: XCTestCase {
             window.splitters.allElementsBoundByIndex.filter { $0.exists && $0.frame.width < 20 }
                 .sorted { $0.frame.minX < $1.frame.minX }
         }
-        let wide = XCTAttachment(screenshot: app.screenshot())
+        let wide = XCTAttachment(screenshot: window.screenshot())
         wide.name = "filter-bar-default"; wide.lifetime = .keepAlways; add(wide)
         // Narrow the list: the sidebar divider to the left, the pane divider
         // to the right, as far as the columns allow.
@@ -38,7 +38,8 @@ final class FilterBarOverflowUITests: XCTestCase {
         let first = found[0].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         first.drag(to: first.withOffset(CGVector(dx: 400, dy: 0)))
         XCTAssertTrue(more.waitForExistence(timeout: 5), "the row has a … button when the column is narrow")
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        XCTAssertTrue(more.isHittable, "the … button is not cut by the row: \(more.frame)")
+        let shot = XCTAttachment(screenshot: window.screenshot())
         shot.name = "filter-bar-narrow"; shot.lifetime = .keepAlways; add(shot)
         more.click()
         XCTAssertTrue(app.menuItems["Filter"].waitForExistence(timeout: 5), "+ Filter is in the … menu")

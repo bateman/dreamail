@@ -41,4 +41,28 @@ final class FilterChipOverflowTests: XCTestCase {
     func testNothingFits() {
         XCTAssertTrue(FilterChipOverflow.split(items, shown: 0).visible.isEmpty)
     }
+
+    // shownCount: three chips of 50, 60, 70 with spacing 8 need 196.
+
+    func testAllChipsShownWhenTheyFit() {
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [50, 60, 70], available: 196,
+                                                     spacing: 8, moreWidth: 20), 3)
+    }
+
+    func testChipsBesideTheMoreButtonWhenNotAllFit() {
+        // "…" 20, then 50 + 8 and 60 + 8: 146 fits two, 145 only one.
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [50, 60, 70], available: 195,
+                                                     spacing: 8, moreWidth: 20), 2)
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [50, 60, 70], available: 146,
+                                                     spacing: 8, moreWidth: 20), 2)
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [50, 60, 70], available: 145,
+                                                     spacing: 8, moreWidth: 20), 1)
+    }
+
+    func testOnlyTheMoreButtonInATinyRow() {
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [50, 60, 70], available: 40,
+                                                     spacing: 8, moreWidth: 20), 0)
+        XCTAssertEqual(FilterChipOverflow.shownCount(widths: [], available: 0,
+                                                     spacing: 8, moreWidth: 20), 0)
+    }
 }
