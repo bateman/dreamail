@@ -7,6 +7,55 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-07
+
+- **More room to write.** In the compose window Polish now sits on the same
+  row as the "…" quote button, the signature shows as plain text without a
+  frame, and the card is taller (580 pt floating, 540 pt inline; in a short
+  window the floating card fits the room there is). The message that is sent does not change.
+
+- **Chat: Upload and Schedule send in one click.** The upload button and the
+  caret beside Send no longer open a menu with a single item: Upload opens the
+  file picker, the caret opens Schedule send.
+- **Filter row: "…" when the list is narrow.** The chips above the thread list
+  that do not fit move into a "…" menu at the end of the row ("+ Filter"
+  first; Categories and the active filters stay longest), instead of being cut.
+
+- **Panels: Ask AI beside Calendar, one shortcut for each panel.** The Ask AI
+  button moves from the left toolbar group to its own circle just left of
+  Calendar's, at the window's top right (⌥⌘M, unchanged). Contacts gets ⌥⌘P
+  (View ▸ Contacts, and in the rail button's tooltip). The View menu lists
+  Calendar, Chat, Ask AI and Contacts under fixed names with a checkmark while
+  open, so macOS can remap them by name; Settings → Keyboard shortcuts and the
+  "?" help list them under "Panels". Tooltips keep showing the default key
+  when it is remapped in System Settings.
+
+- **Settings → AI, cleaned up.** A vendor's API key has one place: the
+  provider's Edit sheet no longer asks for a key that "API keys" already
+  saved ("Key saved in Keychain. Change it under API keys."); a custom
+  OpenAI-compatible provider keeps its key field, which says a key is saved
+  and that leaving it empty keeps it. "Model prices" and every dollar
+  estimate are gone: Usage and Ask AI show token counts only, and your
+  provider's console shows the real cost. A new "Use Ollama (local models)"
+  switch: off, DreaMail sends nothing to the Ollama URL, the built-in
+  "Ollama (local)" row leaves Model providers and every model menu, and no
+  task falls back to it. It starts on when Ollama already answers or a task
+  is already assigned to it, off otherwise. The MCP port shows its number
+  once. "Add provider" no longer makes a second row for a vendor that
+  already has one: picking its preset opens the existing row.
+
+- **A reply shows in its conversation as soon as you press Send.** As in
+  Gmail, the reading pane and the list row (snippet, time, "me") show it
+  during the Undo send window instead of after it. Undo takes it out and
+  reopens the draft as before; a send that fails or waits for the network
+  takes it out too. Once Gmail has the message it replaces the local copy,
+  so it never shows twice.
+
+- **Fixed: older mail in Social and Promotions.** Loading older mail in
+  those views failed with "Gmail API error 400 (invalidArgument): Invalid
+  label: INBOX,CATEGORY_SOCIAL": several labels now reach Gmail as a
+  repeated `labelIds` parameter instead of one comma-joined value.
+
 ## [0.8.1] - 2026-12-07
 
 - **Chat: minimize, emoticons and the emoji picker, as Gmail Chat.** A "–"
