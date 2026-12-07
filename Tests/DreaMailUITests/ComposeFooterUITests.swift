@@ -165,7 +165,7 @@ final class ComposeFooterUITests: XCTestCase {
 
     /// A reply with the Gmail signature: the quote pill is there, the body
     /// editor keeps room above the signature (screenshot in the result bundle).
-    func testReplyWithSignatureLeavesRoomForTheBody() throws {
+    func testReplyWithSignatureLeavesRoomForTheBody() {
         let app = launchDemo()
         let thread = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:t1").firstMatch
@@ -174,20 +174,21 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
             .appears(timeout: 5), "the conversation is open")
         app.typeKey("r", modifierFlags: [])
-        let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
-        XCTAssertTrue(card.appears(timeout: 5), "a reply opens the floating card")
+        // Inline in the reading pane, as Gmail; the floating card where there is none.
+        let card = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+        XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
         chooseGmailSignature(app)
         let pill = card.buttons.matching(NSPredicate(format: "label == 'Show quoted text'")).firstMatch
         XCTAssertTrue(pill.appears(timeout: 5), "the quote is behind the pill")
-        let editor = app.textViews.matching(identifier: "compose.body").firstMatch
+        // The body's scroll view carries the identifier.
+        let editor = app.descendants(matching: .any).matching(identifier: "compose.body").firstMatch
         XCTAssertTrue(editor.exists)
         XCTAssertGreaterThanOrEqual(editor.frame.height, 60, "the body shows several lines: \(editor.frame)")
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = "reply-with-signature"
         shot.lifetime = .keepAlways
         add(shot)
-        let size = app.windows.firstMatch.frame.size
-        print("REPLYSHOT editor=\(editor.frame) card=\(card.frame) window=\(size)")
     }
 
     func testCcBccAndTallSignatureKeepFooter() {

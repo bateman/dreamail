@@ -93,17 +93,20 @@ struct SignaturePreviewBox: View {
 
 /// The signature in the compose window: shown once, as it is sent, with
 /// no label and no frame, as plain text on the card's own surface (Gmail).
-/// Read-only; as tall as its content, up to `maxHeight`, scrolling inside past that.
+/// Read-only; its content's height between `minHeight` and `maxHeight`, as
+/// the card's room allows, scrolling inside past that.
 struct ComposeSignatureBlock: View {
     let html: String
     /// The signature's text, for VoiceOver: it is not in the editor.
     let text: String
     static let maxHeight: CGFloat = 240
+    /// About three lines.
+    static let minHeight: CGFloat = 60
     @State private var height: CGFloat = 40
 
     var body: some View {
         SignaturePreview(html: html, maxHeight: Self.maxHeight, height: $height)
-            .frame(height: height)
+            .frame(minHeight: min(height, Self.minHeight), maxHeight: height)
             .frame(maxWidth: 480, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
