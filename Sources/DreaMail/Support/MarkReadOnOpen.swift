@@ -79,10 +79,12 @@ enum MarkReadOnOpen {
 
     /// Whether the conversation's unread state is one this open should
     /// clear: the open itself (nothing settled yet), or new mail since the
-    /// conversation was last read here. A conversation turned unread on
-    /// another device (or by a filter) without new mail is left alone.
-    static func isNewUnread(messageCount: Int, settledCount: Int?) -> Bool {
-        settledCount.map { messageCount > $0 } ?? true
+    /// conversation was last read here: its date moved on (a reply, or a
+    /// reaction, which is not counted as a message, DEC-165). A conversation
+    /// turned unread on another device (or by a filter) without new mail is
+    /// left alone.
+    static func isNewUnread(lastDate: Date, settledDate: Date?) -> Bool {
+        settledDate.map { lastDate > $0 } ?? true
     }
 
     /// What re-arms the timer: another conversation, new mail in the open
@@ -91,7 +93,7 @@ enum MarkReadOnOpen {
     /// conversation unread.
     struct Arm: Equatable {
         let threadId: String
-        let messageCount: Int
+        let lastDate: Date
         let active: Bool
         let delay: UInt64?
     }

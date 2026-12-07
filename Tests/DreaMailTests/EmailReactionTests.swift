@@ -417,22 +417,111 @@ final class EmailReactionTests: XCTestCase {
         return q
     }
 
-    /// A reaction leaves the row as it was: snippet, date, count, read state
-    /// and Inbox (DEC-133).
-    func testReactionDoesNotChangeTheConversationRow() throws {
+    /// Messages as Gmail sends them, parsed and stored through the sync
+    /// write path on a fresh database.
+    private func syncedDB(_ gmessages: [String]) throws -> DatabaseQueue {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let items = try gmessages.map { json -> SyncEngine.PendingUpsert in
+            let (m, a) = MessageParser.parse(try JSONDecoder().decode(GMessage.self, from: Data(json.utf8)),
+                                             accountId: account, pgp: false)
+            return SyncEngine.PendingUpsert(message: m, attachments: a)
+        }
+        try q.write { db in
+            try Account(id: self.account, displayName: "P", historyId: nil,
+                        lastSyncAt: nil, senderName: "").save(db)
+            try SyncEngine.upsertDerivingThreads(db, items: items, accountId: self.account)
+        }
+        return q
+    }
+
+    private func gmessage(_ id: String, from: String, labels: [String], date: Int, snippet: String,
+                          inReplyTo: String? = nil, parts: String) -> String {
+        let reply = inReplyTo.map { ",{\"name\":\"In-Reply-To\",\"value\":\"\($0)\"}" } ?? ""
+        let labelList = labels.map { "\"\($0)\"" }.joined(separator: ",")
+        return """
+            {"id":"\(id)","threadId":"t1","labelIds":[\(labelList)],"snippet":"\(snippet)",
+             "internalDate":"\(date)",
+             "payload":{"mimeType":"multipart/alternative","headers":[
+               {"name":"From","value":"\(from)"},{"name":"Subject","value":"Intro"},
+               {"name":"Message-ID","value":"<\(id)@example.com>"}\(reply)],
+              "parts":[\(parts)]}}
+            """
+    }
+
+    /// A reaction received counts like a reply for the conversation's place,
+    /// as in Gmail (DEC-165): back in the Inbox, unread, first by its date,
+    /// with Gmail's snippet. It stays a chip: not counted as a message.
+    func testReceivedReactionBringsTheConversationBackToTheInbox() throws {
+        let q = try syncedDB([
+            gmessage("a", from: "Alex <you@example.com>", labels: ["SENT"], date: 1_800_000_000_000,
+                     snippet: "Here is the intro", parts: "\(text),\(html)"),
+            gmessage("r1", from: "Sarah <sarah@example.com>", labels: ["INBOX", "UNREAD", "CATEGORY_PERSONAL"],
+                     date: 1_800_007_200_000, snippet: "🎉 Sarah reacted via Gmail",
+                     inReplyTo: "<a@example.com>", parts: "\(text),\(reactionPart()),\(html)"),
+        ])
+        let inbox = try q.read { try ThreadListQuery.inbox(now: self.base).fetchAll($0) }
+        let thread = try XCTUnwrap(inbox.first, "the conversation is in the Inbox")
+        XCTAssertTrue(thread.isUnread)
+        XCTAssertEqual(thread.lastDate, base.addingTimeInterval(7200))
+        XCTAssertEqual(thread.lastInboundDate, base.addingTimeInterval(7200), "notifies as new mail")
+        XCTAssertEqual(thread.snippet, "🎉 Sarah reacted via Gmail")
+        XCTAssertEqual(thread.messageCount, 1, "the reaction is a chip, not a message")
+        XCTAssertEqual(thread.participants, "me")
+        let payload = try q.read {
+            try ThreadDetailRepository.fetchPayload(threadId: "\(self.account):t1", db: $0)
+        }
+        XCTAssertEqual(payload.messages.map(\.gmailId), ["a"])
+        XCTAssertEqual(payload.reactionsByMessageId["\(account):a"]?.map(\.emoji), ["🎉"])
+    }
+
+    /// The user's own reaction (SENT only) does not put the conversation in
+    /// the Inbox, nor make it unread or look like a reply.
+    func testOwnReactionDoesNotBringTheConversationToTheInbox() throws {
+        let q = try makeDB([
+            message("a", labels: ""),
+            message("r1", from: "Alex <you@example.com>", to: "Marcus Bell <marcus@example.com>",
+                    hour: 2, labels: "SENT", reaction: ("🎉", "<a@example.com>")),
+        ])
+        let thread = try XCTUnwrap(try q.read { try MailThread.fetchOne($0, key: "\(self.account):t1") })
+        XCTAssertFalse(thread.inInbox)
+        XCTAssertFalse(thread.isUnread)
+        XCTAssertEqual(thread.lastInboundDate, base, "the original's date: no new-mail notification")
+        XCTAssertEqual(thread.messageCount, 1)
+    }
+
+    /// A thread cached before DEC-165 (reaction left out of its place) is
+    /// derived again by the one-time pass at launch, unless an edit is
+    /// queued for it (its message rows predate the edit).
+    func testCachedReactionThreadIsDerivedAgain() async throws {
+        try await assertRederived(queuedEdit: false)
+        try await assertRederived(queuedEdit: true)
+    }
+
+    private func assertRederived(queuedEdit: Bool) async throws {
         let q = try makeDB([
             message("a", labels: "SENT"),
             message("r1", from: "Sarah <sarah@example.com>", hour: 2, labels: "INBOX UNREAD",
                     reaction: ("🎉", "<a@example.com>")),
         ])
-        let thread = try XCTUnwrap(try q.read { try MailThread.fetchOne($0, key: "\(self.account):t1") })
-        XCTAssertEqual(thread.snippet, "snippet-a")
-        XCTAssertEqual(thread.lastDate, base)
-        XCTAssertEqual(thread.messageCount, 1)
-        XCTAssertFalse(thread.isUnread)
-        XCTAssertFalse(thread.inInbox)
-        XCTAssertNil(thread.lastInboundDate, "no new-mail notification")
-        XCTAssertTrue(thread.labelIds.contains("INBOX"), "the label union still has its labels")
+        try await q.write { db in
+            try db.execute(sql: "UPDATE thread SET inInbox = 0, isUnread = 0, lastInboundDate = NULL")
+            if queuedEdit {
+                try PendingThreadOp.enqueue(db, accountId: self.account, gmailThreadId: "t1",
+                                            change: .modify(add: [], remove: ["INBOX", "UNREAD"]))
+            }
+        }
+        let engine = SyncEngine(accountId: account,
+                                client: GmailClient(accountEmail: account,
+                                                    testSession: URLSession(configuration: .ephemeral),
+                                                    testAccessToken: "test-token"),
+                                db: q)
+        try await engine.rederiveReactionThreads()
+        let row = try await q.read { try MailThread.fetchOne($0, key: "\(self.account):t1") }
+        let thread = try XCTUnwrap(row)
+        XCTAssertEqual(thread.inInbox, !queuedEdit)
+        XCTAssertEqual(thread.isUnread, !queuedEdit)
+        XCTAssertEqual(thread.lastInboundDate, queuedEdit ? nil : base.addingTimeInterval(7200))
     }
 
     func testReadingPanePayloadHoldsReactionsUnderTheirMessage() throws {
