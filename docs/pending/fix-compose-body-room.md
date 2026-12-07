@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-247** Più spazio al testo (branch `fix/compose-body-room`): rispondi a un messaggio con una firma Gmail. Polish sta sulla stessa riga del pulsante "…", a destra; la firma è testo semplice senza cornice, anche in scuro; la scheda è più alta e si vedono più righe di testo sopra la firma.
+- ☐ **C-252** Più spazio al testo (branch `fix/compose-body-room`): rispondi a un messaggio con una firma Gmail. Polish sta sulla stessa riga del pulsante "…", a destra; la firma è testo semplice senza cornice, anche in scuro; la scheda è più alta e si vedono più righe di testo sopra la firma.
 
 ## CHANGELOG.md: Unreleased
 
