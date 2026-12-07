@@ -6,7 +6,8 @@ import XCTest
 final class GoogleQueryEncodingTests: XCTestCase {
     func testGmailSearchAndPageTokenKeepPlus() throws {
         let url = GmailClient.url(path: "/messages",
-                                  query: ["q": "from:a+b@example.com +word", "pageToken": "P+1"])
+                                  query: [.init(name: "q", value: "from:a+b@example.com +word"),
+                                         .init(name: "pageToken", value: "P+1")])
         let query = url.absoluteString
         XCTAssertTrue(query.contains("q=from:a%2Bb@example.com%20%2Bword"), query)
         XCTAssertTrue(query.contains("pageToken=P%2B1"), query)
