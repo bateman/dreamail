@@ -24,7 +24,9 @@ enum RemoteThreadSend {
             try await client.modifyThread(id: gmailThreadId, add: add, remove: remove)
         case .trash:
             try await client.trashThread(id: gmailThreadId)
-        case .modifyMessages(let ids, let add, let remove):
+        case .modifyMessages(let all, let add, let remove):
+            // A reply still in its undo window (`SentEcho`) is not on Gmail.
+            let ids = all.filter { !$0.hasPrefix(SentEcho.idPrefix) }
             guard !ids.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
             do {
                 try await client.modifyMessages(ids: ids, add: add, remove: remove)
