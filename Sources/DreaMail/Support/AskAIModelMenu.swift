@@ -77,8 +77,8 @@ enum AskAIModelMenu {
         }
         let storedIDs = list
         // Known vendors: offer the shipped current ids even when /models is stale.
-        if provider.kind != .ollama, let vendor = subscriptionVendor(of: provider) {
-            for model in LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels
+        if provider.kind != .ollama, let vendor = hostedVendor(of: provider) {
+            for model in LLMProviderStore.hostedPreset(for: vendor).fallbackModels
             where seen.insert(model).inserted {
                 list.append(model)
             }
@@ -108,7 +108,7 @@ enum AskAIModelMenu {
                 list = list.filter { LLMModelIntelligence.of($0) >= floor }
             }
         }
-        if let vendor = subscriptionVendor(of: provider) {
+        if let vendor = hostedVendor(of: provider) {
             list = orderedByFallback(list, vendor: vendor)
         }
         if provider.kind != .ollama {
@@ -205,16 +205,16 @@ enum AskAIModelMenu {
         var known = Set((provider.models ?? []).filter { !$0.isEmpty })
         let hasCatalog = !known.isEmpty
         // A stale /models list must not drop a shipped id the user already chose.
-        if let vendor = subscriptionVendor(of: provider) {
-            known.formUnion(LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels)
+        if let vendor = hostedVendor(of: provider) {
+            known.formUnion(LLMProviderStore.hostedPreset(for: vendor).fallbackModels)
         }
         if !provider.defaultModel.isEmpty,
            isBrowseWorthy(provider.defaultModel),
            !hasCatalog || known.contains(provider.defaultModel) {
             return provider.defaultModel
         }
-        if let vendor = subscriptionVendor(of: provider),
-           let first = LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels.first {
+        if let vendor = hostedVendor(of: provider),
+           let first = LLMProviderStore.hostedPreset(for: vendor).fallbackModels.first {
             return first
         }
         if let first = (provider.models ?? []).first(where: { isBrowseWorthy($0) }) {
@@ -223,8 +223,8 @@ enum AskAIModelMenu {
         return provider.defaultModel
     }
 
-    /// Subscription vendor inferred from OAuth mode or a shipped host.
-    static func subscriptionVendor(of provider: LLMProviderConfig) -> LLMOAuthVendor? {
+    /// Hosted vendor inferred from a sign-in mode or a shipped host.
+    static func hostedVendor(of provider: LLMProviderConfig) -> LLMOAuthVendor? {
         if case .oauth(let vendor) = provider.authMode { return vendor }
         guard let host = LLMRemotePolicy.host(of: provider.baseURL) else { return nil }
         switch host {
@@ -244,7 +244,7 @@ enum AskAIModelMenu {
 
     private static func orderedByFallback(_ list: [String],
                                           vendor: LLMOAuthVendor) -> [String] {
-        let fallback = LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels
+        let fallback = LLMProviderStore.hostedPreset(for: vendor).fallbackModels
         var seen = Set<String>()
         var ordered: [String] = []
         for model in fallback where list.contains(model) && seen.insert(model).inserted {
@@ -294,7 +294,7 @@ enum AskAIModelMenu {
     /// has no mark — the UI then falls back to the `fallbackIcon` SF Symbol.
     static func brandAsset(for provider: LLMProviderConfig) -> String? {
         if provider.kind == .ollama { return "ProviderOllama" }
-        if let vendor = subscriptionVendor(of: provider) {
+        if let vendor = hostedVendor(of: provider) {
             return brandAsset(forVendor: vendor)
         }
         let label = provider.label.lowercased()
