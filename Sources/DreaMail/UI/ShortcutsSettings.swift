@@ -21,6 +21,19 @@ struct ShortcutsSettings: View {
                     }
                 }
                 Section {
+                    ForEach(AppShortcut.panels, id: \.title) { panel in
+                        LabeledContent(panel.title) {
+                            Text(panel.shortcut.glyphs)
+                                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Panels")
+                } footer: {
+                    Text(AppShortcut.panelsHint).font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
                     HStack {
                         Button("Reset to defaults") {
                             bindings.resetToDefaults()

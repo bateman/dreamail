@@ -474,7 +474,7 @@ struct ContentView: View {
         .help(label, shortcut: .sidebar)
     }
 
-    /// The window's pane toggle, focus button and Ask AI. With a reading pane
+    /// The window's pane toggle and focus button. With a reading pane
     /// they sit at the trailing end of its column. With the list only, as
     /// root items they came between the view's title and the search field,
     /// pushing the field right: there the list column's toolbar shows them
@@ -510,17 +510,6 @@ struct ContentView: View {
         .help(store.threadFocusMode
               ? "Exit full-app conversation (esc or \(AppShortcut.focusConversation.glyphs))"
               : "Open conversation full-app (\(AppShortcut.focusConversation.glyphs))")
-        // No button, so no ⌥⌘M, in a build without AI features.
-        if AIFeatures.isEnabled {
-            Button {
-                store.showAskAI.toggle()
-            } label: {
-                Label("Ask AI", systemImage: "sparkles")
-            }
-            .appShortcut(.askAI)
-            .accessibilityLabel("Ask AI")
-            .help("Ask AI", shortcut: .askAI)
-        }
     }
 
 
@@ -547,7 +536,9 @@ struct ContentView: View {
         // The Calendar toggle: the window's top-right corner, outside every
         // column's toolbar (DEC-111).
         .background {
-            if CalendarFeatures.isEnabled { CalendarTitlebarButton().accessibilityHidden(true) }
+            if CalendarFeatures.isEnabled || AIFeatures.isEnabled {
+                CalendarTitlebarButton(store: store).accessibilityHidden(true)
+            }
         }
         .environment(sidebarDisclosure)
         // "Deleted means gone" (DEC-019): a removed account's disclosure
