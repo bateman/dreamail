@@ -8,14 +8,29 @@ final class GmailListMessagesQueryTests: XCTestCase {
         let q = GmailClient.listMessagesQuery(
             query: "newer_than:90d", labelIds: ["INBOX"], pageToken: "p2",
             maxResults: 100, includeSpamTrash: false)
-        XCTAssertEqual(q, ["maxResults": "100", "q": "newer_than:90d",
-                           "labelIds": "INBOX", "pageToken": "p2"])
+        XCTAssertEqual(q, [.init(name: "maxResults", value: "100"),
+                           .init(name: "q", value: "newer_than:90d"),
+                           .init(name: "labelIds", value: "INBOX"),
+                           .init(name: "pageToken", value: "p2")])
+    }
+
+    /// Gmail rejects `labelIds=INBOX,CATEGORY_SOCIAL` with 400 "Invalid
+    /// label": several labels go out as a repeated key.
+    func testSeveralLabelsAreRepeatedKeysInTheURL() throws {
+        let q = GmailClient.listMessagesQuery(
+            query: nil, labelIds: try XCTUnwrap(OlderMail.spec(for: .social)).labelIds, pageToken: nil,
+            maxResults: 50, includeSpamTrash: false)
+        let url = GmailClient.url(path: "/threads", query: q)
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items.filter { $0.name == "labelIds" }.map(\.value),
+                       ["INBOX", "CATEGORY_SOCIAL"])
+        XCTAssertFalse(url.absoluteString.contains(","), url.absoluteString)
     }
 
     func testExplicitIncludeSpamTrash() {
         let q = GmailClient.listMessagesQuery(
             query: nil, labelIds: [], pageToken: nil, maxResults: 1, includeSpamTrash: true)
-        XCTAssertEqual(q["includeSpamTrash"], "true")
+        XCTAssertTrue(q.contains(.init(name: "includeSpamTrash", value: "true")))
     }
 
     func testTrashAndSpamLabelsAlwaysIncludeSpamTrash() {
@@ -23,8 +38,8 @@ final class GmailListMessagesQueryTests: XCTestCase {
             let q = GmailClient.listMessagesQuery(
                 query: "newer_than:90d", labelIds: [label], pageToken: nil,
                 maxResults: 100, includeSpamTrash: false)
-            XCTAssertEqual(q["includeSpamTrash"], "true", label)
-            XCTAssertEqual(q["labelIds"], label)
+            XCTAssertTrue(q.contains(.init(name: "includeSpamTrash", value: "true")), label)
+            XCTAssertTrue(q.contains(.init(name: "labelIds", value: label)), label)
         }
     }
 
