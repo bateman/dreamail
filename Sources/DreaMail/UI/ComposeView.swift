@@ -2098,7 +2098,7 @@ struct ComposeView: View {
     /// The first `shown` tools, the rest behind "…".
     private func toolbarCluster(shown: Int) -> some View {
         let items = toolbarItems
-        return HStack(spacing: 4) {
+        return HStack(spacing: 2) {
             ForEach(Array(items.prefix(shown).enumerated()), id: \.element) { index, item in
                 // A hairline where character styles meet block markers.
                 if index > 0, item.isFormat, items[index - 1].isFormat,
