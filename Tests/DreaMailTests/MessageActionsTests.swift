@@ -628,6 +628,17 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(calls, [.modifyMessages(ids: ["b"], add: ["TRASH"], remove: [])])
     }
 
+    func testAReplyInItsUndoWindowNeverReachesGmail() async throws {
+        let stub = StubThreadEditing()
+        let echo = SentEcho.idPrefix + "x"
+        try await RemoteThreadSend.send(.modifyMessages(ids: ["b", echo], add: ["STARRED"]),
+                                        via: stub, gmailThreadId: "t1")
+        try await RemoteThreadSend.send(.modifyMessages(ids: [echo], add: ["STARRED"]),
+                                        via: stub, gmailThreadId: "t1")
+        let calls = await stub.calls
+        XCTAssertEqual(calls, [.modifyMessages(ids: ["b"], add: ["STARRED"], remove: [])])
+    }
+
     func testOfflineDeleteThenUndoFoldsInTheQueue() throws {
         let q = try makeDB([])
         try q.write { db in
