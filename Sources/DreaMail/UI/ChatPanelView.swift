@@ -1311,18 +1311,12 @@ private struct ChatComposeBox: View {
                             .onDisappear { store.reactionSearch = nil }
                     }
                     // Upload, as Gmail's Chat: only what the API can send.
-                    Menu {
-                        Button("Upload from computer") { picking = true }
-                            .accessibilityIdentifier("chatPanel.upload.fromComputer")
-                    } label: {
+                    Button { picking = true } label: {
                         Image(systemName: "tray.and.arrow.up").font(.system(size: 14))
                             .foregroundStyle(.secondary)
                             .chatHoverCircle()
                     }
-                    .menuStyle(.button)
                     .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
                     .disabled(!canSend)
                     .help("Upload from computer")
                     .accessibilityLabel("Add attachment")
@@ -1332,24 +1326,18 @@ private struct ChatComposeBox: View {
                 .padding(.trailing, 6)
                 .padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 18).fill(Color.secondary.opacity(0.12)))
-                // Gmail Chat's split button: the caret opens the schedule menu, the arrow sends.
+                // Gmail Chat's split button: the caret opens Schedule send, the arrow sends.
                 let scheduleOff = shell.scheduleOffReason(space.id)
-                Menu {
-                    Button("Schedule send") { scheduling = true }
-                        .accessibilityIdentifier("chatPanel.scheduleSend")
-                } label: {
+                Button { scheduling = true } label: {
                     Image(systemName: "chevron.down").font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .chatSendPill()
                 }
-                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .disabled(scheduleOff != nil || tooLong
                           || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help(scheduleOff ?? "More send options")
-                .accessibilityLabel("More send options")
+                .help(scheduleOff ?? "Schedule send")
+                .accessibilityLabel("Schedule send")
                 .accessibilityIdentifier("chatPanel.sendOptions")
                 Button { send(disabled: tooLong || empty) } label: {
                     Image(systemName: "paperplane.fill").font(.system(size: 14))
