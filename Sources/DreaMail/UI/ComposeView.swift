@@ -3003,7 +3003,8 @@ struct ComposeView: View {
                 guard !Task.isCancelled, aiGeneration == generation, !didFinish else { return }
                 aiProposal = nil
                 aiTask = nil
-                self.error = LLMTaskRunner.errorMessage(error, task: .drafts) + " Your text is unchanged."
+                self.error = LLMTaskRunner.withFullStop(
+                    LLMTaskRunner.errorMessage(error, task: .drafts)) + " Your text is unchanged."
             }
         }
     }
@@ -3013,7 +3014,7 @@ struct ComposeView: View {
     /// meanwhile leaves the text as it is.
     private func applyAIVersion(_ result: ComposeAIProposal, stopNotice: String?) {
         if let stopNotice {
-            error = stopNotice + " Your text is unchanged."
+            error = LLMTaskRunner.withFullStop(stopNotice) + " Your text is unchanged."
             return
         }
         var version = result
