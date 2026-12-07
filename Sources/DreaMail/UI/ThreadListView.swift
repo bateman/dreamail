@@ -1205,6 +1205,10 @@ struct FilterBar: View {
     @State private var fieldDraft = ""
     @State private var fieldExclude = false
     @State private var showMore = false
+    /// Each chip's own width (by `FilterBarItem.id`, "more" for "…") and the
+    /// row's: measured off-screen, so they do not depend on what is shown.
+    @State private var chipWidths: [String: CGFloat] = [:]
+    @State private var chipRowWidth: CGFloat = 0
     @AppStorage("groupBy") private var groupByRaw = GroupBy.date.rawValue
     @AppStorage("showCategoryChip") private var showCategoryChip = true
     @AppStorage("showFilterChip") private var showFilterChip = true
@@ -1228,74 +1232,15 @@ struct FilterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    // Categories — the one always-visible chip.
-                    if showCategoryChip {
-                        Button {
-                            showCategoriesPopover = true
-                        } label: {
-                            chipLabel("Categories: \(store.chips.category.title)",
-                                      icon: "bookmark.fill",
-                                      active: store.chips.category.isActive)
-                        }
-                        .buttonStyle(.plain)
-                        // Lead-edge anchor: chip title grows right when toggles
-                        // change ("Not Forums, …" → "…, Updates"); center-anchor
-                        // would slide the open popover under the cursor.
-                        .popover(isPresented: $showCategoriesPopover,
-                                 attachmentAnchor: .point(.bottomLeading),
-                                 arrowEdge: .bottom) {
-                            CategoriesPopover()
-                        }
-                    }
-
-                    // Always-visible quick filters:
-                    // Labels dropdown, Is unread, Show archived.
-                    labelsChip
-                    quickChip("Is unread", icon: "envelope.badge",
-                              active: store.chips.unreadOnly) {
-                        store.chips.read = store.chips.unreadOnly ? .any : .unread
-                    }
-                    quickChip("Show archived", icon: "archivebox",
-                              active: store.chips.showArchived) {
-                        store.chips.showArchived.toggle()
-                    }
-
-                    // Chips for whatever other filters are active, each removable.
-                    if store.chips.readOnly { activeChip("Read") { store.chips.read = .any } }
-                    if store.chips.showSent { activeChip("Sent") { store.chips.showSent = false } }
-                    if store.chips.hasAttachmentOnly { activeChip("Attachment") { store.chips.attachments = .any } }
-                    if store.chips.noAttachmentOnly { activeChip("No attachment") { store.chips.attachments = .any } }
-                    if store.chips.calendarOnly { activeChip("Calendar events") { store.chips.calendar = .any } }
-                    if store.chips.hideCalendar { activeChip("No calendar events") { store.chips.calendar = .any } }
-                    if let window = store.chips.dateWindow {
-                        activeChip("Date: \(window.title)") { store.chips.dateWindow = nil }
-                    }
-                    if !store.chips.senderContains.isEmpty {
-                        activeChip("From\(store.chips.senderExclude ? " ≠" : ":") \(store.chips.senderContains)") {
-                            store.chips.senderContains = ""
-                        }
-                    }
-                    if !store.chips.toContains.isEmpty {
-                        activeChip("To: \(store.chips.toContains)") { store.chips.toContains = "" }
-                    }
-                    if !store.chips.ccContains.isEmpty {
-                        activeChip("Cc: \(store.chips.ccContains)") { store.chips.ccContains = "" }
-                    }
-                    if !store.chips.bccContains.isEmpty {
-                        activeChip("Bcc: \(store.chips.bccContains)") { store.chips.bccContains = "" }
-                    }
-                    if !store.chips.subjectContains.isEmpty {
-                        activeChip("Subject: \(store.chips.subjectContains)") { store.chips.subjectContains = "" }
-                    }
-
-                    // Everything else lives behind one "+ Filter" (Ctrl-F).
-                    filterButton
-                }
-            }
-
-            Spacer(minLength: 4)
+            // As the compose toolbar: the chips that do not fit go behind "…",
+            // Categories and the active filters last. One layout, its count
+            // from widths measured apart from it (no ViewThatFits swap of
+            // menus and popovers inside layout).
+            chipCluster(shown: shownChipCount)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipRowWidth = $0 }
+                .background(alignment: .leading) { chipMeasurements }
+                .clipped()
 
             // View options: grouping + which chips to show.
             Menu {
@@ -1372,6 +1317,183 @@ struct FilterBar: View {
             .disabled(store.demoMode)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+
+    /// The filters that are on besides the quick chips, each removable.
+    private var activeFilters: [(title: String, remove: () -> Void)] {
+        let c = store.chips
+        var out: [(String, () -> Void)] = []
+        if c.readOnly { out.append(("Read", { store.chips.read = .any })) }
+        if c.showSent { out.append(("Sent", { store.chips.showSent = false })) }
+        if c.hasAttachmentOnly { out.append(("Attachment", { store.chips.attachments = .any })) }
+        if c.noAttachmentOnly { out.append(("No attachment", { store.chips.attachments = .any })) }
+        if c.calendarOnly { out.append(("Calendar events", { store.chips.calendar = .any })) }
+        if c.hideCalendar { out.append(("No calendar events", { store.chips.calendar = .any })) }
+        if let window = c.dateWindow { out.append(("Date: \(window.title)", { store.chips.dateWindow = nil })) }
+        if !c.senderContains.isEmpty {
+            out.append(("From\(c.senderExclude ? " ≠" : ":") \(c.senderContains)", { store.chips.senderContains = "" }))
+        }
+        if !c.toContains.isEmpty { out.append(("To: \(c.toContains)", { store.chips.toContains = "" })) }
+        if !c.ccContains.isEmpty { out.append(("Cc: \(c.ccContains)", { store.chips.ccContains = "" })) }
+        if !c.bccContains.isEmpty { out.append(("Bcc: \(c.bccContains)", { store.chips.bccContains = "" })) }
+        if !c.subjectContains.isEmpty { out.append(("Subject: \(c.subjectContains)", { store.chips.subjectContains = "" })) }
+        return out
+    }
+
+    /// The row's items in the order they stay on screen (see `FilterChipOverflow`).
+    private var barItems: [FilterBarItem] {
+        (showCategoryChip ? [FilterBarItem(id: "categories", slot: 0)] : [])
+            + activeFilters.indices.map { FilterBarItem(id: "active.\($0)", slot: 10 + $0) }
+            + [FilterBarItem(id: "labels", slot: 1), FilterBarItem(id: "unread", slot: 2),
+               FilterBarItem(id: "archived", slot: 3), FilterBarItem(id: "filter", slot: 100)]
+    }
+
+    /// How many chips the row shows: all until they are measured.
+    private var shownChipCount: Int {
+        let items = barItems
+        let widths = items.compactMap { chipWidths[$0.id] }
+        guard widths.count == items.count, let more = chipWidths["more"], chipRowWidth > 0 else {
+            return items.count
+        }
+        // +4: the borderless menu's own margin around the "…" label.
+        return FilterChipOverflow.shownCount(widths: widths, available: chipRowWidth,
+                                             spacing: 8, moreWidth: more + 4)
+    }
+
+    /// Every chip's label and the "…" label, hidden: their widths feed
+    /// `shownChipCount`. Labels only, so no menu or popover is built twice.
+    private var chipMeasurements: some View {
+        HStack(spacing: 8) {
+            ForEach(barItems) { item in
+                chipMeasureLabel(item.id).fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
+            }
+            moreLabel.fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths["more"] = $0 }
+        }
+        .fixedSize()
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func chipMeasureLabel(_ id: String) -> some View {
+        switch id {
+        case "categories":
+            chipLabel("Categories: \(store.chips.category.title)",
+                      icon: "bookmark.fill", active: store.chips.category.isActive)
+        case "labels":
+            if let name = store.chips.labelName {
+                ActiveLabelChipLabel(name: "\(store.chips.labelExclude ? "≠ " : "")\(name)",
+                                     colors: store.labelColors(anyAccount: name))
+            } else {
+                chipLabel("Labels", icon: "tag", active: false)
+            }
+        case "unread": chipLabel("Is unread", icon: "envelope.badge", active: store.chips.unreadOnly)
+        case "archived": chipLabel("Show archived", icon: "archivebox", active: store.chips.showArchived)
+        case "filter":
+            if showFilterChip { chipLabel("Filter", icon: "plus", active: false) } else { Color.clear.frame(width: 1, height: 1) }
+        default:
+            if let i = Int(id.dropFirst("active.".count)), activeFilters.indices.contains(i) {
+                activeChip(activeFilters[i].title) {}
+            }
+        }
+    }
+
+    private var moreLabel: some View {
+        Image(systemName: "ellipsis")
+            .font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .contentShape(Capsule())
+    }
+
+    private func chipCluster(shown: Int) -> some View {
+        let split = FilterChipOverflow.split(barItems, shown: shown)
+        let hidden = Set(split.hidden.map(\.id))
+        return HStack(spacing: 8) {
+            ForEach(split.visible) { item in chipView(item.id) }
+            if !hidden.isEmpty {
+                Menu {
+                    ForEach(split.hidden) { item in menuEntry(item.id) }
+                } label: {
+                    moreLabel
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("More filters")
+                .accessibilityLabel("More filters")
+                .accessibilityIdentifier("filterBar.more")
+                // The popovers of a chip behind "…" open from "…".
+                .popover(isPresented: hidden.contains("categories") ? $showCategoriesPopover : .constant(false),
+                         arrowEdge: .bottom) { CategoriesPopover() }
+                .popover(isPresented: hidden.contains("labels") ? $showLabelsPopover : .constant(false),
+                         arrowEdge: .bottom) { labelsPopover }
+                .popover(isPresented: hidden.contains("filter") ? bound.showFilterMenu : .constant(false),
+                         arrowEdge: .bottom) { filterPopover }
+            }
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func chipView(_ id: String) -> some View {
+        switch id {
+        case "categories":
+            Button {
+                showCategoriesPopover = true
+            } label: {
+                chipLabel("Categories: \(store.chips.category.title)",
+                          icon: "bookmark.fill", active: store.chips.category.isActive)
+            }
+            .buttonStyle(.plain)
+            // Lead-edge anchor: chip title grows right when toggles change
+            // ("Not Forums, …" → "…, Updates"); center-anchor would slide the
+            // open popover under the cursor.
+            .popover(isPresented: $showCategoriesPopover,
+                     attachmentAnchor: .point(.bottomLeading), arrowEdge: .bottom) {
+                CategoriesPopover()
+            }
+        case "labels": labelsChip
+        case "unread":
+            quickChip("Is unread", icon: "envelope.badge", active: store.chips.unreadOnly) {
+                store.chips.read = store.chips.unreadOnly ? .any : .unread
+            }
+        case "archived":
+            quickChip("Show archived", icon: "archivebox", active: store.chips.showArchived) {
+                store.chips.showArchived.toggle()
+            }
+        case "filter": filterButton
+        default:
+            if let i = Int(id.dropFirst("active.".count)), activeFilters.indices.contains(i) {
+                activeChip(activeFilters[i].title, remove: activeFilters[i].remove)
+            }
+        }
+    }
+
+    /// The "…" entry of a chip: it does what the chip does.
+    @ViewBuilder
+    private func menuEntry(_ id: String) -> some View {
+        switch id {
+        case "categories":
+            Button("Categories: \(store.chips.category.title)") { showCategoriesPopover = true }
+        case "labels":
+            Button(store.chips.labelName.map { "Label: \($0)" } ?? "Labels") {
+                labelQuery = ""
+                showLabelsPopover = true
+            }
+        case "unread":
+            Toggle("Is unread", isOn: Binding(
+                get: { store.chips.unreadOnly },
+                set: { store.chips.read = $0 ? .unread : .any }))
+        case "archived":
+            Toggle("Show archived", isOn: bound.chips.showArchived)
+        case "filter":
+            if showFilterChip { Button("Filter") { store.showFilterMenu = true } }
+        default:
+            if let i = Int(id.dropFirst("active.".count)), activeFilters.indices.contains(i) {
+                Button("Remove \(activeFilters[i].title)") { activeFilters[i].remove() }
+            }
+        }
     }
 
     /// The "+ Filter" chip. Rendered as an invisible anchor when hidden so

@@ -248,8 +248,8 @@ final class ChatPanelUITests: XCTestCase {
         box.click()
         box.typeText("Edge")
         element(app, "chatPanel.sendOptions").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).click()
-        XCTAssertTrue(element(app, "chatPanel.scheduleSend").waitForExistence(timeout: 5),
-                      "a click at the caret pill's top edge opens the menu")
+        XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 5),
+                      "a click at the caret pill's top edge opens Schedule send")
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         element(app, "chatPanel.send").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)).click()
         XCTAssertTrue(showing(app, "Edge").waitForExistence(timeout: 5),
@@ -576,16 +576,13 @@ final class ChatPanelUITests: XCTestCase {
         let box = element(app, "chatPanel.compose")
         XCTAssertTrue(box.waitForExistence(timeout: 5))
         let options = element(app, "chatPanel.sendOptions")
-        XCTAssertTrue(options.exists, "the menu beside Send")
+        XCTAssertTrue(options.exists, "the Schedule send caret beside Send")
         XCTAssertFalse(options.isEnabled, "off while the field is empty")
 
         func schedule(_ message: String) {
             box.click()
             box.typeText(message)
             options.click()
-            let item = app.menuItems["Schedule send"]
-            XCTAssertTrue(item.waitForExistence(timeout: 5))
-            item.click()
             let preset = app.sheets.firstMatch.buttons.matching(
                 NSPredicate(format: "label BEGINSWITH %@", "Tomorrow morning")).firstMatch
             XCTAssertTrue(preset.waitForExistence(timeout: 5), "the presets of mail's Schedule send")
@@ -719,10 +716,6 @@ final class ChatPanelUITests: XCTestCase {
         let add = element(app, "chatPanel.add")
         XCTAssertTrue(add.exists, "the + button")
         add.click()
-        let item = app.menuItems["Upload from computer"]
-        XCTAssertTrue(item.waitForExistence(timeout: 5))
-        attachScreenshot(app, "chat-upload-menu")
-        item.click()
         let deadline = Date().addingTimeInterval(10)
         var picker: XCUIElement?
         while picker == nil, Date() < deadline {
