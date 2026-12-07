@@ -189,6 +189,7 @@ struct ComposeView: View {
     /// Comma-separated raw values of footer / format buttons the user hid
     /// (Settings → Appearance → Compose toolbar). Empty = show all.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
+    @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
     @AppStorage("fontScale") private var fontScale = 1.0
 
     @State private var initialBody = ""
@@ -1241,6 +1242,8 @@ struct ComposeView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            draftStatusLabel
+                .layoutPriority(1)
             Spacer(minLength: 8)
             // Side by side: the source conversation fills the left half while
             // the draft takes the right (⇧⌘↩). Needs a reply/forward parent.
@@ -1334,12 +1337,11 @@ struct ComposeView: View {
 
     @ViewBuilder
     private var draftStatusLabel: some View {
-        // Always reserve the longest status width so idle → "Draft saved"
-        // does not insert space into the footer (that reflow grew the card
-        // chrome slightly and used to wrap "Snippets"). Hidden sizer keeps
-        // layout; painted text is trailing-aligned so it sits next to trash
-        // (which stays glued to Send — see right-cluster order).
-        ZStack(alignment: .trailing) {
+        // Lives in the header after the title, where it frees the footer's
+        // width for the tools. Always reserves the longest status width so
+        // idle → "Draft saved" never moves the title or the buttons; the
+        // title truncates first (the label has the layout priority).
+        ZStack(alignment: .leading) {
             Text(ComposeDraftStatusLayout.widthSizerLabel)
                 .font(.system(size: ComposeDraftStatusLayout.fontSize))
                 .lineLimit(1)
@@ -1774,41 +1776,16 @@ struct ComposeView: View {
             // and may clip when the card is tight. A single HStack of fixedSize
             // children used to overflow and cut "Saving…" mid-word + Send.
             HStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    if composeToolVisible(.attach) {
-                        footerButton(ComposeToolbarItem.attach) { accessory = .files }
+                // The tools in the user's order (Settings → Compose toolbar).
+                // ViewThatFits drops the last ones into a "…" menu, as Gmail's
+                // "More options", instead of cutting them at the card's edge.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(Array(stride(from: toolbarItems.count, through: 0, by: -1)), id: \.self) { shown in
+                        toolbarCluster(shown: shown)
                     }
-
-                    if composeToolVisible(.link) {
-                        // Slightly roomier cell than the format strip so the
-                        // chain glyph isn't clipped on its left bearing.
-                        footerButton(ComposeToolbarItem.link) { openLinkSheet() }
-                    }
-
-                    // Gmail's "Insert signature" sits in the bottom toolbar.
-                    if composeToolVisible(.signature) {
-                        signatureMenu
-                    }
-
-                    if composeToolVisible(.snippets) {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.12)) { accessory = accessory == .snippets ? nil : .snippets }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: ComposeToolbarItem.snippets.systemImage)
-                                Text("Snippets")
-                                    .font(.system(size: 12))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(accessory == .snippets ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.secondary))
-                        }
-                        .buttonStyle(.plain)
-                        // Same as Send: never wrap/compress when "Draft saved" appears.
-                        .fixedSize()
-                        .appShortcut(.snippets)
-                        .help(ComposeToolbarItem.snippets.help)
-                        .accessibilityLabel(ComposeToolbarItem.snippets.title)
-                    } else {
+                }
+                .background {
+                    if !composeToolVisible(.snippets) {
                         // Keep ⌘/ even when the button is hidden (Settings only
                         // hides chrome; slash insert and the panel still work).
                         Button {
@@ -1817,36 +1794,6 @@ struct ComposeView: View {
                         .frame(width: 0, height: 0)
                         .accessibilityHidden(true)
                         .appShortcut(.snippets) // hidden: no tooltip
-                    }
-
-                    // Opens Help me write's prompt bar. AI off with Encrypt
-                    // on: the text would go to the provider in cleartext
-                    // (analysis 6.6).
-                    if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
-                        footerButton(
-                            drafting ? "hourglass" : ComposeToolbarItem.ai.systemImage,
-                            help: ComposeToolbarItem.ai.help,
-                            label: ComposeToolbarItem.ai.title
-                        ) {
-                            helpMeWriteShown.toggle()
-                            helpMeWriteFocused = helpMeWriteShown
-                            if !helpMeWriteShown { stopAIProposal() }
-                        }
-                        .accessibilityIdentifier("compose.ai")
-
-                    }
-
-                    // Markdown format strip (bold/italic/headers/math…). Link is
-                    // only the dedicated button above (⌘K sheet) — not duplicated
-                    // at the trailing edge where clipping used to bite.
-                    if ComposeToolbarItem.formatOrder.contains(where: {
-                        ComposeToolbarVisibility.isVisible($0, hiddenRaw: composeToolbarHidden)
-                    }) {
-                        ComposeFormatBar(action: { action in
-                            if action == .link { openLinkSheet() }
-                            else { formatTarget.run(action) }
-                        }, hiddenRaw: composeToolbarHidden)
-                        .padding(.leading, 2)
                     }
                 }
                 // minWidth 0 lets the left cluster shrink below its ideal so the
@@ -1893,18 +1840,15 @@ struct ComposeView: View {
                         encryptButton
                     }
 
-                    // Draft status — dismiss is the header ✕
-                    // (and Esc). Slot always sized; paint only after typing.
-                    draftStatusLabel
-                        .padding(.horizontal, 4)
-
                     Button {
                         // Discard: delete the live autosave chain (not only editDraft).
                         discardAndClose()
                     } label: {
-                        Image(systemName: "trash").foregroundStyle(.secondary)
+                        Image(systemName: "trash").foregroundStyle(Color.primary.opacity(0.7))
+                            .frame(width: 24, height: 22).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .hoverCircle(diameter: 26).pmPointingHandCursor()
                     .help(liveDraft != nil || encryptedDraft != nil ? "Discard (deletes this draft)" : "Discard without saving")
                     .accessibilityLabel(liveDraft != nil || encryptedDraft != nil ? "Discard draft" : "Discard without saving")
 
@@ -2137,6 +2081,112 @@ struct ComposeView: View {
             && ComposeToolbarVisibility.isVisible(item, hiddenRaw: composeToolbarHidden)
     }
 
+    /// Visible tools in the stored order.
+    private var toolbarItems: [ComposeToolbarItem] {
+        ComposeToolbarVisibility.ordered(from: composeToolbarOrder).filter {
+            composeToolVisible($0)
+                // AI off with Encrypt on: the text would go to the provider in
+                // cleartext (analysis 6.6).
+                && ($0 != .ai || (!encryptsOutgoing && !holdsPlaintextForPGPDefault))
+        }
+    }
+
+    /// The first `shown` tools, the rest behind "…".
+    private func toolbarCluster(shown: Int) -> some View {
+        let items = toolbarItems
+        return HStack(spacing: 2) {
+            ForEach(Array(items.prefix(shown).enumerated()), id: \.element) { index, item in
+                // A hairline where character styles meet block markers.
+                if index > 0, item.isFormat, items[index - 1].isFormat,
+                   item.isStructure != items[index - 1].isStructure {
+                    Divider().frame(height: 12)
+                }
+                toolButton(item)
+            }
+            if shown < items.count {
+                Menu {
+                    ForEach(items.suffix(from: shown)) { item in
+                        Button { runTool(item) } label: { Label(item.title, systemImage: item.systemImage) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.7))
+                        .frame(width: 24, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .tint(Color.primary.opacity(0.7))
+                .fixedSize()
+                .hoverCircle(diameter: 26).pmPointingHandCursor()
+                .help("More options")
+                .accessibilityLabel("More options")
+                .accessibilityIdentifier("compose.moreTools")
+            }
+        }
+        .fixedSize()
+    }
+
+    private func runTool(_ item: ComposeToolbarItem) {
+        switch item {
+        case .attach: accessory = .files
+        case .link: openLinkSheet()
+        case .signature: showSignatureMenu()
+        case .snippets: withAnimation(.easeOut(duration: 0.12)) { accessory = accessory == .snippets ? nil : .snippets }
+        case .ai: toggleHelpMeWrite()
+        default: if let action = item.formatAction { formatTarget.run(action) }
+        }
+    }
+
+    private func toggleHelpMeWrite() {
+        helpMeWriteShown.toggle()
+        helpMeWriteFocused = helpMeWriteShown
+        if !helpMeWriteShown { stopAIProposal() }
+    }
+
+    @ViewBuilder
+    private func toolButton(_ item: ComposeToolbarItem) -> some View {
+        switch item {
+        case .attach, .link:
+            // Roomier cell than the format strip so the chain glyph isn't
+            // clipped on its left bearing.
+            footerButton(item) { runTool(item) }
+        case .signature:
+            signatureMenu
+        case .snippets:
+            snippetsButton
+        case .ai:
+            footerButton(drafting ? "hourglass" : item.systemImage, help: item.help, label: item.title) {
+                runTool(item)
+            }
+            .accessibilityIdentifier("compose.ai")
+        default:
+            footerButton(item) { runTool(item) }
+                .accessibilityIdentifier("composeFormat.\(item.rawValue)")
+        }
+    }
+
+    private var snippetsButton: some View {
+        Button { runTool(.snippets) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: ComposeToolbarItem.snippets.systemImage)
+                Text("Snippets")
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(accessory == .snippets ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(Color.primary.opacity(0.7)))
+            .padding(.horizontal, 6).frame(height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Same as Send: never wrap/compress when "Draft saved" appears.
+        .fixedSize()
+        .hoverCircle(diameter: 22, fitsContent: true).pmPointingHandCursor()
+        .appShortcut(.snippets)
+        .help(ComposeToolbarItem.snippets.help)
+        .accessibilityLabel(ComposeToolbarItem.snippets.title)
+    }
+
     private func footerButton(_ item: ComposeToolbarItem,
                               action: @escaping () -> Void) -> some View {
         footerButton(item.systemImage, help: item.help, label: item.title, action: action)
@@ -2149,13 +2199,14 @@ struct ComposeView: View {
         return Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.primary.opacity(0.7))
                 // Fixed cell so the chain/paperclip glyphs aren't clipped on the
                 // left bearing (the original "link button is cut off" report).
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverCircle(diameter: 26).pmPointingHandCursor()
         .help(help)
         .accessibilityLabel(a11y)
     }
@@ -2595,11 +2646,12 @@ struct ComposeView: View {
         } label: {
             Image(systemName: ComposeToolbarItem.signature.systemImage)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.primary.opacity(0.7))
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverCircle(diameter: 26).pmPointingHandCursor()
         .background(SignatureMenuAnchorView(anchor: signatureMenuAnchor))
         .fixedSize()
         .help(ComposeToolbarItem.signature.help)
@@ -2637,7 +2689,7 @@ struct ComposeView: View {
                 })
             }
         }
-        if let view = signatureMenuAnchor.view {
+        if let view = signatureMenuAnchor.view, view.window != nil {
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -2), in: view)
         } else {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)

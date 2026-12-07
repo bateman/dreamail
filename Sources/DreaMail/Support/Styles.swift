@@ -252,15 +252,17 @@ extension View {
 /// keeps its tooltip. Apply it inside `.disabled(_:)`, so it sees the state.
 struct HoverCircle: ViewModifier {
     let diameter: CGFloat
+    /// A text label (compose "Snippets") gets a capsule that fits it.
+    var fitsContent = false
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     func body(content: Content) -> some View {
         content
             .background {
-                Circle()
+                Capsule()
                     .fill(Color.primary.opacity(0.1))
-                    .frame(width: diameter, height: diameter)
+                    .frame(width: fitsContent ? nil : diameter, height: diameter)
                     .opacity(hovering && isEnabled ? 1 : 0)
                     .allowsHitTesting(false)
             }
@@ -269,7 +271,7 @@ struct HoverCircle: ViewModifier {
 }
 
 extension View {
-    func hoverCircle(diameter: CGFloat) -> some View {
-        modifier(HoverCircle(diameter: diameter))
+    func hoverCircle(diameter: CGFloat, fitsContent: Bool = false) -> some View {
+        modifier(HoverCircle(diameter: diameter, fitsContent: fitsContent))
     }
 }
