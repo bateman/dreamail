@@ -6,7 +6,6 @@ enum LLMUsageLog {
         var task: LLMTask
         var promptTokens: Int
         var completionTokens: Int
-        var estimatedUSD: Double?   // nil when any row's model has no price
         var cacheCreationTokens = 0
         var cacheReadTokens = 0
     }
@@ -17,12 +16,9 @@ enum LLMUsageLog {
         var completionTokens = 0
         var cacheCreationTokens = 0
         var cacheReadTokens = 0
-        var estimatedUSD = 0.0
-        var hasUnknownPrice = false
     }
 
-    static func summarize(rows: [LLMUsageRow], since: Date,
-                          overrides: [String: LLMPrice]) -> [TaskSpend] {
+    static func summarize(rows: [LLMUsageRow], since: Date) -> [TaskSpend] {
         var aggregates: [String: Aggregate] = [:]
 
         for row in rows where row.createdAt >= since {
@@ -32,16 +28,6 @@ enum LLMUsageLog {
             aggregate.completionTokens += row.completionTokens
             aggregate.cacheCreationTokens += row.cacheCreationTokens
             aggregate.cacheReadTokens += row.cacheReadTokens
-            if let price = LLMPricing.price(model: row.model, overrides: overrides) {
-                aggregate.estimatedUSD += LLMPricing.cost(
-                    usage: LLMUsage(promptTokens: row.promptTokens,
-                                    completionTokens: row.completionTokens,
-                                    cacheCreationInputTokens: row.cacheCreationTokens,
-                                    cacheReadInputTokens: row.cacheReadTokens),
-                    price: price)
-            } else {
-                aggregate.hasUnknownPrice = true
-            }
             aggregates[task.rawValue] = aggregate
         }
 
@@ -50,8 +36,6 @@ enum LLMUsageLog {
             return TaskSpend(task: aggregate.task,
                              promptTokens: aggregate.promptTokens,
                              completionTokens: aggregate.completionTokens,
-                             estimatedUSD: aggregate.hasUnknownPrice
-                                ? nil : aggregate.estimatedUSD,
                              cacheCreationTokens: aggregate.cacheCreationTokens,
                              cacheReadTokens: aggregate.cacheReadTokens)
         }

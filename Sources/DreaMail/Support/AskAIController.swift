@@ -7,8 +7,8 @@ import Observation
 ///
 /// App-target only (it owns a `MailStore` and touches the shared database).
 /// Every pure piece it leans on is tested elsewhere: prompt and history
-/// assembly in `AskAIContext`, the tool surface in `AskAITools`, cost
-/// labels in `LLMPricing`, tool execution in `MCPRouter`.
+/// assembly in `AskAIContext`, the tool surface in `AskAITools`, token
+/// labels in `LLMTokens`, tool execution in `MCPRouter`.
 ///
 /// Two rules shape the persistence here:
 /// - An assistant row and its tool-results row are written **together**, in one
@@ -124,8 +124,6 @@ final class AskAIController {
     @ObservationIgnored private var injectedThreadContexts: [String: LLMMessage] = [:]
     @ObservationIgnored private var totalPromptTokens = 0
     @ObservationIgnored private var totalCompletionTokens = 0
-    @ObservationIgnored private var totalCacheCreationInputTokens = 0
-    @ObservationIgnored private var totalCacheReadInputTokens = 0
     /// Text of a turn that failed before `appendUser` ran. Retry sends it.
     @ObservationIgnored private var unsentUserText: String?
     @ObservationIgnored private var bufferedBubbleID: UUID?
@@ -298,8 +296,6 @@ final class AskAIController {
         provenance = ChatProvenance.Pending()
         totalPromptTokens = 0
         totalCompletionTokens = 0
-        totalCacheCreationInputTokens = 0
-        totalCacheReadInputTokens = 0
         conversationCostLabel = nil
         let assignment = LLMProviderStore.assignment(for: .askAI)
         providerID = assignment.providerID
@@ -357,8 +353,6 @@ final class AskAIController {
         let totals = AskAIContext.usageTotals(rows: rows)
         totalPromptTokens = totals.promptTokens
         totalCompletionTokens = totals.completionTokens
-        totalCacheCreationInputTokens = totals.cacheCreationInputTokens
-        totalCacheReadInputTokens = totals.cacheReadInputTokens
         bubbles = reloadedBubbles(from: rows)
         conversationCostLabel = totalCostLabel()
     }
@@ -413,8 +407,6 @@ final class AskAIController {
     /// Rebuilds the transcript from stored rows. Tool rows carry no text worth
     /// showing, so they are skipped; an assistant row keeps its tool calls.
     private func reloadedBubbles(from rows: [ChatMessageRow]) -> [Bubble] {
-        let config = currentProviderConfig()
-        let overrides = LLMPricing.loadOverrides()
         var bubbles: [Bubble] = []
         var index = 0
         while index < rows.count {
@@ -438,12 +430,8 @@ final class AskAIController {
                     from: Data(rows[index + 1].toolResultsJSON.utf8))) ?? []
             }
             var label: String?
-            if let config, let prompt = row.promptTokens, let completion = row.completionTokens {
-                label = LLMPricing.costLabel(
-                    usage: LLMUsage(promptTokens: prompt, completionTokens: completion,
-                                    cacheCreationInputTokens: row.cacheCreationTokens ?? 0,
-                                    cacheReadInputTokens: row.cacheReadTokens ?? 0),
-                    config: config, model: resolvedModelID(for: config), overrides: overrides)
+            if let prompt = row.promptTokens, let completion = row.completionTokens {
+                label = LLMTokens.label(LLMUsage(promptTokens: prompt, completionTokens: completion))
             }
             let traces = AskAITrace.traces(calls: calls, results: results)
             bubbles.append(Bubble(
@@ -465,7 +453,6 @@ final class AskAIController {
             appendError("No model is set up. Pick one in Settings → AI.")
             return
         }
-        let overrides = LLMPricing.loadOverrides()
         let wireModel = resolvedModelID(for: config)
         // Freeze the user's selection for the entire turn, even if they open
         // another email while the model or a tool is running.
@@ -568,9 +555,7 @@ final class AskAIController {
                 return
             }
             addUsage(usage)
-            let turnCost = LLMPricing.costLabel(usage: usage, config: config,
-                                                model: wireModel, overrides: overrides)
-            finishBubble(bubbleID, costLabel: turnCost)
+            finishBubble(bubbleID, costLabel: LLMTokens.label(usage))
             conversationCostLabel = totalCostLabel()
 
             guard !calls.isEmpty else {
@@ -642,7 +627,7 @@ final class AskAIController {
             for: history, stable: compactToolMessages,
             characterLimit: toolResultLimit,
             threadCharacterBudget: threadCharacterBudget)
-        await runFinalAnswer(config: config, model: wireModel, overrides: overrides,
+        await runFinalAnswer(config: config, model: wireModel,
                              system: turnSystemMessage,
                              tools: tools,
                              threadCharacterBudget: threadCharacterBudget,
@@ -655,7 +640,6 @@ final class AskAIController {
     /// request that defines no tools; `toolChoiceNone` forbids new calls, so
     /// the model must explain what it found instead of starting another loop.
     private func runFinalAnswer(config: LLMProviderConfig, model: String,
-                                overrides: [String: LLMPrice],
                                 system: LLMMessage,
                                 tools: [LLMToolSpec],
                                 threadCharacterBudget: Int,
@@ -707,8 +691,7 @@ final class AskAIController {
         flushBufferedBubble()
         if let stopNotice { appendStopNotice(bubbleID, stopNotice) }
         addUsage(usage)
-        finishBubble(bubbleID, costLabel: LLMPricing.costLabel(
-            usage: usage, config: config, model: model, overrides: overrides))
+        finishBubble(bubbleID, costLabel: LLMTokens.label(usage))
         conversationCostLabel = totalCostLabel()
         if !AskAIContext.hasSendableAssistantContent(text: text, calls: []) {
             markError(bubbleID, "The model returned nothing after the tool limit.")
@@ -1128,14 +1111,12 @@ final class AskAIController {
         bubbles.append(Bubble(id: UUID(), role: .assistant, text: message, isError: true))
     }
 
-    // MARK: - Cost
+    // MARK: - Usage
 
     private func addUsage(_ usage: LLMUsage?) {
         guard let usage else { return }
         totalPromptTokens += usage.promptTokens
         totalCompletionTokens += usage.completionTokens
-        totalCacheCreationInputTokens += usage.cacheCreationInputTokens
-        totalCacheReadInputTokens += usage.cacheReadInputTokens
     }
 
     private func mergeUsage(_ usage: LLMUsage?, into aggregate: inout LLMUsage?) {
@@ -1157,15 +1138,9 @@ final class AskAIController {
     }
 
     private func totalCostLabel() -> String? {
-        guard totalPromptTokens > 0 || totalCompletionTokens > 0,
-              let config = currentProviderConfig() else { return nil }
-        return LLMPricing.costLabel(
-            usage: LLMUsage(promptTokens: totalPromptTokens,
-                            completionTokens: totalCompletionTokens,
-                            cacheCreationInputTokens: totalCacheCreationInputTokens,
-                            cacheReadInputTokens: totalCacheReadInputTokens),
-            config: config, model: resolvedModelID(for: config),
-            overrides: LLMPricing.loadOverrides())
+        guard totalPromptTokens > 0 || totalCompletionTokens > 0 else { return nil }
+        return LLMTokens.label(LLMUsage(promptTokens: totalPromptTokens,
+                                        completionTokens: totalCompletionTokens))
     }
 
     // MARK: - Persistence

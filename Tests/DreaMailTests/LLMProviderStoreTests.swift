@@ -9,7 +9,10 @@ final class LLMProviderStoreTests: XCTestCase {
         defaults.removePersistentDomain(forName: "LLMProviderStoreTests")
     }
 
-    func testLoadWithNothingStoredReturnsBuiltInOllamaRow() {
+    func testLoadWithNothingStoredReturnsBuiltInOllamaRowWhileOllamaIsOn() {
+        // Switch not decided yet, no task on Ollama: no row.
+        XCTAssertTrue(LLMProviderStore.load(from: defaults).isEmpty)
+        Ollama.setEnabled(true, defaults)
         let providers = LLMProviderStore.load(from: defaults)
         XCTAssertEqual(providers.count, 1)
         XCTAssertEqual(providers[0].kind, .ollama)
@@ -21,6 +24,7 @@ final class LLMProviderStoreTests: XCTestCase {
             id: UUID(), kind: .openAICompatible, label: "Grok",
             baseURL: "https://api.x.ai/v1", defaultModel: "grok-4-0709",
             authMode: .apiKey)
+        Ollama.setEnabled(true, defaults)
         LLMProviderStore.save([grok], to: defaults)
         let loaded = LLMProviderStore.load(from: defaults)
         XCTAssertTrue(loaded.contains(grok))
@@ -36,6 +40,7 @@ final class LLMProviderStoreTests: XCTestCase {
         let goodJSON = String(data: try! JSONEncoder().encode(good), encoding: .utf8)!
         let json = "[\(goodJSON),{\"id\":\"66666666-7777-8888-9999-AAAAAAAAAAAA\"}]"
         defaults.set(Data(json.utf8), forKey: LLMProviderStore.defaultsKey)
+        Ollama.setEnabled(true, defaults)
 
         let loaded = LLMProviderStore.load(from: defaults)
         XCTAssertEqual(loaded.count, 2)
@@ -236,6 +241,60 @@ final class LLMProviderStoreTests: XCTestCase {
         XCTAssertNil(LLMProviderStore.signInRemovedNotice(for: claude.id, from: defaults))
         LLMProviderStore.retireRemovedSignIns(defaults: defaults) { _ in true }
         XCTAssertEqual(LLMProviderStore.load(from: defaults).first?.authMode, .apiKey)
+    }
+
+    // MARK: - "Use Ollama" (DEC-167)
+
+    private func xaiKeyRow() -> LLMProviderConfig {
+        LLMProviderConfig(id: UUID(), kind: .openAICompatible, label: "xAI",
+                          baseURL: "https://api.x.ai/v1", defaultModel: "grok-4.6",
+                          authMode: .apiKey, models: ["grok-4.6"])
+    }
+
+    func testOllamaOffHidesTheRowAndMovesItsTasksToTheHostedProvider() {
+        let xai = xaiKeyRow()
+        LLMProviderStore.save([xai], to: defaults)
+        let local = LLMTaskAssignment(providerID: LLMProviderStore.builtInOllamaID, model: "llama3.2")
+        LLMProviderStore.setAssignment(local, for: .drafts, to: defaults)
+        // Undecided: the stored Ollama task keeps Ollama on.
+        XCTAssertTrue(Ollama.isEnabled(defaults))
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults), local)
+
+        Ollama.setEnabled(false, defaults)
+        XCTAssertEqual(LLMProviderStore.load(from: defaults).map(\.id), [xai.id])
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults).providerID, xai.id)
+        // The stored choice is kept: on again, the task is back on Ollama.
+        Ollama.setEnabled(true, defaults)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults), local)
+    }
+
+    func testOllamaOffWithoutAHostedProviderNamesNoListedProvider() {
+        Ollama.setEnabled(false, defaults)
+        let assignment = LLMProviderStore.assignment(for: .triage, from: defaults)
+        XCTAssertFalse(LLMProviderStore.load(from: defaults).contains { $0.id == assignment.providerID })
+    }
+
+    func testFirstCheckDecidesTheSwitchOnce() async {
+        struct Refused: Error {}
+        await Ollama.decideEnabledIfNeeded(defaults) { throw LLMClientError.aiDisabled }
+        XCTAssertNil(defaults.object(forKey: Ollama.enabledKey), "AI off: nothing sent, nothing decided")
+        await Ollama.decideEnabledIfNeeded(defaults) { throw Refused() }
+        XCTAssertEqual(defaults.object(forKey: Ollama.enabledKey) as? Bool, false)
+        // Decided: a later answer does not change it.
+        await Ollama.decideEnabledIfNeeded(defaults) {}
+        XCTAssertFalse(Ollama.isEnabled(defaults))
+
+        defaults.removeObject(forKey: Ollama.enabledKey)
+        await Ollama.decideEnabledIfNeeded(defaults) {}
+        XCTAssertTrue(Ollama.isEnabled(defaults))
+
+        // A task already on Ollama turns it on without asking Ollama.
+        defaults.removeObject(forKey: Ollama.enabledKey)
+        LLMProviderStore.setAssignment(
+            LLMTaskAssignment(providerID: LLMProviderStore.builtInOllamaID, model: "llama3.2"),
+            for: .askAI, to: defaults)
+        await Ollama.decideEnabledIfNeeded(defaults) { XCTFail("no probe"); throw Refused() }
+        XCTAssertTrue(Ollama.isEnabled(defaults))
     }
 
     func testCustomHostsAreNeitherTheVendorRowNorTheDefault() {

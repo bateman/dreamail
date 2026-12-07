@@ -2005,6 +2005,7 @@ struct AISettings: View {
     @State private var allowRemote: Bool = Ollama.allowRemoteEndpoint
     @State private var keepAlive: Int = Ollama.keepAliveSeconds
     @State private var contextTokens: Int = Ollama.contextTokens
+    @State private var ollamaOn = Ollama.isEnabled()
     @AppStorage(MailStore.autoClassifyKey) private var autoClassify = true
     @AppStorage(MailStore.suggestRepliesKey) private var suggestReplies = true
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
@@ -2046,63 +2047,71 @@ struct AISettings: View {
         PaneScaffold(title: "AI") {
             Form {
                 Section {
-                    TextField("Ollama URL", text: $url)
-                        .onChange(of: url) { Ollama.baseURL = url }
-                    TextField("Model", text: $model)
-                        .onChange(of: model) { Ollama.model = model }
-                    if endpointIsRemote {
-                        Toggle("Allow remote Ollama (sends mail content over HTTPS)", isOn: $allowRemote)
-                            .onChange(of: allowRemote) { Ollama.allowRemoteEndpoint = allowRemote }
-                    }
-                    if !ollamaModels.isEmpty {
-                        ForEach(ollamaModels, id: \.self) { name in
-                            Toggle(name, isOn: Binding(
-                                get: { !disabledOllama.contains(name) },
-                                set: { enabled in
-                                    if enabled { disabledOllama.remove(name) }
-                                    else { disabledOllama.insert(name) }
-                                    Ollama.disabledModels = disabledOllama
-                                }))
+                    Toggle("Use Ollama (local models)", isOn: Binding(get: { ollamaOn }, set: setOllama))
+                        .accessibilityIdentifier("settings.aiUseOllama")
+                    if ollamaOn {
+                        TextField("Ollama URL", text: $url)
+                            .onChange(of: url) { Ollama.baseURL = url }
+                        TextField("Model", text: $model)
+                            .onChange(of: model) { Ollama.model = model }
+                        if endpointIsRemote {
+                            Toggle("Allow remote Ollama (sends mail content over HTTPS)", isOn: $allowRemote)
+                                .onChange(of: allowRemote) { Ollama.allowRemoteEndpoint = allowRemote }
                         }
-                    } else if !ollamaListError.isEmpty {
-                        Text(ollamaListError).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button("Refresh installed models") { Task { await loadOllamaModels() } }
+                        if !ollamaModels.isEmpty {
+                            ForEach(ollamaModels, id: \.self) { name in
+                                Toggle(name, isOn: Binding(
+                                    get: { !disabledOllama.contains(name) },
+                                    set: { enabled in
+                                        if enabled { disabledOllama.remove(name) }
+                                        else { disabledOllama.insert(name) }
+                                        Ollama.disabledModels = disabledOllama
+                                    }))
+                            }
+                        } else if !ollamaListError.isEmpty {
+                            Text(ollamaListError).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Button("Refresh installed models") { Task { await loadOllamaModels() } }
                         .buttonStyle(.borderless)
+                    }
                 } header: {
                     Text("Local AI drafting (Ollama)")
                 } footer: {
-                    Text(endpointIsRemote
+                    Text(!ollamaOn
+                         ? "Off: DreaMail sends nothing to Ollama and lists no local model. Auto-sort and on-Mac summaries need a local model."
+                         : endpointIsRemote
                          ? "This URL is not on this Mac. DreaMail will only send message content there if you enable the toggle above, and only over HTTPS."
                          : "AI drafting runs entirely on this Mac via Ollama. Install from ollama.com, then run: ollama pull \(model). The Draft with AI button appears when replying.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Section {
-                    Picker("Keep model in memory", selection: $keepAlive) {
-                        Text("Unload right after the reply").tag(0)
-                        Text("1 minute").tag(60)
-                        Text("5 minutes").tag(300)
-                        Text("Until I quit DreaMail").tag(-1)
+                if ollamaOn {
+                    Section {
+                        Picker("Keep model in memory", selection: $keepAlive) {
+                            Text("Unload right after the reply").tag(0)
+                            Text("1 minute").tag(60)
+                            Text("5 minutes").tag(300)
+                            Text("Until I quit DreaMail").tag(-1)
+                        }
+                        .onChange(of: keepAlive) { Ollama.keepAliveSeconds = keepAlive }
+                        Picker("Context length", selection: $contextTokens) {
+                            Text("4K — smallest memory use").tag(4_096)
+                            Text("8K").tag(8_192)
+                            Text("16K — recommended").tag(16_384)
+                            Text("32K").tag(32_768)
+                            Text("Model default").tag(0)
+                        }
+                        .onChange(of: contextTokens) { Ollama.contextTokens = contextTokens }
+                        Button("Unload local model now") {
+                            Task { await Ollama.unloadAllLoadedByDreaMail() }
+                        }
+                        .buttonStyle(.borderless)
+                    } header: {
+                        Text("Local model memory")
+                    } footer: {
+                        Text("A local model holds its weights in memory after it answers. A shorter time frees memory sooner but reloads the model on the next request. Context length sizes the key/value cache — “Model default” can reserve many gigabytes on a large model.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .onChange(of: keepAlive) { Ollama.keepAliveSeconds = keepAlive }
-                    Picker("Context length", selection: $contextTokens) {
-                        Text("4K — smallest memory use").tag(4_096)
-                        Text("8K").tag(8_192)
-                        Text("16K — recommended").tag(16_384)
-                        Text("32K").tag(32_768)
-                        Text("Model default").tag(0)
-                    }
-                    .onChange(of: contextTokens) { Ollama.contextTokens = contextTokens }
-                    Button("Unload local model now") {
-                        Task { await Ollama.unloadAllLoadedByDreaMail() }
-                    }
-                    .buttonStyle(.borderless)
-                } header: {
-                    Text("Local model memory")
-                } footer: {
-                    Text("A local model holds its weights in memory after it answers. A shorter time frees memory sooner but reloads the model on the next request. Context length sizes the key/value cache — “Model default” can reserve many gigabytes on a large model.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -2175,7 +2184,7 @@ struct AISettings: View {
                 } header: {
                     Text("Model per task")
                 } footer: {
-                    Text("Pick which model each feature uses. A task you have not set uses the first provider with an API key, triage on its fastest model, or Ollama when no provider has a key.")
+                    Text("Pick which model each feature uses. A task you have not set uses the first provider with an API key, triage on its fastest model, or Ollama when it is on and no provider has a key.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2188,12 +2197,9 @@ struct AISettings: View {
                             HStack(spacing: 8) {
                                 Text(taskTitle(spend.task))
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                Text("\(LLMPricing.compactCount(spend.promptTokens)) in / \(LLMPricing.compactCount(spend.completionTokens)) out")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(spend.estimatedUSD.map(LLMPricing.formatUSD) ?? "—")
+                                Text("\(LLMTokens.compactCount(spend.promptTokens)) in / \(LLMTokens.compactCount(spend.completionTokens)) out")
                                     .font(.caption.monospacedDigit())
-                                    .frame(width: 62, alignment: .trailing)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -2204,31 +2210,17 @@ struct AISettings: View {
                 } header: {
                     Text("Usage (30 days)")
                 } footer: {
-                    Text("Costs are estimates based on the saved model prices.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    let models = LLMPricing.editableModels(
-                        providers: providers,
-                        assignments: LLMTask.allCases.map { LLMProviderStore.assignment(for: $0) })
-                    if models.isEmpty {
-                        Text("Models from your own API keys appear here.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(models, id: \.self) { model in
-                        ModelPriceRow(model: model) { loadUsage() }
-                    }
-                } header: {
-                    Text("Model prices")
-                } footer: {
-                    Text("US dollars per million tokens. Defaults are shipped with the app and can drift: set your provider's current price to keep Usage accurate.")
+                    Text("Tokens each feature used. Your provider's console shows what they cost.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section {
                     Toggle("Auto-sort new mail", isOn: $autoClassify)
-                    if autoClassify, triageSendsOffDevice {
+                    if autoClassify, !ollamaOn {
+                        Text("Auto-sort needs a local model. Turn on “Use Ollama (local models)” above.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if autoClassify, triageSendsOffDevice {
                         Text("Auto-sort is on, but Triage uses a hosted model. New mail is not sent there. Pick a local model for Triage, or turn auto-sort off.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -2257,11 +2249,13 @@ struct AISettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Section {
-                    Toggle("Summarize long threads on this Mac", isOn: $autoSummarizeLocal)
-                } footer: {
-                    Text("When you open a long conversation, prepare a short summary and next action using local Ollama. Completed summaries are saved and flag new replies. Hosted and LAN models require the Summarize button.")
-                        .font(.caption).foregroundStyle(.secondary)
+                if ollamaOn {
+                    Section {
+                        Toggle("Summarize long threads on this Mac", isOn: $autoSummarizeLocal)
+                    } footer: {
+                        Text("When you open a long conversation, prepare a short summary and next action using local Ollama. Completed summaries are saved and flag new replies. Hosted and LAN models require the Summarize button.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
 
                 Section {
@@ -2289,7 +2283,12 @@ struct AISettings: View {
             }
             .onAppear {
                 loadUsage()
-                Task { await loadOllamaModels() }
+                Task {
+                    await Ollama.decideEnabledIfNeeded()
+                    ollamaOn = Ollama.isEnabled()
+                    providers = LLMProviderStore.load()
+                    if ollamaOn { await loadOllamaModels() }
+                }
             }
             .alert("Clear usage data?", isPresented: $showingClearUsageAlert) {
                 Button("Clear", role: .destructive) { clearUsage() }
@@ -2308,7 +2307,7 @@ struct AISettings: View {
                 }
                 Button("Cancel", role: .cancel) { providerToRemove = nil }
             } message: { _ in
-                Text("This removes the provider's API key or sign-in. Tasks assigned to it move to another provider with an API key, or to Ollama.")
+                Text("This removes the provider's API key or sign-in. Tasks assigned to it move to another provider with an API key, or to Ollama when it is on.")
             }
         }
     }
@@ -2317,6 +2316,24 @@ struct AISettings: View {
         let assignment = LLMProviderStore.assignment(for: .triage)
         let config = providers.first { $0.id == assignment.providerID }
         return AITriage.shouldSkipSilentAutoSort(config: config, model: assignment.model)
+    }
+
+    /// "Use Ollama": off sends nothing more to the Ollama URL, and the
+    /// built-in row leaves Model providers and every model menu (DEC-167).
+    private func setOllama(_ on: Bool) {
+        ollamaOn = on
+        Task {
+            // Before the switch closes the URL: free what DreaMail loaded.
+            if !on { await Ollama.unloadAllLoadedByDreaMail() }
+            Ollama.setEnabled(on)
+            providers = LLMProviderStore.load()
+            if on {
+                await loadOllamaModels()
+            } else {
+                ollamaModels = []
+                ollamaListError = ""
+            }
+        }
     }
 
     private func loadOllamaModels() async {
@@ -2370,8 +2387,7 @@ struct AISettings: View {
                     .filter(Column("createdAt") >= cutoff)
                     .fetchAll(db)
             }) ?? []
-            let summary = LLMUsageLog.summarize(
-                rows: rows, since: cutoff, overrides: LLMPricing.loadOverrides())
+            let summary = LLMUsageLog.summarize(rows: rows, since: cutoff)
             await MainActor.run {
                 usage = summary
             }
@@ -2407,68 +2423,6 @@ struct AISettings: View {
         LLMProviderStore.clearSignInRemovedNotice(for: provider.id)
         LLMProviderStore.dropAssignments(to: provider.id)
         providers = LLMProviderStore.load()
-    }
-}
-
-/// One row of the price editor: input and output price per million tokens,
-/// saved through `LLMPricing.saveOverrides`; Reset returns to the default.
-private struct ModelPriceRow: View {
-    let model: String
-    let onChange: () -> Void
-    @State private var input = ""
-    @State private var output = ""
-    @State private var overridden = false
-
-    private var key: String { LLMPricing.matchKey(model: model) }
-    private var parsed: LLMPrice? {
-        guard let i = LLMPricing.parsePrice(input), let o = LLMPricing.parsePrice(output) else { return nil }
-        return LLMPrice(inputPerMTok: i, outputPerMTok: o)
-    }
-    /// This model's own row (override, else shipped default), not an inherited prefix price.
-    private var stored: LLMPrice? { LLMPricing.loadOverrides()[key] ?? LLMPricing.shippedDefaults()[key] }
-    private var current: LLMPrice? { LLMPricing.price(model: model, overrides: LLMPricing.loadOverrides()) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(model).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            TextField("In", text: $input).frame(width: 64)
-                .accessibilityLabel("\(model) input price per million tokens")
-            TextField("Out", text: $output).frame(width: 64)
-                .accessibilityLabel("\(model) output price per million tokens")
-            Button("Save") { save() }
-                .disabled(parsed == nil || parsed == stored)
-            Button("Reset") { reset() }
-                .disabled(!overridden)
-        }
-        .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing)
-        .onAppear(perform: load)
-    }
-
-    private func load() {
-        overridden = LLMPricing.loadOverrides()[key] != nil
-        let price = current
-        input = price.map { Self.text($0.inputPerMTok) } ?? ""
-        output = price.map { Self.text($0.outputPerMTok) } ?? ""
-    }
-
-    private func save() {
-        guard let parsed else { return }
-        var overrides = LLMPricing.loadOverrides()
-        overrides[key] = parsed
-        LLMPricing.saveOverrides(overrides)
-        load(); onChange()
-    }
-
-    private func reset() {
-        var overrides = LLMPricing.loadOverrides()
-        overrides[key] = nil
-        LLMPricing.saveOverrides(overrides)
-        load(); onChange()
-    }
-
-    private static func text(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0...4)).grouping(.never))
     }
 }
 
@@ -2545,6 +2499,7 @@ private struct TaskModelPicker: View {
             return sameProvider
         }
         return all.first(where: { $0.providerID == LLMProviderStore.builtInOllamaID })
+            ?? all.first
             ?? Entry(providerID: LLMProviderStore.builtInOllamaID,
                      model: Ollama.model, label: "Ollama (local) · \(Ollama.model)")
     }
@@ -2778,6 +2733,22 @@ private struct ProviderEditSheet: View {
         return LLMRemotePolicy.origin(of: baseURL) != storedCredentialOrigin
     }
 
+    /// A vendor row whose key Settings → AI → API keys saves: one key, one
+    /// place. Edit does not ask for it while the Base URL keeps the origin
+    /// the key was given for.
+    private var keyManagedUnderAPIKeys: Bool {
+        guard let provider, provider.authMode == .apiKey,
+              LLMProviderStore.shippedVendor(of: provider) != nil,
+              LLMProviderStore.signInRemovedNotice(for: provider.id) == nil else { return false }
+        return LLMRemotePolicy.origin(of: baseURL) == storedCredentialOrigin
+    }
+
+    /// A saved custom provider: its key stays unless a new one is typed.
+    private var keepsSavedKey: Bool {
+        guard let provider else { return false }
+        return provider.authMode == .apiKey && !needsNewCredential
+    }
+
     private var kind: LLMProviderKind { Self.presets[presetIndex].kind }
     /// Only OpenRouter documents a sign-in for third-party apps (DEC-162).
     private var offersSignIn: Bool { Self.presets[presetIndex].name == "OpenRouter" }
@@ -2845,22 +2816,25 @@ private struct ProviderEditSheet: View {
                     if modelID.isEmpty, let first = fallback.first { modelID = first }
                 }
             }
-            if offersSignIn {
+            if offersSignIn, !keyManagedUnderAPIKeys {
                 Picker("Sign in with", selection: $useOAuth) {
                     Text("OpenRouter account").tag(true)
                     Text("API key").tag(false)
                 }
                 .pickerStyle(.segmented)
             }
-            Text(signsIn
+            Text(keyManagedUnderAPIKeys
+                 ? "Key saved in Keychain. Change it under API keys."
+                 : signsIn
                  ? "Save opens your browser to sign in. OpenRouter creates an API key for this app. Usage uses your OpenRouter credits."
                  : "Paste an API key from \(Self.presets[presetIndex].keyHint). The key stays in your Keychain.")
                 .font(.caption).foregroundStyle(.secondary)
             if let provider, let notice = LLMProviderStore.signInRemovedNotice(for: provider.id) {
                 Text(notice).font(.caption).foregroundStyle(.orange)
             }
-            if !signsIn {
-                SecureField("API key", text: $apiKey)
+            if !signsIn, !keyManagedUnderAPIKeys {
+                SecureField("API key", text: $apiKey,
+                            prompt: Text(keepsSavedKey ? "Key saved · leave empty to keep it" : "API key"))
             }
             TextField("Label", text: $label)
             TextField("Base URL", text: $baseURL)
@@ -3042,7 +3016,10 @@ private struct MCPSettingsSection: View {
                 set: { store.isMCPEnabled = $0 }
             ))
             LabeledContent("Port") {
-                TextField("41888", text: $portText)
+                // Labels hidden: macOS shows a field's title next to it, and the
+                // title "41888" beside the value read as the port twice.
+                TextField("Port", text: $portText, prompt: Text("41888"))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 90)
                     .multilineTextAlignment(.trailing)
