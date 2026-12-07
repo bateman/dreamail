@@ -279,7 +279,7 @@ enum MessageActionPlan {
     /// takes the star off every message.
     static func latestToStar(_ messages: [Message], threadInTrash: Bool) -> Message? {
         TrashedMessages.shown(messages, threadInTrash: threadInTrash)
-            .filter { !TrashedMessages.isDraft($0) }
+            .filter { !TrashedMessages.isDraft($0) && !SentEcho.isEcho($0) }
             .max { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
