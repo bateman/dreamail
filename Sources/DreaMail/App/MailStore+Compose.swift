@@ -49,6 +49,9 @@ extension MailStore {
         /// turning Encrypt off must remove first once it is back in
         /// compose (plan item 9). In memory only; nil: none.
         var decryptedQuote: String? = nil
+        /// The row showing this message in its conversation during the
+        /// undo window (`SentEcho`). In memory only; nil: none shown.
+        var echo: Message? = nil
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -87,6 +90,8 @@ extension MailStore {
             Task { await self.performSend(previous) }
         }
         setPendingDraftSuppressed(pending.replacingDraft, suppressed: true)
+        var pending = pending
+        pending.echo = insertSentEcho(for: pending)
         undoTimer?.invalidate()
         undoTimer = nil
         triageUndo = nil
@@ -111,6 +116,7 @@ extension MailStore {
     /// neither is lost.
     func cancelPendingSend() {
         guard let p = takePendingSend() else { return }
+        removeSentEcho(p.echo)
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         if composeHoldsUnsavedEncryptedText {
             undoneSendsWaiting.append(p)
@@ -181,7 +187,10 @@ extension MailStore {
     /// as "waiting for connection" and goes out on reconnect — the composer
     /// does not reopen with an error the user can do nothing about.
     private func performSend(_ p: PendingSend) async {
-        switch await attemptSend(p) {
+        let outcome = await attemptSend(p)
+        // Not sent: it must not stay looking sent in its conversation.
+        if outcome != .sent { removeSentEcho(p.echo) }
+        switch outcome {
         case .sent, .failed:
             break
         case .deferredOffline:
@@ -220,7 +229,7 @@ extension MailStore {
                        forward: p.forward,
                        attachments: p.attachments, replacingDraft: p.replacingDraft,
                        messageId: p.messageId, signatureStyle: p.signatureStyle,
-                       rawMessage: p.rawMessage)
+                       rawMessage: p.rawMessage, replacingEcho: p.echo)
         isOffline = false
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         showNotice("Sent")
@@ -657,7 +666,8 @@ extension MailStore {
               replacingDraft draft: Message? = nil,
               messageId: String? = nil,
               signatureStyle: ComposeSignatureStyle? = nil,
-              rawMessage: Data? = nil) async throws {
+              rawMessage: Data? = nil,
+              replacingEcho echo: Message? = nil) async throws {
         // As Gmail: an entry that is not an address stops the send before
         // anything leaves the Mac (the header would drop it otherwise).
         if let invalid = RecipientCheck.firstInvalid(to: to, cc: cc, bcc: bcc) { throw invalid }
@@ -692,20 +702,24 @@ extension MailStore {
         // Encrypt in compose) goes through SMTP, which delivers its bytes
         // as they are; the API would rebuild its MIME (DEC-104). Gmail
         // threads it by its In-Reply-To and References headers.
+        var sent: GMessageList.Ref?
         if rawMessage != nil {
             try await sendOverSMTP(raw: raw, accountId: apiAccountId, messageId: messageId)
         } else {
             let gmail = client(for: apiAccountId)
             do {
-                try await gmail.send(raw: raw, threadId: gmailThreadId)
+                sent = try await gmail.send(raw: raw, threadId: gmailThreadId)
             } catch {
                 // Thread gone on the server (deleted draft-only conversation,
                 // pruned history, etc.): still deliver as a new conversation.
                 guard gmailThreadId != nil, SendThreading.isNotFound(error) else { throw error }
-                try await gmail.send(raw: raw, threadId: nil)
+                sent = try await gmail.send(raw: raw, threadId: nil)
             }
         }
         if let draft { await deleteUnderlyingDraft(draft, silent: true) }
+        // Before the sync starts: it must find the stored message, never
+        // the echo beside it.
+        if let echo { await adoptSentMessage(sent, accountId: apiAccountId, replacingEcho: echo) }
         // Not awaited: a sync pass can queue behind a long one, and the
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
@@ -1028,6 +1042,67 @@ extension MailStore {
         } catch {
             return nil
         }
+    }
+
+    /// Show `p` in its conversation at once, as Gmail does, while the undo
+    /// window runs. Nil when Gmail starts a new conversation for it (a new
+    /// message, a forward) or it is OpenPGP: its plaintext is never stored.
+    private func insertSentEcho(for p: PendingSend) -> Message? {
+        guard p.rawMessage == nil else { return nil }
+        let built = outgoingMessage(
+            from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
+            subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
+            attachments: p.attachments, replacingDraft: p.replacingDraft,
+            messageId: p.messageId, signatureStyle: p.signatureStyle)
+        guard let threadId = SentEcho.threadId(
+            replyThreadId: p.forward ? nil : p.replyTo?.threadId,
+            draftThreadId: p.replacingDraft?.threadId,
+            apiAccountId: built.apiAccountId) else { return nil }
+        let echo = SentEcho.message(threadId: threadId, accountId: built.apiAccountId,
+                                    envelope: built.envelope, content: built.content)
+        guard let touched = try? db.write({ try SentEcho.insert($0, echo) }) else { return nil }
+        showLocalThreadChange(touched)
+        return echo
+    }
+
+    /// Undo, or a send that did not go: the conversation is as before.
+    private func removeSentEcho(_ echo: Message?) {
+        guard let echo,
+              (try? db.write({ try SentEcho.remove($0, echo) })) == true else { return }
+        showLocalThreadChange([echo.threadId])
+    }
+
+    /// Swap `echo` for the message Gmail stored, in one transaction. When
+    /// it cannot be read, the echo goes and the sync brings the message.
+    private func adoptSentMessage(_ sent: GMessageList.Ref?, accountId: String,
+                                  replacingEcho echo: Message) async {
+        // Quitting: the next launch drops the echo, the sync brings the message.
+        guard let sent, !isShuttingDown,
+              let g = try? await client(for: accountId).getMessage(id: sent.id, format: "full")
+        else { return removeSentEcho(echo) }
+        let (parsed, atts) = MessageParser.parse(g, accountId: accountId)
+        guard let touched = try? await db.write({ db in
+            try SyncEngine.replaceLocalDraft(
+                db, replacing: echo, with: .init(message: parsed, attachments: atts))
+        }) else { return removeSentEcho(echo) }
+        showLocalThreadChange(touched)
+    }
+
+    /// Echoes a quit or a crash left behind (`SentEcho.removeAll`).
+    func removeLeftoverSentEchoes() {
+        guard let touched = try? db.write({ try SentEcho.removeAll($0) }),
+              !touched.isEmpty else { return }
+        showLocalThreadChange(touched)
+    }
+
+    /// Repaint the reading pane and the list rows of conversations whose
+    /// message rows were just written here, not by a sync.
+    private func showLocalThreadChange(_ touched: Set<String>) {
+        applyThreadContentChange(.threads(touched))
+        Task {
+            for threadId in touched { await threadDetailRepository.drop(threadId: threadId) }
+        }
+        refreshListRows(forDraftThreads: touched)
     }
 
     /// Patch the loaded list after an autosave swap without a full reload,
