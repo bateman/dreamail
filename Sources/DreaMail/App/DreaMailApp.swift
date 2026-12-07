@@ -153,6 +153,10 @@ struct DreaMailApp: App {
                 [errSecSuccess, errSecItemNotFound].contains(Keychain.deleteReportingStatus($0))
             }
         }
+        // The price editor is gone (DEC-166): drop its stored overrides.
+        UserDefaults.standard.removeObject(forKey: LLMTokens.retiredPricesKey)
+        // "Use Ollama" gets its first value: on if Ollama answers (DEC-167).
+        Task { await Ollama.decideEnabledIfNeeded() }
     }
 
     private var hasMessageSelection: Bool {
