@@ -383,6 +383,7 @@ struct AccountsSettings: View {
 
     var body: some View {
         PaneScaffold(title: "Accounts") {
+            ScrollViewReader { proxy in
             Form {
                 ForEach(store.accounts) { account in
                     Section {
@@ -440,6 +441,7 @@ struct AccountsSettings: View {
                                 .disabled(store.connectingAccount)
                             }
                         }
+                        AccountIdentitySettings(account: account)
                         SyncWindowPicker(accountId: account.id)
                         mailNotificationsPicker(account)
                         notificationToggle(account)
@@ -467,6 +469,7 @@ struct AccountsSettings: View {
                         Text("Settings in this box apply to \(account.id) only.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    .id(account.id)
                 }
                 Section {
                     if store.connectingAccount {
@@ -493,6 +496,9 @@ struct AccountsSettings: View {
                 }
             }
             .formStyle(.grouped)
+            .onAppear { scrollToFocusedAccount(proxy) }
+            .onChange(of: store.settingsAccountFocus) { scrollToFocusedAccount(proxy) }
+            }
             .confirmationDialog(
                 "Remove account?",
                 isPresented: confirmingAccountRemoval,
@@ -508,6 +514,13 @@ struct AccountsSettings: View {
                     aiFeaturesEnabled: AIFeatures.isEnabled))
             }
         }
+    }
+
+    /// "Account Settings…" in the rail: bring that account's box into view.
+    private func scrollToFocusedAccount(_ proxy: ScrollViewProxy) {
+        guard let id = store.settingsAccountFocus else { return }
+        store.settingsAccountFocus = nil
+        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
     }
 
     /// On by default. Off closes the Promotions and Social views for this

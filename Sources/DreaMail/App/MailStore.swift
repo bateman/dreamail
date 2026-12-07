@@ -614,7 +614,6 @@ final class MailStore {
     var reactionSearch: String?
     var undoAction: UndoAction? { UndoToast.visible(mailbox: triageUndo, send: sendWindow?.undo) }
     var editingView: SavedView?
-    var editingAccountLabels = false
     var showLabelOrganizer = false
     /// The sidebar label menu's dialogs (`LabelMenuPresentation`).
     var labelMenu = LabelMenuState()
@@ -1078,6 +1077,8 @@ final class MailStore {
     /// removed account's address is not left behind; an id that is no
     /// longer an account falls back to the first one.
     var settingsFiltersAccount: String?
+    /// The account whose box Settings → Accounts scrolls to when it opens ("Account Settings…" in the rail).
+    var settingsAccountFocus: String?
     private var filterLoadRefCounts: [String: Int] = [:]
     /// In-flight filter fetches; concurrent callers await the same task.
     /// Token lets a finishing load clear its slot without clobbering a newer one.

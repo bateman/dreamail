@@ -1,7 +1,7 @@
 import Foundation
 
 /// The colored ring around an account's avatar: the account's label color
-/// (the one chosen in "Edit Account Labels…", or the default that follows
+/// (the one chosen in Settings → Accounts, or the default that follows
 /// the avatar's hue), drawn as a thin ring with a gap of the background
 /// between it and the photo or initial disc, like a presence ring. A thin
 /// neutral outer hairline is added when the color is too close to the
@@ -13,7 +13,7 @@ struct AccountRingStyle: Equatable, Sendable {
     enum Surface: Sendable, CaseIterable {
         /// The account rail left of the sidebar (`AccountRailPalette`).
         case rail
-        /// A grouped form: Settings → Accounts and "Edit Account Labels…".
+        /// A grouped form: Settings → Accounts.
         case groupedForm
     }
 

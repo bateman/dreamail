@@ -20,7 +20,7 @@ struct AccountRail: View {
         AccountRail.showAddAccountDefault
 
     @Environment(MailStore.self) var store
-    private var bound: Bindable<MailStore> { Bindable(store) }
+    @Environment(\.openSettings) private var openSettings
     /// Id of the account being dragged, for the live reorder.
     @State private var draggingAccountId: String?
 
@@ -57,9 +57,6 @@ struct AccountRail: View {
         .onDrop(of: [.text], isTargeted: nil) { _ in
             draggingAccountId = nil
             return true
-        }
-        .sheet(isPresented: bound.editingAccountLabels) {
-            AccountLabelsEditor()
         }
     }
 
@@ -142,7 +139,11 @@ struct AccountRail: View {
                 Button("Reauthorize…") { store.addAccount(reauthorizing: account.id) }
                     .disabled(store.connectingAccount)
             }
-            Button("Edit Account Labels…") { store.editingAccountLabels = true }
+            Button("Account Settings…") {
+                UserDefaults.standard.set(SettingsView.Pane.accounts.rawValue, forKey: "settingsPane")
+                store.settingsAccountFocus = account.id
+                openSettings()
+            }
             if store.connectingAccount {
                 Button("Cancel Connecting") { store.cancelAccountSignIn() }
             } else {
