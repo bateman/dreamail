@@ -2436,6 +2436,7 @@ struct ComposeRequest: Identifiable {
         DiagnosticLog.maintainAtLaunch()
         // Earlier builds kept invite answers in plain-text UserDefaults.
         CalendarRSVPStore.purgeLegacyDefaults()
+        removeLeftoverSentEchoes()
         reloadScheduledSends()
         // Before the Outbox is listed and before polling can upload it.
         recoverDraftCopies()
@@ -5790,6 +5791,8 @@ struct ComposeRequest: Identifiable {
     /// patches the in-memory list row so the paperclip appears without a
     /// full list reload.
     private func refetchMessageFull(_ message: Message) async -> (message: Message, attachments: [AttachmentRow])? {
+        // A reply in its undo window is not on Gmail yet.
+        guard !SentEcho.isEcho(message) else { return nil }
         do {
             let g = try await client(for: message.accountId)
                 .getMessage(id: message.gmailId, format: "full")
