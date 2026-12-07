@@ -1193,12 +1193,14 @@ actor GmailClient {
 
     /// Sends an RFC 2822 message. Pass threadId to reply within a thread.
     /// Empty / whitespace thread ids are omitted (Gmail 404s on `""`).
-    func send(raw: Data, threadId: String? = nil) async throws {
+    /// Returns the stored message's reference (id and thread).
+    @discardableResult
+    func send(raw: Data, threadId: String? = nil) async throws -> GMessageList.Ref {
         var body: [String: Any] = ["raw": raw.base64URLEncoded()]
         if let threadId, !threadId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["threadId"] = threadId
         }
-        let _: GMessage = try await request("POST", "/messages/send", jsonBody: body)
+        return try await request("POST", "/messages/send", jsonBody: body)
     }
 
     /// Saves an RFC 2822 message as a Gmail draft. Returns the draft id and
