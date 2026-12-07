@@ -2266,12 +2266,12 @@ actor SyncEngine {
         let trashDraft = trashDraftFlags(messages: every)
         // A live conversation is shown and counted without its trashed
         // messages (`TrashedMessages`); only the label union keeps them.
-        let live = TrashedMessages.shown(every, threadInTrash: trashDraft.inTrash)
-        // Emoji reactions are not messages of the conversation (DEC-133):
-        // they change neither its snippet, date, count, read state nor
-        // place; only the label union below keeps theirs.
-        let messages = EmailReaction.split(live).shown
-        guard let newest = messages.first else { return nil }
+        let messages = TrashedMessages.shown(every, threadInTrash: trashDraft.inTrash)
+        // A reaction counts like a reply for the conversation's place, read
+        // state, date and snippet, as in Gmail (DEC-165), but is not one of
+        // its messages (DEC-133): subject, participants and count skip it.
+        let shown = EmailReaction.split(messages).shown
+        guard !shown.isEmpty, let newest = messages.first else { return nil }
         let unionLabels = Set(every.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         let allLabels = Set(messages.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         // Primary vs Promotions/Social tabs: newest INBOX-bearing message wins.
@@ -2283,7 +2283,7 @@ actor SyncEngine {
         // Participants in chronological order, deduped, own account as "me".
         var seen = Set<String>()
         var participants: [String] = []
-        for m in messages.reversed() {
+        for m in shown.reversed() {
             let sender = MessageParser.emailAddress(m.fromHeader)
             let name = sender == accountId ? "me" : MessageParser.displayName(fromHeader: m.fromHeader)
             let short = name.split(separator: " ").first.map(String.init) ?? name
@@ -2294,7 +2294,7 @@ actor SyncEngine {
             id: threadKey,
             accountId: accountId,
             gmailThreadId: gmailThreadId,
-            subject: messages.last?.subject.isEmpty == false ? messages.last!.subject : newest.subject,
+            subject: shown.last?.subject.isEmpty == false ? shown.last!.subject : shown[0].subject,
             snippet: newest.snippet,
             fromDisplay: MessageParser.displayName(fromHeader: newest.fromHeader),
             // Newest any message — Sent/Drafts/search/row timestamps need this.
@@ -2309,8 +2309,8 @@ actor SyncEngine {
             snoozeUntil: preservedSnoozeUntil(
                 existing: existing, messages: messages, accountId: accountId),
             participants: participants.joined(separator: " .. "),
-            messageCount: messages.count,
-            hasAttachment: messages.contains { $0.hasAttachment },
+            messageCount: shown.count,
+            hasAttachment: shown.contains { $0.hasAttachment },
             reminderAt: existing?.reminderAt,
             reminderSetAt: existing?.reminderSetAt,
             inSent: allLabels.contains("SENT"),
@@ -2459,6 +2459,19 @@ actor SyncEngine {
         let from = MessageParser.emailAddress(m.fromHeader).lowercased()
         if from == accountEmail && !labs.contains("INBOX") { return true }
         return false
+    }
+
+    /// Re-derives the cached threads holding an emoji reaction, once, so
+    /// those derived before DEC-165 take the reaction's place and state.
+    /// Not those with a queued edit: their message rows predate it.
+    func rederiveReactionThreads() async throws {
+        let keys = try await db.read { [accountId] db in
+            Set(try String.fetchAll(db, sql: """
+                SELECT DISTINCT threadId FROM message WHERE accountId = ? AND reactionEmoji IS NOT NULL
+                AND threadId NOT IN (SELECT ? || ':' || gmailThreadId FROM pendingThreadOp WHERE accountId = ?)
+                """, arguments: [accountId, accountId, accountId]))
+        }
+        try await deriveThreads(for: keys)
     }
 
     /// Recomputes every thread row for this account from scratch (used by

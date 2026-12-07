@@ -604,8 +604,9 @@ enum DemoSeed {
 
         // Emoji reactions to the t7 introduction (DEC-133): Sarah and the
         // user with 🎉, Sarah with 👍 too. Shown under Marcus's message,
-        // never as messages, and they leave the row as it was (read, one
-        // message). Added last so the ids above stay as they were.
+        // never as messages; the row takes the newest one's date and
+        // snippet, as a reply (DEC-165), and still counts one message.
+        // Added last so the ids above stay as they were.
         if let intro = out.first(where: { $0.threadId == "\(account):t7" }) {
             let reactions: [(from: String, emoji: String, hoursAgo: Double, sent: Bool)] = [
                 ("Sarah Chen <sarah@northwind.example>", "🎉", 25.5, false),
@@ -639,6 +640,22 @@ enum DemoSeed {
                     : "Let's go through the new inbox layout together.\n\nSam",
                 hoursAgo: update ? 108 : 110, unread: false, attachment: true)
         }
+
+        // A message the user sent, then Riley's reaction to it (DEC-165): the
+        // reaction brings the conversation to the Inbox, as a reply does.
+        // The oldest in the Inbox and read, so the rows above keep their
+        // places and the unread counts stay as they were.
+        add("t16", from: "Alex Rivera <\(account)>", subject: "Offsite venue booked",
+            snippet: "The venue is booked for the 14th: the lake house, with room for all twelve of us.",
+            body: "Hi Riley,\n\nThe venue is booked for the 14th: the lake house, with room for all twelve of us.\n\nAlex",
+            hoursAgo: 130, unread: false, to: "Riley Moreno <riley@example.com>", sent: true)
+        let booked = out[out.count - 1]
+        add("t16", from: "Riley Moreno <riley@example.com>", subject: "Re: Offsite venue booked",
+            snippet: "🎉 Riley Moreno reacted via Gmail",
+            body: EmailReaction.fallbackText(emoji: "🎉", senderName: "Riley Moreno"),
+            hoursAgo: 120, unread: false)
+        out[out.count - 1].reactionEmoji = "🎉"
+        out[out.count - 1].reactionTo = booked.messageIdHeader
 
         return out
     }
