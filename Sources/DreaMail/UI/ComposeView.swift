@@ -1242,6 +1242,8 @@ struct ComposeView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            draftStatusLabel
+                .layoutPriority(1)
             Spacer(minLength: 8)
             // Side by side: the source conversation fills the left half while
             // the draft takes the right (⇧⌘↩). Needs a reply/forward parent.
@@ -1335,12 +1337,11 @@ struct ComposeView: View {
 
     @ViewBuilder
     private var draftStatusLabel: some View {
-        // Always reserve the longest status width so idle → "Draft saved"
-        // does not insert space into the footer (that reflow grew the card
-        // chrome slightly and used to wrap "Snippets"). Hidden sizer keeps
-        // layout; painted text is trailing-aligned so it sits next to trash
-        // (which stays glued to Send — see right-cluster order).
-        ZStack(alignment: .trailing) {
+        // Lives in the header after the title, where it frees the footer's
+        // width for the tools. Always reserves the longest status width so
+        // idle → "Draft saved" never moves the title or the buttons; the
+        // title truncates first (the label has the layout priority).
+        ZStack(alignment: .leading) {
             Text(ComposeDraftStatusLayout.widthSizerLabel)
                 .font(.system(size: ComposeDraftStatusLayout.fontSize))
                 .lineLimit(1)
@@ -1838,11 +1839,6 @@ struct ComposeView: View {
                     if PGPFeatures.isEnabled && (signKey != nil || encryptOn) {
                         encryptButton
                     }
-
-                    // Draft status — dismiss is the header ✕
-                    // (and Esc). Slot always sized; paint only after typing.
-                    draftStatusLabel
-                        .padding(.horizontal, 4)
 
                     Button {
                         // Discard: delete the live autosave chain (not only editDraft).
