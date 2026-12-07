@@ -387,7 +387,6 @@ struct AccountsSettings: View {
             Form {
                 ForEach(store.accounts) { account in
                     Section {
-                        AccountIdentitySettings(account: account)
                         HStack {
                             AccountAvatarView(
                                 name: AccountLabelColor.title(account),
@@ -442,6 +441,7 @@ struct AccountsSettings: View {
                                 .disabled(store.connectingAccount)
                             }
                         }
+                        AccountIdentitySettings(account: account)
                         SyncWindowPicker(accountId: account.id)
                         mailNotificationsPicker(account)
                         notificationToggle(account)
