@@ -1,11 +1,10 @@
 import AppKit
 import XCTest
 
-/// The View menu names each panel with a fixed title, ⌥⌘P toggles Contacts,
-/// and Ask AI sits in its own circle left of Calendar's. Calendar and Ask AI
+/// The View menu names each panel with a fixed title and ⌥⌘P toggles Contacts. Calendar and Ask AI
 /// exist only in a build with their switch on (CI's smoke shards have both
 /// off): each is asserted present when its switch is on and absent when off.
-/// ⌥⌘M itself runs with the AI switch on, in AISwitch/AskAIPanelUITests.
+/// ⌥⌘M and Ask AI's place run with the AI switch on, in AISwitch/AskAIPanelUITests.
 final class PanelShortcutsUITests: XCTestCase {
     /// The app's Info.plist, read from the build products next to this
     /// bundle: the same keys `AIFeatures` and `CalendarFeatures` read.
@@ -65,17 +64,5 @@ final class PanelShortcutsUITests: XCTestCase {
         a.lifetime = .keepAlways
         add(a)
         app.typeKey(.escape, modifierFlags: [])
-    }
-
-    func testAskAIButtonIsLeftOfCalendar() throws {
-        guard try built("DreaMailCalendar"), try built("DreaMailAIFeatures") else {
-            throw XCTSkip("needs a build with both the Calendar and the AI switch on")
-        }
-        let app = launch()
-        let ask = app.buttons["askAIButton"].firstMatch
-        let cal = app.buttons["calendarPanelButton"].firstMatch
-        XCTAssertTrue(ask.appears(timeout: 10) && cal.appears(timeout: 5))
-        XCTAssertLessThan(ask.frame.maxX, cal.frame.minX + 1, "Ask AI is left of Calendar")
-        XCTAssertEqual(ask.frame.midY, cal.frame.midY, accuracy: 2)
     }
 }
