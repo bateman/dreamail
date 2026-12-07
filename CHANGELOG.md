@@ -7,6 +7,81 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
+- **Chat: minimize, emoticons and the emoji picker, as Gmail Chat.** A "–"
+  button in the Chat panel's header collapses it to a bar with the
+  conversation's name and the unread badge; a click on the bar (or on the
+  rail's Chat button) brings it back as it was, half-typed draft and scroll
+  position included. Text emoticons become emoji once the word ends or on
+  sending (":)" → 🙂, ":(" → 🙁, ":D" → 😀, ";)" → 😉, ":P" → 😛, ":O" → 😮,
+  "<3" → ❤️, ":'(" → 😢, "XD" → 😆), never inside a word, a link or code;
+  one ⌘Z gives the typed text back. The composer's emoji button opens the
+  same compact picker as reactions (search and categories) and inserts at the
+  caret; the system Character Viewer stays in Edit → Emoji & Symbols.
+- **Chat: a conversation on screen is marked read.** Opening the panel onto
+  the conversation left open, restoring it from the bar, a message arriving
+  while it is shown, or the app coming back to the front now marks it read
+  (and clears the rail's badge), as Gmail does; before, only picking it from
+  the list did. Never while the panel is closed or minimized, or the app is
+  in the background.
+
+- **Signature in dark appearance.** The signature in a new message, and its
+  preview in Settings → Signatures, no longer sit on a white box in dark
+  appearance: they show on the surface behind them, in the body's text and
+  link colours, as Gmail does. In dark, text is light and links blue, as in
+  the reading pane; in light the signature's own colours show. The message
+  that is sent is unchanged.
+
+- **Compose toolbar as in Gmail.** The bottom bar icons of a new message use the
+  normal label colour (they looked disabled), show a round grey background and
+  the hand cursor under the pointer, and keep their tooltips. Buttons that do
+  not fit in a narrow card (the last one, Quote, was cut off) go into a "…"
+  "More options" menu. Settings → Appearance → Compose toolbar: drag a row by
+  its handle (or use VoiceOver's Move up / Move down) to reorder the buttons;
+  the toolbar follows, and "Reset toolbar order" restores the default. The draft
+  status ("Draft saved") moves from the footer to the header, after the title, so
+  all buttons fit the default card.
+
+- **A reaction brings the conversation back, as in Gmail.** When someone
+  reacts with an emoji to your message, the conversation comes back to the
+  Inbox, unread, at the top by the reaction's date, with the reaction as
+  its preview, and notifies like new mail. The reaction still shows as a
+  chip under the message. Your own reactions do not move a conversation to
+  the Inbox.
+
+- **Account label, "Send as" name and color live in Settings → Accounts.**
+  They sit at the top of each account's box and apply at once (the text
+  on Return or when the field loses focus). Right-clicking an account in
+  the rail now offers "Account Settings…", which opens that box; the
+  separate "Edit Account Labels…" sheet is gone.
+
+- **Google Contacts says why it is empty.** When a contacts sync fails,
+  Settings → Accounts and the empty Contacts panel now show the reason in
+  plain words (for example, the People API is not enabled in the Google
+  Cloud project, or Contacts access needs to be allowed again) instead of
+  "Connected" and "No contacts". The panel shows "Syncing contacts…"
+  during the first sync, a failure of saved contacts no longer stops
+  "Other contacts", and failures go to the diagnostics log without
+  addresses, names or server text.
+
+- **API keys straight from Settings → AI.** The Subscriptions section is
+  gone: "Sign in with Claude", "ChatGPT" and "Grok" borrowed other apps'
+  sign-ins, and Anthropic serves subscription access only to its own apps,
+  so every call failed with HTTP 429. Settings → AI → API keys now has one
+  key field per provider (Anthropic, OpenAI, Google Gemini, xAI,
+  OpenRouter), with a link to its key page; Save checks the key, keeps it
+  in the Keychain and loads the models. OpenRouter can still create a key
+  for DreaMail when you sign in. A provider connected through a removed
+  sign-in keeps its task choices and asks for an API key. Tasks you never
+  assigned now use the provider you added a key for (triage on its fastest
+  model) instead of Ollama, and provider errors such as a rate limit read
+  as a plain sentence.
+
+- **UI test of the More menu no longer flakes on CI.** When the accessibility
+  tree does not list the open menu, the test checks its icons and title
+  column from a screenshot instead (test-only change).
+
 ## [0.8.0] - 2026-12-06
 
 - **Contacts' faces.** With Google Contacts connected, a contact's Google
