@@ -94,10 +94,12 @@ enum ComposePlacement {
     /// Floating card height clamped to the host so the Send footer stays on-screen.
     /// Unmeasured / tall hosts keep `preferredFloatingCardHeight`; short hosts
     /// shrink to host − bottom pad − top gutter, never below `minFloatingCardHeight`.
-    static func effectiveFloatingCardHeight(hostHeight: CGFloat) -> CGFloat {
-        guard hostHeight > 1 else { return preferredFloatingCardHeight }
+    static func effectiveFloatingCardHeight(
+        hostHeight: CGFloat, preferred: CGFloat = preferredFloatingCardHeight
+    ) -> CGFloat {
+        guard hostHeight > 1 else { return preferred }
         let available = hostHeight - floatingBottomPadding - floatingTopGutter
-        return min(preferredFloatingCardHeight,
+        return min(preferred,
                    max(minFloatingCardHeight, available))
     }
 
