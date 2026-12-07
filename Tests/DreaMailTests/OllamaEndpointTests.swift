@@ -3,17 +3,37 @@ import XCTest
 final class OllamaEndpointTests: XCTestCase {
     private var savedURL: String!
     private var savedAllow: Bool!
+    private var savedEnabled: Any?
 
     override func setUp() {
         super.setUp()
         savedURL = Ollama.baseURL
         savedAllow = Ollama.allowRemoteEndpoint
+        savedEnabled = UserDefaults.standard.object(forKey: Ollama.enabledKey)
+        Ollama.setEnabled(true)
     }
 
     override func tearDown() {
         Ollama.baseURL = savedURL
         Ollama.allowRemoteEndpoint = savedAllow
+        UserDefaults.standard.set(savedEnabled, forKey: Ollama.enabledKey)
         super.tearDown()
+    }
+
+    /// "Use Ollama" off: no request may reach the Ollama URL (DEC-167).
+    func testSwitchedOffRefusesEveryRequest() async {
+        Ollama.baseURL = "http://127.0.0.1:11434"
+        Ollama.setEnabled(false)
+        let url = URL(string: "\(Ollama.baseURL)/api/chat")!
+        XCTAssertThrowsError(try Ollama.validateEndpoint(url)) { error in
+            XCTAssertEqual(error as? Ollama.OllamaError, .switchedOff)
+        }
+        do {
+            _ = try await Ollama.installedModels()
+            XCTFail("listed models with Ollama off")
+        } catch {
+            XCTAssertEqual(error as? Ollama.OllamaError, .switchedOff)
+        }
     }
 
     func testLoopbackAlwaysAllowed() throws {
@@ -69,7 +89,8 @@ final class OllamaEndpointTests: XCTestCase {
 extension Ollama.OllamaError: Equatable {
     public static func == (lhs: Ollama.OllamaError, rhs: Ollama.OllamaError) -> Bool {
         switch (lhs, rhs) {
-        case (.insecureEndpoint, .insecureEndpoint),
+        case (.switchedOff, .switchedOff),
+             (.insecureEndpoint, .insecureEndpoint),
              (.remoteNotAllowed, .remoteNotAllowed):
             return true
         case (.modelNotInstalled(let lhsModel), .modelNotInstalled(let rhsModel)):

@@ -2,6 +2,43 @@ import Foundation
 
 /// Settings for the built-in local Ollama provider.
 enum Ollama {
+    /// "Use Ollama (local models)" in Settings → AI (DEC-167). Off: no
+    /// request reaches the Ollama URL and the built-in row is not listed.
+    static let enabledKey = "ollama.enabled"
+
+    /// The stored switch. Until the first check stores it, on only when a
+    /// task is already assigned to Ollama, so an existing setup keeps working.
+    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        (defaults.object(forKey: enabledKey) as? Bool)
+            ?? LLMProviderStore.hasOllamaAssignment(from: defaults)
+    }
+
+    static func setEnabled(_ on: Bool, _ defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: enabledKey)
+    }
+
+    /// The first check, run once: on when a task is already on Ollama or
+    /// Ollama answers /api/tags, off otherwise. With the build's AI features
+    /// off nothing is sent, so nothing is decided either.
+    static func decideEnabledIfNeeded(
+        _ defaults: UserDefaults = .standard,
+        probe: () async throws -> Void = { _ = try await fetchInstalledModels() }
+    ) async {
+        guard defaults.object(forKey: enabledKey) == nil else { return }
+        if LLMProviderStore.hasOllamaAssignment(from: defaults) {
+            setEnabled(true, defaults)
+            return
+        }
+        do {
+            try await probe()
+            setEnabled(true, defaults)
+        } catch LLMClientError.aiDisabled {
+            return
+        } catch {
+            setEnabled(false, defaults)
+        }
+    }
+
     static var baseURL: String {
         get { UserDefaults.standard.string(forKey: "ollama.url") ?? "http://127.0.0.1:11434" }
         set { UserDefaults.standard.set(newValue, forKey: "ollama.url") }
@@ -117,11 +154,14 @@ enum Ollama {
     }
 
     enum OllamaError: LocalizedError {
+        case switchedOff
         case insecureEndpoint
         case remoteNotAllowed
         case modelNotInstalled(String)
         var errorDescription: String? {
             switch self {
+            case .switchedOff:
+                return "Ollama is off. Turn on “Use Ollama (local models)” in Settings → AI."
             case .modelNotInstalled(let model):
                 return "Ollama does not have the model “\(model)”. Run “ollama pull \(model)”, or set the Model in Settings → AI to a name that “ollama list” shows."
             case .insecureEndpoint:
@@ -141,9 +181,16 @@ enum Ollama {
 
     /// All models installed in the local Ollama (GET /api/tags).
     static func installedModels() async throws -> [String] {
+        guard isEnabled() else { throw OllamaError.switchedOff }
+        return try await fetchInstalledModels()
+    }
+
+    /// /api/tags with the address rules only: the first check calls it
+    /// before the switch exists.
+    private static func fetchInstalledModels() async throws -> [String] {
         let base = LLMEndpoint.trimmedBase(baseURL)
         guard let url = URL(string: "\(base)/api/tags") else { return [] }
-        try validateEndpoint(url)
+        try validateAddress(url)
         var request = URLRequest(url: url)
         request.timeoutInterval = 5
         let (data, _) = try await send(request)
@@ -206,12 +253,18 @@ enum Ollama {
         }
     }
 
-    /// Shared endpoint guard: loopback OK; remote must be HTTPS *and*
-    /// explicitly opted in.
+    /// Shared endpoint guard for every Ollama request (chat, listing,
+    /// capabilities, unload): the switch must be on, then `validateAddress`.
+    static func validateEndpoint(_ url: URL) throws {
+        guard isEnabled() else { throw OllamaError.switchedOff }
+        try validateAddress(url)
+    }
+
+    /// Loopback OK; remote must be HTTPS *and* explicitly opted in.
     /// `isLoopback` reads the global `Ollama.baseURL`, so this assumes the
     /// built-in row is the only Ollama provider; a second Ollama-kind row
     /// would need a URL-argument-based check.
-    static func validateEndpoint(_ url: URL) throws {
+    static func validateAddress(_ url: URL) throws {
         if isLoopback { return }
         if url.scheme?.lowercased() != "https" { throw OllamaError.insecureEndpoint }
         if !allowRemoteEndpoint { throw OllamaError.remoteNotAllowed }

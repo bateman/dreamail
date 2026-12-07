@@ -44,8 +44,9 @@ extension MailStore {
         // Auto-sort is silent. A cloud triage model would upload every new
         // snippet; skip unless the assigned provider stays on this Mac or
         // on the LAN (RFC1918 / link-local Ollama).
-        let resolved = LLMTaskRunner.resolve(.triage)
-        if AITriage.shouldSkipSilentAutoSort(config: resolved?.config, model: resolved?.model) {
+        // No model at all (Ollama off, no API key): nothing to sort with.
+        guard let resolved = LLMTaskRunner.resolve(.triage) else { return }
+        if AITriage.shouldSkipSilentAutoSort(config: resolved.config, model: resolved.model) {
             return
         }
         if AITriage.isFailurePauseActive(pausedUntil: autoClassifyPausedUntil) {

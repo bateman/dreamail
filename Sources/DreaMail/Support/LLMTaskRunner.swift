@@ -13,6 +13,8 @@ enum LLMTaskRunner {
         let assignment = LLMProviderStore.assignment(for: task)
         let providers = LLMProviderStore.load()
         guard let config = providers.first(where: { $0.id == assignment.providerID }) else {
+            // Never Ollama while its switch is off (DEC-167).
+            guard Ollama.isEnabled() else { return nil }
             let fallback = LLMProviderStore.builtInOllama()
             return Resolved(config: fallback, model: fallback.defaultModel)
         }
@@ -75,9 +77,7 @@ enum LLMTaskRunner {
         }
         if DemoLLM.isActive() { return DemoLLM.stream(task: task, prompt: prompt) }
         guard let resolved = resolved ?? resolve(task) else {
-            return AsyncThrowingStream { continuation in
-                continuation.finish()
-            }
+            return AsyncThrowingStream { $0.finish(throwing: LLMClientError.missingCredential) }
         }
 
         return AsyncThrowingStream { continuation in
