@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/compose-body-room` | — | Unito (livello basso): più spazio al testo nella finestra di scrittura: Polish accanto al pulsante "…", scheda più alta (580 pt fluttuante, 540 pt incorporata, finestra principale 720 pt), firma senza cornice. L'HTML inviato non cambia. |
+| — | `fix/compose-body-room` | — | Unito (livello basso): più spazio al testo nella finestra di scrittura: Polish accanto al pulsante "…", scheda più alta (580 pt fluttuante, 540 pt incorporata; la finestra principale resta a 640 pt, dove la scheda fluttuante si riduce all'altezza disponibile), firma senza cornice. L'HTML inviato non cambia. |
 
 ## docs/piano-sviluppo.md: Prove
 
@@ -12,5 +12,5 @@
 
 - **More room to write.** In the compose window Polish now sits on the same
   row as the "…" quote button, the signature shows as plain text without a
-  frame, and the card is taller (580 pt floating, 540 pt inline; the main
-  window opens at 720 pt). The message that is sent does not change.
+  frame, and the card is taller (580 pt floating, 540 pt inline; in a short
+  window the floating card fits the room there is). The message that is sent does not change.
