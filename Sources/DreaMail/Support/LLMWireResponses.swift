@@ -18,20 +18,9 @@ enum OpenAIResponses {
             || name == "gpt-6-luna" || name.hasPrefix("gpt-6-luna-")
     }
 
-    /// Codex ChatGPT sign-in. Its token cannot call `api.openai.com`.
-    static let codexResponsesURL = "https://chatgpt.com/backend-api/codex/responses"
-
-    static func isChatGPTSubscription(_ config: LLMProviderConfig) -> Bool {
-        if case .oauth(.chatGPT) = config.authMode { return true }
-        return false
-    }
-
     /// True when this request must go to the Responses API.
-    /// A ChatGPT subscription uses the Codex backend, not `api.openai.com`.
     static func usesResponses(host: String?, model: String,
-                              hasTools: Bool, thinking: LLMThinking,
-                              chatGPTSubscription: Bool = false) -> Bool {
-        if chatGPTSubscription { return true }
+                              hasTools: Bool, thinking: LLMThinking) -> Bool {
         guard hasTools, host == "api.openai.com" else { return false }
         if isGPT61Sol(model) { return true }
         return isGPT6SolOrLuna(model) && thinking != .off
@@ -47,32 +36,6 @@ enum OpenAIResponses {
             copy.thinkingBlocks.removeAll { $0.responsesItemJSON != nil }
             return copy
         }
-    }
-
-    static func endpoint(baseURL: String, chatGPTSubscription: Bool) -> String {
-        chatGPTSubscription
-            ? codexResponsesURL
-            : LLMEndpoint.responsesPath(base: baseURL)
-    }
-
-    /// `chatgpt_account_id` from a ChatGPT access token. The value is not logged.
-    static func chatGPTAccountID(in accessToken: String) -> String? {
-        let parts = accessToken.split(separator: ".")
-        guard parts.count >= 2 else { return nil }
-        var payload = String(parts[1])
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        let remainder = payload.count % 4
-        if remainder != 0 { payload += String(repeating: "=", count: 4 - remainder) }
-        guard let data = Data(base64Encoded: payload),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        if let auth = object["https://api.openai.com/auth"] as? [String: Any],
-           let id = auth["chatgpt_account_id"] as? String, !id.isEmpty {
-            return id
-        }
-        if let id = object["chatgpt_account_id"] as? String, !id.isEmpty { return id }
-        return nil
     }
 
     /// Effort sent as `reasoning.effort`. GPT-6.1 Sol rejects `none`, so Off
@@ -91,8 +54,7 @@ enum OpenAIResponses {
     static func requestBody(model: String, messages: [LLMMessage],
                             tools: [LLMToolSpec],
                             thinking: LLMThinking = .modelDefault,
-                            toolChoiceNone: Bool = false,
-                            codexBackend: Bool = false) throws -> Data {
+                            toolChoiceNone: Bool = false) throws -> Data {
         var instructions: [String] = []
         var input: [[String: Any]] = []
         // Reasoning items are bound to the provider that made them. Replay
@@ -140,7 +102,7 @@ enum OpenAIResponses {
             "input": input,
             "stream": true,
         ]
-        if codexBackend || !instructions.isEmpty {
+        if !instructions.isEmpty {
             body["instructions"] = instructions.joined(separator: "\n\n")
         }
         if !tools.isEmpty {

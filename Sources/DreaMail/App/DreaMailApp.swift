@@ -145,6 +145,14 @@ struct DreaMailApp: App {
         // must become an explicit `ask` before a card can fall back to the
         // `.always` default.
         RemoteImagePolicy.migrateIfNeeded()
+        // Before any model call: removed subscription sign-ins lose their
+        // tokens and become API-key rows (DEC-162). Not in demo or UI-test
+        // runs: they share the Debug app's defaults but not its Keychain.
+        if OAuthConfig.usesKeychain(environment: ProcessInfo.processInfo.environment) {
+            LLMProviderStore.retireRemovedSignIns {
+                [errSecSuccess, errSecItemNotFound].contains(Keychain.deleteReportingStatus($0))
+            }
+        }
     }
 
     private var hasMessageSelection: Bool {

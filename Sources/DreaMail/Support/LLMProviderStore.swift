@@ -63,27 +63,33 @@ enum LLMProviderStore {
         }
     }
 
-    struct SubscriptionPreset {
+    struct HostedPreset {
         let label: String
         let kind: LLMProviderKind
         let baseURL: String
-        /// Shown if the provider's /models endpoint rejects subscription
-        /// tokens; sign-in must not fail just because listing did.
+        /// Where the vendor hands out API keys (Settings → AI → API keys).
+        let keyPage: String
+        /// Shown if the provider's /models endpoint fails; saving a key
+        /// must not fail just because listing did.
         let fallbackModels: [String]
     }
 
-    /// One-click subscription sign-in targets (Settings → AI → Subscriptions).
-    static func subscriptionPreset(for vendor: LLMOAuthVendor) -> SubscriptionPreset {
+    /// The vendors with an API key row in Settings → AI, in display order.
+    static let hostedVendors: [LLMOAuthVendor] = [.claude, .chatGPT, .gemini, .grok, .openRouter]
+
+    static func hostedPreset(for vendor: LLMOAuthVendor) -> HostedPreset {
         switch vendor {
         case .claude:
-            return SubscriptionPreset(
-                label: "Claude", kind: .anthropic,
+            return HostedPreset(
+                label: "Anthropic", kind: .anthropic,
                 baseURL: "https://api.anthropic.com",
+                keyPage: "https://console.anthropic.com/settings/keys",
                 fallbackModels: ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"])
         case .chatGPT:
-            return SubscriptionPreset(
-                label: "ChatGPT", kind: .openAICompatible,
+            return HostedPreset(
+                label: "OpenAI", kind: .openAICompatible,
                 baseURL: "https://api.openai.com/v1",
+                keyPage: "https://platform.openai.com/api-keys",
                 fallbackModels: [
                     "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna",
                     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
@@ -91,17 +97,19 @@ enum LLMProviderStore {
                     "gpt-5", "gpt-5-mini",
                 ])
         case .grok:
-            return SubscriptionPreset(
-                label: "Grok", kind: .openAICompatible,
+            return HostedPreset(
+                label: "xAI", kind: .openAICompatible,
                 baseURL: "https://api.x.ai/v1",
+                keyPage: "https://console.x.ai",
                 fallbackModels: [
                     "grok-4.6",
                     "grok-4.1-fast",
                 ])
         case .gemini:
-            return SubscriptionPreset(
+            return HostedPreset(
                 label: "Google Gemini", kind: .openAICompatible,
                 baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+                keyPage: "https://aistudio.google.com/apikey",
                 fallbackModels: [
                     "gemini-3.7-flash",
                     "gemini-3.6-flash",
@@ -112,9 +120,10 @@ enum LLMProviderStore {
                     "gemini-3.1-flash-lite",
                 ])
         case .openRouter:
-            return SubscriptionPreset(
+            return HostedPreset(
                 label: "OpenRouter", kind: .openAICompatible,
                 baseURL: "https://openrouter.ai/api/v1",
+                keyPage: "https://openrouter.ai/settings/keys",
                 fallbackModels: [
                     "anthropic/claude-opus-5",
                     "anthropic/claude-sonnet-5",
@@ -125,10 +134,110 @@ enum LLMProviderStore {
         }
     }
 
-    /// The stored provider row for one subscription vendor, if connected.
-    static func subscriptionProvider(for vendor: LLMOAuthVendor,
-                                     in providers: [LLMProviderConfig]) -> LLMProviderConfig? {
-        providers.first { $0.authMode == .oauth(vendor) }
+    /// The stored provider row for one hosted vendor: a row on the vendor's
+    /// shipped host, whatever its auth mode. A row left without a key by
+    /// `retireRemovedSignIns` comes first, so the key pasted for the vendor
+    /// reaches the tasks assigned to it.
+    static func hostedProvider(for vendor: LLMOAuthVendor,
+                               in providers: [LLMProviderConfig],
+                               defaults: UserDefaults = .standard) -> LLMProviderConfig? {
+        let rows = providers.filter { shippedVendor(of: $0) == vendor }
+        return rows.first { signInRemovedNotice(for: $0.id, from: defaults) != nil } ?? rows.first
+    }
+
+    /// The vendor whose shipped origin (scheme, host, port) and kind this row
+    /// has, else nil: a row moved to a custom host is not that vendor's, so
+    /// a key typed for the vendor never goes there.
+    static func shippedVendor(of row: LLMProviderConfig) -> LLMOAuthVendor? {
+        guard let vendor = AskAIModelMenu.hostedVendor(of: row) else { return nil }
+        let preset = hostedPreset(for: vendor)
+        guard row.kind == preset.kind,
+              let origin = LLMRemotePolicy.origin(of: row.baseURL),
+              origin == LLMRemotePolicy.origin(of: preset.baseURL) else { return nil }
+        return vendor
+    }
+
+    /// The row `Settings → AI → API keys` saves for `vendor`: the existing
+    /// row turned to API-key mode (id, label, models and pins kept, so task
+    /// assignments still point at it), or a new row on the shipped host.
+    static func hostedKeyRow(for vendor: LLMOAuthVendor, existing: LLMProviderConfig?,
+                             fetched: [String], newID: UUID = UUID()) -> LLMProviderConfig {
+        let preset = hostedPreset(for: vendor)
+        var row = existing ?? LLMProviderConfig(
+            id: newID, kind: preset.kind, label: preset.label, baseURL: preset.baseURL,
+            defaultModel: preset.fallbackModels[0], authMode: .apiKey)
+        row.authMode = .apiKey
+        var models = Set(row.models ?? [])
+        models.formUnion(fetched)
+        models.formUnion(preset.fallbackModels)
+        row.models = models.sorted()
+        row.defaultModel = AskAIModelMenu.preferredDefault(for: row)
+        return row
+    }
+
+    // MARK: - Removed subscription sign-ins (DEC-162)
+
+    static func signInRemovedKey(for id: UUID) -> String { "llm.signInRemoved.\(id.uuidString)" }
+
+    /// The line shown on a provider whose subscription sign-in was removed,
+    /// until an API key is saved for it.
+    static func signInRemovedNotice(for id: UUID,
+                                    from defaults: UserDefaults = .standard) -> String? {
+        defaults.string(forKey: signInRemovedKey(for: id)).map {
+            "Sign-in with \($0) subscription is no longer supported: paste an API key."
+        }
+    }
+
+    static func clearSignInRemovedNotice(for id: UUID, from defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: signInRemovedKey(for: id))
+    }
+
+    /// Run once per launch, before any model call. A row signed in with
+    /// Claude, ChatGPT or Grok (borrowed CLI client ids) loses its tokens:
+    /// `deleteSecret` removes the Keychain item, the sign-in origin record
+    /// goes, and the row becomes API-key mode with no key. Its id stays, so
+    /// task assignments keep pointing at it, and it shows the notice until a
+    /// key is saved. OpenRouter sign-ins are a documented flow and stay.
+    /// `deleteSecret` returns false when the item may still be there (a
+    /// locked Keychain): that row is left for the next launch to retry.
+    static func retireRemovedSignIns(defaults: UserDefaults = .standard,
+                                     deleteSecret: (String) -> Bool) {
+        var list = load(from: defaults)
+        var changed = false
+        for index in list.indices {
+            guard case .oauth(let vendor) = list[index].authMode, vendor != .openRouter else {
+                continue
+            }
+            let id = list[index].id
+            guard deleteSecret(oauthKeychainKey(for: id)) else { continue }
+            setCredentialOrigin(nil, for: id, .signIn, to: defaults)
+            defaults.set(signInName(vendor), forKey: signInRemovedKey(for: id))
+            list[index].authMode = .apiKey
+            changed = true
+        }
+        if changed { save(list, to: defaults) }
+    }
+
+    private static func signInName(_ vendor: LLMOAuthVendor) -> String {
+        switch vendor {
+        case .claude: return "Claude"
+        case .chatGPT: return "ChatGPT"
+        case .grok: return "Grok"
+        case .gemini: return "Google Gemini"
+        case .openRouter: return "OpenRouter"
+        }
+    }
+
+    /// Rows of the shipped vendors that can answer: on the vendor's own
+    /// origin (never a custom endpoint), and not left without a key by
+    /// `retireRemovedSignIns`. Synchronous, no Keychain read: a row is only
+    /// ever saved with its key or sign-in.
+    static func connectedHostedProviders(from defaults: UserDefaults = .standard)
+        -> [LLMProviderConfig] {
+        load(from: defaults).filter {
+            shippedVendor(of: $0) != nil
+                && defaults.string(forKey: signInRemovedKey(for: $0.id)) == nil
+        }
     }
 
     static func keychainKey(for id: UUID) -> String { "llm.key.\(id.uuidString)" }
@@ -280,13 +389,40 @@ enum LLMProviderStore {
         } else if task == .suggest {
             return defaultSuggestAssignment(from: defaults)
         } else {
-            return LLMTaskAssignment(providerID: builtInOllamaID, model: Ollama.model)
+            return defaultAssignment(for: task, from: defaults)
         }
         let resolved = resolvedAssignment(stored, from: defaults)
         if resolved != stored {
             setAssignment(resolved, for: task, to: defaults)
         }
         return resolved
+    }
+
+    /// A task the user never assigned runs on the first connected hosted
+    /// provider, triage on its fastest model (one call per message); Ollama
+    /// only when no hosted provider is connected (DEC-162).
+    static func defaultAssignment(for task: LLMTask,
+                                  from defaults: UserDefaults = .standard) -> LLMTaskAssignment {
+        guard let hosted = connectedHostedProviders(from: defaults).first else {
+            return LLMTaskAssignment(providerID: builtInOllamaID, model: Ollama.model)
+        }
+        let model = AskAIModelMenu.preferredDefault(for: hosted)
+        guard task == .triage else { return LLMTaskAssignment(providerID: hosted.id, model: model) }
+        let available = AskAIModelMenu.models(for: hosted, floor: nil).models
+        return LLMTaskAssignment(
+            providerID: hosted.id,
+            model: LLMFastModel.fastVariant(of: model, available: available) ?? model)
+    }
+
+    /// After a provider is removed: tasks stored on it go back to the
+    /// default, so they move to another connected hosted provider, else Ollama.
+    static func dropAssignments(to providerID: UUID, from defaults: UserDefaults = .standard) {
+        for task in LLMTask.allCases {
+            guard let data = defaults.data(forKey: assignmentKey(for: task)),
+                  let stored = try? JSONDecoder().decode(LLMTaskAssignment.self, from: data),
+                  stored.providerID == providerID else { continue }
+            defaults.removeObject(forKey: assignmentKey(for: task))
+        }
     }
 
     /// Writing suggestions ride on the drafts provider until the user picks

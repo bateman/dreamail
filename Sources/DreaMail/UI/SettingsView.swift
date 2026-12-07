@@ -1976,10 +1976,6 @@ struct AISettings: View {
     @State private var ollamaModels: [String] = []
     @State private var ollamaListError = ""
     @State private var disabledOllama = Ollama.disabledModels
-    /// Per-vendor sign-in progress line ("Waiting for browser…", errors).
-    @State private var vendorStatus: [LLMOAuthVendor: String] = [:]
-    @State private var connectingVendor: LLMOAuthVendor?
-    @State private var refreshingProviders: Set<UUID> = []
     @State private var ollamaLoadID: UUID?
     @State private var providerToRemove: LLMProviderConfig?
 
@@ -2072,13 +2068,15 @@ struct AISettings: View {
                 }
 
                 Section {
-                    ForEach([LLMOAuthVendor.claude, .chatGPT, .grok, .openRouter], id: \.self) { vendor in
-                        subscriptionRow(vendor)
+                    ForEach(LLMProviderStore.hostedVendors, id: \.self) { vendor in
+                        HostedKeyRow(vendor: vendor, providers: providers) {
+                            providers = LLMProviderStore.load()
+                        }
                     }
                 } header: {
-                    Text("Subscriptions")
+                    Text("API keys")
                 } footer: {
-                    Text("One click signs you in with your existing account and pulls the model list. No API key paste is needed. Claude, ChatGPT, and Grok use a public CLI client, so the token can do more than chat. OpenRouter creates a key for this app. Prefer a pasted key when you have one.")
+                    Text("Paste an API key from the provider's site to use its models. The key stays in your Keychain, and the provider bills its use. OpenRouter can also create a key for DreaMail when you sign in.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2089,6 +2087,9 @@ struct AISettings: View {
                                 Text(provider.label)
                                 Text("\(provider.kind.rawValue) · \(provider.defaultModel)")
                                     .font(.caption).foregroundStyle(.secondary)
+                                if let notice = LLMProviderStore.signInRemovedNotice(for: provider.id) {
+                                    Text(notice).font(.caption).foregroundStyle(.orange)
+                                }
                             }
                             Spacer()
                             if provider.id != LLMProviderStore.builtInOllamaID {
@@ -2111,7 +2112,7 @@ struct AISettings: View {
                 } header: {
                     Text("Model providers")
                 } footer: {
-                    Text("Add your own API keys here (OpenRouter, Groq, custom endpoints). Keys stay in your Keychain. Subscriptions connect in the section above.")
+                    Text("Add other OpenAI-compatible services (Groq, custom endpoints) here. Keys stay in your Keychain.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2123,7 +2124,7 @@ struct AISettings: View {
                 } header: {
                     Text("Model per task")
                 } footer: {
-                    Text("Pick which model each feature uses. Keep triage on a small local model. Use a bigger model for drafts.")
+                    Text("Pick which model each feature uses. A task you have not set uses the first provider with an API key, triage on its fastest model, or Ollama when no provider has a key.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2256,7 +2257,7 @@ struct AISettings: View {
                 }
                 Button("Cancel", role: .cancel) { providerToRemove = nil }
             } message: { _ in
-                Text("This removes the provider's API key or OAuth token and resets tasks assigned to it to Ollama.")
+                Text("This removes the provider's API key or sign-in. Tasks assigned to it move to another provider with an API key, or to Ollama.")
             }
         }
     }
@@ -2265,128 +2266,6 @@ struct AISettings: View {
         let assignment = LLMProviderStore.assignment(for: .triage)
         let config = providers.first { $0.id == assignment.providerID }
         return AITriage.shouldSkipSilentAutoSort(config: config, model: assignment.model)
-    }
-
-    @ViewBuilder
-    private func subscriptionRow(_ vendor: LLMOAuthVendor) -> some View {
-        let preset = LLMProviderStore.subscriptionPreset(for: vendor)
-        let connected = LLMProviderStore.subscriptionProvider(for: vendor, in: providers)
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(preset.label)
-                if let status = vendorStatus[vendor], !status.isEmpty {
-                    Text(status).font(.caption).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                } else if let connected {
-                    Text("Connected · \(connected.models?.count ?? 1) models")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if connectingVendor == vendor {
-                ProgressView().controlSize(.small)
-            } else if let connected {
-                Button(refreshingProviders.contains(connected.id) ? "Refreshing…" : "Refresh models") {
-                    Task { await refreshModels(for: connected) }
-                }
-                .buttonStyle(.borderless)
-                .disabled(refreshingProviders.contains(connected.id))
-                Button("Sign out") { disconnect(connected) }
-                    .buttonStyle(.borderless)
-            } else {
-                Button("Sign in with \(preset.label)") { Task { await connect(vendor) } }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(connectingVendor != nil)
-            }
-        }
-    }
-
-    /// One-click subscription connect: OAuth sign-in, then pull the model
-    /// list. A failed listing falls back to known model names — the sign-in
-    /// itself must still land.
-    private func connect(_ vendor: LLMOAuthVendor) async {
-        guard connectingVendor == nil else { return }
-        let preset = LLMProviderStore.subscriptionPreset(for: vendor)
-        connectingVendor = vendor
-        vendorStatus[vendor] = vendor == .grok
-            ? "Requesting device code…" : "Waiting for browser sign-in…"
-        defer { connectingVendor = nil }
-        let id = UUID()
-        var config = LLMProviderConfig(
-            id: id, kind: preset.kind, label: preset.label, baseURL: preset.baseURL,
-            defaultModel: preset.fallbackModels[0], authMode: .oauth(vendor))
-        do {
-            try await LLMOAuthFlow.signIn(vendor: vendor, providerID: id) { code, uri in
-                vendorStatus[vendor] = "Enter code \(code) at \(uri)"
-            }
-        } catch {
-            vendorStatus[vendor] = error.localizedDescription
-            return
-        }
-        // The sign-in belongs to the preset's origin and nowhere else.
-        LLMProviderStore.setCredentialOrigin(LLMRemotePolicy.origin(of: preset.baseURL),
-                                             for: id, .signIn)
-        vendorStatus[vendor] = "Fetching models…"
-        let fetched = (try? await LLMClient.shared.listModels(config: config)) ?? []
-        var allModels = Set(fetched)
-        allModels.formUnion(preset.fallbackModels)
-        config.models = Array(allModels).sorted()
-        config.defaultModel = AskAIModelMenu.preferredDefault(for: config)
-        var list = LLMProviderStore.load().filter { $0.id != id }
-        list.append(config)
-        LLMProviderStore.save(list)
-        providers = LLMProviderStore.load()
-        vendorStatus[vendor] = fetched.isEmpty
-            ? "Connected. Model listing not offered here; using known models." : ""
-    }
-
-    private func refreshModels(for provider: LLMProviderConfig) async {
-        guard case .oauth(let vendor) = provider.authMode,
-              refreshingProviders.insert(provider.id).inserted else { return }
-        defer { refreshingProviders.remove(provider.id) }
-        let preset = LLMProviderStore.subscriptionPreset(for: vendor)
-        vendorStatus[vendor] = "Fetching models…"
-        var allModels = Set(preset.fallbackModels)
-        var fetchError: String?
-        do {
-            let fetched = try await LLMClient.shared.listModels(config: provider)
-            allModels.formUnion(fetched)
-        } catch {
-            // Keep the fallback models plus whatever was fetched before, but
-            // say the live listing failed.
-            allModels.formUnion(provider.models ?? [])
-            fetchError = error.localizedDescription
-        }
-        var list = LLMProviderStore.load()
-        // A refresh may outlive sign-out, editing, or removal. Never put a
-        // deleted provider back or overwrite settings edited during the fetch.
-        guard let index = list.firstIndex(where: { $0.id == provider.id }),
-              list[index] == provider else {
-            providers = list
-            vendorStatus[vendor] = ""
-            return
-        }
-        var updated = provider
-        // A failed fetch must not reassign the default: the stored model may
-        // simply be missing from the fallback list, and silently switching it
-        // would change what later chats run on.
-        if fetchError == nil, !updated.defaultModel.isEmpty {
-            allModels.insert(updated.defaultModel)
-        }
-        updated.models = Array(allModels).sorted()
-        if fetchError == nil {
-            updated.defaultModel = AskAIModelMenu.preferredDefault(for: updated)
-        }
-        list[index] = updated
-        LLMProviderStore.save(list)
-        providers = LLMProviderStore.load()
-        vendorStatus[vendor] = fetchError.map { "Live model list failed (\($0)). Showing known models." } ?? ""
-    }
-
-    private func disconnect(_ provider: LLMProviderConfig) {
-        if case .oauth(let vendor) = provider.authMode { vendorStatus[vendor] = "" }
-        remove(provider)
     }
 
     private func loadOllamaModels() async {
@@ -2474,14 +2353,9 @@ struct AISettings: View {
         var list = LLMProviderStore.load()
         list.removeAll { $0.id == provider.id }
         LLMProviderStore.save(list)
+        LLMProviderStore.clearSignInRemovedNotice(for: provider.id)
+        LLMProviderStore.dropAssignments(to: provider.id)
         providers = LLMProviderStore.load()
-        let fallback = LLMProviderStore.builtInOllama()
-        for task in LLMTask.allCases
-        where LLMProviderStore.assignment(for: task).providerID == provider.id {
-            LLMProviderStore.setAssignment(
-                LLMTaskAssignment(providerID: fallback.id, model: fallback.defaultModel),
-                for: task)
-        }
     }
 }
 
@@ -2548,7 +2422,7 @@ private struct ModelPriceRow: View {
 }
 
 /// One row of "Model per task": pick the exact provider + model a feature
-/// uses. Subscription providers list their fetched models; Ollama lists the
+/// uses. Hosted providers list their fetched models; Ollama lists the
 /// locally installed (and not disabled) ones.
 private struct TaskModelPicker: View {
     struct Entry: Hashable {
@@ -2581,8 +2455,8 @@ private struct TaskModelPicker: View {
                 if !list.contains(provider.defaultModel) && !provider.defaultModel.isEmpty {
                     list.append(provider.defaultModel)
                 }
-                if let vendor = AskAIModelMenu.subscriptionVendor(of: provider) {
-                    let preset = LLMProviderStore.subscriptionPreset(for: vendor)
+                if let vendor = AskAIModelMenu.hostedVendor(of: provider) {
+                    let preset = LLMProviderStore.hostedPreset(for: vendor)
                     for m in preset.fallbackModels where !list.contains(m) {
                         list.append(m)
                     }
@@ -2642,6 +2516,142 @@ private struct TaskModelPicker: View {
     }
 }
 
+/// One row of Settings → AI → API keys: paste a vendor's key to create or
+/// update its provider. The key is checked with a model listing, stored in
+/// the Keychain and never shown again (DEC-162).
+private struct HostedKeyRow: View {
+    let vendor: LLMOAuthVendor
+    let providers: [LLMProviderConfig]
+    let onSave: () -> Void
+    @State private var key = ""
+    @State private var status = ""
+    @State private var busy = false
+
+    private var preset: LLMProviderStore.HostedPreset { LLMProviderStore.hostedPreset(for: vendor) }
+    private var existing: LLMProviderConfig? {
+        LLMProviderStore.hostedProvider(for: vendor, in: providers)
+    }
+    /// Demo and UI-test processes never touch the Keychain.
+    private var canStoreSecrets: Bool {
+        OAuthConfig.usesKeychain(environment: ProcessInfo.processInfo.environment)
+    }
+
+    private var showsNotice: Bool {
+        status.isEmpty && existing.flatMap { LLMProviderStore.signInRemovedNotice(for: $0.id) } != nil
+    }
+
+    private var caption: String {
+        if !status.isEmpty { return status }
+        if let existing {
+            if let notice = LLMProviderStore.signInRemovedNotice(for: existing.id) { return notice }
+            let count = existing.models?.count ?? 1
+            if case .oauth = existing.authMode { return "Signed in · \(count) models" }
+            return "Key saved · \(count) models"
+        }
+        return canStoreSecrets ? "" : "This build cannot store keys."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(preset.label).frame(width: 110, alignment: .leading)
+                SecureField("\(preset.label) API key", text: $key,
+                            prompt: Text(existing == nil ? "Paste API key"
+                                         : "Paste a new key to replace it"))
+                    .labelsHidden()
+                    // A grouped Form gives an unlabeled field no width.
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("\(preset.label) API key")
+                    .accessibilityIdentifier("settings.aiKey.\(vendor.rawValue)")
+                    .onSubmit { Task { await save(key) } }
+                Button("Save") { Task { await save(key) } }
+                    .disabled(key.isEmpty || busy || !canStoreSecrets)
+                if vendor == .openRouter {
+                    Button("Sign in") { Task { await signIn() } }
+                        .disabled(busy || !canStoreSecrets)
+                        .help("Sign in to OpenRouter, which creates a key for DreaMail")
+                }
+            }
+            HStack {
+                if !caption.isEmpty {
+                    Text(caption).font(.caption)
+                        .foregroundStyle(showsNotice ? .orange : .secondary)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                if let url = URL(string: preset.keyPage) {
+                    Link("Get a key", destination: url).font(.caption)
+                }
+            }
+        }
+    }
+
+    private func signIn() async {
+        guard !busy else { return }
+        busy = true
+        status = "Waiting for browser sign-in…"
+        do {
+            let minted = try await LLMOAuthFlow.signInOpenRouter()
+            busy = false
+            await save(minted)
+        } catch {
+            busy = false
+            status = error.localizedDescription
+        }
+    }
+
+    /// Checks the key with a model listing (a 400, 401 or 403 keeps nothing),
+    /// then stores it and updates or creates the vendor's row. The row keeps
+    /// its id, so tasks assigned to it stay assigned.
+    private func save(_ newKey: String) async {
+        let newKey = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newKey.isEmpty, canStoreSecrets, !busy else { return }
+        busy = true
+        defer { busy = false }
+        status = "Checking the key…"
+        let existing = self.existing
+        let draft = LLMProviderStore.hostedKeyRow(for: vendor, existing: existing, fetched: [])
+        var fetched: [String] = []
+        var listError: String?
+        do {
+            fetched = try await LLMClient.shared.listModels(config: draft, typedKey: newKey)
+        } catch LLMClientError.http(let code, _) where [400, 401, 403].contains(code) {
+            // Gemini and xAI answer a bad key with 400.
+            status = "\(preset.label) rejected this key. Check it and paste it again."
+            return
+        } catch {
+            listError = error.localizedDescription
+        }
+        let id = draft.id
+        do {
+            try Keychain.set(newKey, forKey: LLMProviderStore.keychainKey(for: id))
+        } catch {
+            status = error.localizedDescription
+            return
+        }
+        LLMProviderStore.setCredentialOrigin(LLMRemotePolicy.origin(of: draft.baseURL),
+                                             for: id, .apiKey)
+        if case .oauth = existing?.authMode {
+            Keychain.delete(LLMProviderStore.oauthKeychainKey(for: id))
+            LLMProviderStore.setCredentialOrigin(nil, for: id, .signIn)
+        }
+        LLMProviderStore.clearSignInRemovedNotice(for: id)
+        let row = LLMProviderStore.hostedKeyRow(for: vendor, existing: existing,
+                                                fetched: fetched, newID: id)
+        var list = LLMProviderStore.load()
+        if let index = list.firstIndex(where: { $0.id == id }) {
+            list[index] = row
+        } else {
+            list.append(row)
+        }
+        LLMProviderStore.save(list)
+        key = ""
+        status = listError.map { "Key saved. Could not list models (\($0)); showing known models." } ?? ""
+        onSave()
+    }
+}
+
 /// Add or edit one provider. The key goes straight to the Keychain on save;
 /// the sheet never re-displays a stored key.
 private struct ProviderEditSheet: View {
@@ -2677,6 +2687,7 @@ private struct ProviderEditSheet: View {
     @State private var baseURL = ProviderEditSheet.presets[0].baseURL
     @State private var modelID = ProviderEditSheet.presets[0].defaultModel
     @State private var apiKey = ""
+    /// OpenRouter only: Save signs in and OpenRouter creates the key.
     @State private var useOAuth = true
     @State private var models: [String] = []
     @State private var status = ""
@@ -2708,29 +2719,22 @@ private struct ProviderEditSheet: View {
     /// signing in) again would point the saved credential at that origin.
     /// Save and Fetch models refuse until a new one is given (F-12).
     private var needsNewCredential: Bool {
-        guard provider != nil, !useOAuth, apiKey.isEmpty else { return false }
+        guard let provider, !signsIn, apiKey.isEmpty else { return false }
+        // A row signed in before (OpenRouter) or left without a key (DEC-162)
+        // has no API key to keep.
+        if provider.authMode != .apiKey
+            || LLMProviderStore.signInRemovedNotice(for: provider.id) != nil { return true }
         return LLMRemotePolicy.origin(of: baseURL) != storedCredentialOrigin
     }
 
     private var kind: LLMProviderKind { Self.presets[presetIndex].kind }
-    private var oauthVendor: LLMOAuthVendor? {
-        switch Self.presets[presetIndex].name {
-        case "Anthropic": return .claude
-        case "OpenAI": return .chatGPT
-        case "Grok (xAI)": return .grok
-        case "OpenRouter": return .openRouter
-        default: return nil
-        }
-    }
-
-    private static func vendorLabel(_ vendor: LLMOAuthVendor) -> String {
-        switch vendor {
-        case .claude: return "Claude"
-        case .chatGPT: return "ChatGPT"
-        case .grok: return "Grok"
-        case .gemini: return "Google Gemini"
-        case .openRouter: return "OpenRouter"
-        }
+    /// Only OpenRouter documents a sign-in for third-party apps (DEC-162).
+    private var offersSignIn: Bool { Self.presets[presetIndex].name == "OpenRouter" }
+    /// Shipped models for a known vendor's host, else none.
+    private var presetVendor: LLMOAuthVendor? {
+        AskAIModelMenu.hostedVendor(of: LLMProviderConfig(
+            id: UUID(), kind: kind, label: "", baseURL: baseURL, defaultModel: "",
+            authMode: .apiKey))
     }
 
     /// Demo and UI-test processes never touch the Keychain, so a pasted key
@@ -2748,9 +2752,11 @@ private struct ProviderEditSheet: View {
         return origin
     }
 
+    private var signsIn: Bool { offersSignIn && useOAuth }
+
     private var saveDisabled: Bool {
         !canStoreSecrets || label.isEmpty || modelID.isEmpty
-            || (!useOAuth && apiKey.isEmpty && provider == nil)
+            || (!signsIn && apiKey.isEmpty && provider == nil)
             || (customOrigin != nil && !hostConsent.wrappedValue)
             || needsNewCredential
     }
@@ -2781,30 +2787,28 @@ private struct ProviderEditSheet: View {
                 baseURL = preset.baseURL
                 label = preset.name
                 modelID = preset.defaultModel
-                useOAuth = oauthVendor != nil && provider == nil
-                if let vendor = oauthVendor {
-                    let fallback = LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels
+                useOAuth = offersSignIn && provider == nil
+                if let vendor = presetVendor {
+                    let fallback = LLMProviderStore.hostedPreset(for: vendor).fallbackModels
                     models = fallback
                     if modelID.isEmpty, let first = fallback.first { modelID = first }
                 }
             }
-            if let vendor = oauthVendor {
+            if offersSignIn {
                 Picker("Sign in with", selection: $useOAuth) {
-                    Text("\(Self.vendorLabel(vendor)) subscription").tag(true)
+                    Text("OpenRouter account").tag(true)
                     Text("API key").tag(false)
                 }
                 .pickerStyle(.segmented)
-                Text(useOAuth
-                     ? (vendor == .openRouter
-                        ? "Save opens your browser to sign in. OpenRouter creates an API key for this app. Usage uses your OpenRouter credits."
-                        : "Save opens your browser to sign in. No key is needed. Usage counts against your subscription, so no dollar cost is shown.")
-                     : "Paste an API key from \(Self.presets[presetIndex].keyHint). The key stays in your Keychain.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text("\(Self.presets[presetIndex].name) does not offer a subscription sign-in. Paste an API key from \(Self.presets[presetIndex].keyHint).")
-                    .font(.caption).foregroundStyle(.secondary)
             }
-            if !useOAuth {
+            Text(signsIn
+                 ? "Save opens your browser to sign in. OpenRouter creates an API key for this app. Usage uses your OpenRouter credits."
+                 : "Paste an API key from \(Self.presets[presetIndex].keyHint). The key stays in your Keychain.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let provider, let notice = LLMProviderStore.signInRemovedNotice(for: provider.id) {
+                Text(notice).font(.caption).foregroundStyle(.orange)
+            }
+            if !signsIn {
                 SecureField("API key", text: $apiKey)
             }
             TextField("Label", text: $label)
@@ -2847,8 +2851,8 @@ private struct ProviderEditSheet: View {
         .frame(width: 420)
         .onAppear {
             guard let existing = provider else {
-                if let vendor = oauthVendor {
-                    models = LLMProviderStore.subscriptionPreset(for: vendor).fallbackModels
+                if let vendor = presetVendor {
+                    models = LLMProviderStore.hostedPreset(for: vendor).fallbackModels
                 }
                 return
             }
@@ -2857,7 +2861,7 @@ private struct ProviderEditSheet: View {
             modelID = existing.defaultModel
             models = existing.models ?? []
             if existing.baseURL.contains("generativelanguage.googleapis.com") {
-                let fallback = LLMProviderStore.subscriptionPreset(for: .gemini).fallbackModels
+                let fallback = LLMProviderStore.hostedPreset(for: .gemini).fallbackModels
                 for m in fallback where !models.contains(m) {
                     models.append(m)
                 }
@@ -2872,7 +2876,7 @@ private struct ProviderEditSheet: View {
                 suppressPresetApply = true
                 presetIndex = matched
             }
-            if case .oauth = existing.authMode { useOAuth = true } else { useOAuth = false }
+            useOAuth = existing.authMode == .oauth(.openRouter)
             // Full origin only; a legacy host-only record binds to the saved
             // row's origin (LLMProviderStore.consentedOrigin).
             confirmedOrigin = LLMProviderStore.consentedOrigin(for: existing.id)
@@ -2884,15 +2888,16 @@ private struct ProviderEditSheet: View {
         if !modelID.isEmpty && !allModels.contains(modelID) {
             allModels.append(modelID)
         }
-        if let vendor = oauthVendor {
-            let preset = LLMProviderStore.subscriptionPreset(for: vendor)
+        if let vendor = presetVendor {
+            let preset = LLMProviderStore.hostedPreset(for: vendor)
             for m in preset.fallbackModels where !allModels.contains(m) {
                 allModels.append(m)
             }
         }
+        // A sign-in (OpenRouter) also ends as an API key: the minted one.
         return LLMProviderConfig(
             id: id, kind: kind, label: label, baseURL: baseURL, defaultModel: modelID,
-            authMode: useOAuth ? .oauth(oauthVendor ?? .claude) : .apiKey,
+            authMode: .apiKey,
             models: allModels.isEmpty ? nil : allModels.sorted(),
             // Editing a provider must not wipe the user's picker pins.
             pinnedModels: provider?.pinnedModels)
@@ -2910,17 +2915,17 @@ private struct ProviderEditSheet: View {
                 config: config,
                 sheetConsent: LLMProviderStore.consentToSave(
                     confirmed: confirmedOrigin, saving: customOrigin),
-                typedKey: useOAuth ? nil : apiKey)
+                typedKey: signsIn ? nil : apiKey)
             var combined = Set(fetched)
-            if let vendor = oauthVendor {
-                let preset = LLMProviderStore.subscriptionPreset(for: vendor)
+            if let vendor = presetVendor {
+                let preset = LLMProviderStore.hostedPreset(for: vendor)
                 combined.formUnion(preset.fallbackModels)
             }
             models = Array(combined).sorted()
             status = models.isEmpty ? "No models returned." : "Found \(models.count) models."
         } catch {
-            if let vendor = oauthVendor {
-                let preset = LLMProviderStore.subscriptionPreset(for: vendor)
+            if let vendor = presetVendor {
+                let preset = LLMProviderStore.hostedPreset(for: vendor)
                 models = preset.fallbackModels
                 status = "Using known models (\(models.count))."
             } else {
@@ -2944,15 +2949,18 @@ private struct ProviderEditSheet: View {
             // current origin before the row can move (both the key and the
             // sign-in, whichever this Save replaces).
             LLMProviderStore.pinCredentialOrigins(for: id)
-            if useOAuth, let vendor = oauthVendor {
+            var key = apiKey
+            if signsIn {
                 status = "Waiting for browser sign-in…"
-                try await LLMOAuthFlow.signIn(vendor: vendor, providerID: id) { code, uri in
-                    status = "Enter code \(code) at \(uri) to finish sign-in…"
-                }
-                LLMProviderStore.setCredentialOrigin(origin, for: id, .signIn)
-            } else if !apiKey.isEmpty {
-                try Keychain.set(apiKey, forKey: LLMProviderStore.keychainKey(for: id))
+                key = try await LLMOAuthFlow.signInOpenRouter()
+            }
+            if !key.isEmpty {
+                try Keychain.set(key, forKey: LLMProviderStore.keychainKey(for: id))
                 LLMProviderStore.setCredentialOrigin(origin, for: id, .apiKey)
+                LLMProviderStore.clearSignInRemovedNotice(for: id)
+                // The row is API-key mode from now on: drop an older sign-in.
+                Keychain.delete(LLMProviderStore.oauthKeychainKey(for: id))
+                LLMProviderStore.setCredentialOrigin(nil, for: id, .signIn)
             }
             var list = LLMProviderStore.load().filter { $0.id != id }
             list.append(config)

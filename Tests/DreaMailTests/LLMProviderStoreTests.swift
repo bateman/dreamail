@@ -128,15 +128,15 @@ final class LLMProviderStoreTests: XCTestCase {
                        "grok-4.6")
     }
 
-    func testSubscriptionPresetAndLookup() {
-        let preset = LLMProviderStore.subscriptionPreset(for: .grok)
+    func testHostedPresetAndLookup() {
+        let preset = LLMProviderStore.hostedPreset(for: .grok)
         XCTAssertEqual(preset.kind, .openAICompatible)
         XCTAssertEqual(preset.baseURL, "https://api.x.ai/v1")
         XCTAssertEqual(preset.fallbackModels.first, "grok-4.6")
         XCTAssertTrue(preset.fallbackModels.contains("grok-4.1-fast"))
         XCTAssertFalse(preset.fallbackModels.contains("grok-4.2"))
 
-        let geminiPreset = LLMProviderStore.subscriptionPreset(for: .gemini)
+        let geminiPreset = LLMProviderStore.hostedPreset(for: .gemini)
         XCTAssertEqual(geminiPreset.kind, .openAICompatible)
         XCTAssertEqual(geminiPreset.baseURL, "https://generativelanguage.googleapis.com/v1beta/openai")
         XCTAssertEqual(geminiPreset.fallbackModels.first, "gemini-3.7-flash")
@@ -148,31 +148,31 @@ final class LLMProviderStoreTests: XCTestCase {
             baseURL: "https://api.anthropic.com", defaultModel: "claude-opus-5",
             authMode: .oauth(.claude), models: ["claude-opus-5"])
         XCTAssertEqual(
-            LLMProviderStore.subscriptionProvider(for: .claude, in: [connected])?.id,
+            LLMProviderStore.hostedProvider(for: .claude, in: [connected])?.id,
             connected.id)
-        XCTAssertNil(LLMProviderStore.subscriptionProvider(for: .grok, in: [connected]))
-        XCTAssertNil(LLMProviderStore.subscriptionProvider(for: .gemini, in: [connected]))
+        XCTAssertNil(LLMProviderStore.hostedProvider(for: .grok, in: [connected]))
+        XCTAssertNil(LLMProviderStore.hostedProvider(for: .gemini, in: [connected]))
 
-        let openRouterPreset = LLMProviderStore.subscriptionPreset(for: .openRouter)
+        let openRouterPreset = LLMProviderStore.hostedPreset(for: .openRouter)
         XCTAssertEqual(openRouterPreset.kind, .openAICompatible)
         XCTAssertEqual(openRouterPreset.baseURL, "https://openrouter.ai/api/v1")
         XCTAssertEqual(openRouterPreset.label, "OpenRouter")
-        let chatPreset = LLMProviderStore.subscriptionPreset(for: .chatGPT)
+        let chatPreset = LLMProviderStore.hostedPreset(for: .chatGPT)
         XCTAssertEqual(Array(chatPreset.fallbackModels.prefix(3)),
                        ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"])
         XCTAssertTrue(chatPreset.fallbackModels.contains("gpt-5.6-sol"))
         XCTAssertTrue(openRouterPreset.fallbackModels.contains("openai/gpt-5"))
         XCTAssertFalse(openRouterPreset.fallbackModels.contains("openai/gpt-4o"))
-        XCTAssertFalse(LLMProviderStore.subscriptionPreset(for: .claude)
+        XCTAssertFalse(LLMProviderStore.hostedPreset(for: .claude)
             .fallbackModels.contains("claude-3-5-haiku"))
         let openRouter = LLMProviderConfig(
             id: UUID(), kind: .openAICompatible, label: "OpenRouter",
             baseURL: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-4o",
             authMode: .oauth(.openRouter))
         XCTAssertEqual(
-            LLMProviderStore.subscriptionProvider(for: .openRouter, in: [openRouter])?.id,
+            LLMProviderStore.hostedProvider(for: .openRouter, in: [openRouter])?.id,
             openRouter.id)
-        XCTAssertNil(LLMProviderStore.subscriptionProvider(for: .openRouter, in: [connected]))
+        XCTAssertNil(LLMProviderStore.hostedProvider(for: .openRouter, in: [connected]))
     }
 
     func testProviderRowWithoutModelsFieldStillDecodes() throws {
@@ -182,5 +182,157 @@ final class LLMProviderStoreTests: XCTestCase {
         let rows = LLMProviderStore.decodeProviders(from: Data(json.utf8))
         XCTAssertEqual(rows.count, 1)
         XCTAssertNil(rows[0].models)
+    }
+
+    // MARK: - DEC-162
+
+    private func claudeSignIn() -> LLMProviderConfig {
+        LLMProviderConfig(
+            id: UUID(), kind: .anthropic, label: "Claude",
+            baseURL: "https://api.anthropic.com", defaultModel: "claude-opus-5",
+            authMode: .oauth(.claude), models: ["claude-opus-5", "claude-haiku-4-5"])
+    }
+
+    func testRemovedSignInsLoseTheirTokensAndKeepTheirTasks() {
+        let claude = claudeSignIn()
+        let openRouter = LLMProviderConfig(
+            id: UUID(), kind: .openAICompatible, label: "OpenRouter",
+            baseURL: "https://openrouter.ai/api/v1", defaultModel: "openai/gpt-5",
+            authMode: .oauth(.openRouter))
+        LLMProviderStore.save([claude, openRouter], to: defaults)
+        LLMProviderStore.setCredentialOrigin("https://api.anthropic.com:443", for: claude.id,
+                                             .signIn, to: defaults)
+        let drafts = LLMTaskAssignment(providerID: claude.id, model: "claude-opus-5")
+        LLMProviderStore.setAssignment(drafts, for: .drafts, to: defaults)
+
+        var deleted: [String] = []
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { deleted.append($0); return true }
+
+        XCTAssertEqual(deleted, [LLMProviderStore.oauthKeychainKey(for: claude.id)])
+        let rows = LLMProviderStore.load(from: defaults)
+        XCTAssertEqual(rows.first { $0.id == claude.id }?.authMode, .apiKey)
+        XCTAssertEqual(rows.first { $0.id == openRouter.id }?.authMode, .oauth(.openRouter))
+        XCTAssertNil(defaults.string(forKey: LLMProviderStore.credentialOriginKey(
+            for: claude.id, .signIn)))
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults), drafts)
+        XCTAssertEqual(LLMProviderStore.signInRemovedNotice(for: claude.id, from: defaults),
+                       "Sign-in with Claude subscription is no longer supported: paste an API key.")
+        XCTAssertNil(LLMProviderStore.signInRemovedNotice(for: openRouter.id, from: defaults))
+        // A row left without a key is not a connected provider.
+        XCTAssertEqual(LLMProviderStore.connectedHostedProviders(from: defaults).map(\.id),
+                       [openRouter.id])
+
+        // Once is enough: a second launch deletes nothing.
+        deleted = []
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { deleted.append($0); return true }
+        XCTAssertEqual(deleted, [])
+    }
+
+    func testALockedKeychainLeavesTheRowForTheNextLaunch() {
+        let claude = claudeSignIn()
+        LLMProviderStore.save([claude], to: defaults)
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { _ in false }
+        XCTAssertEqual(LLMProviderStore.load(from: defaults).first?.authMode, .oauth(.claude))
+        XCTAssertNil(LLMProviderStore.signInRemovedNotice(for: claude.id, from: defaults))
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { _ in true }
+        XCTAssertEqual(LLMProviderStore.load(from: defaults).first?.authMode, .apiKey)
+    }
+
+    func testCustomHostsAreNeitherTheVendorRowNorTheDefault() {
+        let proxy = LLMProviderConfig(
+            id: UUID(), kind: .openAICompatible, label: "OpenRouter proxy",
+            baseURL: "https://llm.example.com/v1", defaultModel: "x",
+            authMode: .oauth(.openRouter))
+        LLMProviderStore.save([proxy], to: defaults)
+        XCTAssertNil(LLMProviderStore.hostedProvider(for: .openRouter, in: [proxy]))
+        XCTAssertTrue(LLMProviderStore.connectedHostedProviders(from: defaults).isEmpty)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .triage, from: defaults).providerID,
+                       LLMProviderStore.builtInOllamaID)
+    }
+
+    func testUnassignedTasksUseTheConnectedHostedProvider() {
+        var claude = claudeSignIn()
+        claude.authMode = .apiKey
+        LLMProviderStore.save([claude], to: defaults)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults),
+                       LLMTaskAssignment(providerID: claude.id, model: "claude-opus-5"))
+        XCTAssertEqual(LLMProviderStore.assignment(for: .askAI, from: defaults).providerID,
+                       claude.id)
+        // Triage and writing suggestions: the fastest model of that provider.
+        XCTAssertEqual(LLMProviderStore.assignment(for: .triage, from: defaults),
+                       LLMTaskAssignment(providerID: claude.id, model: "claude-haiku-4-5"))
+        XCTAssertEqual(LLMProviderStore.assignment(for: .suggest, from: defaults),
+                       LLMTaskAssignment(providerID: claude.id, model: "claude-haiku-4-5"))
+        // A stored choice still wins.
+        let local = LLMTaskAssignment(providerID: LLMProviderStore.builtInOllamaID, model: "llama3.2")
+        LLMProviderStore.setAssignment(local, for: .triage, to: defaults)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .triage, from: defaults), local)
+    }
+
+    func testUnassignedTasksStayOnOllamaWithoutAConnectedProvider() {
+        let claude = claudeSignIn()
+        LLMProviderStore.save([claude], to: defaults)
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { _ in true }
+        XCTAssertEqual(LLMProviderStore.assignment(for: .triage, from: defaults).providerID,
+                       LLMProviderStore.builtInOllamaID)
+    }
+
+    func testRemovingAProviderMovesItsTasksToAnotherConnectedOne() {
+        var claude = claudeSignIn()
+        claude.authMode = .apiKey
+        let xai = LLMProviderConfig(
+            id: UUID(), kind: .openAICompatible, label: "xAI",
+            baseURL: "https://api.x.ai/v1", defaultModel: "grok-4.6", authMode: .apiKey,
+            models: ["grok-4.6"])
+        LLMProviderStore.save([claude, xai], to: defaults)
+        LLMProviderStore.setAssignment(LLMTaskAssignment(providerID: claude.id, model: "claude-opus-5"),
+                                       for: .drafts, to: defaults)
+        let kept = LLMTaskAssignment(providerID: xai.id, model: "grok-4.6")
+        LLMProviderStore.setAssignment(kept, for: .summaries, to: defaults)
+
+        LLMProviderStore.save([xai], to: defaults)
+        LLMProviderStore.dropAssignments(to: claude.id, from: defaults)
+
+        XCTAssertEqual(LLMProviderStore.assignment(for: .drafts, from: defaults).providerID, xai.id)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .summaries, from: defaults), kept)
+        LLMProviderStore.save([], to: defaults)
+        LLMProviderStore.dropAssignments(to: xai.id, from: defaults)
+        XCTAssertEqual(LLMProviderStore.assignment(for: .summaries, from: defaults).providerID,
+                       LLMProviderStore.builtInOllamaID)
+    }
+
+    func testSavingAKeyKeepsTheRowAndTurnsItToAPIKeyMode() {
+        let claude = claudeSignIn()
+        let row = LLMProviderStore.hostedKeyRow(for: .claude, existing: claude,
+                                                fetched: ["claude-sonnet-5"])
+        XCTAssertEqual(row.id, claude.id)
+        XCTAssertEqual(row.label, "Claude")
+        XCTAssertEqual(row.authMode, .apiKey)
+        XCTAssertTrue(row.models?.contains("claude-sonnet-5") ?? false)
+        XCTAssertEqual(LLMProviderStore.hostedProvider(for: .claude, in: [claude])?.id, claude.id)
+        // A keyed row and a retired sign-in on the same host: the key goes
+        // to the retired row, whose tasks are failing.
+        var keyed = claudeSignIn()
+        keyed.authMode = .apiKey
+        LLMProviderStore.save([keyed, claude], to: defaults)
+        LLMProviderStore.retireRemovedSignIns(defaults: defaults) { _ in true }
+        XCTAssertEqual(LLMProviderStore.hostedProvider(
+            for: .claude, in: LLMProviderStore.load(from: defaults), defaults: defaults)?.id,
+                       claude.id)
+        LLMProviderStore.clearSignInRemovedNotice(for: claude.id, from: defaults)
+        XCTAssertEqual(LLMProviderStore.hostedProvider(
+            for: .claude, in: LLMProviderStore.load(from: defaults), defaults: defaults)?.id,
+                       keyed.id)
+
+        let id = UUID()
+        let fresh = LLMProviderStore.hostedKeyRow(for: .chatGPT, existing: nil, fetched: [], newID: id)
+        XCTAssertEqual(fresh.id, id)
+        XCTAssertEqual(fresh.label, "OpenAI")
+        XCTAssertEqual(fresh.baseURL, "https://api.openai.com/v1")
+        XCTAssertEqual(fresh.authMode, .apiKey)
+        XCTAssertFalse(fresh.defaultModel.isEmpty)
+        for vendor in LLMProviderStore.hostedVendors {
+            XCTAssertTrue(LLMProviderStore.hostedPreset(for: vendor).keyPage.hasPrefix("https://"))
+        }
     }
 }

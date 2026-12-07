@@ -57,16 +57,16 @@ final class OAuthConfigTests: XCTestCase {
         XCTAssertTrue(OAuthService.isOAuthCallbackPath("/oauth2/callback"))
         XCTAssertTrue(OAuthService.isOAuthCallbackPath("/"))
         XCTAssertTrue(OAuthService.isOAuthCallbackPath(""))
-        // LLM vendor redirect paths use the same listener.
-        XCTAssertTrue(OAuthService.isOAuthCallbackPath("/callback"))
-        XCTAssertTrue(OAuthService.isOAuthCallbackPath("/auth/callback"))
-        XCTAssertEqual(LLMOAuth.constants(for: .claude).redirectPath, "/callback")
-        XCTAssertEqual(LLMOAuth.constants(for: .chatGPT).redirectPath, "/auth/callback")
+        // The removed Claude / ChatGPT / Gemini sign-in paths (DEC-162) are
+        // no longer accepted; OpenRouter uses its own unique path below.
+        XCTAssertFalse(OAuthService.isOAuthCallbackPath("/callback"))
+        XCTAssertFalse(OAuthService.isOAuthCallbackPath("/auth/callback"))
+        XCTAssertFalse(OAuthService.isOAuthCallbackPath("/oauth2callback"))
         let unique = "/callback/\(UUID().uuidString)"
         XCTAssertTrue(OAuthService.callbackPathMatches(unique, expectedPath: unique))
         XCTAssertFalse(OAuthService.callbackPathMatches("/callback/other", expectedPath: unique))
         XCTAssertFalse(OAuthService.callbackPathMatches(unique, expectedPath: nil))
-        XCTAssertTrue(OAuthService.callbackPathMatches("/callback", expectedPath: nil))
+        XCTAssertTrue(OAuthService.callbackPathMatches("/oauth2/callback", expectedPath: nil))
     }
 
     func testCallbackPathRejectsUnrelatedProbes() {
