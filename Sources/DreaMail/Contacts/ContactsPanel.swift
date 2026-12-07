@@ -91,6 +91,12 @@ final class ContactsPanelShell {
     var query = ""
     var hasFocus = false
 
+    /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
+    func toggle() {
+        panelShown.toggle()
+        if panelShown { ChatShell.shared.panelShown = false }
+    }
+
     /// Esc: clears the search first, then closes. True when it was handled.
     func escape() -> Bool {
         guard panelShown, hasFocus else { return false }

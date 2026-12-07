@@ -6,11 +6,7 @@ struct ContactsRailButton: View {
     private var shell: ContactsPanelShell { .shared }
 
     var body: some View {
-        Button {
-            shell.panelShown.toggle()
-            // One card at a time in the Chat card's place.
-            if shell.panelShown { ChatShell.shared.panelShown = false }
-        } label: {
+        Button { shell.toggle() } label: {
             Image(systemName: "person.2")
                 .font(.system(size: 18))
                 .foregroundStyle(AccountRailPalette.glyph)
@@ -18,7 +14,7 @@ struct ContactsRailButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Contacts")
+        .help("Contacts", shortcut: .contacts)
         .accessibilityLabel("Contacts")
         .accessibilityAddTraits(shell.panelShown ? .isSelected : [])
         .accessibilityIdentifier("accountRail.contacts")
