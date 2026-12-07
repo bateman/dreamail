@@ -2052,6 +2052,7 @@ struct AISettings: View {
                     if ollamaOn {
                         TextField("Ollama URL", text: $url)
                             .onChange(of: url) { Ollama.baseURL = url }
+                            .accessibilityIdentifier("settings.ollamaURL")
                         TextField("Model", text: $model)
                             .onChange(of: model) { Ollama.model = model }
                         if endpointIsRemote {

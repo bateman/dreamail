@@ -36,7 +36,8 @@ final class SettingsAIUITests: XCTestCase {
         XCTAssertTrue(toggle.appears(timeout: 5))
         // The first check decides the start value from this Mac's Ollama:
         // bring the switch on first, then turn it off.
-        let ollamaURL = settings.textFields["Ollama URL"]
+        // By identifier: the grouped form shows the title as its own text.
+        let ollamaURL = settings.textFields.matching(identifier: "settings.ollamaURL").firstMatch
         if !ollamaURL.appears(timeout: 3) { toggle.click() }
         XCTAssertTrue(ollamaURL.appears(timeout: 5), "Ollama on: its settings show")
         XCTAssertFalse(settings.staticTexts["Model prices"].exists)
