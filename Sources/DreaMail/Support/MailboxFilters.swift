@@ -279,3 +279,18 @@ struct FilterChips: Equatable, Codable {
         }
     }
 }
+
+/// One chip of the filter row: `slot` is where it sits on screen.
+struct FilterBarItem: Identifiable, Equatable {
+    let id: String
+    let slot: Int
+}
+
+/// Which chips stay on the row when only `shown` fit. Items come in the
+/// order they must stay (Categories, active filters, then the quick chips,
+/// "+ Filter" last); the row keeps them in slot order.
+enum FilterChipOverflow {
+    static func split(_ items: [FilterBarItem], shown: Int) -> (visible: [FilterBarItem], hidden: [FilterBarItem]) {
+        (Array(items.prefix(shown)).sorted { $0.slot < $1.slot }, Array(items.dropFirst(shown)))
+    }
+}
