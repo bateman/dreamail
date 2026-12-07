@@ -255,9 +255,6 @@ final class OAuthService {
     ///
     /// Internal so unit tests can exercise the catcher without Google.
     ///
-    /// `preferredPort` binds one exact port instead of an ephemeral one. Some
-    /// vendors (the Codex CLI client) register a single fixed redirect URI and
-    /// reject every other port. Binding fails if that port is already in use.
     /// `expectedPath`, when set, requires that exact callback path (OpenRouter
     /// uses `/callback/<uuid>` instead of OAuth `state`). An empty
     /// `expectedState` skips the state check for vendors that do not send one
@@ -267,7 +264,6 @@ final class OAuthService {
     /// waits (see `LoopbackLimits`); `onEvent` reports admissions, refusals,
     /// deadlines and teardown so tests can synchronize on them.
     func startLoopbackListener(expectedState: String,
-                               preferredPort: UInt16? = nil,
                                expectedPath: String? = nil,
                                limits: LoopbackLimits = .standard,
                                onEvent: ((LoopbackListenerEvent) -> Void)? = nil)
@@ -278,8 +274,7 @@ final class OAuthService {
         // Bind to 127.0.0.1 only (RFC 8252 §8.3): the redirect catcher must
         // not be reachable from other machines on the network.
         let params = NWParameters.tcp
-        let wanted = preferredPort.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: wanted)
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
         let listener = try NWListener(using: params)
         // One serial queue for the listener, its connections and their
         // deadlines, so their handlers never interleave.
@@ -413,16 +408,15 @@ final class OAuthService {
         return (port, task)
     }
 
-    /// True for every registered redirect path this app uses — Google's
-    /// `/oauth2/callback`, the LLM vendors' `/callback` and `/auth/callback` —
-    /// plus the bare `/` Google sometimes normalizes empty paths to.
+    /// True for Google's registered redirect path `/oauth2/callback`, plus
+    /// the bare `/` Google sometimes normalizes empty paths to. OpenRouter
+    /// passes its own unique path (`callbackPathMatches`).
     static func isOAuthCallbackPath(_ path: String) -> Bool {
-        path == "/oauth2/callback" || path == "/oauth2callback" || path == "/callback"
-            || path == "/auth/callback" || path == "/" || path.isEmpty
+        path == "/oauth2/callback" || path == "/" || path.isEmpty
     }
 
     /// Exact `expectedPath` when the vendor uses a unique callback (OpenRouter).
-    /// Otherwise the known Gmail / LLM redirect paths.
+    /// Otherwise the Gmail redirect path.
     static func callbackPathMatches(_ path: String, expectedPath: String?) -> Bool {
         if let expectedPath { return path == expectedPath }
         return isOAuthCallbackPath(path)

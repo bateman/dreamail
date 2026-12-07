@@ -155,24 +155,11 @@ final class AIFeaturesTests: XCTestCase {
         XCTAssertEqual(net.requests.count, 1)
     }
 
-    func testSignInRefreshAndOllamaPostsGoThroughTheGate() async {
+    func testSignInAndOllamaPostsGoThroughTheGate() async {
         let net = LLMRecordingTransport()
         let off = LLMTransport.gated(enabled: false, net.transport)
-        await assertAIDisabled("form") {
-            _ = try await LLMClient.postForm("https://auth.example/token", ["a": "b"], transport: off)
-        }
-        await assertAIDisabled("raw form") {
-            _ = try await LLMClient.postFormRaw("https://auth.example/token", ["a": "b"],
-                                                transport: off)
-        }
         await assertAIDisabled("json") {
             _ = try await LLMClient.postJSON("https://auth.example/token", ["a": "b"], transport: off)
-        }
-        for vendor in [LLMOAuthVendor.claude, .chatGPT, .grok, .gemini, .openRouter] {
-            await assertAIDisabled("\(vendor)") {
-                _ = try await LLMClient.postToken(vendor: vendor, ["refresh_token": "r"],
-                                                  transport: off)
-            }
         }
         await assertAIDisabled("ollama") {
             _ = try await Ollama.send(
@@ -184,7 +171,7 @@ final class AIFeaturesTests: XCTestCase {
     @MainActor
     func testDisabledSignInFlowStartsNoListener() async {
         do {
-            try await LLMOAuthFlow.signIn(vendor: .claude, providerID: UUID(), enabled: false)
+            _ = try await LLMOAuthFlow.signInOpenRouter(enabled: false)
             XCTFail("sign-in must refuse")
         } catch {
             guard case LLMClientError.aiDisabled = error else {

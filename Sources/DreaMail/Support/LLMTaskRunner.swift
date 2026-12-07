@@ -19,9 +19,20 @@ enum LLMTaskRunner {
         return Resolved(config: config, model: assignment.model)
     }
 
+    /// Ends `text` with a full stop when it has no closing punctuation, so a
+    /// sentence can follow it ("… HTTP 429: Error. Your text is unchanged.").
+    nonisolated static func withFullStop(_ text: String) -> String {
+        guard let last = text.last, !".!?…".contains(last) else { return text }
+        return text + "."
+    }
+
     static func errorMessage(_ error: Error, task: LLMTask) -> String {
         if let llmError = error as? LLMClientError,
            case .missingCredential = llmError {
+            if let resolved = resolve(task),
+               let notice = LLMProviderStore.signInRemovedNotice(for: resolved.config.id) {
+                return notice + " Open Settings → AI."
+            }
             let taskName: String
             switch task {
             case .drafts: taskName = "drafts"

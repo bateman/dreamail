@@ -170,7 +170,7 @@ final class AskAIModelMenuTests: XCTestCase {
         let p = gemini(models: ["gemini-3.7-flash"], defaultModel: "gemini-3.7-flash",
                        label: "Studio")
         XCTAssertEqual(AskAIModelMenu.brandAsset(for: p), "ProviderGemini")
-        XCTAssertEqual(AskAIModelMenu.subscriptionVendor(of: p), .gemini)
+        XCTAssertEqual(AskAIModelMenu.hostedVendor(of: p), .gemini)
     }
 
     func testBrandAssetMatchesGrokOAuthEvenWithACustomLabel() {

@@ -14,10 +14,10 @@ import Foundation
 ///   and suggested replies, thread summaries, AI sorting and grouping, the
 ///   AI/MCP pane in Settings, their palette entries and shortcuts);
 /// - `LLMTransport.live`, the one network path for every AI request
-///   (providers, custom endpoints, model listing, provider sign-in and
-///   refresh, the Ollama daemon), refuses before anything is sent;
+///   (providers, custom endpoints, model listing, OpenRouter sign-in,
+///   the Ollama daemon), refuses before anything is sent;
 ///   `LLMClient` and `LLMTaskRunner` also refuse before a request is built
-///   or a stored credential is read, and `LLMOAuthFlow.signIn` before a
+///   or a stored credential is read, and `LLMOAuthFlow.signInOpenRouter` before a
 ///   listener or a browser opens;
 /// - `MailStore.startMCPServer` returns first, whatever `mcp.enabled` says,
 ///   so no listener is bound and no `mcp.json` written; at launch

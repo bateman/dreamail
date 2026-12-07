@@ -667,12 +667,34 @@ enum LLMErrorBody {
     static let maxBytes = 8_192
     static let maxMessageChars = 400
 
+    /// Plain lines for the error kinds Anthropic (`error.type`) and OpenAI
+    /// (`error.code`, then `error.type`) send, so a 429 whose message is just
+    /// "Error" still says whether it is a rate limit or a refused key.
+    static let typeLines: [String: String] = [
+        "rate_limit_error": rateLimited,
+        "rate_limit_exceeded": rateLimited,
+        "insufficient_quota": "The account has no credit or quota left. Check billing with the provider.",
+        "authentication_error": keyRejected,
+        "invalid_api_key": keyRejected,
+        "permission_error": "This API key may not use this model.",
+        "overloaded_error": "The provider is overloaded. Try again in a moment.",
+    ]
+    private static let rateLimited = "Rate limit reached. Wait a minute and try again, or check the plan's limits with the provider."
+    private static let keyRejected = "The provider rejected the API key. Paste a new one in Settings → AI."
+
     static func message(from data: Data) -> String? {
         guard !data.isEmpty else { return nil }
         var found: String?
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let error = object["error"] as? [String: Any] {
                 found = error["message"] as? String
+                let kind = [error["code"], error["type"]].lazy
+                    .compactMap { ($0 as? String).flatMap { typeLines[$0] } }.first
+                if let kind {
+                    let vendor = found?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    found = vendor.isEmpty || vendor.lowercased() == "error"
+                        ? kind : "\(kind) \(vendor)"
+                }
             } else if let error = object["error"] as? String {
                 found = error
             } else if let message = object["message"] as? String {

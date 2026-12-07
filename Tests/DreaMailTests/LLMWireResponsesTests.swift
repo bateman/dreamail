@@ -25,12 +25,6 @@ final class LLMWireResponsesTests: XCTestCase {
             host: "api.openai.com", model: "gpt-6-sol",
             hasTools: true, thinking: .off))
         XCTAssertTrue(OpenAIResponses.usesResponses(
-            host: "api.openai.com", model: "gpt-6-sol",
-            hasTools: true, thinking: .off, chatGPTSubscription: true))
-        XCTAssertTrue(OpenAIResponses.usesResponses(
-            host: "api.openai.com", model: "gpt-6-luna",
-            hasTools: true, thinking: .off, chatGPTSubscription: true))
-        XCTAssertTrue(OpenAIResponses.usesResponses(
             host: "api.openai.com", model: "gpt-6-luna",
             hasTools: true, thinking: .modelDefault))
         XCTAssertTrue(OpenAIResponses.usesResponses(
@@ -157,33 +151,6 @@ final class LLMWireResponsesTests: XCTestCase {
         XCTAssertNil(gpt5["reasoning_effort"])
     }
 
-    func testChatGPTSubscriptionUsesTheCodexBackend() throws {
-        XCTAssertEqual(
-            OpenAIResponses.endpoint(baseURL: "https://api.openai.com/v1",
-                                     chatGPTSubscription: true),
-            "https://chatgpt.com/backend-api/codex/responses")
-        XCTAssertTrue(OpenAIResponses.usesResponses(
-            host: "api.openai.com", model: "gpt-6.1-sol",
-            hasTools: true, thinking: .level("high"), chatGPTSubscription: true))
-        let body = try decode(try OpenAIResponses.requestBody(
-            model: "gpt-6.1-sol",
-            messages: [LLMMessage(role: .user, text: "hi")],
-            tools: [LLMToolSpec(name: "search_threads", description: "Search",
-                                inputSchemaJSON: #"{"type":"object"}"#)],
-            thinking: .level("low"), codexBackend: true))
-        XCTAssertEqual(body["store"] as? Bool, false)
-        let payload: [String: Any] = [
-            "https://api.openai.com/auth": ["chatgpt_account_id": "acct_1"],
-        ]
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        let encoded = data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-        XCTAssertEqual(OpenAIResponses.chatGPTAccountID(in: "e30.\(encoded).sig"), "acct_1")
-        XCTAssertNil(OpenAIResponses.chatGPTAccountID(in: "not-a-token"))
-    }
-
     func testEOFDoesNotReleaseAPartialToolCall() {
         var state = OpenAIResponses.StreamState()
         _ = state.consume(line: #"data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","call_id":"c1","name":"search_threads"}}"#)
@@ -211,12 +178,6 @@ final class LLMWireResponsesTests: XCTestCase {
         let events = state.consume(line: #"data: {"type":"response.completed","response":{"output":[{"type":"function_call","call_id":"c","name":"search_threads","arguments":"{}"}]}}"#)
         XCTAssertEqual(events, [.toolCall(.init(id: "c", name: "search_threads", argumentsJSON: "{}")),
                                 .done(stopReason: "tool_calls", usage: nil)])
-    }
-
-    func testSubscriptionTextOnlyRequestUsesSubscriptionBackend() {
-        XCTAssertTrue(OpenAIResponses.usesResponses(
-            host: "api.openai.com", model: "gpt-5", hasTools: false,
-            thinking: .off, chatGPTSubscription: true))
     }
 
     func testStreamTextToolCallAndUsage() {
