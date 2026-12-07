@@ -192,7 +192,7 @@ struct ThreadDetailView: View {
     /// Message count when this open last saw the conversation read (or
     /// marked it read): unread mail past it is new. Nil until the open's
     /// first check.
-    @State private var markReadSettledCount: Int?
+    @State private var markReadSettledDate: Date?
 
     /// `.id(thread.id)` remounts this view for every conversation, so `@State`
     /// starts empty and `.task` cannot run until *after* the first body
@@ -720,7 +720,7 @@ struct ThreadDetailView: View {
     private var markReadArm: MarkReadOnOpen.Arm {
         MarkReadOnOpen.Arm(
             threadId: thread.id,
-            messageCount: thread.messageCount,
+            lastDate: thread.lastDate,
             active: appearsActive,
             delay: MarkReadOnOpen.delay(
                 setting: MarkReadDelay.resolved(storedRaw: markReadDelayRaw),
@@ -741,11 +741,11 @@ struct ThreadDetailView: View {
         func live() -> MailThread? { store.threads.first(where: { $0.id == arm.threadId }) }
         guard let before = live() else { return }
         guard before.isUnread else {
-            markReadSettledCount = before.messageCount
+            markReadSettledDate = before.lastDate
             return
         }
-        guard MarkReadOnOpen.isNewUnread(messageCount: before.messageCount,
-                                         settledCount: markReadSettledCount) else { return }
+        guard MarkReadOnOpen.isNewUnread(lastDate: before.lastDate,
+                                         settledDate: markReadSettledDate) else { return }
         if delay > 0 {
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
         }
@@ -758,7 +758,7 @@ struct ThreadDetailView: View {
             appActive: NSApp.isActive),
               let liveThread else { return }
         store.setRead(liveThread, read: true)
-        markReadSettledCount = liveThread.messageCount
+        markReadSettledDate = liveThread.lastDate
     }
 
     /// Gmail web's line where the deleted messages of a live conversation
