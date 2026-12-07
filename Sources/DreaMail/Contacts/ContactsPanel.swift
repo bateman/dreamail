@@ -55,6 +55,21 @@ enum ContactsPanelModel {
         return a.email < b.email
     }
 
+    /// What the empty panel says for `accounts` instead of "No contacts": a
+    /// missing permission or the last sync's failure, else the first sync
+    /// running. Prefixed with the account when the scope has several.
+    static func emptyNotice(accounts: [String], status: (String) -> ContactsAccountStatus,
+                            syncing: Set<String>, errors: [String: String]) -> String? {
+        let lines = accounts.compactMap { id -> String? in
+            let line = status(id) == .needsConsent ? needsConsentNotice : errors[id]
+            return line.map { accounts.count > 1 ? "\(id): \($0)" : $0 }
+        }
+        if !lines.isEmpty { return lines.joined(separator: "\n") }
+        return accounts.contains(where: syncing.contains) ? "Syncing contacts…" : nil
+    }
+
+    static let needsConsentNotice = "Google no longer gives DreaMail access to your contacts. Reconnect and allow Contacts."
+
     /// What the panel offers without a consent: nothing while an account in
     /// scope is connected; else the first account without one.
     static func connectTarget(accounts: [String], status: (String) -> ContactsAccountStatus) -> String? {

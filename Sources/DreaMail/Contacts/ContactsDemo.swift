@@ -74,8 +74,14 @@ enum ContactsDemo {
     }
 
     /// One page per source, with a sync token; anything else is a 404.
+    /// `DREAMAIL_DEMO_CONTACTS_ERROR=1` answers as a project without the
+    /// People API, for the failure's UI test and screenshots.
     static func reply(_ request: URLRequest) throws -> (Data, URLResponse) {
         guard let url = request.url else { throw ContactsError.badResponse }
+        if ProcessInfo.processInfo.environment["DREAMAIL_DEMO_CONTACTS_ERROR"] == "1" {
+            let body = Data(#"{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"reason":"SERVICE_DISABLED"}]}}"#.utf8)
+            return (body, HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+        }
         let people: [[String: Any]]
         let key: String
         if url.path.hasSuffix("/people/me/connections") {

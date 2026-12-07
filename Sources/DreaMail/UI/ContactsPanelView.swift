@@ -81,7 +81,7 @@ struct ContactsPanelView: View {
                     .focused($searchFocused)
                     .padding(10)
                     .accessibilityIdentifier("contactsPanel.search")
-                list(sections)
+                list(sections, accounts: accounts)
             }
         }
         .frame(width: frame.width, height: frame.height)
@@ -137,8 +137,29 @@ struct ContactsPanelView: View {
     }
 
     @ViewBuilder
-    private func list(_ sections: ContactsPanelModel.Sections) -> some View {
-        if sections.isEmpty {
+    private func list(_ sections: ContactsPanelModel.Sections, accounts: [String]) -> some View {
+        let people = store.peopleContacts
+        if sections.isEmpty, shell.query.isEmpty,
+           let notice = ContactsPanelModel.emptyNotice(accounts: accounts, status: { people.status(for: $0) },
+                                                       syncing: people.syncing, errors: people.syncErrors) {
+            VStack(spacing: 12) {
+                Text(notice)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("contactsPanel.notice")
+                if let reconnect = accounts.first(where: { people.status(for: $0) == .needsConsent }) {
+                    let busy = people.connecting.contains(reconnect)
+                    Button(busy ? "Connecting…" : "Reconnect contacts") {
+                        Task { await store.connectContacts(accountId: reconnect) }
+                    }
+                    .disabled(busy)
+                    .help("Connect Google Contacts again for \(reconnect)")
+                    .accessibilityIdentifier("contactsPanel.reconnect")
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if sections.isEmpty {
             Text(shell.query.isEmpty ? "No contacts" : "No matches")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

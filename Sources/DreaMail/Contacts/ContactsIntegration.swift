@@ -14,8 +14,9 @@ enum ContactsAccountStatus: Equatable, Sendable {
 
 /// The Contacts folder's only door for the app: connect, disconnect, sync
 /// and the cached contacts completion reads. The cache is `ContactsStore`,
-/// in the encrypted database. Logs nothing: names and addresses stay on
-/// screen. Without a consent nothing here runs and completion is mined
+/// in the encrypted database. A failed sync is logged through
+/// `DiagnosticLog` (account tag, source, status and reason token only):
+/// names and addresses stay on screen. Without a consent nothing here runs and completion is mined
 /// mail only.
 @MainActor
 @Observable
@@ -66,7 +67,12 @@ final class ContactsIntegration {
     /// No request for the account before this time (rate limit, failures).
     @ObservationIgnored private(set) var pausedUntil: [String: Date] = [:]
     @ObservationIgnored private var failuresInARow: [String: Int] = [:]
-    @ObservationIgnored private var syncing: Set<String> = []
+    /// Accounts whose sync runs: the panel says "Syncing" while it has
+    /// nothing to show yet.
+    private(set) var syncing: Set<String> = []
+    /// The last sync's failure, in plain words, by account; gone with the
+    /// next sync that works. Settings and the empty panel show it.
+    private(set) var syncErrors: [String: String] = [:]
     /// Asked to sync while one ran (a reconnect's first sync): one more
     /// pass when it ends.
     @ObservationIgnored private var syncAgain: Set<String> = []
@@ -88,11 +94,16 @@ final class ContactsIntegration {
     /// The grants and the cached contacts, from the database.
     func reload() async {
         let decoded = Set(photos.images.keys)
-        let read = try? await deps.database().read { db in
-            (try ContactsStore.grants(db), try ContactsStore.contacts(db),
-             try ContactPhotoStore.sources(db, decoded: decoded))
+        let read: ([String: ContactsGrant], [PeopleContact], (sources: [ContactPhotoSource], images: [String: Data]))
+        do {
+            read = try await deps.database().read { db in
+                (try ContactsStore.grants(db), try ContactsStore.contacts(db),
+                 try ContactPhotoStore.sources(db, decoded: decoded))
+            }
+        } catch {
+            DiagnosticLog.contactsSyncFailure(account: nil, source: "cache", error: error)
+            return
         }
-        guard let read else { return }
         grants = read.0
         saved = read.1.filter { $0.source == .saved }
         other = read.1.filter { $0.source == .other }
@@ -121,6 +132,7 @@ final class ContactsIntegration {
             try ContactsStore.connect($0, accountId: accountId, grant: grant)
         }
         needingConsent.remove(accountId)
+        syncErrors[accountId] = nil
         pausedUntil[accountId] = nil
         failuresInARow[accountId] = nil
         lastSync[accountId] = nil
@@ -148,6 +160,7 @@ final class ContactsIntegration {
         await tokenSources.removeValue(forKey: accountId)?.invalidate()
         grants[accountId] = nil
         needingConsent.remove(accountId)
+        syncErrors[accountId] = nil
         pausedUntil[accountId] = nil
         failuresInARow[accountId] = nil
         lastSync[accountId] = nil
@@ -181,6 +194,11 @@ final class ContactsIntegration {
 
     private func syncOnce(accountId: String) async {
         guard let grant = grants[accountId], !needingConsent.contains(accountId) else { return }
+        // A grant row that allows no source would sync nothing, silently.
+        guard grant.isUsable else {
+            needingConsent.insert(accountId)
+            return
+        }
         if let paused = pausedUntil[accountId], paused > now() { return }
         syncing.insert(accountId)
         defer { syncing.remove(accountId) }
@@ -188,8 +206,10 @@ final class ContactsIntegration {
         lastSync[accountId] = now()
         let tokens = tokenSource(accountId)
         let db = deps.database()
-        do {
-            for source in grant.sources {
+        // A source's failure still lets the other one sync.
+        var failure: Error?
+        for source in grant.sources {
+            do {
                 let token = try await db.read {
                     try ContactsStore.syncToken($0, accountId: accountId, source: source)
                 }
@@ -200,16 +220,31 @@ final class ContactsIntegration {
                 try await db.write {
                     try ContactsStore.apply($0, accountId: accountId, source: source, outcome: outcome)
                 }
+            } catch {
+                guard generation[accountId, default: 0] == started else { return }
+                DiagnosticLog.contactsSyncFailure(account: accountId, source: source.rawValue, error: error)
+                failure = failure ?? error
+                // The account's errors (rate limit, sign-in, Keychain) stop
+                // the pass; any other is this source's.
+                switch error as? ContactsError {
+                case .rateLimited, .notGranted, .unauthorized, .keychainUnavailable: break
+                default: continue
+                }
+                break
             }
+        }
+        if let failure {
+            noteFailure(failure, accountId: accountId, tokens: tokens)
+        } else {
             failuresInARow[accountId] = nil
-        } catch {
-            guard generation[accountId, default: 0] == started else { return }
-            noteFailure(error, accountId: accountId, tokens: tokens)
+            syncErrors[accountId] = nil
         }
         await reload()
     }
 
     private func noteFailure(_ error: Error, accountId: String, tokens: ContactsTokenSource) {
+        // A missing permission shows as "needs permission" instead.
+        syncErrors[accountId] = (error as? ContactsError) == .notGranted ? nil : Self.message(for: error)
         switch error as? ContactsError {
         case .notGranted:
             needingConsent.insert(accountId)
@@ -240,7 +275,8 @@ final class ContactsIntegration {
         return source
     }
 
-    /// An error as the banner shows it: never a server body.
+    /// An error as the banner, Settings and the panel show it: never a
+    /// server body.
     static func message(for error: Error) -> String {
         if let oauth = error as? OAuthError {
             switch oauth {
@@ -250,6 +286,10 @@ final class ContactsIntegration {
                 return oauth.localizedDescription
             }
         }
-        return (error as? LocalizedError)?.errorDescription ?? "Google Contacts failed."
+        if let contacts = error as? ContactsError { return contacts.errorDescription ?? "Google Contacts failed." }
+        if error is URLError { return "DreaMail couldn't reach Google Contacts. Check the connection." }
+        // Anything else (database, Keychain) may carry SQL or a path in
+        // its description: a fixed sentence; the log has the code.
+        return "Something went wrong with Google Contacts. Try again later."
     }
 }
