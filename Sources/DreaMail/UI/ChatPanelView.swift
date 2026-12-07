@@ -107,37 +107,26 @@ struct ChatPanelView: View {
         if frame.collapsed { collapsedBar } else { card }
     }
 
-    /// The title bar alone, as the minimized compose strip: "Chat" and the
-    /// unread badge. The panel's state (open conversation, draft) stays.
+    /// The title bar alone, as Gmail Chat's minimized chat: the open
+    /// conversation's name (or "Chat") and the unread badge. The panel's
+    /// state (open conversation, draft, scroll) stays.
     private var collapsedBar: some View {
         let badge = shell.badge(scope: store.activeAccountId, accounts: store.accounts.map(\.id))
-        return Button(action: onExpand) {
-            HStack(spacing: 8) {
-                Text("Chat").font(.headline)
-                if case .count(let n) = badge {
-                    Text(DockBadge.avatarLabel(for: n))
-                        .font(.system(size: 10, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(minHeight: 16)
-                        .background(Capsule().fill(Color(red: 0.78, green: 0.13, blue: 0.11)))
-                } else if badge == .dot {
-                    Circle().fill(Color(red: 0.78, green: 0.13, blue: 0.11)).frame(width: 8, height: 8)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+        let name = shell.openedId.flatMap { shell.space($0) }.map { ChatText.line($0.displayName) }
+        return PanelCollapsedBar(title: name ?? "Chat", frame: frame, action: onExpand) {
+            if case .count(let n) = badge {
+                Text(DockBadge.avatarLabel(for: n))
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .frame(minHeight: 16)
+                    .background(Capsule().fill(Color(red: 0.78, green: 0.13, blue: 0.11)))
+            } else if badge == .dot {
+                Circle().fill(Color(red: 0.78, green: 0.13, blue: 0.11)).frame(width: 8, height: 8)
             }
-            .padding(.horizontal, 12)
-            .frame(width: frame.width, height: frame.height)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: PMRadius.md))
-        .pmCardElevation(cornerRadius: PMRadius.md, intense: true)
         .help("Open Chat")
-        .accessibilityLabel("Chat")
+        .accessibilityLabel(name.map { "Chat, \($0)" } ?? "Chat")
         .accessibilityValue(badge.accessibilityValue)
         .accessibilityHint("Opens the Chat panel")
         .accessibilityIdentifier("chatPanel.bar")
@@ -215,6 +204,9 @@ struct ChatPanelView: View {
                     NSWorkspace.shared.open(url)
                 }
             }
+            iconButton("minus", help: "Minimize", id: "chatPanel.minimize") {
+                shell.minimized = true
+            }
             iconButton(shell.fullScreen ? "arrow.down.right.and.arrow.up.left"
                                         : "arrow.up.left.and.arrow.down.right",
                        help: shell.fullScreen ? "Exit full screen" : "Full screen",
@@ -260,6 +252,34 @@ struct ChatPanelView: View {
         .pmHitTarget()
         .accessibilityLabel(help)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// The Chat or Contacts card as its title bar alone, as the minimized
+/// compose strip: the title, a badge, and a click that opens the card.
+struct PanelCollapsedBar<Badge: View>: View {
+    let title: String
+    let frame: ChatPanelLayout.Frame
+    let action: () -> Void
+    @ViewBuilder var badge: Badge
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title).font(.headline).lineLimit(1).truncationMode(.tail)
+                badge
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .frame(width: frame.width, height: frame.height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: PMRadius.md))
+        .pmCardElevation(cornerRadius: PMRadius.md, intense: true)
     }
 }
 
@@ -473,8 +493,18 @@ struct ChatConversationView: View {
                         }
                     }
                     .padding(12)
+                    .scrollTargetLayout()
                 }
-                .onAppear { scrollToEnd(proxy, messages) }
+                .scrollPosition(id: Binding(get: { shell.scrollAnchors[space.id] },
+                                            set: { shell.scrollAnchors[space.id] = $0 }), anchor: .top)
+                .onAppear {
+                    // Restored from the bar (or a layout change): where it was.
+                    if let top = shell.scrollAnchors[space.id] {
+                        proxy.scrollTo(top, anchor: .top)
+                    } else {
+                        scrollToEnd(proxy, messages)
+                    }
+                }
                 .onChange(of: messages.count) { scrollToEnd(proxy, messages) }
                 // ↑ may open a message scrolled out of sight.
                 .onChange(of: shell.editing) { _, open in
@@ -483,6 +513,8 @@ struct ChatConversationView: View {
                 }
             }
             .accessibilityIdentifier("chatPanel.conversation")
+            // A message arriving while this is on screen is seen at once.
+            .onChange(of: space.unread) { _, unread in if unread { shell.markSeen() } }
             if let notice = shell.reactionNotice[space.id] {
                 Text(notice)
                     .font(.caption)
@@ -1198,9 +1230,12 @@ private struct ChatPanelNotices: View {
 /// `ChatPanelKeys.newLine`). After Reply in a named space, a line says the
 /// message goes in the thread, with a way out.
 private struct ChatComposeBox: View {
+    @Environment(MailStore.self) private var store
     @Bindable var shell: ChatShell
     let space: ChatSpaceItem
     @FocusState private var focused: Bool
+    /// Where the picked emoji goes: the field's selection when the button opened the picker.
+    @State private var emojiSelection = NSRange(location: 0, length: 0)
     @State private var picking = false
     @State private var scheduling = false
 
@@ -1255,10 +1290,12 @@ private struct ChatComposeBox: View {
                     .accessibilityLabel("Formatting options")
                     .accessibilityValue(shell.formatBarShown ? "shown" : "hidden")
                     .accessibilityIdentifier("chatPanel.formatToggle")
+                    // Gmail Chat's picker, the reactions' one; the system's
+                    // Character Viewer stays in Edit ▸ Emoji & Symbols.
                     Button {
-                        focused = true
-                        // The palette types into the field that has the focus.
-                        DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
+                        emojiSelection = composeField(text)?.selectedRange()
+                            ?? NSRange(location: (text as NSString).length, length: 0)
+                        emojiShown.wrappedValue = true
                     } label: {
                         Image(systemName: "face.smiling").font(.system(size: 14))
                             .foregroundStyle(.secondary)
@@ -1268,6 +1305,11 @@ private struct ChatComposeBox: View {
                     .help("Emoji")
                     .accessibilityLabel("Emoji")
                     .accessibilityIdentifier("chatPanel.emoji")
+                    .popover(isPresented: emojiShown, arrowEdge: .top) {
+                        EmojiGridPicker(onPick: insertEmoji)
+                            .environment(store)
+                            .onDisappear { store.reactionSearch = nil }
+                    }
                     // Upload, as Gmail's Chat: only what the API can send.
                     Menu {
                         Button("Upload from computer") { picking = true }
@@ -1329,10 +1371,15 @@ private struct ChatComposeBox: View {
             }
         }
         .padding(10)
-        .onChange(of: text) {
-            let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
-            shell.noteComposeChange(space.id, text: text,
-                                    caret: field?.selectedRange().location ?? (text as NSString).length)
+        .onChange(of: text) { old, new in
+            let field = composeField(new)
+            let caret = field?.selectedRange().location ?? (new as NSString).length
+            shell.noteComposeChange(space.id, text: new, caret: caret)
+            // After this change lands in the field: ":) " becomes "🙂 ".
+            if let field, let edit = ChatCompose.emoticon(old: old, new: new, caret: caret) {
+                let id = space.id
+                DispatchQueue.main.async { shell.convertEmoticon(edit, in: id, typed: new, textView: field) }
+            }
         }
         .sheet(isPresented: $scheduling) {
             // The mail compose's picker: presets, or a typed time.
@@ -1388,9 +1435,45 @@ private struct ChatComposeBox: View {
         .accessibilityIdentifier("chatPanel.formatBar")
     }
 
+    /// The field's text view, when it has the focus.
+    private func composeField(_ text: String) -> NSTextView? {
+        (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
+    }
+
+    /// The emoji picker of the compose box, through the reaction picker's
+    /// state (`MailStore.reactionPickerMessageId`): Esc closes it and
+    /// typing goes to its search.
+    private var emojiShown: Binding<Bool> {
+        let id = "chat-compose|" + space.id
+        return Binding(get: { store.reactionPickerMessageId == id },
+                       set: { shown in
+                           if shown {
+                               store.reactionPickerMessageId = id
+                               store.reactionSearch = ""
+                           } else if store.reactionPickerMessageId == id {
+                               store.reactionPickerMessageId = nil
+                           }
+                       })
+    }
+
+    /// The picked emoji replaces the selection; the caret goes after it.
+    private func insertEmoji(_ emoji: String) {
+        emojiShown.wrappedValue = false
+        let caret = shell.insert(emoji, in: space.id, replacing: emojiSelection)
+        focused = true
+        DispatchQueue.main.async {
+            (NSApp.keyWindow?.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: caret, length: 0))
+        }
+    }
+
     private func send(disabled: Bool) {
         guard shell.canSend(space.id), !disabled else { return }
         let id = space.id
+        // An emoticon the message ends with, as if a space followed it.
+        let draft = shell.drafts[id] ?? ""
+        if let edit = ChatCompose.trailingEmoticon(draft) {
+            shell.drafts[id] = (draft as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
         Task { await shell.send(id) }
     }
 }

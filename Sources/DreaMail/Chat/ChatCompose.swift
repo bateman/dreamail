@@ -164,6 +164,56 @@ enum ChatCompose {
         return Edit(range: range, replacement: out, selection: caret)
     }
 
+    // MARK: Emoticons
+
+    /// Text emoticons and their emoji. Gmail's old chat converted these
+    /// (not documented for Google Chat: a reasonable default). Only a whole
+    /// word matches, so "a:b", "x:Dy" and "http://" stay as typed.
+    static let emoticons: [String: String] = [
+        ":)": "🙂", ":-)": "🙂", ":(": "🙁", ":-(": "🙁", ":D": "😀", ":-D": "😀",
+        ";)": "😉", ";-)": "😉", ":P": "😛", ":-P": "😛", ":p": "😛", ":-p": "😛",
+        ":O": "😮", ":-O": "😮", ":o": "😮", ":-o": "😮", "<3": "❤️", ":'(": "😢", "XD": "😆",
+    ]
+
+    /// The emoticon just finished by typing one boundary character (a
+    /// space, a line break or `.,!?`) at `caret`, as the edit that makes it
+    /// an emoji. Nil for any other change, so undoing the emoji does not
+    /// convert it again.
+    static func emoticon(old: String, new: String, caret: Int) -> Edit? {
+        let ns = new as NSString
+        guard caret > 0, caret <= ns.length, ns.length == (old as NSString).length + 1,
+              let typed = Unicode.Scalar(ns.character(at: caret - 1)),
+              CharacterSet.whitespacesAndNewlines.contains(typed) || ".,!?".unicodeScalars.contains(typed),
+              ns.replacingCharacters(in: NSRange(location: caret - 1, length: 1), with: "") == old
+        else { return nil }
+        return emoticon(in: new, end: caret - 1, caret: caret)
+    }
+
+    /// The emoticon that ends the text, on sending.
+    static func trailingEmoticon(_ text: String) -> Edit? {
+        let trimmed = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        return emoticon(in: text, end: (trimmed as NSString).length, caret: (text as NSString).length)
+    }
+
+    /// The word ending at `end` when it is an emoticon outside code; the
+    /// caret stays where it was relative to the text after it.
+    private static func emoticon(in text: String, end: Int, caret: Int) -> Edit? {
+        let ns = text as NSString
+        let before = ns.substring(to: end)
+        guard let word = before.split(whereSeparator: \.isWhitespace).last.map(String.init),
+              before.hasSuffix(word), let emoji = emoticons[word] else { return nil }
+        let start = end - (word as NSString).length
+        let head = ns.substring(to: start)
+        // Inside a ``` block, or inside `inline code` on its line.
+        let fences = head.components(separatedBy: "```")
+        if fences.count % 2 == 0 { return nil }
+        let line = head.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        if line.replacingOccurrences(of: "```", with: "").filter({ $0 == "`" }).count % 2 == 1 { return nil }
+        let range = NSRange(location: start, length: end - start)
+        return Edit(range: range, replacement: emoji,
+                    selection: NSRange(location: caret - range.length + (emoji as NSString).length, length: 0))
+    }
+
     // MARK: Mentions
 
     /// The "@…" the caret ends, as Chat web opens its list: an "@" at the

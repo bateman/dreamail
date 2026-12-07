@@ -1126,10 +1126,12 @@ struct ContentView: View {
         // The Calendar panel's width is not the cards' room (as compose).
         let host = CGSize(width: max(0, composeHostFrame.width - calendarComposeInset),
                           height: composeHostFrame.height)
+        let card = ChatPanelLayout.frame(host: host, fullScreen: shell.fullScreen, composeSpan: composeSpan)
         let frame = ChatPanelLayout.frame(host: host, fullScreen: shell.fullScreen,
-                                          composeSpan: composeSpan)
+                                          composeSpan: composeSpan, minimized: shell.minimized)
         return ChatPanelView(shell: shell, frame: frame, onExpand: {
-            makeRoomForPanel { shell.fullScreen = true }
+            shell.minimized = false
+            if card.collapsed { makeRoomForPanel { shell.fullScreen = true } }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1507,7 +1509,7 @@ private extension ContentView {
                     // Full screen hides the mail columns: their keys stay out
                     // (a compose field beside it keeps its own).
                     panelHasFocus: shell.ownsFocus(responder)
-                        || (shell.fullScreen && !TextFocus.isEditing(responder)),
+                        || (shell.fullScreen && !shell.minimized && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder),
                     mentionOpen: shell.mentionListShown,
                     composeEmpty: shell.composeFocused && shell.editing == nil
