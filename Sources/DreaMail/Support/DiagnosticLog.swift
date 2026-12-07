@@ -83,6 +83,13 @@ enum DiagnosticLog {
         record("SYNC-FAIL account=\(accountTag(account)) \(describe(error))")
     }
 
+    /// A Google Contacts sync (or cache read) that failed. `source` is a
+    /// literal at every call site; `account` nil for the whole cache.
+    static func contactsSyncFailure(account: String?, source: String, error: Error) {
+        record("CONTACTS-SYNC-FAIL account=\(account.map { accountTag($0) } ?? "-") "
+            + "source=\(token(source) ?? "?") \(describe(error))")
+    }
+
     /// The reading pane's images for the open message, when one failed
     /// (`RemoteImageCensus`): counts and URL kinds only.
     static func remoteImages(_ census: RemoteImageCensus) {
@@ -125,6 +132,16 @@ enum DiagnosticLog {
             }
         }
         if let d = error as? DecodingError { return describe(decoding: d) }
+        if let c = error as? ContactsError {
+            // The reason is already a `token`; the cases carry nothing else.
+            switch c {
+            case .http(let code, let reason): return "http=\(code)" + (reason.map { " reason=\($0)" } ?? "")
+            case .rateLimited(let after): return "error=rateLimited" + (after.map { " retry-after=\(Int($0))" } ?? "")
+            case .keychainUnavailable(let status): return "error=keychainUnavailable status=\(status)"
+            case .notGranted, .wrongAccount, .unauthorized, .expiredSyncToken, .badResponse:
+                return "error=\(c)"
+            }
+        }
         if let keychain = error as? KeychainError, case .status(let status) = keychain {
             return "error=KeychainError status=\(status)"
         }
