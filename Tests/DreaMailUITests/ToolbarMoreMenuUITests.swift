@@ -28,55 +28,28 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         add(attachment)
     }
 
-    /// Each run of ink across `item`, in points from its left edge. A
-    /// column has ink when its middle rows are not one flat colour (a
-    /// glyph or a letter; a highlight or a plain background is flat);
-    /// marks closer than `gap` are one run, as the letters of a word.
-    private func inkRuns(_ item: XCUIElement, gap: CGFloat = 2.5) -> [ClosedRange<CGFloat>] {
+    private func inkRuns(_ item: XCUIElement) -> [ClosedRange<CGFloat>] {
         guard let cg = item.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              cg.width > 0, cg.height > 3 else { return [] }
-        let w = cg.width, h = cg.height
-        let scale = CGFloat(w) / max(item.frame.width, 1)
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
-            guard let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8,
-                                          bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
+              cg.width > 0 else { return [] }
+        return MenuInk.runs(cg, scale: CGFloat(cg.width) / max(item.frame.width, 1))
+    }
+
+    /// The pop-up read from the screen, below `more`: the rows' marks, when
+    /// they all pass `MenuInk.problems`. The AX tree sometimes does not list
+    /// an open pop-up (main, run 47684163335: the screenshots showed the menu
+    /// open with an icon on every row; every poll of the menu items missed,
+    /// over three click/Escape cycles, with a fresh app proxy too).
+    private func menuFromScreen(below more: CGRect) -> (rows: Int, problems: [String]) {
+        let scale = NSScreen.main?.backingScaleFactor ?? 1
+        guard let shot = XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              // Right-aligned with the button, from just under its middle.
+              let crop = shot.cropping(to: CGRect(x: (more.maxX - 175) * scale, y: (more.midY + 10) * scale,
+                                                  width: 171 * scale, height: 290 * scale)) else {
+            return (0, ["no screenshot"])
         }
-        guard drawn else { return [] }
-        let rows = (h / 4)..<(h - h / 4)
-        let inked: [Bool] = (0..<w).map { x in
-            var low = 255, high = 0
-            for y in rows {
-                let i = (y * w + x) * 4
-                let luminance = (Int(pixels[i]) * 3 + Int(pixels[i + 1]) * 6 + Int(pixels[i + 2])) / 10
-                low = min(low, luminance)
-                high = max(high, luminance)
-            }
-            return high - low > 70
-        }
-        let maxGap = max(Int(gap * scale), 1)
-        var runs: [ClosedRange<CGFloat>] = []
-        var x = 0
-        while x < w {
-            guard inked[x] else { x += 1; continue }
-            var end = x
-            var probe = x + 1
-            while probe < w, probe - end <= maxGap {
-                if inked[probe] { end = probe }
-                probe += 1
-            }
-            runs.append(CGFloat(x) / scale...CGFloat(end + 1) / scale)
-            x = probe
-        }
-        // A mark on the item's left edge is the menu's border, not a glyph:
-        // the first item's frame takes in the menu's rounded top corner, and
-        // on some runners that edge was inked at x = 0, so "Open" read as
-        // that edge, then its icon as the title (main, run 47454361930:
-        // marks at 0, 17, 36; the other items at 17, 36).
-        return runs.filter { $0.lowerBound >= 2 }
+        let rows = MenuInk.rows(crop, scale: scale)
+        return (rows.count, MenuInk.problems(rows.enumerated().map { ("row \($0.offset + 1)", $0.element) },
+                                             minRows: 6))
     }
 
     func testMoreIsAVerticalEllipsisAsBigAsItsNeighboursAndItsMenuHasIcons() {
@@ -129,6 +102,7 @@ final class ToolbarMoreMenuUITests: XCTestCase {
             return all.allElementsBoundByIndex.first { !$0.frame.isEmpty } ?? all.firstMatch
         }
         var opened = false
+        var screenMenu = (rows: 0, problems: [String]())
         // Click again until it shows, as SignatureMenuUITests does for the
         // compose menu opened the same way: a first click can be lost while
         // the window is still taking the focus.
@@ -154,12 +128,24 @@ final class ToolbarMoreMenuUITests: XCTestCase {
                     return r.exists && !r.frame.isEmpty
                 }
                 if !opened {
+                    // The AX tree may still miss a menu that is open.
+                    screenMenu = menuFromScreen(below: more.frame)
+                    if screenMenu.problems.isEmpty { break }
                     menuApp.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
                     Thread.sleep(forTimeInterval: 1)
                 }
             }
         } while !opened && Date() < deadline
-        XCTAssertTrue(opened, "the menu opened; menus: " + app.menus.allElementsBoundByIndex
+        let viaScreen = !opened && screenMenu.problems.isEmpty && screenMenu.rows > 0
+        if viaScreen {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "More menu (read from the screen)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.typeKey(.escape, modifierFlags: [])
+            return
+        }
+        XCTAssertTrue(opened, "the menu opened; from the screen: \(screenMenu); menus: " + app.menus.allElementsBoundByIndex
             .map { "\($0.elementType.rawValue) \($0.frame) \($0.menuItems.count) items" }
             .joined(separator: "; ") + "; \(found)")
         guard opened else { return }
@@ -172,21 +158,14 @@ final class ToolbarMoreMenuUITests: XCTestCase {
         // every title starts in one column after it. Several words in a title
         // are several marks too, so the count alone proves nothing: without
         // icons the titles start at the item's edge, each after its own words.
-        var titleStarts: [String: CGFloat] = [:]
+        var measured: [(label: String, runs: [ClosedRange<CGFloat>])] = []
         for name in names {
             let item = menuRow(name)
             XCTAssertTrue(item.exists && !item.frame.isEmpty, "\(name) is in the menu")
-            let runs = inkRuns(item).filter { $0.lowerBound >= 4 }
-            XCTAssertGreaterThanOrEqual(runs.count, 2, "\(name): an icon, then the title; marks at \(runs)")
-            guard runs.count >= 2 else { continue }
-            XCTAssertLessThanOrEqual(runs[0].upperBound - runs[0].lowerBound, 24,
-                                     "\(name): the first mark is a glyph; marks at \(runs)")
-            titleStarts[name] = runs[1].lowerBound
+            measured.append((name, inkRuns(item)))
         }
-        if let low = titleStarts.values.min(), let high = titleStarts.values.max() {
-            XCTAssertLessThanOrEqual(high - low, 2, "every title starts after the icon column: \(titleStarts)")
-        }
-        XCTAssertEqual(titleStarts.count, names.count, "every row measured")
+        let problems = MenuInk.problems(measured, minRows: names.count)
+        XCTAssertEqual(problems, [], "an icon on every row, titles in one column")
         app.typeKey(.escape, modifierFlags: [])
     }
 }
