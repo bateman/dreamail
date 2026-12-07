@@ -1,13 +1,13 @@
 import XCTest
 
 /// A new message keeps its whole bottom bar (format bar, Send) inside the
-/// 500 pt floating card with a tall rendered Gmail signature, also with Cc
+/// 580 pt floating card with a tall rendered Gmail signature, also with Cc
 /// and Bcc open, and Full screen makes the card taller and back.
 /// `DREAMAIL_DEMO_SIGNATURE=long` gives the demo account a signature past
 /// the compose block's height limit.
 final class ComposeFooterUITests: XCTestCase {
     private let gmailName = "you@example.com"
-    private let floatingHeight: CGFloat = 500
+    private let floatingHeight: CGFloat = 580
 
     private func launchDemo() -> XCUIApplication {
         let app = XCUIApplication()
@@ -112,7 +112,7 @@ final class ComposeFooterUITests: XCTestCase {
     }
 
     /// A draft opened again from Drafts (draft-only: the reading pane stays
-    /// empty) is the same 500 pt floating card, and its Gmail signature
+    /// empty) is the same 580 pt floating card, and its Gmail signature
     /// (`DemoSeed` t12, saved in Gmail web) is shown once, rendered, with
     /// no copy of it as text in the editor.
     func testAReopenedDraftIsTheFloatingCardWithItsSignatureOnce() {
@@ -161,6 +161,34 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertFalse(text.contains("-- "), "no signature as text in the editor: \(text)")
         XCTAssertFalse(text.contains("*Example Studio*"), "no Markdown markers: \(text)")
         assertFooterInside(card, "reopened draft")
+    }
+
+    /// A reply with the Gmail signature: the quote pill is there, the body
+    /// editor keeps room above the signature (screenshot in the result bundle).
+    func testReplyWithSignatureLeavesRoomForTheBody() {
+        let app = launchDemo()
+        let thread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(thread.appears(timeout: 10))
+        thread.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
+            .appears(timeout: 5), "the conversation is open")
+        app.typeKey("r", modifierFlags: [])
+        // Inline in the reading pane, as Gmail; the floating card where there is none.
+        let card = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+        XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
+        chooseGmailSignature(app)
+        let pill = card.buttons.matching(NSPredicate(format: "label == 'Show quoted text'")).firstMatch
+        XCTAssertTrue(pill.appears(timeout: 5), "the quote is behind the pill")
+        // The body's scroll view carries the identifier.
+        let editor = app.descendants(matching: .any).matching(identifier: "compose.body").firstMatch
+        XCTAssertTrue(editor.exists)
+        XCTAssertGreaterThanOrEqual(editor.frame.height, 60, "the body shows several lines: \(editor.frame)")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "reply-with-signature"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     func testCcBccAndTallSignatureKeepFooter() {
