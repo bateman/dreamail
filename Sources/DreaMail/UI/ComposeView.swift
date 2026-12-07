@@ -1595,39 +1595,47 @@ struct ComposeView: View {
 
             // The quoted original stays collapsed behind this pill (Gmail's
             // "…"). Clicking inlines it into the editor for viewing/editing.
-            if !quotedTail.isEmpty {
-                Button {
-                    expandQuote()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                        .contentShape(Capsule())
+            // Polish shares the pill's row (more room for the text); alone when there is no pill.
+            if quotePillShown || polishChipShown {
+                HStack(spacing: 8) {
+                    if !quotedTail.isEmpty {
+                        Button {
+                            expandQuote()
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(request.forward ? "Show forwarded message" : "Show quoted text")
+                        .accessibilityLabel(request.forward ? "Show forwarded message" : "Show quoted text")
+                    } else if quoteStartInBody != nil {
+                        // The quote has been inlined; let the user tuck it back
+                        // behind the "…" pill (Gmail's collapse control).
+                        Button {
+                            collapseQuote()
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(request.forward ? "Hide forwarded message" : "Hide quoted text")
+                        .accessibilityLabel(request.forward ? "Hide forwarded message" : "Hide quoted text")
+                    }
+                    if polishChipShown {
+                        PolishChip { helpMeWrite(.polish) }
+                    }
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .help(request.forward ? "Show forwarded message" : "Show quoted text")
-                .accessibilityLabel(request.forward ? "Show forwarded message" : "Show quoted text")
-                .padding(.bottom, 8)
-            } else if quoteStartInBody != nil {
-                // The quote has been inlined; let the user tuck it back
-                // behind the "…" pill (Gmail's collapse control).
-                Button {
-                    collapseQuote()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .help(request.forward ? "Hide forwarded message" : "Hide quoted text")
-                .accessibilityLabel(request.forward ? "Hide forwarded message" : "Hide quoted text")
                 .padding(.bottom, 8)
             }
 
@@ -1699,11 +1707,6 @@ struct ComposeView: View {
             // default may still turn it on: the text would go to the
             // provider in cleartext (analysis 6.6).
             if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {
-                if offersPolish {
-                    PolishChip { helpMeWrite(.polish) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.bottom, 6)
-                }
                 if helpMeWriteShown {
                     HelpMeWriteBar(
                         prompt: $helpMeWritePrompt, focused: $helpMeWriteFocused,
@@ -2937,6 +2940,13 @@ struct ComposeView: View {
     /// The authored head: what Help me write reads and replaces. The quote
     /// and DreaMail's signature below it stay as they are.
     private var authoredHead: String { String(body_[..<authoredHeadEnd]) }
+
+    private var quotePillShown: Bool { !quotedTail.isEmpty || quoteStartInBody != nil }
+
+    /// The Polish chip: Help me write is on and the draft has text to polish.
+    private var polishChipShown: Bool {
+        composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault && offersPolish
+    }
 
     private var offersPolish: Bool {
         !drafting && !didFinish && HelpMeWrite.offersPolish(authoredHead)

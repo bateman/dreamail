@@ -494,8 +494,8 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "the Help me write bar with Polish, gated")
         XCTAssertEqual(compose.components(separatedBy: "($0 != .ai || (!encryptsOutgoing && !holdsPlaintextForPGPDefault))").count - 1, 1,
                        "the footer button (toolbarItems), gated")
-        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 2,
-                       "Help me write and the suggestions, gated; the footer goes through toolbarItems")
+        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 3,
+                       "Help me write, Polish and the suggestions, gated; the footer goes through toolbarItems")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
         for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {
@@ -516,9 +516,12 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let toggle = try XCTUnwrap(compose.range(of: "private func toggleEncrypt() {"))
         XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("stopAIProposal()"))
         XCTAssertTrue(compose[toggle.upperBound...].prefix(700).contains("helpMeWriteShown = false"))
-        // Polish and its ⌥H live inside the gated Help me write block.
-        let gate = try XCTUnwrap(compose.range(of: "// Help me write (A2), off with Encrypt on"))
-        XCTAssertTrue(compose[gate.upperBound...].prefix(400).contains("PolishChip { helpMeWrite(.polish) }"))
+        // Polish (it sits by the quote pill) shows only through the same gate.
+        let polish = try XCTUnwrap(compose.range(of: "private var polishChipShown: Bool {"))
+        XCTAssertTrue(compose[polish.upperBound...].prefix(200).contains(
+            "composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault && offersPolish"))
+        XCTAssertEqual(compose.components(separatedBy: "PolishChip { helpMeWrite(.polish) }").count - 1, 1)
+        XCTAssertTrue(compose.contains("if polishChipShown {"))
         // Writing suggestions (A3): the body editor's only source, gated.
         XCTAssertEqual(compose.components(separatedBy: "inlineSuggestions:").count - 1, 1)
         let inline = try XCTUnwrap(compose.range(of: "private var inlineSuggestionSource: InlineSuggestionSource {"))
