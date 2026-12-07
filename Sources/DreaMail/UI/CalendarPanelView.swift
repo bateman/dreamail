@@ -1669,27 +1669,61 @@ struct CalendarPanelButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(shown ? "Hide Calendar" : "Show Calendar")
+        .accessibilityLabel("Calendar")
         // XCUITest on macOS does not read `isSelected` from the trait: the
         // value says it too.
         .accessibilityValue(shown ? "on" : "off")
         .accessibilityAddTraits(shown ? .isSelected : [])
         .accessibilityIdentifier("calendarPanelButton")
-        .help(shown ? "Hide Calendar" : "Show Calendar", shortcut: .calendar)
+        .help("Calendar", shortcut: .calendar)
     }
 }
 
-/// Puts `CalendarPanelButton` in the window's title bar, at its trailing end:
+/// Ask AI's own circle, immediately left of Calendar's (Gmail keeps Gemini
+/// with its side-panel apps on the right). ⌥⌘M is the View menu's "Ask AI".
+struct AskAIPanelButton: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Button { store.showAskAI.toggle() } label: {
+            Image(systemName: "sparkles")
+                .font(.system(size: 17, weight: .regular))
+                .frame(width: 36, height: 36)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Ask AI")
+        .accessibilityValue(store.showAskAI ? "on" : "off")
+        .accessibilityAddTraits(store.showAskAI ? .isSelected : [])
+        .accessibilityIdentifier("askAIButton")
+        .help("Ask AI", shortcut: .askAI)
+    }
+}
+
+/// Puts `CalendarPanelButton` (and Ask AI's, left of it) in the window's title bar, at its trailing end:
 /// after every toolbar item of every column, so it never moves with the
 /// layout, the dividers or the panel, never goes into a toolbar's overflow
 /// menu when a column is narrow, and adds nothing to a column's toolbar
 /// (whose items count towards the column's minimum width).
 struct CalendarTitlebarButton: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { InstallerView() }
+    let store: MailStore
+
+    func makeNSView(context: Context) -> NSView { InstallerView(store: store) }
     func updateNSView(_ view: NSView, context: Context) {}
 
     private final class InstallerView: NSView {
         static let identifier = NSUserInterfaceItemIdentifier("calendarPanelAccessory")
+        private let store: MailStore
+
+        init(store: MailStore) {
+            self.store = store
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -1698,7 +1732,12 @@ struct CalendarTitlebarButton: NSViewRepresentable {
             guard let window,
                   !window.titlebarAccessoryViewControllers.contains(where: {
                       $0.identifier == Self.identifier }) else { return }
-            let host = NSHostingView(rootView: CalendarPanelButton().padding(.horizontal, 8))
+            // Ask AI immediately left of Calendar; either alone when the other is off.
+            let store = store
+            let host = NSHostingView(rootView: HStack(spacing: 0) {
+                if AIFeatures.isEnabled { AskAIPanelButton().environment(store) }
+                if CalendarFeatures.isEnabled { CalendarPanelButton() }
+            }.padding(.horizontal, 8))
             host.frame.size = host.fittingSize
             let accessory = NSTitlebarAccessoryViewController()
             accessory.identifier = Self.identifier

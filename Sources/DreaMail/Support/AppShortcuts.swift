@@ -21,6 +21,7 @@ enum AppShortcut: Equatable {
     case askAI
     case calendar
     case chat
+    case contacts
     /// ⌃⌘S: View ▸ Hide / Show Sidebar, as in Mail and Finder.
     case sidebar
     case signOpenPGP
@@ -32,7 +33,7 @@ enum AppShortcut: Equatable {
     static let all: [AppShortcut] = [
         .settings, .account(1), .compose, .syncAll, .commandReturn,
         .focusConversation, .sideBySide, .copyLink, .snippets, .readingPane,
-        .askAI, .calendar, .chat, .sidebar, .signOpenPGP, .encryptOpenPGP, .polish,
+        .askAI, .calendar, .chat, .contacts, .sidebar, .signOpenPGP, .encryptOpenPGP, .polish,
     ]
 
     var key: KeyEquivalent {
@@ -48,6 +49,7 @@ enum AppShortcut: Equatable {
         case .askAI: return "m"
         case .calendar: return "k"
         case .chat: return "j"
+        case .contacts: return "p"
         case .sidebar: return "s"
         case .signOpenPGP: return "s"
         case .encryptOpenPGP: return "e"
@@ -61,7 +63,7 @@ enum AppShortcut: Equatable {
         case .syncAll: return [.command, .shift]
         case .sidebar: return [.control, .command]
         case .polish: return .option
-        case .readingPane, .askAI, .calendar, .chat, .signOpenPGP, .encryptOpenPGP:
+        case .readingPane, .askAI, .calendar, .chat, .contacts, .signOpenPGP, .encryptOpenPGP:
             return [.command, .option]
         default: return .command
         }
@@ -76,6 +78,22 @@ enum AppShortcut: Equatable {
         if modifiers.contains(.command) { out += "⌘" }
         return out + (key == .return ? "↩" : String(key.character).uppercased())
     }
+}
+
+extension AppShortcut {
+    /// The side panels, as titled in the View menu (fixed titles: macOS
+    /// remaps a shortcut by the menu item's title) and listed in Settings
+    /// and the "?" help. Only those this build has.
+    static var panels: [(title: String, shortcut: AppShortcut)] {
+        var rows: [(title: String, shortcut: AppShortcut)] = []
+        if CalendarFeatures.isEnabled { rows.append(("Calendar", .calendar)) }
+        if ChatFeatures.isEnabled { rows.append(("Chat", .chat)) }
+        if AIFeatures.isEnabled { rows.append(("Ask AI", .askAI)) }
+        rows.append(("Contacts", .contacts))
+        return rows
+    }
+
+    static let panelsHint = "Change these in System Settings → Keyboard → Keyboard Shortcuts → App Shortcuts (Application: DreaMail, menu item name)."
 }
 
 extension View {

@@ -38,6 +38,19 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(AppShortcut.sidebar.glyphs, "⌃⌘S")
     }
 
+    /// No two modifier shortcuts share a chord, and Contacts is ⌥⌘P (not Print, ⌘P).
+    func testNoTwoAppShortcutsShareAChord() {
+        XCTAssertEqual(AppShortcut.contacts.glyphs, "⌥⌘P")
+        var seen: [String: AppShortcut] = [:]
+        // ⌘↩ is Send in compose and Focus outside it, by design.
+        for s in AppShortcut.all where s != .focusConversation {
+            let chord = s.glyphs
+            XCTAssertNil(seen[chord], "\(chord) is bound twice: \(s) and \(String(describing: seen[chord]))")
+            seen[chord] = s
+        }
+        XCTAssertNotEqual(AppShortcut.contacts.glyphs, "⌘P")
+    }
+
     func testSingleKeyTooltipUsesTheBindingNotTheDefault() {
         let defaults = UserDefaults(suiteName: "AppShortcutTooltipTests")!
         defaults.removePersistentDomain(forName: "AppShortcutTooltipTests")

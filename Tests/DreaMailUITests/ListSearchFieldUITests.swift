@@ -102,7 +102,7 @@ final class ListSearchFieldUITests: XCTestCase {
             let all = element(app, "searchAllGmail")
             XCTAssertTrue(all.exists && all.isHittable, "\(when): \"Search all of Gmail\" is in the results bar and hittable")
         }
-        let askAI = app.toolbars.buttons["Ask AI"]
+        let askAI = app.buttons["askAIButton"]
         if askAI.exists { XCTAssertTrue(askAI.isHittable, "\(when): Ask AI is hittable") }
     }
 
