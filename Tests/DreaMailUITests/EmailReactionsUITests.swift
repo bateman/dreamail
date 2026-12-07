@@ -6,7 +6,8 @@ import XCTest
 /// with a count. "Add reaction" sits between the star and Reply and opens
 /// the picker: the quick reactions and a round "+" for Gmail's full emoji
 /// picker, in the app. The header's icons show Gmail's round background on hover.
-/// Demo t10 reached the user in Bcc: no reaction there.
+/// Demo t10 reached the user in Bcc: no reaction there. Demo t16: a
+/// reaction to the user's own message brings it to the Inbox (DEC-165).
 final class EmailReactionsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -61,6 +62,7 @@ final class EmailReactionsUITests: XCTestCase {
     func testEmailReactions() {
         let app = launch()
         let steps: [(String, (XCUIApplication) -> Void)] = [
+            ("A reaction brings the user's sent message to the Inbox", stepReactionBringsToInbox),
             ("Add reaction sits between the star and Reply", stepButtonBetweenStarAndReply),
             ("Reactions show under the message, not as messages", stepReactionsUnderTheMessage),
             ("Hover shows Gmail's round background and the tooltip", stepHoverShowsTheCircle),
@@ -91,6 +93,32 @@ final class EmailReactionsUITests: XCTestCase {
                        "the same spacing on both sides")
         XCTAssertTrue(element(app, "messageHeaderReaction").isEnabled)
         screenshot(app, "t7 header with Add reaction")
+    }
+
+    /// Demo t16: the user's message (Sent only) and Riley's 🎉. As in Gmail
+    /// the reaction brings the conversation to the Inbox (DEC-165), the
+    /// oldest row there; opened, it is one message with the chip.
+    private func stepReactionBringsToInbox(_ app: XCUIApplication) {
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t1").appears(timeout: 10))
+        let row = element(app, "threadRow.you@example.com:t16")
+        guard let overList = app.threadListPoint() else {
+            XCTFail("no thread row on screen"); return
+        }
+        var tries = 0
+        while !(row.exists && row.isHittable), tries < 20 {
+            overList.scroll(byDeltaX: 0, deltaY: -300)
+            tries += 1
+        }
+        XCTAssertTrue(row.exists && row.isHittable, "t16 is in the Inbox")
+        screenshot(app, "t16 in the Inbox after Riley's reaction")
+        row.click()
+        XCTAssertTrue(element(app, "messageReactions").appears(timeout: 5), "the reaction is a chip")
+        XCTAssertEqual(frames("messageRowFrame", in: app).count, 1, "not a message card")
+        let top = element(app, "threadRow.you@example.com:t1")
+        while !(top.exists && top.isHittable), tries < 40 {
+            overList.scroll(byDeltaX: 0, deltaY: 300)
+            tries += 1
+        }
     }
 
     private func stepReactionsUnderTheMessage(_ app: XCUIApplication) {
