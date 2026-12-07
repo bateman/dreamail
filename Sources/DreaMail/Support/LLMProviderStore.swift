@@ -156,6 +156,16 @@ enum LLMProviderStore {
         return rows.first { signInRemovedNotice(for: $0.id, from: defaults) != nil } ?? rows.first
     }
 
+    /// Add provider: the stored row of the vendor shipped at `kind` and
+    /// `baseURL`, whose key "API keys" manages. One row per vendor, so Add
+    /// opens that row instead of adding a second; nil for a custom endpoint.
+    static func existingVendorRow(kind: LLMProviderKind, baseURL: String,
+                                  in providers: [LLMProviderConfig]) -> LLMProviderConfig? {
+        let probe = LLMProviderConfig(id: UUID(), kind: kind, label: "", baseURL: baseURL,
+                                      defaultModel: "", authMode: .apiKey)
+        return shippedVendor(of: probe).flatMap { hostedProvider(for: $0, in: providers) }
+    }
+
     /// The vendor whose shipped origin (scheme, host, port) and kind this row
     /// has, else nil: a row moved to a custom host is not that vendor's, so
     /// a key typed for the vendor never goes there.

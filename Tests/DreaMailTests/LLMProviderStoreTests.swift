@@ -180,6 +180,21 @@ final class LLMProviderStoreTests: XCTestCase {
         XCTAssertNil(LLMProviderStore.hostedProvider(for: .openRouter, in: [connected]))
     }
 
+    func testAddProviderFindsTheVendorRowItWouldDuplicate() {
+        let anthropic = LLMProviderConfig(
+            id: UUID(), kind: .anthropic, label: "Anthropic",
+            baseURL: "https://api.anthropic.com", defaultModel: "claude-opus-5",
+            authMode: .apiKey)
+        let rows = [anthropic]
+        XCTAssertEqual(LLMProviderStore.existingVendorRow(
+            kind: .anthropic, baseURL: "https://api.anthropic.com", in: rows)?.id, anthropic.id)
+        XCTAssertNil(LLMProviderStore.existingVendorRow(
+            kind: .openAICompatible, baseURL: "https://api.openai.com/v1", in: rows))
+        // A custom OpenAI-compatible endpoint is never a vendor row.
+        XCTAssertNil(LLMProviderStore.existingVendorRow(
+            kind: .openAICompatible, baseURL: "https://api.groq.com/openai/v1", in: rows))
+    }
+
     func testProviderRowWithoutModelsFieldStillDecodes() throws {
         let json = """
         [{"id":"11111111-2222-3333-4444-555555555555","kind":"anthropic",        "label":"Claude","baseURL":"https://api.anthropic.com",        "defaultModel":"claude-opus-5","authMode":{"apiKey":{}}}]

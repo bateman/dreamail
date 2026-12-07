@@ -2283,9 +2283,9 @@ struct AISettings: View {
             }
             .formStyle(.grouped)
             .sheet(item: $providerEditor) { editor in
-                ProviderEditSheet(provider: editor.provider) { _ in
+                ProviderEditSheet(provider: editor.provider, onSave: { _ in
                     providers = LLMProviderStore.load()
-                }
+                }, onOpenExisting: { providerEditor = .edit($0) })
             }
             .onAppear {
                 loadUsage()
@@ -2671,6 +2671,8 @@ private struct HostedKeyRow: View {
 private struct ProviderEditSheet: View {
     let provider: LLMProviderConfig?
     let onSave: (LLMProviderConfig) -> Void
+    /// Add mode: a vendor preset whose row exists opens that row instead.
+    let onOpenExisting: (LLMProviderConfig) -> Void
     @Environment(\.dismiss) private var dismiss
 
     private struct Preset {
@@ -2757,6 +2759,14 @@ private struct ProviderEditSheet: View {
         return provider.authMode == .apiKey && !needsNewCredential
     }
 
+    /// Add mode: the stored row of preset `index`'s vendor, if it has one.
+    private func vendorRow(_ index: Int) -> LLMProviderConfig? {
+        guard provider == nil else { return nil }
+        let preset = Self.presets[index]
+        return LLMProviderStore.existingVendorRow(kind: preset.kind, baseURL: preset.baseURL,
+                                                  in: LLMProviderStore.load())
+    }
+
     private var kind: LLMProviderKind { Self.presets[presetIndex].kind }
     /// Only OpenRouter documents a sign-in for third-party apps (DEC-162).
     private var offersSignIn: Bool { Self.presets[presetIndex].name == "OpenRouter" }
@@ -2811,6 +2821,10 @@ private struct ProviderEditSheet: View {
                 // stored Base URL of an existing provider.
                 if suppressPresetApply {
                     suppressPresetApply = false
+                    return
+                }
+                if let row = vendorRow(presetIndex) {
+                    onOpenExisting(row)
                     return
                 }
                 let preset = Self.presets[presetIndex]
@@ -2884,6 +2898,12 @@ private struct ProviderEditSheet: View {
         .frame(width: 420)
         .onAppear {
             guard let existing = provider else {
+                // Start on a preset that adds a row; Groq never has one.
+                if let free = Self.presets.indices.first(where: { vendorRow($0) == nil }),
+                   free != presetIndex {
+                    presetIndex = free
+                    return
+                }
                 if let vendor = presetVendor {
                     models = LLMProviderStore.hostedPreset(for: vendor).fallbackModels
                 }
