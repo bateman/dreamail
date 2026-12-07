@@ -27,14 +27,25 @@ enum LLMProviderStore {
                           authMode: .apiKey)
     }
 
-    /// The built-in Ollama row is always present and always reflects the
-    /// live `Ollama` settings; stored rows never shadow it.
+    /// The built-in Ollama row is present while "Use Ollama" is on and
+    /// always reflects the live `Ollama` settings; stored rows never shadow it.
     static func load(from defaults: UserDefaults = .standard) -> [LLMProviderConfig] {
         var providers: [LLMProviderConfig] = []
         if let data = defaults.data(forKey: defaultsKey) {
             providers = decodeProviders(from: data).filter { $0.id != builtInOllamaID }
         }
-        return providers + [builtInOllama()]
+        return Ollama.isEnabled(defaults) ? providers + [builtInOllama()] : providers
+    }
+
+    /// True when the user stored a task on the built-in Ollama row.
+    static func hasOllamaAssignment(from defaults: UserDefaults = .standard) -> Bool {
+        LLMTask.allCases.contains { storedAssignment(for: $0, from: defaults)?.providerID == builtInOllamaID }
+    }
+
+    private static func storedAssignment(for task: LLMTask,
+                                         from defaults: UserDefaults) -> LLMTaskAssignment? {
+        defaults.data(forKey: assignmentKey(for: task))
+            .flatMap { try? JSONDecoder().decode(LLMTaskAssignment.self, from: $0) }
     }
 
     /// Decodes the stored array. One bad row must not discard the others,
@@ -143,6 +154,16 @@ enum LLMProviderStore {
                                defaults: UserDefaults = .standard) -> LLMProviderConfig? {
         let rows = providers.filter { shippedVendor(of: $0) == vendor }
         return rows.first { signInRemovedNotice(for: $0.id, from: defaults) != nil } ?? rows.first
+    }
+
+    /// Add provider: the stored row of the vendor shipped at `kind` and
+    /// `baseURL`, whose key "API keys" manages. One row per vendor, so Add
+    /// opens that row instead of adding a second; nil for a custom endpoint.
+    static func existingVendorRow(kind: LLMProviderKind, baseURL: String,
+                                  in providers: [LLMProviderConfig]) -> LLMProviderConfig? {
+        let probe = LLMProviderConfig(id: UUID(), kind: kind, label: "", baseURL: baseURL,
+                                      defaultModel: "", authMode: .apiKey)
+        return shippedVendor(of: probe).flatMap { hostedProvider(for: $0, in: providers) }
     }
 
     /// The vendor whose shipped origin (scheme, host, port) and kind this row
@@ -379,8 +400,8 @@ enum LLMProviderStore {
     static func assignment(for task: LLMTask,
                            from defaults: UserDefaults = .standard) -> LLMTaskAssignment {
         let stored: LLMTaskAssignment
-        if let data = defaults.data(forKey: assignmentKey(for: task)),
-           let decoded = try? JSONDecoder().decode(LLMTaskAssignment.self, from: data) {
+        if let decoded = storedAssignment(for: task, from: defaults),
+           decoded.providerID != builtInOllamaID || Ollama.isEnabled(defaults) {
             stored = decoded
         } else if task == .handle {
             // Handle with AI rides on the Ask AI model until the user
@@ -398,9 +419,12 @@ enum LLMProviderStore {
         return resolved
     }
 
-    /// A task the user never assigned runs on the first connected hosted
-    /// provider, triage on its fastest model (one call per message); Ollama
-    /// only when no hosted provider is connected (DEC-162).
+    /// A task the user never assigned (or assigned to Ollama while Ollama is
+    /// off) runs on the first connected hosted provider, triage on its
+    /// fastest model (one call per message); Ollama only when it is on and
+    /// no hosted provider is connected (DEC-162, DEC-167). With neither,
+    /// the Ollama row is named but `load` does not list it, so the task
+    /// resolves to no provider and asks for one.
     static func defaultAssignment(for task: LLMTask,
                                   from defaults: UserDefaults = .standard) -> LLMTaskAssignment {
         guard let hosted = connectedHostedProviders(from: defaults).first else {
@@ -415,7 +439,8 @@ enum LLMProviderStore {
     }
 
     /// After a provider is removed: tasks stored on it go back to the
-    /// default, so they move to another connected hosted provider, else Ollama.
+    /// default, so they move to another connected hosted provider, else
+    /// Ollama when it is on.
     static func dropAssignments(to providerID: UUID, from defaults: UserDefaults = .standard) {
         for task in LLMTask.allCases {
             guard let data = defaults.data(forKey: assignmentKey(for: task)),

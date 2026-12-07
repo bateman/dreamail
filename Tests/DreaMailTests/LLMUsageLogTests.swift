@@ -14,7 +14,7 @@ final class LLMUsageLogTests: XCTestCase {
         }
     }
 
-    func testSummarizeGroupsByTaskWithinWindowAndPrices() {
+    func testSummarizeGroupsByTaskWithinWindow() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let old = now.addingTimeInterval(-40 * 86_400)
         let rows = [
@@ -32,23 +32,10 @@ final class LLMUsageLogTests: XCTestCase {
                             usage: LLMUsage(promptTokens: 500, completionTokens: 50), now: old),
         ]
         let spends = LLMUsageLog.summarize(
-            rows: rows, since: now.addingTimeInterval(-30 * 86_400),
-            overrides: ["grok-4-0709": LLMPrice(inputPerMTok: 3, outputPerMTok: 15)])
-        XCTAssertEqual(spends.count, 1)                     // old row excluded
-        XCTAssertEqual(spends[0].task, .drafts)
-        XCTAssertEqual(spends[0].promptTokens, 1_000_000)
-        XCTAssertEqual(spends[0].estimatedUSD ?? 0, 3.0, accuracy: 0.0001)
-    }
-
-    func testSummarizeNilUSDWhenAnyModelUnpriced() {
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let rows = [LLMUsageRow(id: "1", task: "triage", providerID: "p",
-                                model: "mystery-model", promptTokens: 10,
-                                completionTokens: 1, createdAt: now)]
-        let spends = LLMUsageLog.summarize(rows: rows, since: now.addingTimeInterval(-60),
-                                           overrides: [:])
-        XCTAssertEqual(spends.count, 1)
-        XCTAssertNil(spends[0].estimatedUSD)
+            rows: rows, since: now.addingTimeInterval(-30 * 86_400))
+        // Tokens per task only, no dollar estimate (DEC-166).
+        XCTAssertEqual(spends, [LLMUsageLog.TaskSpend(task: .drafts, promptTokens: 1_000_000,
+                                                      completionTokens: 0)])
     }
 
 
@@ -89,7 +76,7 @@ final class LLMUsageLogTests: XCTestCase {
         XCTAssertEqual(fetched?.cacheReadTokens, 0)
     }
 
-    func testRowAndSummarizeCarryCacheTokensIntoTotalsAndCost() {
+    func testRowCarriesCacheTokens() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let config = LLMProviderConfig(id: UUID(), kind: .anthropic, label: "Claude",
                                        baseURL: "https://api.anthropic.com",
@@ -102,13 +89,5 @@ final class LLMUsageLogTests: XCTestCase {
             now: now)
         XCTAssertEqual(row.cacheCreationTokens, 1_000_000)
         XCTAssertEqual(row.cacheReadTokens, 1_000_000)
-        let spends = LLMUsageLog.summarize(
-            rows: [row, row], since: now.addingTimeInterval(-60),
-            overrides: ["priced": LLMPrice(inputPerMTok: 10, outputPerMTok: 0)])
-        XCTAssertEqual(spends.count, 1)
-        XCTAssertEqual(spends[0].cacheCreationTokens, 2_000_000)
-        XCTAssertEqual(spends[0].cacheReadTokens, 2_000_000)
-        // Per row: 1M writes at 1.25x + 1M reads at 0.1x of $10 = $13.50.
-        XCTAssertEqual(spends[0].estimatedUSD ?? 0, 27.0, accuracy: 0.0001)
     }
 }
