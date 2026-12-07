@@ -114,6 +114,17 @@ of trains, and so do branches allowed to edit the shared documents
   worktrees. Before every push: `make test`, the UI tests touched by the
   change, `make checks` and `make precheck`; push only with everything
   green locally. Then the same trains, tiers, reviews and CI on GitHub.
+- Locally a UI test runs alone: `UI_TEST_LOCAL=1 make ui-test
+  UI_ONLY="Class[/testMethod]"`, never the whole suite (CI runs the rest),
+  and never two UI runs at once: XCUITest takes over the desktop. This Mac's
+  `Config/Local.xcconfig` turns AI and Calendar on, while CI's smoke jobs
+  build with them off: to reproduce CI, pass the switches through
+  `UI_TEST_SIGN_FLAGS` (e.g. `... DREAMAIL_AI_FEATURES= DREAMAIL_CALENDAR=`).
+  A UI test never skips on purpose: CI rejects skips not listed in
+  `.github/test-skip-allowlist.txt`.
+- An agent drives and screenshots only the demo app it launched, by PID,
+  and captures only that window, never the full screen: the owner's real
+  DreaMail may be open.
 - Screenshots and checks only with the demo inbox, never with the owner's
   real accounts.
 
