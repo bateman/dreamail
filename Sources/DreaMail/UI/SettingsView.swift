@@ -1280,6 +1280,8 @@ struct AppearanceSettings: View {
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
+    @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
+    @State private var draggingToolbarItem: String?
     @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
     @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     @AppStorage(AccountRail.showAddAccountKey) private var showAddAccountInRail =
@@ -1288,6 +1290,16 @@ struct AppearanceSettings: View {
 
     private var priorityMode: PrioritySplit.Mode {
         PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
+    }
+
+    /// Keyboard / VoiceOver move of one Compose toolbar row.
+    private func moveComposeToolbarItem(_ item: ComposeToolbarItem, by step: Int) {
+        let rows = ComposeToolbarVisibility.settingsItems(
+            aiFeatures: AIFeatures.isEnabled, orderRaw: composeToolbarOrder)
+        guard let at = rows.firstIndex(of: item), rows.indices.contains(at + step),
+              let moved = ComposeToolbarVisibility.moving(
+                item, to: rows[at + step], in: rows, orderRaw: composeToolbarOrder) else { return }
+        composeToolbarOrder = moved
     }
 
     var body: some View {
@@ -1470,17 +1482,42 @@ struct AppearanceSettings: View {
 
                 Section {
                     ForEach(ComposeToolbarVisibility.settingsItems(
-                        aiFeatures: AIFeatures.isEnabled)) { item in
-                        Toggle(isOn: Binding(
-                            get: { ComposeToolbarVisibility.isVisible(item, hiddenRaw: composeToolbarHidden) },
-                            set: { show in
-                                composeToolbarHidden = ComposeToolbarVisibility.setting(
-                                    item, hidden: !show, in: composeToolbarHidden)
+                        aiFeatures: AIFeatures.isEnabled, orderRaw: composeToolbarOrder)) { item in
+                        HStack {
+                            Toggle(isOn: Binding(
+                                get: { ComposeToolbarVisibility.isVisible(item, hiddenRaw: composeToolbarHidden) },
+                                set: { show in
+                                    composeToolbarHidden = ComposeToolbarVisibility.setting(
+                                        item, hidden: !show, in: composeToolbarHidden)
+                                }
+                            )) {
+                                Label(item.title, systemImage: item.systemImage)
                             }
-                        )) {
-                            Label(item.title, systemImage: item.systemImage)
+                            // The drag handle: drag a row to move it.
+                            Image(systemName: "line.3.horizontal")
+                                .foregroundStyle(.secondary)
+                                .onDrag {
+                                    draggingToolbarItem = item.rawValue
+                                    return NSItemProvider(object: item.rawValue as NSString)
+                                }
+                                .help("Drag to reorder")
                         }
                         .help(item.help)
+                        .onDrop(of: [.text], delegate: ComposeToolbarDropDelegate(
+                            target: item, draggingId: $draggingToolbarItem, order: $composeToolbarOrder,
+                            shown: ComposeToolbarVisibility.settingsItems(
+                                aiFeatures: AIFeatures.isEnabled, orderRaw: composeToolbarOrder)))
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(named: "Move up") {
+                            moveComposeToolbarItem(item, by: -1)
+                        }
+                        .accessibilityAction(named: "Move down") {
+                            moveComposeToolbarItem(item, by: 1)
+                        }
+                    }
+                    if !composeToolbarOrder.isEmpty {
+                        Button("Reset toolbar order") { composeToolbarOrder = "" }
+                            .font(.system(size: 12))
                     }
                     if !composeToolbarHidden.isEmpty {
                         Button("Show all compose buttons") {
@@ -1491,7 +1528,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Compose toolbar")
                 } footer: {
-                    Text("Hide buttons you don't use (math, \(AIFeatures.isEnabled ? "AI draft, " : "")format tools…) so the footer stays roomy on narrow windows. Keyboard shortcuts (⌘B, ⌘⇧M, ⌘/, …) and markdown you type still work.")
+                    Text("Drag a row by its handle to reorder the toolbar; hide buttons you don't use (math, \(AIFeatures.isEnabled ? "AI draft, " : "")format tools…) so the footer stays roomy on narrow windows. Keyboard shortcuts (⌘B, ⌘⇧M, ⌘/, …) and markdown you type still work.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

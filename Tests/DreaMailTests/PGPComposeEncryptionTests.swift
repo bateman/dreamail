@@ -490,10 +490,12 @@ final class PGPComposeEncryptionTests: XCTestCase {
     /// the body refused where it starts and again before it is sent.
     func testWithEncryptOnNoAIRequestIsMade() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertEqual(compose.components(separatedBy: "if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {").count - 1, 2,
-                       "the footer button and the Help me write bar with Polish, both gated")
-        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 3,
-                       "the footer, Help me write and the suggestions, all gated")
+        XCTAssertEqual(compose.components(separatedBy: "if composeToolVisible(.ai) && !encryptsOutgoing && !holdsPlaintextForPGPDefault {").count - 1, 1,
+                       "the Help me write bar with Polish, gated")
+        XCTAssertEqual(compose.components(separatedBy: "($0 != .ai || (!encryptsOutgoing && !holdsPlaintextForPGPDefault))").count - 1, 1,
+                       "the footer button (toolbarItems), gated")
+        XCTAssertEqual(compose.components(separatedBy: "composeToolVisible(.ai)").count - 1, 2,
+                       "Help me write and the suggestions, gated; the footer goes through toolbarItems")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
         for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {

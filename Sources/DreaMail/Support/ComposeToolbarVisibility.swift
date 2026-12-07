@@ -98,10 +98,49 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
     ]
 
     static let formatOrder: [ComposeToolbarItem] = displayOrder.filter(\.isFormat)
+
+    /// Format items that start the "structure" half of the strip: the bar
+    /// draws a hairline where a style item meets a structure item.
+    var isStructure: Bool {
+        switch self {
+        case .heading, .quote, .bullet, .math: return true
+        default: return false
+        }
+    }
 }
 
 enum ComposeToolbarVisibility {
     static let storageKey = "composeToolbar.hidden"
+    /// Comma-separated raw values in the user's order (empty = default order).
+    static let orderKey = "composeToolbar.order"
+
+    /// Every item, in the stored order: ids not known to this build are
+    /// dropped, items missing from the list (new in a later version) follow
+    /// in the default order.
+    static func ordered(from raw: String) -> [ComposeToolbarItem] {
+        var seen = Set<ComposeToolbarItem>()
+        let stored = raw.split(separator: ",").compactMap {
+            ComposeToolbarItem(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines))
+        }.filter { seen.insert($0).inserted }
+        return stored + ComposeToolbarItem.displayOrder.filter { !seen.contains($0) }
+    }
+
+    /// The order with `item` moved to `target`'s row among `shown` (the
+    /// Settings rows); items this build does not offer follow at the end.
+    static func moving(_ item: ComposeToolbarItem, to target: ComposeToolbarItem,
+                       in shown: [ComposeToolbarItem], orderRaw: String) -> String? {
+        var rows = shown
+        guard item != target, let from = rows.firstIndex(of: item),
+              let to = rows.firstIndex(of: target) else { return nil }
+        rows.insert(rows.remove(at: from), at: to)
+        let rest = ordered(from: orderRaw).filter { !rows.contains($0) }
+        return encodeOrder(rows + rest)
+    }
+
+    /// The order after a list move, ready to store.
+    static func encodeOrder(_ items: [ComposeToolbarItem]) -> String {
+        items.map(\.rawValue).joined(separator: ",")
+    }
 
     /// Whether this build offers the item at all, whatever the user chose:
     /// `.ai` exists only with the AI features on.
@@ -110,8 +149,8 @@ enum ComposeToolbarVisibility {
     }
 
     /// The Settings list of toggles: only items this build offers.
-    static func settingsItems(aiFeatures: Bool) -> [ComposeToolbarItem] {
-        ComposeToolbarItem.displayOrder.filter { isOffered($0, aiFeatures: aiFeatures) }
+    static func settingsItems(aiFeatures: Bool, orderRaw: String = "") -> [ComposeToolbarItem] {
+        ordered(from: orderRaw).filter { isOffered($0, aiFeatures: aiFeatures) }
     }
 
     /// Parse the UserDefaults / `@AppStorage` string into a set of hidden raw values.

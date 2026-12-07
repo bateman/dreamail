@@ -371,3 +371,26 @@ struct ComposeLinkSheet: View {
     }
 }
 
+
+/// Settings → Compose toolbar: live-reorders the rows as a dragged row
+/// crosses a neighbour (same pattern as the account rail).
+struct ComposeToolbarDropDelegate: DropDelegate {
+    let target: ComposeToolbarItem
+    @Binding var draggingId: String?
+    @Binding var order: String
+    let shown: [ComposeToolbarItem]
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingId, let item = ComposeToolbarItem(rawValue: draggingId),
+              let moved = ComposeToolbarVisibility.moving(
+                item, to: target, in: shown, orderRaw: order) else { return }
+        order = moved
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingId = nil
+        return true
+    }
+}
