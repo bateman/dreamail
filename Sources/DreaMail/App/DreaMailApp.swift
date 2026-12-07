@@ -321,25 +321,36 @@ struct DreaMailApp: App {
                 Divider()
                 Button("Reset Sidebar Order") { store.sidebarOrderResetToken &+= 1 }
                 Divider()
-                // ⌥⌘K, as a menu command: it works wherever the focus is.
+                // The panels: one fixed title each (macOS remaps a shortcut by
+                // the item's title, so it must not change with the state) and
+                // a checkmark while open. Each works wherever the focus is.
                 if CalendarFeatures.isEnabled {
-                    Button(calendarPanelShown ? "Hide Calendar" : "Show Calendar") {
+                    Toggle("Calendar", isOn: Binding(get: { calendarPanelShown }, set: { open in
                         // Closing asks first when the panel's editor holds changes.
-                        if calendarPanelShown {
+                        if open { calendarPanelShown = true } else {
                             CalendarPanelCloseGuard.shared.close { calendarPanelShown = false }
-                        } else {
-                            calendarPanelShown = true
                         }
-                    }
+                    }))
                     .appShortcut(.calendar)
-                    Divider()
                 }
                 // ⌥⌘J opens and closes the Chat panel (DEC-118).
                 if ChatFeatures.isEnabled {
-                    Button("Chat") { ChatShell.shared.toggle() }
+                    Toggle("Chat", isOn: Binding(get: { ChatShell.shared.panelShown },
+                                                 set: { _ in ChatShell.shared.toggle() }))
                         .appShortcut(.chat)
-                    Divider()
                 }
+                if AIFeatures.isEnabled {
+                    Toggle("Ask AI", isOn: Binding(get: { store.showAskAI },
+                                                   set: { store.showAskAI = $0 }))
+                        .appShortcut(.askAI)
+                }
+                // As the rail's Contacts button: there once an account is.
+                if !store.accounts.isEmpty {
+                    Toggle("Contacts", isOn: Binding(get: { ContactsPanelShell.shared.panelShown },
+                                                     set: { _ in ContactsPanelShell.shared.toggle() }))
+                        .appShortcut(.contacts)
+                }
+                Divider()
             }
             CommandGroup(after: .help) {
                 Button("Keyboard Shortcuts") { store.showShortcutsHelp = true }

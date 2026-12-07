@@ -985,7 +985,8 @@ final class ChatConnectTests: XCTestCase {
                                     "Support/AccountLifecycle.swift",
                                     "UI/ChatAccountSettings.swift", "UI/SettingsView.swift",
                                     "UI/ChatPanelView.swift", "UI/AccountRail.swift",
-                                    "UI/ContentView.swift", "App/DreaMailApp.swift"]
+                                    "UI/ContentView.swift", "App/DreaMailApp.swift",
+                                    "Support/AppShortcuts.swift"]
         let names = ["ChatIntegration", "ChatClient", "ChatAuthorization", "ChatTokenSource",
                      "ChatTransport", "ChatFeatures", "chat.googleapis.com", "ChatStore", "googleChat",
                      "ChatMessageRecord", "ChatSpaceRecord"]
