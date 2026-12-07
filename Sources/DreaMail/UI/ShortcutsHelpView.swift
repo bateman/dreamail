@@ -17,6 +17,9 @@ struct ShortcutsHelpView: View {
         ("Formatting (in compose)",
          ComposeFormatKeys.gmailReference.filter(\.supported)
             .map { (key: $0.keys, title: $0.title) }),
+        ("Panels (View menu)",
+         AppShortcut.panels.map { (key: $0.shortcut.glyphs, title: $0.title) }
+            + [(key: "", title: AppShortcut.panelsHint)]),
         ("Other", [
             ("↑ / ↓", "Browse conversations"),
             ("⇧↑ / ⇧↓", "Select a range of conversations (also ⇧J / ⇧K)"),
@@ -82,12 +85,15 @@ struct ShortcutsHelpView: View {
                 .textCase(.uppercase)
             ForEach(rows, id: \.title) { row in
                 HStack {
-                    Text(row.key)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .padding(.vertical, 2).padding(.horizontal, 6)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-                        .frame(minWidth: 90, alignment: .leading)
+                    if !row.key.isEmpty {
+                        Text(row.key)
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .padding(.vertical, 2).padding(.horizontal, 6)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                            .frame(minWidth: 90, alignment: .leading)
+                    }
                     Text(row.title).font(.system(size: 13))
+                        .foregroundStyle(row.key.isEmpty ? .secondary : .primary)
                     Spacer()
                 }
             }
