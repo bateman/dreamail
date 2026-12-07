@@ -1,14 +1,15 @@
 import XCTest
 
-/// "Edit Account Labels…" offers a label color per account (system color
+/// "Account Settings…" opens Settings → Accounts, whose box offers the
+/// label, the "Send as" name and a label color per account (system color
 /// picker, organizer swatches, Default) with a preview of the ringed
-/// avatar, always enabled, and a pick survives Save and reopening. The
+/// avatar, always enabled; a pick applies at once and survives reopening. The
 /// rail names the account avatar by its label. Demo inbox only: its
 /// one account carries a "Personal" label and sends as "Alex Rivera".
 final class AccountLabelColorUITests: XCTestCase {
     private let account = "you@example.com"
 
-    func testEditorPicksSavesAndResetsTheLabelColor() {
+    func testSettingsPicksAndResetsTheLabelColor() {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -37,9 +38,9 @@ final class AccountLabelColorUITests: XCTestCase {
         XCTAssertFalse(avatar.label.contains("Alex Rivera"),
                        "the avatar does not show the sender name: \(avatar.label)")
 
-        openEditor(app)
+        openAccountSettings(app)
         let picker = element(app, "accountLabelColorPicker.\(account)")
-        XCTAssertTrue(picker.appears(timeout: 5), "the editor has a color picker")
+        XCTAssertTrue(picker.appears(timeout: 5), "the account box has a color picker")
         XCTAssertTrue(element(app, "accountLabelColorPreview.\(account)").exists,
                       "the color row previews the ringed avatar")
         XCTAssertTrue(picker.isEnabled)
@@ -51,24 +52,22 @@ final class AccountLabelColorUITests: XCTestCase {
         XCTAssertTrue(green.exists, "the organizer swatches are offered")
         green.click()
         XCTAssertTrue(defaultButton.isEnabled, "a chosen color can be reset")
-        app.buttons["Save"].click()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 5), "Save closes the editor")
+        closeSettings(app, picker)
 
-        openEditor(app)
+        openAccountSettings(app)
         XCTAssertTrue(picker.appears(timeout: 5))
-        XCTAssertTrue(defaultButton.isEnabled, "the chosen color was saved")
+        XCTAssertTrue(defaultButton.isEnabled, "the chosen color applied at once")
         defaultButton.click()
         XCTAssertFalse(defaultButton.isEnabled)
-        app.buttons["Save"].click()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        closeSettings(app, picker)
 
-        openEditor(app)
+        openAccountSettings(app)
         XCTAssertTrue(picker.appears(timeout: 5))
-        XCTAssertFalse(defaultButton.isEnabled, "the reset to default was saved")
+        XCTAssertFalse(defaultButton.isEnabled, "the reset to default applied at once")
         // Without "Send as" the color still shows (as the ring), so the
-        // color row stays enabled. Cancel keeps the demo's sender name.
+        // color row stays enabled.
         let sendAs = element(app, "accountSenderName.\(account)")
-        XCTAssertTrue(sendAs.exists, "the editor has the Send as field")
+        XCTAssertTrue(sendAs.exists, "the box has the Send as field")
         sendAs.click()
         sendAs.typeKey("a", modifierFlags: .command)
         sendAs.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
@@ -76,21 +75,67 @@ final class AccountLabelColorUITests: XCTestCase {
         XCTAssertTrue(green.isEnabled, "the swatches are enabled without a sender name")
         green.click()
         XCTAssertTrue(defaultButton.isEnabled)
-        app.buttons["Cancel"].click()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        closeSettings(app, picker)
+    }
+
+    /// Label and "Send as" commit on Return: the rail names the avatar by
+    /// the new label; an emptied label falls back to the account id.
+    func testLabelCommitsOnReturnAndEmptyFallsBack() {
+        let app = launchDemo()
+        let avatar = element(app, "accountRail.account.\(account)")
+        XCTAssertTrue(avatar.appears(timeout: 5))
+        openAccountSettings(app)
+        let label = element(app, "accountLabel.\(account)")
+        XCTAssertTrue(label.appears(timeout: 5), "the box has the Label field")
+        label.click()
+        label.typeKey("a", modifierFlags: .command)
+        label.typeText("Work\r")
+        XCTAssertTrue(waitLabel(avatar, contains: "Work"), "label shows in the rail: \(avatar.label)")
+        label.click()
+        label.typeKey("a", modifierFlags: .command)
+        label.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+        label.typeText("\r")
+        XCTAssertTrue(waitLabel(avatar, contains: account), "an empty label falls back to the id: \(avatar.label)")
+    }
+
+    private func waitLabel(_ e: XCUIElement, contains text: String) -> Bool {
+        let p = NSPredicate(format: "label CONTAINS %@", text)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: p, object: e)], timeout: 5) == .completed
+    }
+
+    private func launchDemo() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
+                                "-NSQuitAlwaysKeepsWindows", "NO", "-threadOpenStyle", "readingPane"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+        XCTAssertTrue(element(app, "threadRow.\(account):t3").appears(timeout: 10))
+        return app
+    }
+
+    /// Closes the Settings window (Cmd-W) and waits for its controls to go.
+    private func closeSettings(_ app: XCUIApplication, _ control: XCUIElement) {
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(control.waitForNonExistence(timeout: 5), "Settings closed")
     }
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// Opens "Edit Account Labels…" from the account avatar's context menu.
-    private func openEditor(_ app: XCUIApplication) {
+    /// Opens Settings → Accounts from the account avatar's context menu.
+    private func openAccountSettings(_ app: XCUIApplication) {
         let avatar = element(app, "accountRail.account.\(account)")
         XCTAssertTrue(avatar.appears(timeout: 5), "account avatar in the rail")
         avatar.rightClick()
-        let edit = app.menuItems["Edit Account Labels…"]
-        XCTAssertTrue(edit.appears(timeout: 5), "context menu offers Edit Account Labels…")
+        let edit = app.menuItems["Account Settings…"]
+        XCTAssertTrue(edit.appears(timeout: 5), "context menu offers Account Settings…")
         edit.click()
     }
 }
