@@ -348,10 +348,12 @@ actor GmailClient {
     private nonisolated static let base = "https://gmail.googleapis.com/gmail/v1/users/me"
 
     /// A request URL. Ids in `path` are already `pathSegment`-encoded.
-    nonisolated static func url(path: String, query: [String: String]) -> URL {
+    /// Items, not a dictionary: Gmail takes a list as a repeated key
+    /// (`labelIds=A&labelIds=B`) and rejects a comma-joined value.
+    nonisolated static func url(path: String, query: [URLQueryItem]) -> URL {
         var comps = URLComponents(string: base + path)!
         if !query.isEmpty {
-            comps.setGoogleQueryItems(query.sorted { $0.key < $1.key }.map { .init(name: $0.key, value: $0.value) })
+            comps.setGoogleQueryItems(query)
         }
         return comps.url!
     }
@@ -409,7 +411,7 @@ actor GmailClient {
     }
 
     private func request<T: Decodable>(_ method: String, _ path: String,
-                                       query: [String: String] = [:],
+                                       query: [URLQueryItem] = [],
                                        jsonBody: [String: Any]? = nil,
                                        retryRateLimit: Bool = true) async throws -> T {
         let data = try await requestData(method, path, query: query, jsonBody: jsonBody,
@@ -423,10 +425,10 @@ actor GmailClient {
     }
 
     private func requestData(_ method: String, _ path: String,
-                             query: [String: String] = [:],
+                             query: [URLQueryItem] = [],
                              jsonBody: [String: Any]? = nil,
                              retryRateLimit: Bool = true) async throws -> Data {
-        let cost = Self.quotaCost(method: method, path: path, format: query["format"] ?? "full")
+        let cost = Self.quotaCost(method: method, path: path, format: query.first { $0.name == "format" }?.value ?? "full")
         var didRefreshAfter401 = false
         var rateAttempt = 0
         while true {
@@ -682,13 +684,13 @@ actor GmailClient {
     /// label always turns `includeSpamTrash` on, so no caller can forget it.
     nonisolated static func listMessagesQuery(query: String?, labelIds: [String],
                                               pageToken: String?, maxResults: Int,
-                                              includeSpamTrash: Bool) -> [String: String] {
-        var q: [String: String] = ["maxResults": String(maxResults)]
-        if let query { q["q"] = query }
-        if !labelIds.isEmpty { q["labelIds"] = labelIds.joined(separator: ",") }
-        if let pageToken { q["pageToken"] = pageToken }
+                                              includeSpamTrash: Bool) -> [URLQueryItem] {
+        var q: [URLQueryItem] = [.init(name: "maxResults", value: String(maxResults))]
+        if let query { q.append(.init(name: "q", value: query)) }
+        q += labelIds.map { .init(name: "labelIds", value: $0) }
+        if let pageToken { q.append(.init(name: "pageToken", value: pageToken)) }
         if includeSpamTrash || labelIds.contains(where: { $0 == "TRASH" || $0 == "SPAM" }) {
-            q["includeSpamTrash"] = "true"
+            q.append(.init(name: "includeSpamTrash", value: "true"))
         }
         return q
     }
@@ -707,14 +709,14 @@ actor GmailClient {
     /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
     func getThread(id: String) async throws -> GThread {
         let data = try await requestData(
-            "GET", "/threads/\(Self.pathSegment(id))", query: ["format": "full"])
+            "GET", "/threads/\(Self.pathSegment(id))", query: [.init(name: "format", value: "full")])
         return try await Task.detached(priority: .userInitiated) {
             try JSONDecoder().decode(GThread.self, from: data)
         }.value
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": format])
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: format)])
         return try await Self.decodeMessageOffActor(data)
     }
 
@@ -723,7 +725,7 @@ actor GmailClient {
     /// keeps it in memory only; it is never stored.
     func getRawMessage(id: String) async throws -> Data {
         struct Raw: Decodable { let raw: String }
-        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": "raw"])
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: "raw")])
         // Up to ~47 MB of JSON and base64: decoded off the actor, like
         // `decodeMessageOffActor`.
         let bytes = await Task.detached(priority: .userInitiated) { () -> Data? in
@@ -737,7 +739,7 @@ actor GmailClient {
     /// Single attempt for `fetchOneClassified`, which runs its own retry loop.
     /// Retrying here too would multiply attempts (3 x 3) under a quota penalty.
     private func getMessageOnce(id: String, format: String) async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: ["format": format],
+        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: format)],
                                          retryRateLimit: false)
         return try await Self.decodeMessageOffActor(data)
     }
@@ -1186,8 +1188,9 @@ actor GmailClient {
     /// sets how many round trips (2 quota units each) a catch-up takes.
     func history(since historyId: String, pageToken: String? = nil,
                  maxResults: Int = GmailClient.maxListPageSize) async throws -> GHistoryList {
-        var q = ["startHistoryId": historyId, "maxResults": String(maxResults)]
-        if let pageToken { q["pageToken"] = pageToken }
+        var q: [URLQueryItem] = [.init(name: "startHistoryId", value: historyId),
+                                 .init(name: "maxResults", value: String(maxResults))]
+        if let pageToken { q.append(.init(name: "pageToken", value: pageToken)) }
         return try await request("GET", "/history", query: q)
     }
 
@@ -1226,8 +1229,8 @@ actor GmailClient {
         var pageToken: String?
         var tokens = PageTokens()
         repeat {
-            var q: [String: String] = ["maxResults": "100"]
-            if let pageToken { q["pageToken"] = pageToken }
+            var q: [URLQueryItem] = [.init(name: "maxResults", value: "100")]
+            if let pageToken { q.append(.init(name: "pageToken", value: pageToken)) }
             let page: List = try await request("GET", "/drafts", query: q)
             all += page.drafts ?? []
             pageToken = try tokens.next(page.nextPageToken)
