@@ -87,7 +87,7 @@ enum ContactsError: LocalizedError, Equatable {
         case .keychainUnavailable(let status):
             return "DreaMail couldn't read the saved Contacts sign-in (Keychain error \(status))."
         case .http(403, let reason?) where CalendarError.apiNotEnabledReasons.contains(reason):
-            return "Google People API is not enabled for this app's Google Cloud project."
+            return "The People API is not enabled in this app's Google Cloud project. Enable it in the Google Cloud console, then wait a few minutes."
         case .http(let code, let reason):
             return "Google Contacts error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Contacts sent a response DreaMail could not read."

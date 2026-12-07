@@ -19,13 +19,25 @@ struct ContactsAccountSettings: View {
             case .notConnected:
                 Text("Not connected").font(.caption).foregroundStyle(.secondary)
             case .connected:
-                Text("Connected").font(.caption).foregroundStyle(.secondary)
+                if let failure = contacts.syncErrors[accountId] {
+                    // The last sync stored nothing new: say why, in plain words.
+                    Label(failure, systemImage: "exclamationmark.triangle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(3)
+                        .help(failure)
+                        .accessibilityIdentifier("settings.contacts.syncError")
+                } else {
+                    Text(contacts.syncing.contains(accountId) ? "Syncing…" : "Connected")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             case .needsConsent:
-                Label("Needs permission again", systemImage: "exclamationmark.triangle.fill")
+                Label("Reconnect and allow Contacts", systemImage: "exclamationmark.triangle.fill")
                     .labelStyle(.titleAndIcon)
                     .font(.caption)
                     .foregroundStyle(.orange)
-                    .help("Google no longer accepts this account's Contacts access (revoked or expired). Reconnect to use it again.")
+                    .help(ContactsPanelModel.needsConsentNotice)
                     .accessibilityLabel("Google Contacts needs your permission again")
             }
             Spacer()
