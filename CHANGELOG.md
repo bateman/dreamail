@@ -9,6 +9,34 @@ minor versions may still change behavior.
 
 ## [0.8.0] - 2026-12-06
 
+- **Contacts' faces.** With Google Contacts connected, a contact's Google
+  photo now shows in the Contacts panel, beside each of their messages that
+  passed DMARC in a conversation, and in Chat when Chat itself gives no
+  photo; initials stay for everyone else. Photos are fetched only for people
+  on screen, a few at a time, from Google's photo hosts without a token or
+  cookies, kept small in the encrypted database, refreshed daily and deleted
+  with the contacts.
+
+- **Chat looks like Gmail's Chat.** The compose bar puts the text field first with
+  Formatting, Emoji and Upload inside it, and a split Send button (schedule
+  caret, then the arrow) outside it to the right, on one
+  line, with one icon size and a round tinted background under the pointer.
+  A message highlights its row under the pointer, and the floating toolbar's
+  buttons get the same round hover. The conversation header has an (i) button that opens the type, member
+  count and history setting, and "Open in Google Chat" as an icon button; the
+  separate "Space · N members" row is gone.
+
+- **Search suggestions stay in the account you are viewing.** With one
+  account selected, the search dropdown (contacts and conversations), the
+  From filter and the address fields of a new message (the From account)
+  suggest only that account's contacts and mail, as Gmail does. The unified
+  view still suggests from every account.
+
+- **Spelling with chosen languages on macOS 27.2.** With two or more
+  languages in Settings ▸ Spelling ▸ Check spelling in, a typo in an
+  earlier paragraph of a draft could stay unmarked: the paragraphs are now
+  checked one after the other.
+
 - **The installed app updates itself from this fork's releases.** Release
   builds made with `DREAMAIL_UPDATE_CHANNEL = bateman/dreamail` in
   `Config/Local.xcconfig` check `bateman/dreamail` once a day; the Debug
