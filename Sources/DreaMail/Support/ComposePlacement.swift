@@ -66,8 +66,8 @@ enum ComposePlacement {
         }
     }
 
-    /// Historical floating card body height (ContentView chrome default).
-    static let preferredFloatingCardHeight: CGFloat = 500
+    /// Floating card height (ContentView chrome default); Gmail's pop-out is about 580.
+    static let preferredFloatingCardHeight: CGFloat = 580
     /// Floor so a short host never collapses the floating card to nothing.
     static let minFloatingCardHeight: CGFloat = 260
     /// Small top gutter above the floating card inside the host.
@@ -76,7 +76,7 @@ enum ComposePlacement {
     /// Preferred expanded inline compose card height (matches ContentView chrome).
     /// Tall enough for From/To/Subject + a usable body while the quote "…"
     /// pill and footer stay on-screen; reading-pane reserve tracks this.
-    static let inlineCardHeight: CGFloat = 460
+    static let inlineCardHeight: CGFloat = 540
     /// Smallest comfortable composer, retained as a UX calibration constant.
     static let minComfortableInlineCardHeight: CGFloat = 320
     /// Conversation strip kept visible above a resized inline composer.

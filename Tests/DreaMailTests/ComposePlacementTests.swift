@@ -298,7 +298,7 @@ final class ComposePlacementTests: XCTestCase {
             .floating)
     }
 
-    // MARK: Gmail: every floating card is 500 pt
+    // MARK: Gmail: every floating card is 580 pt
 
     /// The owner's report: a new message (or a reopened draft) over an
     /// empty reading pane filled it. Floating and split stay as asked.
@@ -310,7 +310,7 @@ final class ComposePlacementTests: XCTestCase {
     // MARK: Floating card height clamp (short-window footer)
 
     func testFloatingCardHeightTallHostKeepsPreferred() {
-        // Preferred 500 + bottom 16 + top 12 = 528; anything taller is fine.
+        // Preferred 580 + bottom 16 + top 12 = 608; anything taller is fine.
         let h = ComposePlacement.effectiveFloatingCardHeight(hostHeight: 900)
         XCTAssertEqual(h, ComposePlacement.preferredFloatingCardHeight,
                        accuracy: 0.001)
