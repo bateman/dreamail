@@ -12,6 +12,78 @@ final class ChatComposeTests: XCTestCase {
         return ((text as NSString).replacingCharacters(in: edit.range, with: edit.replacement), edit.selection)
     }
 
+    // MARK: - Emoticons
+
+    /// The text after typing `typed` at the end of `before`, emoticon converted.
+    private func typing(_ before: String, _ typed: String) -> String {
+        let new = before + typed
+        guard let edit = ChatCompose.emoticon(old: before, new: new, caret: (new as NSString).length) else { return new }
+        XCTAssertEqual(edit.selection.location, (new as NSString).length - edit.range.length
+                       + (edit.replacement as NSString).length, "the caret stays after the boundary")
+        return (new as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+    }
+
+    func testEveryEmoticonBecomesItsEmojiAtABoundary() {
+        let table: [(String, String)] = [
+            (":)", "🙂"), (":-)", "🙂"), (":(", "🙁"), (":-(", "🙁"), (":D", "😀"), (":-D", "😀"),
+            (";)", "😉"), (";-)", "😉"), (":P", "😛"), (":p", "😛"), (":-P", "😛"), (":O", "😮"),
+            (":o", "😮"), (":-O", "😮"), ("<3", "❤️"), (":'(", "😢"), ("XD", "😆"),
+        ]
+        for (emoticon, emoji) in table {
+            XCTAssertEqual(typing("hi " + emoticon, " "), "hi " + emoji + " ", emoticon)
+        }
+        XCTAssertEqual(typing(":)", "\n"), "🙂\n", "a line break ends it too")
+        XCTAssertEqual(typing("ok :D", "!"), "ok 😀!", "and punctuation")
+        XCTAssertEqual(typing("ok :P", "."), "ok 😛.")
+    }
+
+    func testOnlyAWholeWordOutsideCodeConverts() {
+        XCTAssertEqual(typing("a:b", " "), "a:b ")
+        XCTAssertEqual(typing("x:Dy", " "), "x:Dy ")
+        XCTAssertEqual(typing("hi:)", " "), "hi:) ", "not glued to a word")
+        XCTAssertEqual(typing("http://", " "), "http:// ")
+        XCTAssertEqual(typing("see https://example.com/:)", " "), "see https://example.com/:) ")
+        XCTAssertEqual(typing("`code :)", " "), "`code :) ", "inside inline code")
+        XCTAssertEqual(typing("`a` :)", " "), "`a` 🙂 ", "after closed inline code")
+        XCTAssertEqual(typing("```\nlet x = :)", " "), "```\nlet x = :) ", "inside a code block")
+        XCTAssertEqual(typing("```\nx\n```\n:)", " "), "```\nx\n```\n🙂 ", "after a closed block")
+        XCTAssertEqual(typing(":", ")"), ":)", "no boundary yet")
+    }
+
+    func testOnlyOneTypedBoundaryConverts() {
+        // ⌘Z after the conversion brings ":) " back: that must stay text.
+        XCTAssertNil(ChatCompose.emoticon(old: "🙂 ", new: ":) ", caret: 3))
+        XCTAssertNil(ChatCompose.emoticon(old: "🙂 ", new: ":-) ", caret: 4))
+        // A paste is not typing.
+        XCTAssertNil(ChatCompose.emoticon(old: "", new: ":) ", caret: 3))
+        // A space typed before an emoticon, not after it.
+        XCTAssertNil(ChatCompose.emoticon(old: "a:)", new: "a :)", caret: 2))
+        // In the middle of the text: the caret stays after the space.
+        let edit = ChatCompose.emoticon(old: "a :)b", new: "a :) b", caret: 5)
+        XCTAssertEqual(edit, ChatCompose.Edit(range: NSRange(location: 2, length: 2), replacement: "🙂",
+                                              selection: NSRange(location: 5, length: 0)))
+    }
+
+    func testSendingConvertsTheLastEmoticon() {
+        let edit = ChatCompose.trailingEmoticon("thanks :)")
+        XCTAssertEqual(edit?.range, NSRange(location: 7, length: 2))
+        XCTAssertEqual(edit?.replacement, "🙂")
+        XCTAssertNotNil(ChatCompose.trailingEmoticon("<3\n"))
+        XCTAssertNil(ChatCompose.trailingEmoticon("a:)"))
+        XCTAssertNil(ChatCompose.trailingEmoticon("`:)"))
+        XCTAssertNil(ChatCompose.trailingEmoticon(""))
+    }
+
+    func testAPickedEmojiReplacesTheSelection() {
+        let shell = ChatShell(demo: true)
+        shell.drafts["s"] = "hello world"
+        XCTAssertEqual(shell.insert("🙂", in: "s", replacing: NSRange(location: 6, length: 5)), 8)
+        XCTAssertEqual(shell.drafts["s"], "hello 🙂")
+        XCTAssertEqual(shell.insert("👍", in: "s", replacing: NSRange(location: 99, length: 3)), 10,
+                       "a stale selection goes to the end")
+        XCTAssertEqual(shell.drafts["s"], "hello 🙂👍")
+    }
+
     // MARK: - Formatting
 
     func testInlineStylesWrapTheSelectionInChatMarkup() {

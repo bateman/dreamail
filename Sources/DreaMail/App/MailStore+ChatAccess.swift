@@ -45,7 +45,7 @@ extension MailStore {
             let shell = ChatShell.shared
             return ChatPollContext(
                 accountIds: self?.accounts.map(\.id).filter(ChatFeatures.isOffered(accountId:)) ?? [],
-                panelShown: shell.panelShown, openSpace: shell.openSpace,
+                panelShown: shell.panelVisible, openSpace: shell.openSpace,
                 // Frontmost and on screen: a minimized or covered window, or
                 // the display asleep, stops the open conversation's 3 s reads.
                 appActive: (NSApp?.isActive ?? true)
@@ -57,7 +57,7 @@ extension MailStore {
         activityObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.pollNow() }
+            Task { @MainActor in ChatIntegration.shared.pollNow(); ChatShell.shared.markSeen() }
         })
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main

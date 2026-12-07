@@ -43,25 +43,11 @@ struct ContactsPanelView: View {
     }
 
     private var collapsedBar: some View {
-        Button(action: onExpand) {
-            HStack(spacing: 8) {
-                Text("Contacts").font(.headline)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: frame.width, height: frame.height)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: PMRadius.md))
-        .pmCardElevation(cornerRadius: PMRadius.md, intense: true)
-        .help("Open Contacts")
-        .accessibilityLabel("Contacts")
-        .accessibilityHint("Opens the Contacts panel")
-        .accessibilityIdentifier("contactsPanel.bar")
+        PanelCollapsedBar(title: "Contacts", frame: frame, action: onExpand) { EmptyView() }
+            .help("Open Contacts")
+            .accessibilityLabel("Contacts")
+            .accessibilityHint("Opens the Contacts panel")
+            .accessibilityIdentifier("contactsPanel.bar")
     }
 
     private var card: some View {

@@ -229,9 +229,10 @@ final class ChatPanelUITests: XCTestCase {
         }
         let lines = frames.dropFirst().map(\.midY)
         XCTAssertLessThan(lines.max()! - lines.min()!, 3, "icons share one line")
-        let header = ["chatPanel.title", "chatPanel.info", "chatPanel.openInChat", "chatPanel.fullScreen",
-                      "chatPanel.close"].map { element(app, $0).frame.midX }
-        XCTAssertEqual(header, header.sorted(), "header order: title, info, open in Chat, expand, close")
+        let header = ["chatPanel.title", "chatPanel.info", "chatPanel.openInChat", "chatPanel.minimize",
+                      "chatPanel.fullScreen", "chatPanel.close"].map { element(app, $0).frame.midX }
+        XCTAssertEqual(header, header.sorted(),
+                       "header order: title, info, open in Chat, minimize, expand, close")
         attachScreenshot(app, "chat-composer-bar")
         element(app, "chatPanel.info").click()
         let popover = element(app, "chatPanel.infoPopover")
@@ -972,6 +973,83 @@ final class ChatPanelUITests: XCTestCase {
         bo.click()
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
+    }
+
+    /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
+    /// badge); a click on it brings the card back as it was, the half-typed
+    /// draft included. Close stays apart.
+    func testMinimizeKeepsTheConversationAndTheDraft() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("half typed")
+        attachScreenshot(app, "chat-minimize-1-open")
+        element(app, "chatPanel.minimize").click()
+        let bar = element(app, "chatPanel.bar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "minimized to its bar")
+        XCTAssertTrue(waitGone(panel(app)), "the card is gone")
+        XCTAssertTrue(bar.label.contains("Bo Example"), "the bar names the conversation: \(bar.label)")
+        attachScreenshot(app, "chat-minimize-2-bar")
+        bar.click()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "a click on the bar restores it")
+        XCTAssertEqual(text(element(app, "chatPanel.title")), "Bo Example")
+        XCTAssertEqual(element(app, "chatPanel.compose").value as? String, "half typed", "the draft stayed")
+        attachScreenshot(app, "chat-minimize-3-restored")
+        element(app, "chatPanel.minimize").click()
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        chatButton(app).click()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "the rail button restores a minimized card")
+        element(app, "chatPanel.close").click()
+        XCTAssertTrue(waitGone(panel(app)))
+        XCTAssertFalse(bar.exists, "Close leaves no bar")
+    }
+
+    /// Gmail Chat: ":)" then a space becomes 🙂; one ⌘Z gives ":) " back.
+    /// Not inside a word.
+    func testEmoticonBecomesEmojiAndUndoRestoresIt() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("ok :)")
+        attachScreenshot(app, "chat-emoticon-1-typed")
+        box.typeText(" ")
+        let converted = NSPredicate(format: "value == %@", "ok 🙂 ")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: converted, evaluatedWith: box)], timeout: 3), .completed,
+                       "the emoticon became its emoji: \(box.value as? String ?? "")")
+        attachScreenshot(app, "chat-emoticon-2-emoji")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(box.value as? String, "ok :) ", "one ⌘Z gives the typed text back")
+        box.typeText("a:b ")
+        XCTAssertEqual(box.value as? String, "ok :) a:b ", "nothing inside a word")
+    }
+
+    /// The compose box's emoji button opens the reactions' picker (search
+    /// and categories), and the pick goes in at the caret.
+    func testComposerEmojiButtonOpensTheReactionPicker() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        box.typeText("ab")
+        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [])
+        element(app, "chatPanel.emoji").click()
+        XCTAssertTrue(element(app, "reactionPicker.search").waitForExistence(timeout: 5), "the compact picker opened")
+        XCTAssertTrue(element(app, "reactionPicker.grid").exists)
+        attachScreenshot(app, "chat-composer-emoji-picker")
+        element(app, "reactionPicker.emoji").click()
+        XCTAssertTrue(waitGone(element(app, "reactionPicker.search")), "a pick closes the picker")
+        box.typeText("c")
+        let value = box.value as? String ?? ""
+        XCTAssertTrue(value.hasPrefix("a") && value.hasSuffix("cb") && value.count == 4,
+                      "the emoji went in at the caret, the focus stayed in the field: \(value)")
     }
 
     /// With a compose card open the Chat panel sits left of it; in a narrow
