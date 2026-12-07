@@ -223,12 +223,14 @@ final class ContactsIntegration {
             } catch {
                 guard generation[accountId, default: 0] == started else { return }
                 DiagnosticLog.contactsSyncFailure(account: accountId, source: source.rawValue, error: error)
-                failure = failure ?? error
                 // The account's errors (rate limit, sign-in, Keychain) stop
-                // the pass; any other is this source's.
+                // the pass and win; any other is this source's.
                 switch error as? ContactsError {
-                case .rateLimited, .notGranted, .unauthorized, .keychainUnavailable: break
-                default: continue
+                case .rateLimited, .notGranted, .unauthorized, .keychainUnavailable:
+                    failure = error
+                default:
+                    failure = failure ?? error
+                    continue
                 }
                 break
             }

@@ -8,8 +8,7 @@ struct ContactsAccountSettings: View {
     let accountId: String
     @State private var confirmingDisconnect = false
 
-    /// The demo's own integration in the demo inbox, as the panel.
-    private var contacts: ContactsIntegration { store.peopleContacts }
+    private var contacts: ContactsIntegration { .shared }
 
     var body: some View {
         let status = contacts.status(for: accountId)

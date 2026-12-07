@@ -228,4 +228,15 @@ final class ContactsSyncErrorsTests: XCTestCase {
         let count = await stub.requests.count
         XCTAssertEqual(count, 0)
     }
+
+    func testAnAccountErrorAfterASourceErrorIsTheOneNoted() async throws {
+        let db = try P.database()
+        let clock = P.Box(Date(timeIntervalSince1970: 1_000_000))
+        let stub = PeopleContactsTests.PeopleStub { request, _ in
+            request.url!.path.hasSuffix("/otherContacts") ? (429, Data()) : (500, Data())
+        }
+        let contacts = P.integration(db, stub: stub, now: { clock.value })
+        _ = try await contacts.connect(accountId: account)
+        XCTAssertEqual(contacts.syncErrors[account], ContactsError.rateLimited(retryAfter: nil).errorDescription)
+    }
 }

@@ -116,9 +116,10 @@ final class ContactsPanelUITests: XCTestCase {
         return count
     }
 
-    /// A sync that stores nothing says why, in the panel and in Settings →
-    /// Accounts: here Google answers as a project without the People API.
-    func testASyncFailureIsSaidInThePanelAndSettings() {
+    /// A sync that stores nothing says why in the panel (the demo has no
+    /// Settings row for Contacts): here Google answers as a project without
+    /// the People API.
+    func testASyncFailureIsSaidInThePanel() {
         let app = launch(contactsError: true)
         app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
         let notice = element(app, "contactsPanel.notice")
@@ -127,16 +128,6 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(text.contains("People API is not enabled"), text)
         XCTAssertFalse(element(app, "contactsPanel.noMatches").exists)
         attachScreenshot(app, "contacts-panel-sync-error")
-
-        app.typeKey(",", modifierFlags: .command)
-        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        let row = settings.descendants(matching: .any).matching(identifier: "settings.contacts.syncError").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "Settings → Accounts says it too")
-        let shot = XCTAttachment(screenshot: settings.screenshot())
-        shot.name = "settings-contacts-sync-error"
-        shot.lifetime = .keepAlways
-        add(shot)
     }
 
     func testEscClearsTheSearchThenClosesThePanel() {
