@@ -67,7 +67,8 @@ struct PeopleSyncOutcome: Equatable, Sendable {
 }
 
 /// The People API calls of the contacts sync: request building, paging,
-/// the sync-token flow and the parsing. No state; logs nothing.
+/// the sync-token flow and the parsing. No state; logs only a response it
+/// cannot decode, by field path.
 enum PeopleClient {
     static let base = "https://people.googleapis.com/v1/"
     /// The API's maximum page size.
@@ -163,10 +164,13 @@ enum PeopleClient {
             throw ContactsError.classify(status: status, body: data,
                                          retryAfterHeader: http?.value(forHTTPHeaderField: "Retry-After"))
         }
-        guard let page = try? JSONDecoder().decode(GPeoplePage.self, from: data) else {
+        do {
+            return try JSONDecoder().decode(GPeoplePage.self, from: data)
+        } catch {
+            // The failing case and field path only (`DiagnosticLog.describe`).
+            DiagnosticLog.contactsSyncFailure(account: nil, source: "decode", error: error)
             throw ContactsError.badResponse
         }
-        return page
     }
 
     enum Parsed: Equatable {
