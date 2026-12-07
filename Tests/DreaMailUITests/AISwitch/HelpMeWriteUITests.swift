@@ -92,4 +92,29 @@ final class HelpMeWriteUITests: XCTestCase {
         XCTAssertTrue(element(app, "compose.helpMeWrite.redo").isEnabled, "and Redo goes forward again")
         attachScreenshot(app, "help-me-write-undone")
     }
+
+    /// A reply of 12+ words: Polish sits on the quote pill's row, not on a
+    /// row of its own (more room for the body).
+    func testPolishSharesTheQuotePillRow() {
+        let app = launchDemo()
+        let thread = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(thread.appears(timeout: 10))
+        thread.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "the conversation is open")
+        app.typeKey("r", modifierFlags: [])
+        let card = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+        XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
+        let editor = element(app, "compose.body")
+        XCTAssertTrue(editor.appears(timeout: 5))
+        editor.click()
+        app.typeText("Thanks Ada, the new timeline works for us and the budget follows by Friday")
+        let pill = card.buttons.matching(NSPredicate(format: "label == 'Show quoted text'")).firstMatch
+        XCTAssertTrue(pill.appears(timeout: 5), "the quote is behind the pill")
+        let polish = element(app, "compose.polish")
+        XCTAssertTrue(polish.appears(timeout: 5), "a reply of 12+ words offers Polish")
+        XCTAssertLessThan(abs(pill.frame.midY - polish.frame.midY), 4,
+                          "Polish on the pill's row: pill \(pill.frame), Polish \(polish.frame)")
+        attachScreenshot(app, "reply-polish-by-pill")
+    }
 }
