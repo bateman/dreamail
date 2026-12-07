@@ -2120,6 +2120,7 @@ struct ComposeView: View {
                         .contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .tint(Color.primary.opacity(0.7))
                 .fixedSize()
                 .hoverCircle(diameter: 26).pmPointingHandCursor()
                 .help("More options")

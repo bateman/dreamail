@@ -1501,6 +1501,7 @@ struct AppearanceSettings: View {
                                     return NSItemProvider(object: item.rawValue as NSString)
                                 }
                                 .help("Drag to reorder")
+                                .accessibilityIdentifier("settings.composeToolbar.handle.\(item.rawValue)")
                         }
                         .help(item.help)
                         .onDrop(of: [.text], delegate: ComposeToolbarDropDelegate(
