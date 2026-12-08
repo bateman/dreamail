@@ -27,10 +27,11 @@ final class InlineOnlyAttachmentFlagTests: XCTestCase {
          "payload": {"mimeType": "multipart/related", "headers": [], "parts": [
           {"mimeType": "text/html", "body": {"data": "\(body)"}}, \(parts.joined(separator: ","))]}}
         """
-        var (m, rows) = MessageParser.parse(
+        var (parsed, parsedRows) = MessageParser.parse(
             try JSONDecoder().decode(GMessage.self, from: Data(json.utf8)), accountId: account)
-        m.hasAttachment = true   // as stored before the fix
-        m.labelIds = labels
+        parsed.hasAttachment = true   // as stored before the fix
+        parsed.labelIds = labels
+        let (m, rows) = (parsed, parsedRows)
         try await q.write { db in
             try Account(id: self.account, displayName: "P", historyId: nil,
                         lastSyncAt: nil, senderName: "").save(db)
