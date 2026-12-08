@@ -196,12 +196,12 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
         XCTAssertTrue(first.appears(timeout: 10))
         let id = first.identifier
         let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
-        let comfortable = row.frame.height
+        let comfortable = rowPitch(app)
 
         pickListDensity(app, "Compact")
-        XCTAssertTrue(waitUntil { abs((comfortable - row.frame.height) - 8) <= 1.5 },
-                      "compact rows are 8 pt shorter: \(comfortable) → \(row.frame.height) pt")
-        print("ThreadListDensity: comfortable row \(comfortable) pt, compact row \(row.frame.height) pt")
+        XCTAssertTrue(waitUntil { abs((comfortable - self.rowPitch(app)) - 8) <= 1.5 },
+                      "compact rows are 8 pt shorter: \(comfortable) → \(rowPitch(app)) pt")
+        print("ThreadListDensity: comfortable pitch \(comfortable) pt, compact pitch \(rowPitch(app)) pt")
         let compact = row.frame
         let rows = frames("threadRow.", in: app)
         // The section break is still shorter than the comfortable row.
@@ -215,15 +215,29 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(b.frame.minY, compact.minY - 0.5, "\(action) above the row")
             XCTAssertLessThanOrEqual(b.frame.maxY, compact.maxY + 0.5, "\(action) below the row")
         }
+        // Chips on screen, as `rows` (`frames`): the list also exposes rows
+        // scrolled below the window (chips at y 946 and 1015 under a window
+        // ending at 796, three-line rows on a 1200-pt window).
+        let window = app.windows.firstMatch.frame
         for chip in app.descendants(matching: .any).matching(identifier: "rowLabelChip").allElementsBoundByIndex
-        where !chip.frame.isEmpty {
+        where !chip.frame.isEmpty && window.contains(chip.frame) {
             XCTAssertTrue(rows.contains { $0.insetBy(dx: -1, dy: -1).contains(chip.frame.insetBy(dx: 0, dy: 1)) },
                           "a label chip is clipped by its compact row: \(chip.frame)")
         }
 
         pickListDensity(app, "Comfortable")
-        XCTAssertTrue(waitUntil { abs(row.frame.height - comfortable) <= 0.5 },
-                      "comfortable restores the row height: \(row.frame.height) pt")
+        XCTAssertTrue(waitUntil { abs(self.rowPitch(app) - comfortable) <= 0.5 },
+                      "comfortable restores the row height: \(rowPitch(app)) pt")
+    }
+
+    /// Top to top of two rows of one section: the room a row takes. Not the
+    /// row's own frame: a three-line row (the list beside the reading pane,
+    /// on a screen wider than CI's) ends its frame at its last line, without
+    /// its bottom padding, so the frame shrank by 4 pt where the row shrank
+    /// by 8 (macOS 27.2: frames 65.5 → 61.5 pt, tops 77 → 69 pt apart).
+    private func rowPitch(_ app: XCUIApplication) -> CGFloat {
+        let tops = frames("threadRow.", in: app).map(\.minY)
+        return zip(tops, tops.dropFirst()).map { $1 - $0 }.filter { $0 > 1 }.min() ?? 0
     }
 
     private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {

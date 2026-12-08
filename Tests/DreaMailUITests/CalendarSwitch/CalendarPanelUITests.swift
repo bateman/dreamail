@@ -352,8 +352,11 @@ final class CalendarPanelUITests: XCTestCase {
         let window = app.windows.firstMatch
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -1, dy: 0))
-        // The conversation beside the panel is about 100 pt, its minimum 20.
-        drag(edge, by: -120)
+        // Shrink the conversation beside the panel (minimum 20 pt) to nothing:
+        // its width depends on the screen (CI 1024 pt: 36 pt; a 1200-pt
+        // window: 177 pt, where a fixed 120-pt drag left it pushed).
+        let conversation = open.pane - panel(app).frame.width
+        drag(edge, by: -(conversation + 20))
         XCTAssertTrue(UITestWait.until(3) { self.placement(app) == "overlay" },
                       "the shrink did not turn the panel into an overlay: \(placement(app))")
         guard let shrunk = columns(app, "shrunk") else { return }
@@ -433,6 +436,23 @@ final class CalendarPanelUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(panel(app).frame.minX, split.frame.maxX - 1,
                                     "the compose card overlaps the panel (\(split.frame), \(panel(app).frame))")
         toggle(app, open: false)
+    }
+
+    /// List only, the panel pushed: the search field stays in the list's
+    /// toolbar. The room kept for the window's trailing buttons lies over
+    /// the panel, not the list: taken off the list, it hid the field.
+    func testSearchFieldStaysBesideAPushedPanelWithTheListOnly() {
+        let app = launch(env: ["DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"],
+                         args: ["-readingPaneHidden", "YES", "-calendarPanelWidth", "260"])
+        let field = element(app, "listSearchBox")
+        XCTAssertTrue(field.appears(timeout: 10), "the search field before opening")
+        toggle(app, open: true)
+        XCTAssertEqual(placement(app), "pushed")
+        XCTAssertTrue(UITestWait.until(5) { field.exists && field.isHittable },
+                      "the search field beside the pushed panel")
+        XCTAssertGreaterThanOrEqual(field.frame.width, 139, "at least its minimum (\(field.frame))")
+        XCTAssertLessThanOrEqual(field.frame.maxX, panel(app).frame.minX,
+                                 "left of the panel (field \(field.frame), panel \(panel(app).frame))")
     }
 
     /// The panel's leading edge widens it; the sidebar stays; the width is
