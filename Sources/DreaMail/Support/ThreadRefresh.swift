@@ -85,15 +85,18 @@ enum ThreadRefresh {
     static func threadAttachments(
         in payload: ThreadDetailPayload
     ) -> [(message: Message, attachment: AttachmentRow)] {
-        threadAttachments(messages: payload.messages, byMessageId: payload.attachmentsByMessageId)
+        threadAttachments(messages: payload.messages, byMessageId: payload.attachmentsByMessageId,
+                          shown: [:])
     }
 
     /// Files only: images the body shows through `cid:` are left out.
     static func threadAttachments(
-        messages: [Message], byMessageId: [String: [AttachmentRow]]
+        messages: [Message], byMessageId: [String: [AttachmentRow]],
+        shown: [String: Set<String>]
     ) -> [(message: Message, attachment: AttachmentRow)] {
         messages.flatMap { msg in
-            CIDImageInliner.listed(byMessageId[msg.id] ?? [], html: msg.bodyHTML).map {
+            CIDImageInliner.listed(byMessageId[msg.id] ?? [], html: msg.bodyHTML,
+                                   shown: shown[msg.id] ?? []).map {
                 (message: msg, attachment: $0)
             }
         }

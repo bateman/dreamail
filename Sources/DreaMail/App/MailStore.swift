@@ -2464,6 +2464,7 @@ struct ComposeRequest: Identifiable {
         // Before the baseline, so a reaction already in the cache does not
         // notify as new mail.
         await rederiveReactionThreadsIfNeeded()
+        await clearInlineOnlyAttachmentFlagsIfNeeded()
         // Baseline before polling: every unread thread already in the cache
         // would otherwise look new and fire a notification.
         await seedUnreadBaseline()
@@ -3166,6 +3167,22 @@ struct ComposeRequest: Identifiable {
             UserDefaults.standard.set(true, forKey: key)
             reloadThreads()
         }
+    }
+
+    /// One-time: messages synced before signature images stopped counting as
+    /// attachments lose their paperclip, as new ones do.
+    private func clearInlineOnlyAttachmentFlagsIfNeeded() async {
+        let key = "meta.cleared.inlineOnlyAttachments.v1"
+        guard !UserDefaults.standard.bool(forKey: key), !demoMode, !accounts.isEmpty,
+              storageState.allowsWrites else { return }
+        for account in accounts {
+            let engine = engines[account.id] ?? SyncEngine(accountId: account.id)
+            engines[account.id] = engine
+            guard (try? await engine.clearInlineOnlyAttachmentFlags()) != nil else { return }
+            applyThreadContentChange(await engine.drainContentChange())
+        }
+        UserDefaults.standard.set(true, forKey: key)
+        reloadThreads()
     }
 
     /// One-time re-derive of the threads holding a reaction (DEC-165).

@@ -2474,6 +2474,30 @@ actor SyncEngine {
         try await deriveThreads(for: keys)
     }
 
+    /// Once: a message whose only files are images its body shows through
+    /// `cid:` is not an attachment (Gmail), so its flag, and its thread's,
+    /// drop without a re-fetch. Rows and bodies are already stored.
+    func clearInlineOnlyAttachmentFlags() async throws {
+        let keys: Set<String> = try await db.write { [accountId] db in
+            let ids = try String.fetchAll(db, sql: """
+                SELECT m.id FROM message m WHERE m.accountId = ? AND m.hasAttachment = 1
+                AND EXISTS (SELECT 1 FROM attachment a WHERE a.messageId = m.id
+                            AND a.contentId IS NOT NULL AND a.mimeType LIKE 'image/%')
+                """, arguments: [accountId])
+            var keys = Set<String>()
+            for id in ids {
+                let rows = try AttachmentRow.filter(Column("messageId") == id).fetchAll(db)
+                let html = try MessageBody.fetchOne(db, key: id)?.bodyHTML
+                guard CIDImageInliner.listed(rows, html: html).isEmpty else { continue }
+                try db.execute(sql: "UPDATE message SET hasAttachment = 0 WHERE id = ?", arguments: [id])
+                if let t = try String.fetchOne(db, sql: "SELECT threadId FROM message WHERE id = ?",
+                                               arguments: [id]) { keys.insert(t) }
+            }
+            return keys
+        }
+        try await deriveThreads(for: keys)
+    }
+
     /// Recomputes every thread row for this account from scratch (used by
     /// schema-upgrade rebuilds and after a local prune, where the affected
     /// set is effectively "everything").

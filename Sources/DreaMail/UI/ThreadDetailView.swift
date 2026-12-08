@@ -94,6 +94,9 @@ struct ThreadDetailView: View {
     @State private var deletedLoadTask: Task<Void, Never>?
     /// Off-main quote-trail + assembled HTML from `ThreadDetailRepository`.
     @State private var bodyPrepByMessageId: [String: MessageHTMLPrep] = [:]
+    /// Per message: attachment rows whose `cid:` the body now shows as
+    /// `data:`, still not files (the HTML no longer names them).
+    @State private var inlineShownIds: [String: Set<String>] = [:]
     @State private var threadAttachments: [(message: Message, attachment: AttachmentRow)] = []
     /// The conversation's calendar invitations, read once and checked for
     /// later updates and cancellations (DEC-156).
@@ -676,6 +679,7 @@ struct ThreadDetailView: View {
         MessageCard(message: message,
                     isLast: message.id == scrollTargetId,
                     attachments: attachmentsByMessageId[message.id] ?? [],
+                    inlineShown: inlineShownIds[message.id] ?? [],
                     reactions: reactionsByMessageId[message.id] ?? [],
                     bodyPrep: bodyPrepByMessageId[message.id],
                     cidInlinedHTML: cidInlinedHTMLById[message.id],
@@ -1039,7 +1043,8 @@ struct ThreadDetailView: View {
             }
             bodyPrepByMessageId = mergedPrep
             threadAttachments = ThreadRefresh.threadAttachments(
-                    messages: merged, byMessageId: attachmentsByMessageId)
+                    messages: merged, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
             // Cheap display comparison: a full `!=` walked every hydrated
             // body (multi-MB HTML) on the main actor per sync refresh.
             guard !ThreadRefresh.isDisplayEquivalent(merged, messages) else { return }
@@ -1244,7 +1249,8 @@ struct ThreadDetailView: View {
                 }
                 attachmentsByMessageId[id] = result.attachments
                 threadAttachments = ThreadRefresh.threadAttachments(
-                    messages: messages, byMessageId: attachmentsByMessageId)
+                    messages: messages, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
             }
         }
     }
@@ -1290,6 +1296,10 @@ struct ThreadDetailView: View {
                 // its prep (it would fall back to the DB prep's `cid:` head).
                 cidInlinedHTMLById[id] = result.html
                 cidPrepByMessageId[id] = cidPrep
+                inlineShownIds[id, default: []].formUnion(
+                    Set(result.attachments.map(\.displayIdentity))
+                        .subtracting(CIDImageInliner.listed(result.attachments, html: html)
+                            .map(\.displayIdentity)))
                 attachmentsByMessageId[id] = result.attachments
                 // `bodyPrepByMessageId[id]` keeps the DB-HTML prep: cards
                 // prefer `cidPrepByMessageId` while an inlined body exists.
@@ -1306,7 +1316,8 @@ struct ThreadDetailView: View {
                     messages[idx] = copy
                 }
                 threadAttachments = ThreadRefresh.threadAttachments(
-                    messages: messages, byMessageId: attachmentsByMessageId)
+                    messages: messages, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
                 // A re-fetch rewrote the message and bumped the revision;
                 // the next open loads the new rows and resolves again.
                 if !result.didRefetch {
@@ -2099,6 +2110,8 @@ struct MessageCard: View {
     /// Session-only body with `cid:` images rewritten to `data:` URIs.
     /// When set, preferred over `message.bodyHTML` / repository docs.
     let cidInlinedHTML: String?
+    /// Rows the body shows through `cid:` (see `ThreadDetailView.inlineShownIds`).
+    let inlineShown: Set<String>
     /// Off-main prep for `cidInlinedHTML` (trail, pre-inline byte gate,
     /// documents). Set together with `cidInlinedHTML` by the parent.
     let cidPrep: MessageHTMLPrep?
@@ -2253,6 +2266,7 @@ struct MessageCard: View {
 
     init(message: Message, isLast: Bool,
          attachments: [AttachmentRow] = [],
+         inlineShown: Set<String> = [],
          reactions: [EmailReaction.Reaction] = [],
          bodyPrep: MessageHTMLPrep? = nil,
          cidInlinedHTML: String? = nil,
@@ -2281,6 +2295,7 @@ struct MessageCard: View {
         self.reactions = reactions
         self.bodyPrep = bodyPrep
         self.cidInlinedHTML = cidInlinedHTML
+        self.inlineShown = inlineShown
         self.cidPrep = cidPrep
         self.remoteBody = remoteBody
         self.remoteCheck = remoteCheck
@@ -3379,7 +3394,7 @@ struct MessageCard: View {
         let calendarAtts = CalendarInvite.uniqueCalendarAttachments(attachments)
         // A deleted message's invite is a plain file: no reply card.
         let fileAtts = inTrash ? attachments : CIDImageInliner.listed(
-            attachments, html: message.bodyHTML).filter {
+            attachments, html: message.bodyHTML, shown: inlineShown).filter {
             !CalendarInvite.isCalendarAttachment(
                 mimeType: $0.mimeType, filename: $0.filename)
         }
