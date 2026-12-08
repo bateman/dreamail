@@ -41,7 +41,7 @@ final class SplitColumns {
     /// frame for a list drawn about 300 pt narrower), so its frame width
     /// is not the list's width.
     @MainActor
-    private static func visibleList(_ split: NSSplitView) -> CGFloat {
+    static func visibleList(_ split: NSSplitView) -> CGFloat {
         let views = split.arrangedSubviews
         let sidebarEnd = split.isSubviewCollapsed(views[0]) || views[0].isHidden
             ? views[1].frame.minX : views[0].frame.maxX + split.dividerThickness
