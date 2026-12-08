@@ -1078,6 +1078,38 @@ class UIWatchdogTests(TempFiles):
     def test_no_host_delete_is_not(self):
         self.assertNotEqual(self.check(self.MAIN_STUCK), 0)
 
+    TIMEOUT = ("Test Case '-[DreaMailUITests.A b]' exceeded execution time allowance "
+               "of 3 minutes.\n")
+
+    def trigger(self, text: str, checked: int | None = None) -> int:
+        log = Path(self._dir.name) / "ui-tests.log"
+        log.write_text(text)
+        extra = [] if checked is None else [str(checked)]
+        return subprocess.run(["bash", str(HERE / "ui-watchdog.sh"), "--trigger", str(log), *extra],
+                              capture_output=True).returncode
+
+    def test_a_checked_timeout_does_not_start_another_check(self):
+        # A healthy dump after the first timeout: the watchdog waits on.
+        self.assertNotEqual(self.trigger(self.TIMEOUT, checked=1), 0)
+
+    def test_a_later_timeout_starts_a_new_check(self):
+        self.assertEqual(self.trigger(self.TIMEOUT + "Test Case '-[A b]' passed.\n"
+                                      + self.TIMEOUT, checked=1), 0)
+
+    def test_launch_failure_starts_the_check(self):
+        self.assertEqual(self.trigger(
+            "Application 'io.github.bateman.DreaMail.uitest' does not have a process ID\n"), 0)
+
+    def test_test_timeout_starts_the_check(self):
+        # Run 48050781205: the deadlock began mid-test, with no launch failure.
+        self.assertEqual(self.trigger(
+            "Test Case '-[DreaMailUITests.ComposeFooterUITests "
+            "testAReopenedDraftIsTheFloatingCardWithItsSignatureOnce]' exceeded execution "
+            "time allowance of 3 minutes. The test may have hung\n"), 0)
+
+    def test_passing_log_does_not(self):
+        self.assertNotEqual(self.trigger("Test Case '-[A b]' passed (3.1 seconds).\n"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
