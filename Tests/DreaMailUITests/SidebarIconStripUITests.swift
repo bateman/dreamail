@@ -88,10 +88,10 @@ final class SidebarIconStripUITests: XCTestCase {
         XCTAssertTrue(band.appears(timeout: 5))
         XCTAssertTrue(waitUntil { abs(band.frame.maxX - strip.frame.maxX) <= 1 },
                       "strip and band end together (\(strip.frame), band \(band.frame))")
-        XCTAssertEqual(strip.frame.minX - window.frame.minX, 64, accuracy: 1,
+        XCTAssertEqual(strip.frame.minX - window.frame.minX, 66, accuracy: 1,
                        "the strip starts at the rail's right edge (\(strip.frame))")
         XCTAssertEqual(strip.frame.width, 40, accuracy: 1, "the strip is 40 pt wide")
-        XCTAssertEqual(band.frame.width, 104, accuracy: 1, "the band is rail + strip wide")
+        XCTAssertEqual(band.frame.width, 106, accuracy: 1, "the band is rail + strip wide")
         XCTAssertGreaterThanOrEqual(element(app, "sidebarStrip.inbox").frame.minY, band.frame.maxY,
                                     "the icons start below the band")
         XCTAssertFalse(element(app, "sidebarStrip.search").exists, "no search icon above Inbox")
@@ -167,7 +167,7 @@ final class SidebarIconStripUITests: XCTestCase {
 
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(element(app, "sidebarStrip").appears(timeout: 5), "collapsed to the strip")
-        XCTAssertTrue(waitUntil { abs(band.frame.width - 104) < 1 }, "band back to rail + strip")
+        XCTAssertTrue(waitUntil { abs(band.frame.width - 106) < 1 }, "band back to rail + strip")
 
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(compose.appears(timeout: 5))

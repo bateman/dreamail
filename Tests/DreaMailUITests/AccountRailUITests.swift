@@ -4,10 +4,11 @@ import XCTest
 /// band), and the Appearance toggle that shows / hides the rail's "+" entry.
 /// Demo inbox.
 final class AccountRailUITests: XCTestCase {
-    private func launch(extra: [String] = []) -> XCUIApplication {
+    private func launch(extra: [String] = [], env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        for (k, v) in env { app.launchEnvironment[k] = v }
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
@@ -25,6 +26,30 @@ final class AccountRailUITests: XCTestCase {
         root.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// With two accounts, the selected circle and the other have the same
+    /// size, so nothing shifts when the selection changes; the screenshot
+    /// shows the thicker ring.
+    func testSelectionKeepsTheCircleSize() {
+        let app = launch(env: ["DREAMAIL_DEMO_SECOND_ACCOUNT": "1"])
+        let window = app.windows.firstMatch
+        let accounts = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'accountRail.account.'"))
+        XCTAssertTrue(accounts.firstMatch.appears(timeout: 10))
+        XCTAssertGreaterThanOrEqual(accounts.count, 2, "two accounts in the rail")
+        let first = accounts.element(boundBy: 0), second = accounts.element(boundBy: 1)
+        first.click()
+        let before = (first.frame, second.frame)
+        XCTAssertEqual(before.0.width, 42, accuracy: 0.5, "every circle is 42 pt")
+        XCTAssertEqual(before.1.width, 42, accuracy: 0.5)
+        second.click()
+        let attachment = XCTAttachment(screenshot: window.screenshot())
+        attachment.name = "account-rail-selected-and-unselected"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertEqual(first.frame, before.0, "the unselected circle did not move")
+        XCTAssertEqual(second.frame, before.1, "the selected circle did not move")
+    }
+
     /// One launch for both; the band check first, before Settings opens.
     func testRail() {
         let app = launch()
@@ -35,7 +60,7 @@ final class AccountRailUITests: XCTestCase {
     }
 
     /// The top band covers the three window buttons (sidebar collapsed to its
-    /// icon strip, then shown), and the rail below it is 64 pt wide.
+    /// icon strip, then shown), and the rail below it is 66 pt wide.
     private func stepWindowButtonsLieInsideTheTopBandAndTheRailBelowIsNarrow(_ app: XCUIApplication) {
         let settings = element(app, "accountRail.settings")
         XCTAssertTrue(settings.appears(timeout: 10), "the rail is on screen")
@@ -65,7 +90,7 @@ final class AccountRailUITests: XCTestCase {
         // The rail below the band: the settings gear is centred in it, so its
         // midline is half the rail's width from the window's left edge.
         let railWidth = (settings.frame.midX - window.frame.minX) * 2
-        XCTAssertEqual(railWidth, 64, accuracy: 2, "the rail below the band is 64 pt wide")
+        XCTAssertEqual(railWidth, 66, accuracy: 2, "the rail below the band is 66 pt wide")
         XCTAssertGreaterThanOrEqual(element(app, "accountRail.account.you@example.com").frame.minY, band.frame.maxY,
                                     "avatars start below the band")
 
@@ -94,8 +119,8 @@ final class AccountRailUITests: XCTestCase {
 
         // Collapsed again: the band covers rail + icon strip, no wider.
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitUntil { abs(band.frame.width - 104) < 1 },
-                      "sidebar collapsed: the band is rail + strip, 104 pt wide (\(band.frame))")
+        XCTAssertTrue(waitUntil { abs(band.frame.width - 106) < 1 },
+                      "sidebar collapsed: the band is rail + strip, 106 pt wide (\(band.frame))")
         let strip = element(app, "sidebarStrip")
         XCTAssertTrue(strip.appears(timeout: 5), "the collapsed sidebar is the icon strip")
         XCTAssertEqual(strip.frame.maxX, band.frame.maxX, accuracy: 1,
