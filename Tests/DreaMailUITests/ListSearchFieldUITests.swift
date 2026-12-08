@@ -54,10 +54,17 @@ final class ListSearchFieldUITests: XCTestCase {
         (e.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
     }
 
+    /// Whether `element` starts in the toolbar's band. Measured against the
+    /// toolbar, not the screen: a window lower on a taller screen (y 156 on
+    /// a 14" Mac, 31 on CI) has its title below any fixed screen y.
+    private func inToolbarBand(_ element: XCUIElement, _ app: XCUIApplication) -> Bool {
+        element.exists && element.frame.minY < app.toolbars.firstMatch.frame.maxY
+    }
+
     /// The view's title in the toolbar (a static text in the top band).
     private func titleElement(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         app.windows.firstMatch.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text))
-            .allElementsBoundByIndex.first { $0.exists && $0.frame.minY < 100 }
+            .allElementsBoundByIndex.first { inToolbarBand($0, app) }
             ?? app.windows.firstMatch.staticTexts[text]
     }
 
@@ -112,6 +119,12 @@ final class ListSearchFieldUITests: XCTestCase {
         let row = element(app, "threadRow.you@example.com:t3")
         XCTAssertTrue(field.appears(timeout: 5), "\(when): the field exists")
         XCTAssertTrue(row.appears(timeout: 5))
+        // The sidebar opens and closes with a slide: measure once the list
+        // column holds still (a row read mid-slide at x 490.2, its place 268,
+        // with AI and Calendar on).
+        var lastX = CGFloat.nan
+        XCTAssertTrue(waitUntil { let x = row.frame.minX; defer { lastX = x }; return x == lastX },
+                      "\(when): the list column holds still")
         let column = row.frame   // the list column's x range
         XCTAssertGreaterThanOrEqual(field.frame.minX, column.minX, "\(when): not left of the list column (\(field.frame) vs \(column))")
         XCTAssertLessThanOrEqual(field.frame.maxX, app.windows.firstMatch.frame.maxX, "\(when): inside the window")
@@ -202,7 +215,7 @@ final class ListSearchFieldUITests: XCTestCase {
     /// the sidebar row of the same name (`titleElement` falls back to it).
     private func hasTopTitle(_ app: XCUIApplication, _ text: String) -> Bool {
         app.windows.firstMatch.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text))
-            .allElementsBoundByIndex.contains { $0.exists && $0.frame.minY < 100 }
+            .allElementsBoundByIndex.contains { inToolbarBand($0, app) }
     }
 
     /// The sidebar row's accessibility value, "Selected" while it is highlighted.
