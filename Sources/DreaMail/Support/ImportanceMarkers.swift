@@ -78,6 +78,7 @@ struct ImportanceMarkerShape: View {
             path.addLine(to: p(0.92, 0.50))
             path.addLine(to: p(0.70, 0.78))
             path.addLine(to: p(0.14, 0.78))
+            path.addLine(to: p(0.32, 0.50))  // the V notch of Gmail's label_important
             path.closeSubpath()
             return path
         }

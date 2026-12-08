@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `feature/gmail-importance-markers` | — | Unito (livello basso rischio): marcatore di importanza come Gmail al posto del chip "Important"; indicatori di livello personale (DEC-170). |
+| — | `feature/gmail-importance-markers` | — | Unito (livello standard): marcatore di importanza come Gmail al posto del chip "Important"; indicatori di livello personale (DEC-170). |
 
 ## docs/piano-sviluppo.md: Prove
 
@@ -19,7 +19,7 @@
 
 ## docs/registro-decisioni.md: Decisioni
 
-| DEC-170 | **Marcatori di importanza e indicatori di livello personale, come Gmail** | Il marcatore (tag) segue la stella nell'elenco e sta accanto all'oggetto nella lettura; sostituisce il chip "Important". Predefiniti di Gmail: marcatori attivi, indicatori spenti (due interruttori in Impostazioni → Aspetto, a differenza di Gmail non nelle impostazioni generali). Il livello (›, », nessuno) si calcola dal messaggio ricevuto più recente: solo tu in A/Cc = », tu e altri = ›, lista (List-Unsubscribe presente, al posto di List-Id che l'archivio non conserva) o tu non destinatario = nessuno; alias di invio non riconosciuti. Fonti: support.google.com/mail/answer/186543 e /answer/14582217. |
+| DEC-170 | **Marcatori di importanza e indicatori di livello personale, come Gmail** | Il marcatore (tag) segue la stella nell'elenco e sta accanto all'oggetto nella lettura; sostituisce il chip "Important". Predefiniti di Gmail: marcatori attivi, indicatori spenti (due interruttori in Impostazioni → Aspetto, a differenza di Gmail non nelle impostazioni generali). Il livello (›, », nessuno) si calcola dal messaggio ricevuto più recente: solo tu in A/Cc = », tu e altri = ›, lista (List-Unsubscribe presente, al posto di List-Id che l'archivio non conserva) o tu non destinatario = nessuno; alias di invio non riconosciuti. Colore: blu; il Gmail web osservato (2026) mostra il marcatore blu, la pagina di aiuto dice ancora giallo; vale il comportamento osservato. Fonti: support.google.com/mail/answer/186543 e /answer/14582217. |
 
 ## docs/registro-decisioni.md: Versioni
 

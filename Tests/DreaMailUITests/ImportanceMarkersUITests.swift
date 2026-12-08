@@ -5,14 +5,15 @@ import XCTest
 /// sent only to the user, t7 to the user and Sarah.
 final class ImportanceMarkersUITests: XCTestCase {
     private func launch(density: String = "comfortable", indicators: Bool = false,
-                        markers: Bool = true, theme: String = "light") -> XCUIApplication {
+                        markers: Bool = true, theme: String = "light",
+                        wide: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
-                                "-threadOpenStyle", "readingPane", "-readingPaneHidden", "NO",
+                                "-threadOpenStyle", "readingPane", "-readingPaneHidden", wide ? "YES" : "NO",
                                 "-listDensity", density, "-appTheme", theme,
                                 "-showPersonalLevelIndicators", indicators ? "YES" : "NO",
                                 "-showImportanceMarkers", markers ? "YES" : "NO"]
@@ -89,26 +90,21 @@ final class ImportanceMarkersUITests: XCTestCase {
         XCTAssertFalse(element(app, "rowImportant").exists)
     }
 
-    private func shot(_ app: XCUIApplication, _ name: String) {
-        let s = app.windows.firstMatch.screenshot()
-        let a = XCTAttachment(screenshot: s)
-        a.name = name
+    /// Wide single-line layout: [check] [star] [marker] [chevron] sender, as in Gmail web.
+    func testWideListPutsTheMarkerRightAfterTheStar() {
+        let app = launch(indicators: true, wide: true)
+        let r = row(app, "t2")
+        XCTAssertTrue(r.appears(timeout: 10))
+        let star = r.descendants(matching: .any).matching(identifier: "rowStar").firstMatch
+        let m = marker(r)
+        let sender = r.descendants(matching: .any).matching(identifier: "rowSender").firstMatch
+        XCTAssertTrue(m.exists)
+        XCTAssertGreaterThan(m.frame.minX, star.frame.maxX - 1, "the marker is right of the star")
+        XCTAssertLessThan(m.frame.minX - star.frame.maxX, 16, "and right after it")
+        if sender.exists { XCTAssertLessThan(m.frame.maxX, sender.frame.minX) }
+        let a = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        a.name = "light-wide-indicators"
         a.lifetime = .keepAlways
         add(a)
-        let dir = "/private/tmp/claude-501/s/178009541724/scratchpad/shots/feature-gmail-importance-markers"
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try? s.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
-    }
-
-    func testScreenshots() {
-        for (theme, density, indicators) in [("light", "comfortable", false), ("dark", "comfortable", false),
-                                             ("light", "compact", true), ("dark", "compact", true)] {
-            let app = launch(density: density, indicators: indicators, theme: theme)
-            XCTAssertTrue(row(app, "t1").appears(timeout: 10))
-            row(app, "t1").click()
-            XCTAssertTrue(element(app, "threadImportant").appears(timeout: 10))
-            shot(app, "\(theme)-\(density)\(indicators ? "-indicators" : "")")
-            app.terminate()
-        }
     }
 }

@@ -2278,6 +2278,7 @@ struct ThreadRowDisplay: Equatable {
         if isEncrypted { parts.append("Encrypted") }
         if let signedText { parts.append(signedText) }
         if thread.isStarred { parts.append("Starred") }
+        if thread.isImportant { parts.append("Important") }
         if thread.reminderAt != nil { parts.append("Reminder set") }
         // Captures "today" at layout time; the list recomputes on
         // NSCalendarDayChanged, same as its date sections.

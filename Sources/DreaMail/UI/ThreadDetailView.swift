@@ -1600,7 +1600,7 @@ struct ThreadDetailView: View {
 
     /// Meta row under the subject: an attachments menu
     /// (every file in the thread, one click to Quick Look), removable
-    /// category chips (Gmail categories, Important, and user labels), and
+    /// category chips (Gmail categories and user labels), and
     /// "Add category" opening the label picker.
     private var threadMetaRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -1678,7 +1678,7 @@ struct ThreadDetailView: View {
     }
 
     /// Everything categorizing this thread: Gmail's own
-    /// classification (Inbox, Important, Updates, …) plus the user's labels, all
+    /// classification (Inbox, Updates, …) plus the user's labels, all
     /// removable in place. User labels carry their display colors.
     private var categoryChipItems: [(id: String, name: String, colors: LabelColors?)] {
         var items: [(id: String, name: String, colors: LabelColors?)] = []
