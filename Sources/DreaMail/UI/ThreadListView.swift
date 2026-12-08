@@ -841,6 +841,7 @@ private struct ThreadListSections: View, Equatable {
                         },
                         onOpenIfFocused: { store.requestOpenSelected() },
                         onStar: { store.toggleStar(thread) },
+                        onToggleImportant: { store.setImportantTargets(!thread.isImportant, thread: thread) },
                         onArchive: {
                             // Gmail: Archive for Inbox mail, Move to Inbox otherwise.
                             if InboxMove.offered(for: thread) {
@@ -1168,6 +1169,7 @@ private struct FocusedThreadRow: View {
     let onToggleCheck: (Bool) -> Void
     let onOpenIfFocused: () -> Void
     let onStar: () -> Void
+    let onToggleImportant: () -> Void
     let onArchive: () -> Void
     let onSnooze: () -> Void
     let onTrash: () -> Void
@@ -1181,6 +1183,7 @@ private struct FocusedThreadRow: View {
             onToggleCheck: onToggleCheck,
             onOpenIfFocused: onOpenIfFocused,
             onStar: onStar,
+            onToggleImportant: onToggleImportant,
             onArchive: onArchive,
             onSnooze: onSnooze,
             onTrash: onTrash,
@@ -2275,6 +2278,7 @@ struct ThreadRowDisplay: Equatable {
         if isEncrypted { parts.append("Encrypted") }
         if let signedText { parts.append(signedText) }
         if thread.isStarred { parts.append("Starred") }
+        if thread.isImportant { parts.append("Important") }
         if thread.reminderAt != nil { parts.append("Reminder set") }
         // Captures "today" at layout time; the list recomputes on
         // NSCalendarDayChanged, same as its date sections.
@@ -2309,10 +2313,13 @@ struct ThreadRow: View, Equatable {
     let onToggleCheck: (Bool) -> Void
     let onOpenIfFocused: () -> Void
     let onStar: () -> Void
+    let onToggleImportant: () -> Void
     let onArchive: () -> Void
     let onSnooze: () -> Void
     let onTrash: () -> Void
     let onToggleRead: () -> Void
+    @AppStorage(ImportanceMarkers.markersKey) private var showMarkers = ImportanceMarkers.markersDefault
+    @AppStorage(ImportanceMarkers.indicatorsKey) private var showIndicators = ImportanceMarkers.indicatorsDefault
     @State private var hovering = false
     /// `.increased` while the row is the emphasized selection.
     @Environment(\.backgroundProminence) private var prominence
@@ -2378,6 +2385,7 @@ struct ThreadRow: View, Equatable {
             isUnread: thread.isUnread, movesToInbox: movesToInbox), onArchive)
         .accessibilityAction(named: "Delete", onTrash)
         .accessibilityAction(named: thread.isStarred ? "Unstar" : "Star", onStar)
+        .accessibilityAction(named: ImportanceMarkers.accessibilityLabel(important: thread.isImportant), onToggleImportant)
         .accessibilityAction(named: "Snooze", onSnooze)
         .accessibilityAction(named: ThreadRowHoverAction.toggleRead.title(isUnread: thread.isUnread), onToggleRead)
     }
@@ -2389,6 +2397,8 @@ struct ThreadRow: View, Equatable {
             checkButton
             // Gmail's place for the star: first, before the sender.
             starButton
+            importanceMarker
+            personalIndicator
             unreadDot
 
             // Middle content: when this row is already selected (e.g. the
@@ -2437,6 +2447,7 @@ struct ThreadRow: View, Equatable {
             HStack(alignment: .center, spacing: 8) {
                 checkButton
                 unreadDot
+                personalIndicator
                 sender
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
@@ -2468,10 +2479,11 @@ struct ThreadRow: View, Equatable {
                     .frame(height: metrics.rowContentHeight)
                 }
                 // Under the sender, past the checkbox and the dot.
-                .padding(.leading, 16 * fontScale + 8 + 7 + 8)
+                .padding(.leading, 16 * fontScale + 8 + 7 + 8 + (showIndicators ? 12 * fontScale + 8 : 0))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 starButton
+                importanceMarker
             }
         }
     }
@@ -2506,6 +2518,42 @@ struct ThreadRow: View, Equatable {
         .help(thread.isStarred ? "Unstar" : "Star")
         .accessibilityLabel(thread.isStarred ? "Unstar" : "Star")
         .accessibilityIdentifier("rowStar")
+    }
+
+    /// Gmail's importance marker after the star: outlined grey tag when not
+    /// important, filled blue when important; a click toggles IMPORTANT.
+    @ViewBuilder
+    private var importanceMarker: some View {
+        if showMarkers {
+            let on = thread.isImportant
+            Button(action: onToggleImportant) {
+                ImportanceMarkerShape(filled: on, color: on ? inked(.blue) : inked(.secondary, emphasis: 0.8))
+                    .frame(width: 17 * fontScale, height: 16 * fontScale)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleButtonStyle())
+            .help(ImportanceMarkers.help(important: on))
+            .accessibilityLabel(ImportanceMarkers.accessibilityLabel(important: on))
+            .accessibilityValue(ImportanceMarkers.accessibilityValue(important: on))
+            .accessibilityIdentifier("rowImportant")
+        }
+    }
+
+    /// Gmail's personal level indicator: › to you and others, » to you only;
+    /// blue when the conversation is important. Blank width keeps rows aligned.
+    @ViewBuilder
+    private var personalIndicator: some View {
+        if showIndicators {
+            let level = PersonalLevel(rawValue: thread.personalLevel) ?? .none
+            Text(level.glyph ?? "")
+                .font(.system(size: 15 * fontScale, weight: .semibold))
+                .foregroundStyle(thread.isImportant ? inked(.blue) : inked(.secondary, emphasis: 0.8))
+                .frame(width: 12 * fontScale)
+                .help(level.help ?? "")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(level.help ?? "")
+                .accessibilityIdentifier("rowPersonalLevel")
+        }
     }
 
     private var unreadDot: some View {
