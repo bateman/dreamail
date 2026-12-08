@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/ui-test-stability` | — | Unito (livello standard): barra laterale Compact, il conteggio resta della misura della riga piccola (DEC-168): con il carattere più grande l'impaginazione di AppKit non si fermava più su uno schermo 1x e l'app si chiudeva (CI, treni 34 e 35); il test della densità controlla anche che le righe con e senza conteggio abbiano lo stesso passo. Test più precisi: il titolo nella barra degli strumenti misurato rispetto alla barra, non a una y fissa dello schermo (`ListSearchFieldUITests`); Esc sul nuovo messaggio solo quando il campo A ha la tastiera (`ComposeFooterUITests`). |
+| — | `fix/ui-test-stability` | — | Unito (livello standard): barra laterale Compact, il conteggio resta della misura della riga piccola (DEC-168): con il carattere più grande l'impaginazione di AppKit non si fermava più su uno schermo 1x e l'app si chiudeva (CI, treni 34 e 35); il test della densità controlla anche che le righe con e senza conteggio abbiano lo stesso passo. Test più precisi: il titolo nella barra degli strumenti misurato rispetto alla barra, non a una y fissa dello schermo e la colonna dell'elenco misurata quando ha finito di scorrere (`ListSearchFieldUITests`). |
 
 ## docs/piano-sviluppo.md: Prove
 
