@@ -10,7 +10,10 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         if keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] = "1" }
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
-        app.launchArguments += ["-accentColor", "", "-threadOpenStyle", "readingPane",
+        // The three-pane threshold is lowered for the 1024 pt CI screen.
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-accentColor", "", "-threadOpenStyle", "readingPane",
                                 "-readingPaneHidden", "NO", "-sidebarHidden", "NO"]
         app.launch()
         return app
@@ -26,25 +29,44 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         dividers(window).map { $0.frame.midX - window.frame.minX }
     }
 
+    /// Polls until three reads 0.3 s apart agree (a drag or a launch settles).
+    private func settled(_ window: XCUIElement) -> [CGFloat] {
+        var last = positions(window), stable = 0
+        let deadline = Date().addingTimeInterval(8)
+        while stable < 3 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            let now = positions(window)
+            stable = now.count == 2 && now == last ? stable + 1 : 0
+            last = now
+        }
+        return last
+    }
+
     func testDraggedColumnWidthsSurviveARelaunch() {
+        continueAfterFailure = false
         let first = launch()
         addTeardownBlock { first.terminate() }
         let window = first.windows.firstMatch
         XCTAssertTrue(window.appears(timeout: 10))
         first.activate()
-        let initial = positions(window)
+        // The window at its smallest, as on the 1024 pt CI screen: the drags
+        // below leave room in every column (sidebar 200-400, list min 420).
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+        corner.withOffset(CGVector(dx: -2, dy: -2)).drag(to: corner.withOffset(CGVector(dx: -600, dy: -2)))
+        let initial = settled(window)
         XCTAssertEqual(initial.count, 2, "the two dividers")
 
         func drag(_ index: Int, by dx: CGFloat) {
             let c = dividers(window)[index].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             c.drag(to: c.withOffset(CGVector(dx: dx, dy: 0)))
         }
-        drag(1, by: -60)
-        drag(0, by: 50)
-        let after = positions(window)
+        drag(1, by: -30)
+        _ = settled(window)
+        drag(0, by: 30)
+        let after = settled(window)
         XCTAssertEqual(after.count, 2)
-        XCTAssertGreaterThan(after[0], initial[0] + 20, "divider 0 moved: \(initial) -> \(after)")
-        XCTAssertLessThan(after[1] - after[0], initial[1] - initial[0] - 20,
+        XCTAssertGreaterThan(after[0], initial[0] + 10, "divider 0 moved: \(initial) -> \(after)")
+        XCTAssertLessThan(after[1] - after[0], initial[1] - initial[0] - 10,
                           "divider 1 moved: \(initial) -> \(after)")
         let frame = window.frame
         first.terminate()
@@ -54,7 +76,7 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         let reopened = second.windows.firstMatch
         XCTAssertTrue(reopened.appears(timeout: 10))
         XCTAssertEqual(reopened.frame.width, frame.width, accuracy: 2, "same window")
-        let restored = positions(reopened)
+        let restored = settled(reopened)
         XCTAssertEqual(restored.count, 2)
         XCTAssertEqual(restored[0], after[0], accuracy: 2, "sidebar width: \(after) -> \(restored)")
         XCTAssertEqual(restored[1], after[1], accuracy: 2, "list width: \(after) -> \(restored)")
