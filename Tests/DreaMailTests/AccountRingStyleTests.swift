@@ -160,7 +160,7 @@ final class AccountRingStyleTests: XCTestCase {
                           "the hairline leaves the ring visible")
     }
 
-    /// Settings (ring inside the frame, see the rail test below): 40 pt frame, 32 pt photo; 35 pt frame, 27 pt photo. Settings: 35 pt frame, 27 pt photo.
+    /// Without the rail's inset: a 40 pt frame has a 32 pt photo, 35 pt has 27 pt.
     func testPhotoFitsInsideTheRing() {
         XCTAssertEqual(AccountRingMetrics(size: 40).photoDiameter, 32)
         XCTAssertEqual(AccountRingMetrics(size: 35).photoDiameter, 27)
