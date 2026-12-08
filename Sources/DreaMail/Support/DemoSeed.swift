@@ -657,6 +657,18 @@ enum DemoSeed {
         out[out.count - 1].reactionEmoji = "🎉"
         out[out.count - 1].reactionTo = booked.messageIdHeader
 
+        // A signature logo shown through `cid:` plus one real file: Gmail
+        // lists one attachment, the PDF. The oldest and read, so the rows
+        // above keep their places and the unread counts stay as they were.
+        add("t17", from: "Morgan Hale <morgan@example.com>",
+            subject: "Signed contract and our new logo",
+            snippet: "The signed contract is attached. Morgan Hale, Studio Hale.",
+            body: "Hi Alex,\n\nThe signed contract is attached.\n\nMorgan Hale\nStudio Hale",
+            hoursAgo: 140, unread: false, attachment: true,
+            html: "<div dir=\"ltr\">Hi Alex,<br><br>The signed contract is attached.<br><br>"
+                + "Morgan Hale<br>Studio Hale<br><img src=\"cid:\(signatureLogoCID)\" "
+                + "width=\"64\" height=\"64\" alt=\"Studio Hale logo\"></div>")
+
         return out
     }
 
@@ -681,9 +693,15 @@ enum DemoSeed {
         return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
     }
 
-    /// The bytes behind a demo attachment: only t15's invitations have any.
+    /// Content-ID of demo t17's signature logo, and its 64x64 blue PNG.
+    static let signatureLogoCID = "logo@studiohale.example"
+    private static let signatureLogoPNG = Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwJfDmpY2hiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYBRaJRWnEx4jEAAAAASUVORK5CYII=")
+
+    /// The bytes behind a demo attachment: t15's invitations and t17's logo.
     static func attachmentData(_ attachment: AttachmentRow) -> Data? {
         switch attachment.gmailAttachmentId {
+        case "demo-logo": return signatureLogoPNG
         case "demo-invite-0": return designSyncICS(sequence: 0)
         case "demo-invite-1": return designSyncICS(sequence: 1)
         default: return nil
@@ -733,6 +751,14 @@ enum DemoSeed {
                                   gmailAttachmentId: "demo-invite-\(sequence)",
                                   filename: "invite.ics", mimeType: "text/calendar",
                                   size: designSyncICS(sequence: sequence).count)]
+        }
+        if message.threadId == "\(account):t17" {
+            return [AttachmentRow(id: nil, messageId: message.id, gmailAttachmentId: "demo-logo",
+                                  filename: "logo.png", mimeType: "image/png", size: 1_000,
+                                  contentId: signatureLogoCID),
+                    AttachmentRow(id: nil, messageId: message.id, gmailAttachmentId: "demo-contract",
+                                  filename: "Contract-signed.pdf", mimeType: "application/pdf",
+                                  size: 245_760)]
         }
         guard message.threadId.hasPrefix("\(account):t13") else { return [] }
         return manyAttachmentFiles.enumerated().map { index, file in

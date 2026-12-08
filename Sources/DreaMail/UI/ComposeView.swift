@@ -2431,7 +2431,7 @@ struct ComposeView: View {
         }
         let quoteKnown = sources.allSatisfy { !center.isEncryptedOriginal($0) || texts[$0.id] != nil }
         if quoteKnown { setPrefilledQuote(from: sources, texts: texts) }
-        let loading = sources.filter { $0.hasAttachment || center.isEncryptedOriginal($0) }
+        let loading = sources.filter { !store.attachments(for: $0.id).isEmpty || center.isEncryptedOriginal($0) }
         guard !loading.isEmpty else { return }
         loadingAttachments = true
         decryptingQuote = !quoteKnown
@@ -2767,7 +2767,7 @@ struct ComposeView: View {
     /// arrive async; Send holds until the download finishes, and they don't
     /// count as authored content for the save-on-close heuristic.
     private func prefillAttachments(of messages: [Message]) {
-        let sources = messages.filter(\.hasAttachment)
+        let sources = messages.filter { !store.attachments(for: $0.id).isEmpty }
         guard !sources.isEmpty else { return }
         loadingAttachments = true
         Task {
