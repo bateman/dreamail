@@ -7,7 +7,9 @@ final class AskAIToolsTests: XCTestCase {
         XCTAssertTrue(names.contains("search_threads"))
         XCTAssertTrue(names.contains("create_draft"))
         XCTAssertTrue(names.contains("send_draft"))
-        XCTAssertEqual(names.count, MCPTools.catalog.count + 1)
+        XCTAssertTrue(names.contains(AskAIAttachmentText.toolName))
+        XCTAssertFalse(names.contains(AskAICalendar.createToolName), "no Calendar tools unless allowed")
+        XCTAssertEqual(names.count, MCPTools.catalog.count + 2)
         // Schemas are valid JSON objects.
         for spec in specs {
             let object = try JSONSerialization.jsonObject(with: Data(spec.inputSchemaJSON.utf8))
@@ -56,7 +58,8 @@ final class AskAIToolsTests: XCTestCase {
     /// Every offered tool is classified read or write on purpose — a new
     /// mutating tool must be added to the write set, not default to read.
     func testEveryOfferedToolIsClassified() {
-        let names = Set(AskAITools.llmToolSpecs().map(\.name))
+        let all = AskAICalendar.Access(canCreate: true, canCheck: true, note: "")
+        let names = Set(AskAITools.llmToolSpecs(calendar: all).map(\.name))
         XCTAssertTrue(AskAITools.writeToolNames.isDisjoint(with: AskAITools.readToolNames))
         XCTAssertEqual(names, AskAITools.writeToolNames.union(AskAITools.readToolNames),
                        "A new tool must be added to readToolNames or writeToolNames")

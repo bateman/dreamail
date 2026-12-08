@@ -49,7 +49,9 @@ enum CalendarPanelDemo {
     /// The demo's own integration, over an in-memory copy of the schema.
     @MainActor static let integration: CalendarIntegration = makeIntegration()
 
-    @MainActor static func makeIntegration(zone: TimeZone = .current) -> CalendarIntegration {
+    /// `observe`: sees each request first (tests count the writes).
+    @MainActor static func makeIntegration(zone: TimeZone = .current,
+                                           observe: (@Sendable (URLRequest) -> Void)? = nil) -> CalendarIntegration {
         // In memory, demo only. Should it fail, the demo panel is off: an
         // integration that is not enabled never opens its database.
         let queue = try? demoDatabase()
@@ -63,7 +65,10 @@ enum CalendarPanelDemo {
                 authorize: { _, _ in throw CalendarError.switchedOff },
                 signedInEmail: { _ in throw CalendarError.switchedOff },
                 saveRefreshToken: { _, _ in throw CalendarError.switchedOff }),
-            transport: transport(zone: zone),
+            transport: observe.map { observe in
+                let base = transport(zone: zone)
+                return CalendarTransport { observe($0); return try await base.data($0) }
+            } ?? transport(zone: zone),
             // The "token" names the account, so the fake transport knows
             // whose calendars to answer with. No Keychain, no refresh.
             readRefreshToken: { key in
