@@ -51,7 +51,8 @@ enum DemoLLM {
     /// Ask AI's agent loop in a UI-test launch. A user turn that names
     /// attachments reads the open thread's (`get_thread_attachments`); one
     /// that asks for an event proposes "Budget review" tomorrow 10:00–11:00
-    /// on the "Side project" calendar, when that tool is offered. After a
+    /// on the "Side project" calendar with Dana (demo t1's sender) and Sam
+    /// as guests, when that tool is offered. After a
     /// tool result, it answers with the result's text, so a test sees it.
     static func agentEvents(messages: [LLMMessage], tools: [LLMToolSpec],
                             now: Date = Date(), zone: TimeZone = .current) -> [LLMEvent] {
@@ -78,7 +79,8 @@ enum DemoLLM {
             let tomorrow = days.date(byAdding: .day, value: 1, to: days.startOfDay(for: now)) ?? now
             let day = CalendarEventBody.day(tomorrow, in: zone)
             let args = #"{"title":"Budget review","start":"\#(day)T10:00","end":"\#(day)T11:00","#
-                + #""time_zone":"\#(zone.identifier)","calendar":"Side project","location":"Room 2"}"#
+                + #""time_zone":"\#(zone.identifier)","calendar":"Side project","location":"Room 2","#
+                + #""guests":["dana@brightloop.io","sam@example.org"]}"#
             return [.toolCall(LLMToolCall(id: "demo-event", name: AskAICalendar.createToolName, argumentsJSON: args)),
                     .done(stopReason: "tool_use", usage: nil)]
         }

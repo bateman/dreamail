@@ -11,13 +11,18 @@ final class AskAICalendarEventUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-readingPaneHidden", "NO", "-threadOpenStyle", "readingPane"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
 
+        // Demo t1 is open: Dana is on it, Sam is not.
+        let row = app.descendants(matching: .any).matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(row.appears(timeout: 10))
+        row.click()
         app.typeKey("m", modifierFlags: [.command, .option])
         let input = app.descendants(matching: .any).matching(identifier: "askAIInput").firstMatch
         XCTAssertTrue(input.appears(timeout: 5), "Ask AI opens")
@@ -29,6 +34,11 @@ final class AskAICalendarEventUITests: XCTestCase {
         let summary = card.staticTexts.matching(NSPredicate(
             format: "value CONTAINS %@ AND value CONTAINS %@", "“Budget review”", "the calendar Side project")).firstMatch
         XCTAssertTrue(summary.exists, "the card names the event and its calendar")
+        let guests = card.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ AND value CONTAINS %@",
+            "invitation to 2 guests: dana@brightloop.io, sam@example.org",
+            "Warning: guest not on the thread: sam@example.org")).firstMatch
+        XCTAssertTrue(guests.exists, "the card names the guests and flags the one not on the thread")
         let addButton = card.buttons["Add to calendar"]
         XCTAssertTrue(addButton.exists)
         XCTAssertFalse(addButton.isEnabled, "the details are reviewed first")
