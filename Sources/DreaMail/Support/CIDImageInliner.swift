@@ -31,6 +31,20 @@ enum CIDImageInliner {
         return s.lowercased()
     }
 
+    /// The rows Gmail lists as attachments: an image the HTML shows through
+    /// `cid:` (a signature logo) is part of the body; an inline image the
+    /// HTML does not reference stays a file. The rows stay stored: the
+    /// body still needs their bytes.
+    static func listed(_ rows: [AttachmentRow], html: String?) -> [AttachmentRow] {
+        guard let html, containsCIDReferences(html) else { return rows }
+        let refs = referencedIDs(in: html)
+        return rows.filter { row in
+            guard let cid = row.contentId, row.mimeType.lowercased().hasPrefix("image/")
+            else { return true }
+            return !refs.contains(normalize(cid))
+        }
+    }
+
     /// True when the HTML references at least one `cid:` image source.
     static func containsCIDReferences(_ html: String) -> Bool {
         html.range(of: #"src\s*=\s*(['"]?)cid:"#,

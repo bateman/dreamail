@@ -103,7 +103,7 @@ enum MessageParser {
             referencesHeader: header("References"),
             labelIds: labels.joined(separator: " "),
             isUnread: labels.contains("UNREAD"),
-            hasAttachment: !attachments.isEmpty,
+            hasAttachment: !CIDImageInliner.listed(attachments, html: html).isEmpty,
             senderAuth: senderAuthenticated(g),
             senderAuthDomain: dmarcPassDomain(g),
             // Empty string (not nil) so a parse is distinguishable from a

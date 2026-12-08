@@ -1038,11 +1038,8 @@ struct ThreadDetailView: View {
                 mergedPrep[id] = prep
             }
             bodyPrepByMessageId = mergedPrep
-            threadAttachments = merged.flatMap { msg in
-                (attachmentsByMessageId[msg.id] ?? []).map {
-                    (message: msg, attachment: $0)
-                }
-            }
+            threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: merged, byMessageId: attachmentsByMessageId)
             // Cheap display comparison: a full `!=` walked every hydrated
             // body (multi-MB HTML) on the main actor per sync refresh.
             guard !ThreadRefresh.isDisplayEquivalent(merged, messages) else { return }
@@ -1246,11 +1243,8 @@ struct ThreadDetailView: View {
                     }
                 }
                 attachmentsByMessageId[id] = result.attachments
-                threadAttachments = messages.flatMap { m in
-                    (attachmentsByMessageId[m.id] ?? []).map {
-                        (message: m, attachment: $0)
-                    }
-                }
+                threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: messages, byMessageId: attachmentsByMessageId)
             }
         }
     }
@@ -1311,11 +1305,8 @@ struct ThreadDetailView: View {
                     copy.bodyHTML = result.html
                     messages[idx] = copy
                 }
-                threadAttachments = messages.flatMap { m in
-                    (attachmentsByMessageId[m.id] ?? []).map {
-                        (message: m, attachment: $0)
-                    }
-                }
+                threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: messages, byMessageId: attachmentsByMessageId)
                 // A re-fetch rewrote the message and bumped the revision;
                 // the next open loads the new rows and resolves again.
                 if !result.didRefetch {
@@ -3387,7 +3378,8 @@ struct MessageCard: View {
         // (and already-synced duplicate rows) to one card.
         let calendarAtts = CalendarInvite.uniqueCalendarAttachments(attachments)
         // A deleted message's invite is a plain file: no reply card.
-        let fileAtts = inTrash ? attachments : attachments.filter {
+        let fileAtts = inTrash ? attachments : CIDImageInliner.listed(
+            attachments, html: message.bodyHTML).filter {
             !CalendarInvite.isCalendarAttachment(
                 mimeType: $0.mimeType, filename: $0.filename)
         }
