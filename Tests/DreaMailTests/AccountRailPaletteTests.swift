@@ -60,7 +60,7 @@ final class AccountRailPaletteTests: XCTestCase {
     }
 
     func testRailIsNarrowAndBandCoversTheWindowButtons() {
-        XCTAssertEqual(AccountRailMetrics.width, 64)
+        XCTAssertEqual(AccountRailMetrics.width, 66)
         XCTAssertEqual(AccountRailMetrics.bandMinimumWidth, 90)
         XCTAssertGreaterThanOrEqual(AccountRailMetrics.bandMinimumWidth,
                                     AccountRailMetrics.windowButtonsExtent + AccountRailMetrics.windowButtonsMargin)
@@ -78,9 +78,9 @@ final class AccountRailPaletteTests: XCTestCase {
     func testCollapsedSidebarStripFillsTheBandStep() {
         typealias M = AccountRailMetrics
         XCTAssertEqual(M.stripWidth, 40)
-        XCTAssertEqual(M.stripBandWidth, 104)
-        // Collapsed: the band ends where the strip does, rail 64 + strip 40.
-        XCTAssertEqual(M.bandWidth(sidebarTrailing: 304, sidebarVisible: false, stripVisible: true), 104)
+        XCTAssertEqual(M.stripBandWidth, 106)
+        // Collapsed: the band ends where the strip does, rail 66 + strip 40.
+        XCTAssertEqual(M.bandWidth(sidebarTrailing: 304, sidebarVisible: false, stripVisible: true), 106)
         // Still covers the window buttons.
         XCTAssertGreaterThanOrEqual(M.stripBandWidth, M.bandMinimumWidth)
         // The largest sidebar glyph (15 pt) fits the capsule with room.

@@ -76,7 +76,16 @@ struct AccountRingMetrics: Equatable, Sendable {
 
     /// The avatar's outer frame (unchanged by the ring).
     let size: Double
+    /// Extra band outside the normal ring (the rail's, `railInset`; 0 elsewhere).
+    var inset = 0.0
 
-    /// Diameter of the photo or initial disc inside the gap.
-    var photoDiameter: Double { size - 2 * (Self.ringWidth + Self.gap) }
+    /// The rail's circles have a fixed outer band of `ringWidth + gap +
+    /// railInset`: a normal ring leaves `railInset` of it empty, the selected
+    /// one fills it with a thicker ring. The photo never changes size.
+    static let railInset = 1.0
+    static let emphasizedRingWidth = ringWidth + railInset
+
+    /// Diameter of the photo or initial disc inside the gap; the same
+    /// whether the ring is emphasized or not.
+    var photoDiameter: Double { size - 2 * (Self.ringWidth + Self.gap + inset) }
 }

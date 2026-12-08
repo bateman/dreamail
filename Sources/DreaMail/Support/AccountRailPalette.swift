@@ -30,9 +30,9 @@ enum AccountRailMetrics {
     /// Visible margin right of the window buttons.
     static let windowButtonsMargin: CGFloat = 10
     /// Avatar diameter and the rail's padding on each side of it.
-    static let avatarSize: CGFloat = 40
+    static let avatarSize: CGFloat = 42
     static let horizontalPadding: CGFloat = 12
-    /// Rail width (64 pt): just wide enough for the avatars. Everything that
+    /// Rail width (66 pt): just wide enough for the avatars. Everything that
     /// depends on the rail's width reads this constant.
     static let width: CGFloat = avatarSize + 2 * horizontalPadding
     /// The top band must reach at least this far from the window's left edge,

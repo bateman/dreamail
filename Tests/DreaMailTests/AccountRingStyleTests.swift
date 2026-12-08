@@ -160,7 +160,7 @@ final class AccountRingStyleTests: XCTestCase {
                           "the hairline leaves the ring visible")
     }
 
-    /// Rail: 40 pt frame, 32 pt photo. Settings: 35 pt frame, 27 pt photo.
+    /// Without the rail's inset: a 40 pt frame has a 32 pt photo, 35 pt has 27 pt.
     func testPhotoFitsInsideTheRing() {
         XCTAssertEqual(AccountRingMetrics(size: 40).photoDiameter, 32)
         XCTAssertEqual(AccountRingMetrics(size: 35).photoDiameter, 27)
@@ -168,6 +168,25 @@ final class AccountRingStyleTests: XCTestCase {
             let m = AccountRingMetrics(size: size)
             XCTAssertEqual(m.photoDiameter + 2 * (AccountRingMetrics.ringWidth
                                                   + AccountRingMetrics.gap), size)
+        }
+    }
+
+    /// The rail's circles (42 pt) have a fixed outer band: the photo is 32 pt
+    /// selected or not, the selected ring is thicker by `railInset`.
+    func testRailPhotoSizeIsTheSameSelectedOrNot() {
+        let rail = AccountRingMetrics(size: Double(AccountRailMetrics.avatarSize),
+                                      inset: AccountRingMetrics.railInset)
+        XCTAssertEqual(AccountRailMetrics.avatarSize, 42)
+        XCTAssertEqual(rail.photoDiameter, 32)
+        XCTAssertEqual(AccountRingMetrics.emphasizedRingWidth - AccountRingMetrics.ringWidth,
+                       AccountRingMetrics.railInset)
+        // Normal: inset + ring + gap; selected: ring + gap. Both fill the band.
+        XCTAssertEqual(AccountRingMetrics.railInset + AccountRingMetrics.ringWidth + AccountRingMetrics.gap,
+                       AccountRingMetrics.emphasizedRingWidth + AccountRingMetrics.gap)
+        XCTAssertEqual(rail.photoDiameter + 2 * (AccountRingMetrics.emphasizedRingWidth
+                                                 + AccountRingMetrics.gap), 42)
+        for value in [AccountRingMetrics.emphasizedRingWidth, AccountRingMetrics.railInset] {
+            XCTAssertEqual((value * 2).rounded(), value * 2, "whole pixels at 2x")
         }
     }
 }
