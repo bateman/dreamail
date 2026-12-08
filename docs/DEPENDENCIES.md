@@ -33,7 +33,7 @@ release ships them is the owner's decision at distribution time.
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
 | Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
 | Release | `v0.3.2` |
-| Commit (`revision:` in `project.yml`) | `a74682b38d4da1bf6f492232e1f69a01c5332cb6` |
+| Commit (`revision:` in `project.yml`) | `e008a085782a9d0fbb4b78819c7b14bbbbaaa5c1` |
 | Binary | `DreaMailRPGP.xcframework.zip` from the `v0.3.2` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
 | Binary SHA-256 (declared in `Package.swift` at that commit) | `b0d6e1727707b5fee30dc84a138c1bcae984d3105e4b820830ef293ee7b16aba` |
 | Recorded | 30 November 2026 |
@@ -46,6 +46,13 @@ release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
 (30 November 2026, Integrate dreamail-openpgp workflow). The previous pin,
 `v0.3.0`, was commit `b0209edb98fa9452ceceedf8574ae880f7bee951`, checksum
 `a810da6144ce6fbdd9b0789b867f1fe403f6e6e8939de5d5c9a9c69a82b28eda`.
+
+Moved on 8 December 2026 from `bateman/dreamail-openpgp` to
+`dreamail-app/dreamail-openpgp`, whose `main` was rewritten: the pin went
+from `a74682b38d4da1bf6f492232e1f69a01c5332cb6` to the commit above, with
+the same tree (`8015575a461acea9b5e68849ee95f5d9dfa5f3fc`), so the same
+`Package.swift` and checksum. The tags up to `v0.3.2` still point at the
+commits before the rewrite, off `main`.
 
 Recorded for `v0.3.0`: the checksum in `Package.swift` at the commit, the
 release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
