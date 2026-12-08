@@ -2,11 +2,12 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/ui-test-stability` | — | Unito (livello standard): barra laterale Compact, il conteggio resta della misura della riga piccola (DEC-168): con il carattere più grande l'impaginazione di AppKit non si fermava più su uno schermo 1x e l'app si chiudeva (CI, treni 34 e 35); il test della densità controlla anche che le righe con e senza conteggio abbiano lo stesso passo. Test più precisi: il titolo nella barra degli strumenti misurato rispetto alla barra, non a una y fissa dello schermo e la colonna dell'elenco misurata quando ha finito di scorrere (`ListSearchFieldUITests`). |
+| — | `fix/ui-test-stability` | — | Unito (livello standard): barra laterale Compact, il conteggio resta della misura della riga piccola (DEC-168): con il carattere più grande l'impaginazione di AppKit non si fermava più su uno schermo 1x e l'app si chiudeva (CI, treni 34 e 35); il test della densità controlla anche che le righe con e senza conteggio abbiano lo stesso passo. Test più precisi: il titolo nella barra degli strumenti misurato rispetto alla barra, non a una y fissa dello schermo, e la colonna dell'elenco misurata quando ha finito di scorrere (`ListSearchFieldUITests`). Il pannello dei risultati della ricerca copre tutto il campo, come in Gmail: nella finestra predefinita di 1200 pt finiva 17 pt prima. |
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-253** Barra laterale Compact (branch `fix/ui-test-stability`, DEC-168): Impostazioni → Aspetto → Sidebar density → Compact. Le righe con un conteggio (Inbox, un'etichetta con messaggi non letti) sono alte come le altre; titoli e icone restano della misura di prima, il numero è un po' più piccolo. Scorri la barra laterale fino in fondo e torna su: l'app non si blocca.
+- ☐ **C-253** Barra laterale Compact (branch `fix/ui-test-stability`, DEC-168): Impostazioni → Aspetto → Sidebar density → Compact. Le righe con un conteggio (Inbox, un'etichetta con messaggi non letti) sono alte come le altre; titoli e icone restano della misura di prima; il numero è un po' più piccolo solo se in Impostazioni di Sistema la misura delle icone della barra laterale è più grande di Piccola. Scorri la barra laterale fino in fondo e torna su: l'app non si blocca.
+- ☐ **C-254** Pannello della ricerca (branch `fix/ui-test-stability`): con la finestra alla misura predefinita e il riquadro di lettura nascosto, premi `/` e scrivi qualcosa. Il pannello dei risultati sotto il campo arriva almeno fino al bordo destro del campo; in una finestra più stretta resta dentro la colonna dell'elenco.
 
 ## CHANGELOG.md: Unreleased
 
@@ -14,6 +15,9 @@
   row's size in a Compact sidebar: in a larger font it made its rows taller,
   and on a non-Retina display scrolling to the end of the sidebar froze the
   app until macOS closed it.
+- **The search panel spans the search field.** The results and suggestions
+  panel under the field reaches at least the field's right end, as in Gmail:
+  in the default 1200-pt window it stopped 17 pt short.
 
 ## docs/registro-decisioni.md: Decisioni
 

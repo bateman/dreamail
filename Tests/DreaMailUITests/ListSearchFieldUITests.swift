@@ -121,10 +121,15 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(row.appears(timeout: 5))
         // The sidebar opens and closes with a slide: measure once the list
         // column holds still (a row read mid-slide at x 490.2, its place 268,
-        // with AI and Calendar on).
-        var lastX = CGFloat.nan
-        XCTAssertTrue(waitUntil { let x = row.frame.minX; defer { lastX = x }; return x == lastX },
-                      "\(when): the list column holds still")
+        // with AI and Calendar on). The same x on three reads in a row, as
+        // SettingsWindowUITests reads "Add view".
+        var lastX = CGFloat.nan, same = 0
+        XCTAssertTrue(waitUntil {
+            let x = row.frame.minX
+            same = x == lastX ? same + 1 : 0
+            lastX = x
+            return same >= 2
+        }, "\(when): the list column holds still")
         let column = row.frame   // the list column's x range
         XCTAssertGreaterThanOrEqual(field.frame.minX, column.minX, "\(when): not left of the list column (\(field.frame) vs \(column))")
         XCTAssertLessThanOrEqual(field.frame.maxX, app.windows.firstMatch.frame.maxX, "\(when): inside the window")
