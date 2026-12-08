@@ -456,7 +456,7 @@ enum DemoSeed {
             subject: "Re: Design review Monday",
             snippet: "Thanks for sending the mockups over — the team loved the new inbox layout. A couple of questions before Monday…",
             body: "Thanks for sending the mockups over — the team loved the new inbox layout.\n\nA couple of questions before Monday:\n1. Are the keyboard shortcuts final, or still open for feedback?\n2. Can you share the dark-mode variant of the compose window?\n\nHappy to hop on a call if that's easier.\n\nBest,\nDana",
-            hoursAgo: 1.5, unread: true, starred: true, extraLabels: ["Label_work"])
+            hoursAgo: 1.5, unread: true, starred: true, extraLabels: ["Label_work", "IMPORTANT"])
 
         add("t2", from: "Priya Raman <priya@example.edu>",
             subject: "Draft ready for your review",
