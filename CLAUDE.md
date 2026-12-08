@@ -49,6 +49,15 @@ the only one allowed to edit the shared documents; that pull request
 changes only docs, so CI skips the macOS jobs. `make docs-check` validates
 the fragments and the uniqueness of C-ids, DECs and versions.
 
+The release collect pull request (the docs plus the `MARKETING_VERSION`
+bump in `project.yml`) does not wait for its own CI: CI counts `project.yml`
+as code and would run every macOS job on code the trains already verified.
+The orchestrator cancels that run at once and squash-merges. Only the push
+run on `main` that follows gates `make release`, which reuses it.
+`make release` runs in a clean checkout at `origin/main`; in a fresh
+worktree run `make build` first, or PGPBundleTests fails ("No built
+DreaMail app").
+
 ## Process: CI trains
 
 Reviewed changes share one CI run, so the macOS runners do not saturate.
