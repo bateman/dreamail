@@ -41,6 +41,9 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     /// `ListHeaderLayout.fieldFillMaxWidth`) and follows its width. With the
     /// list only, the pane buttons share the row: the usual widths.
     var fillsColumn = false
+    /// Room the buttons after the field take inside the column
+    /// (`ListHeaderLayout.trailingReserve`).
+    var trailingReserve: CGFloat = 0
     @Environment(MailStore.self) private var store
     /// Screen x of the field's edges and of the list column's edges.
     @State private var fieldMinX: CGFloat?
@@ -50,7 +53,8 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
-                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn)
+                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn,
+                                                  trailingReserve: trailingReserve)
         content
             .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
                 .accessibilityHidden(true))

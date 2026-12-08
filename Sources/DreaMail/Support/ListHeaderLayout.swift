@@ -14,6 +14,17 @@ enum ListHeaderLayout {
     static let fieldFillMaxWidth: CGFloat = 720
     /// Room kept between the field and the list column's right edge.
     static let columnTrailingInset: CGFloat = 8
+    /// With the list only, the pane toggle and the focus button share the
+    /// row after the field (CI: 40 + 41 pt), with the toolbar's gaps.
+    static let paneButtonsWidth: CGFloat = 88
+
+    /// The part of `buttons` (the pane buttons and the title bar's Ask AI
+    /// and Calendar buttons, all at the window's trailing end) that lies
+    /// over the column: nothing of it when a pushed Calendar panel or an
+    /// open Ask AI panel, `columnToWindowEdge` wide, ends the column first.
+    static func trailingReserve(buttons: CGFloat, columnToWindowEdge: CGFloat) -> CGFloat {
+        Swift.max(0, buttons - columnToWindowEdge)
+    }
 
     struct FieldWidths: Equatable {
         var min: CGFloat
@@ -51,16 +62,25 @@ enum ListHeaderLayout {
     /// `fillsColumn` (three panes): ideal and maximum are the whole room, up
     /// to `fieldFillMaxWidth`, so the field reaches the column's end and
     /// widens and narrows with it.
+    ///
+    /// `trailingReserve` (`trailingReserve(buttons:columnToWindowEdge:)`):
+    /// what else takes the row right of the field, inside the column. Not
+    /// taken off, the toolbar kept the field at its ideal width and moved
+    /// the pane buttons into its overflow menu at the window's minimum size
+    /// with AI and Calendar on. Only with a measured field edge.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
-                            columnMaxX: CGFloat?, fillsColumn: Bool = false) -> FieldWidths {
+                            columnMaxX: CGFloat?, fillsColumn: Bool = false,
+                            trailingReserve: CGFloat = 0) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
             return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
                                max: fieldMaxWidth, hidden: false)
         }
         let room: CGFloat
         if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMinX + maxLead {
-            room = columnMaxX - fieldMinX - columnTrailingInset
+            room = columnMaxX - fieldMinX - columnTrailingInset - trailingReserve
         } else {
+            // No reserve here: in a column at least `hiddenBelowColumnWidth`
+            // wide the field is never hidden (#130).
             room = columnMaxX - columnMinX - maxLead - columnTrailingInset
         }
         // Hidden takes no width at all: the box's own content is wider than
