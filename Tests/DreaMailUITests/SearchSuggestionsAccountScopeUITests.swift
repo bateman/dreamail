@@ -8,8 +8,13 @@ final class SearchSuggestionsAccountScopeUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// ⌘A: the query is `text` alone even when the field kept the last one
+    /// and its focus. CI run 48045283454: the Esc before an account switch
+    /// took 5.1 s to synthesize and never reached the app, so the next `/`
+    /// was typed into the still-focused field ("priya/priya", no contact).
     private func search(_ app: XCUIApplication, _ text: String) {
         app.typeKey("/", modifierFlags: [])
+        app.typeKey("a", modifierFlags: .command)
         app.typeText(text)
     }
 

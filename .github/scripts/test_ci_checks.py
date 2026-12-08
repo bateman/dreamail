@@ -1078,6 +1078,26 @@ class UIWatchdogTests(TempFiles):
     def test_no_host_delete_is_not(self):
         self.assertNotEqual(self.check(self.MAIN_STUCK), 0)
 
+    def trigger(self, text: str) -> int:
+        log = Path(self._dir.name) / "ui-tests.log"
+        log.write_text(text)
+        return subprocess.run(["bash", str(HERE / "ui-watchdog.sh"), "--trigger", str(log)],
+                              capture_output=True).returncode
+
+    def test_launch_failure_starts_the_check(self):
+        self.assertEqual(self.trigger(
+            "Application 'io.github.bateman.DreaMail.uitest' does not have a process ID\n"), 0)
+
+    def test_test_timeout_starts_the_check(self):
+        # Run 48050781205: the deadlock began mid-test, with no launch failure.
+        self.assertEqual(self.trigger(
+            "Test Case '-[DreaMailUITests.ComposeFooterUITests "
+            "testAReopenedDraftIsTheFloatingCardWithItsSignatureOnce]' exceeded execution "
+            "time allowance of 3 minutes. The test may have hung\n"), 0)
+
+    def test_passing_log_does_not(self):
+        self.assertNotEqual(self.trigger("Test Case '-[A b]' passed (3.1 seconds).\n"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
