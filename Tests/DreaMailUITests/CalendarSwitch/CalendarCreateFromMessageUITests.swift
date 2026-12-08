@@ -8,8 +8,8 @@ import XCTest
 /// Demo t1 ("Re: Design review Monday", from Dana to the user): the More
 /// menu offers "Create event"; it opens the panel (closed, its cache empty) on the
 /// full editor, prefilled with the subject without "Re:", the message's
-/// text and Dana as the one guest. Cancel writes nothing; Save asks Gmail's
-/// guest prompt, then the event is on the panel's day.
+/// text and no guest. Cancel writes nothing; Save asks no guest prompt
+/// (no guests), then the event is on the panel's day.
 final class CalendarCreateFromMessageUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -80,8 +80,8 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
         XCTAssertTrue(text(element(app, "calendarEditorDescription"))
             .hasPrefix("Thanks for sending the mockups over"), "the message's text")
         // Guests are chips now (Gmail's "Add guests"); the field itself is empty.
-        XCTAssertTrue(element(app, "addressChip.Guests.dana@brightloop.io").exists,
-                      "the sender; the user's own address left out")
+        XCTAssertFalse(element(app, "addressChip.Guests.dana@brightloop.io").exists,
+                       "a received message gives no guests (DEC-169)")
         XCTAssertFalse(element(app, "addressChip.Guests.you@example.com").exists)
         XCTAssertEqual(text(element(app, "calendarEditorGuests")), "")
         XCTAssertFalse(element(app, "calendarEditorNotice").exists, "not an encrypted message")
@@ -97,14 +97,13 @@ final class CalendarCreateFromMessageUITests: XCTestCase {
         app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "the panel closed")
 
-        // Again, now saved: Gmail's guest prompt first.
+        // Again, now saved: no guests, so no guest prompt (the prompt is
+        // covered by the panel's own edit tests).
         createEvent(app)
         let save = element(app, "calendarEditorSave")
         XCTAssertTrue(UITestWait.until(5) { save.isEnabled }, "Save is enabled")
         save.click()
-        let dontSend = element(app, "calendarPromptDontSend")
-        XCTAssertTrue(dontSend.appears(timeout: 5), "the guest prompt")
-        dontSend.click()
+        XCTAssertFalse(element(app, "calendarPromptDontSend").exists, "no guests, no prompt")
         XCTAssertTrue(UITestWait.until(10) { self.events(app, titled: "Design review Monday").count == 1 },
                       "the event is on the panel's day")
     }
