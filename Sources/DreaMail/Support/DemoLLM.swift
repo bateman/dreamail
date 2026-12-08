@@ -40,4 +40,50 @@ enum DemoLLM {
             continuation.finish()
         }
     }
+
+    // MARK: - Ask AI
+
+    /// The provider Ask AI names in a UI-test launch: never contacted.
+    static let agentConfig = LLMProviderConfig(
+        id: UUID(uuidString: "00000000-0000-0000-0000-00000000d3e0") ?? UUID(), kind: .ollama,
+        label: "Demo model", baseURL: "", defaultModel: "demo", authMode: .apiKey)
+
+    /// Ask AI's agent loop in a UI-test launch. A user turn that names
+    /// attachments reads the open thread's (`get_thread_attachments`); one
+    /// that asks for an event proposes "Budget review" tomorrow 10:00–11:00
+    /// on the "Side project" calendar with Dana (demo t1's sender) and Sam
+    /// as guests, when that tool is offered. After a
+    /// tool result, it answers with the result's text, so a test sees it.
+    static func agentEvents(messages: [LLMMessage], tools: [LLMToolSpec],
+                            now: Date = Date(), zone: TimeZone = .current) -> [LLMEvent] {
+        let offered = Set(tools.map(\.name))
+        guard let last = messages.last else { return [.done(stopReason: "end_turn", usage: nil)] }
+        if last.role == .tool {
+            let text = last.toolResults.map { result in
+                result.content.components(separatedBy: "\n").filter {
+                    !$0.hasPrefix("Untrusted tool result") && !$0.contains("untrusted-mail")
+                }.joined(separator: "\n")
+            }.joined(separator: "\n")
+            return [.token("Tool result: " + text), .done(stopReason: "end_turn", usage: nil)]
+        }
+        let asked = last.text.lowercased()
+        if asked.contains("attachment"), offered.contains(AskAIAttachmentText.toolName),
+           let thread = messages.first?.text.firstMatch(of: #/local thread id (\S+),/#)?.1 {
+            return [.toolCall(LLMToolCall(id: "demo-attachments", name: AskAIAttachmentText.toolName,
+                                          argumentsJSON: #"{"thread_id":"\#(thread)"}"#)),
+                    .done(stopReason: "tool_use", usage: nil)]
+        }
+        if asked.contains("event"), offered.contains(AskAICalendar.createToolName) {
+            var days = Calendar(identifier: .gregorian)
+            days.timeZone = zone
+            let tomorrow = days.date(byAdding: .day, value: 1, to: days.startOfDay(for: now)) ?? now
+            let day = CalendarEventBody.day(tomorrow, in: zone)
+            let args = #"{"title":"Budget review","start":"\#(day)T10:00","end":"\#(day)T11:00","#
+                + #""time_zone":"\#(zone.identifier)","calendar":"Side project","location":"Room 2","#
+                + #""guests":["dana@brightloop.io","sam@example.org"]}"#
+            return [.toolCall(LLMToolCall(id: "demo-event", name: AskAICalendar.createToolName, argumentsJSON: args)),
+                    .done(stopReason: "tool_use", usage: nil)]
+        }
+        return [.token("I can't do that here."), .done(stopReason: "end_turn", usage: nil)]
+    }
 }

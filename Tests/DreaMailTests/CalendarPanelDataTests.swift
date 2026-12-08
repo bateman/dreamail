@@ -688,6 +688,9 @@ final class CalendarPanelDataTests: XCTestCase {
             // The panel's "This and following" writes (PR 5), split out of
             // CalendarPanelEdit.swift: Calendar folder, panel code.
             "Sources/DreaMail/Calendar/CalendarPanelSplit.swift",
+            // Ask AI's create tool (DEC-171) writes through panelCreate,
+            // after the user's confirm; it reads no event and logs nothing.
+            "Sources/DreaMail/Calendar/CalendarAskAI.swift",
             "Sources/DreaMail/Calendar/CalendarDayLayout.swift",
             "Sources/DreaMail/Calendar/CalendarStore.swift",
             "Sources/DreaMail/Store/Database.swift",

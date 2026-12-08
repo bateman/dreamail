@@ -693,6 +693,8 @@ class UIShardsTests(TempFiles):
         self.assertNotIn("HelpMeWriteUITests", ui_shards.find_classes())
         makefile = (REPO / "Makefile").read_text()
         self.assertIn("$(if $(filter 1,$(UI_CHAT)),DREAMAIL_AI_FEATURES=YES)", makefile)
+        # Ask AI's Calendar tool (DEC-171) is tested in the Calendar job.
+        self.assertIn("$(if $(filter 1,$(UI_CALENDAR)),DREAMAIL_AI_FEATURES=YES)", makefile)
 
     def test_repository_has_the_chat_classes(self):
         self.assertIn("ChatPanelUITests", ui_shards.find_classes(switch=True, folder="ChatSwitch"))
