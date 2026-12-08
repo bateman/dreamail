@@ -1188,7 +1188,14 @@ struct ContentView: View {
     private var listColumnWithSearch: some View {
         listColumn.modifier(ListSearchToolbar(
             trailingButtons: layoutMode == .list ? paneButtons : nil,
-            fillsColumn: layoutMode == .threePane))
+            fillsColumn: layoutMode == .threePane,
+            // With the list only the column reaches the window's trailing
+            // end, under those buttons, unless a panel ends it first.
+            trailingReserve: layoutMode == .list
+                ? ListHeaderLayout.trailingReserve(
+                    buttons: ListHeaderLayout.paneButtonsWidth + CalendarTitlebarButton.width,
+                    columnToWindowEdge: askAIPanelWidth + calendarPushedWidth)
+                : 0))
             .background(ToolbarSeparatorHider().accessibilityHidden(true))
             .toolbar {
                 // Sidebar hidden: the column's first item, right after the

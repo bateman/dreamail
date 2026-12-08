@@ -18,6 +18,14 @@ enum ListHeaderLayout {
     /// row after the field (CI: 40 + 41 pt), with the toolbar's gaps.
     static let paneButtonsWidth: CGFloat = 88
 
+    /// The part of `buttons` (the pane buttons and the title bar's Ask AI
+    /// and Calendar buttons, all at the window's trailing end) that lies
+    /// over the column: nothing of it when a pushed Calendar panel or an
+    /// open Ask AI panel, `columnToWindowEdge` wide, ends the column first.
+    static func trailingReserve(buttons: CGFloat, columnToWindowEdge: CGFloat) -> CGFloat {
+        Swift.max(0, buttons - columnToWindowEdge)
+    }
+
     struct FieldWidths: Equatable {
         var min: CGFloat
         var ideal: CGFloat
@@ -55,11 +63,11 @@ enum ListHeaderLayout {
     /// to `fieldFillMaxWidth`, so the field reaches the column's end and
     /// widens and narrows with it.
     ///
-    /// `trailingReserve`: what else takes the row right of the field, inside
-    /// the column (the pane buttons, the title bar's Ask AI and Calendar
-    /// buttons). Not taken off, the toolbar kept the field at its ideal
-    /// width and moved the pane buttons into its overflow menu at the
-    /// window's minimum size with AI and Calendar on.
+    /// `trailingReserve` (`trailingReserve(buttons:columnToWindowEdge:)`):
+    /// what else takes the row right of the field, inside the column. Not
+    /// taken off, the toolbar kept the field at its ideal width and moved
+    /// the pane buttons into its overflow menu at the window's minimum size
+    /// with AI and Calendar on. Only with a measured field edge.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
                             columnMaxX: CGFloat?, fillsColumn: Bool = false,
                             trailingReserve: CGFloat = 0) -> FieldWidths {
@@ -71,7 +79,9 @@ enum ListHeaderLayout {
         if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMinX + maxLead {
             room = columnMaxX - fieldMinX - columnTrailingInset - trailingReserve
         } else {
-            room = columnMaxX - columnMinX - maxLead - columnTrailingInset - trailingReserve
+            // No reserve here: in a column at least `hiddenBelowColumnWidth`
+            // wide the field is never hidden (#130).
+            room = columnMaxX - columnMinX - maxLead - columnTrailingInset
         }
         // Hidden takes no width at all: the box's own content is wider than
         // a few points (CI: 33 pt at 20 pt of room, across the divider).

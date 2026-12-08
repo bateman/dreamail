@@ -35,6 +35,30 @@ final class ListHeaderFieldWidthTests: XCTestCase {
                        L.fieldIdealWidth)
     }
 
+    /// A pushed Calendar panel (260 pt) or an open Ask AI panel ends the
+    /// column before the window's edge: the buttons lie over the panel, and
+    /// the field keeps the column's room (1200-pt window, list only).
+    func testNoReserveWhenAPanelEndsTheColumnFirst() {
+        let reserve = L.trailingReserve(buttons: 88 + 104, columnToWindowEdge: 260)
+        XCTAssertEqual(reserve, 0)
+        let w = L.fieldWidths(fieldMinX: 412, columnMinX: 132, columnMaxX: 620,
+                              trailingReserve: reserve)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w.ideal, 620 - 412 - L.columnTrailingInset)
+        XCTAssertEqual(L.trailingReserve(buttons: 192, columnToWindowEdge: 0), 192)
+        XCTAssertEqual(L.trailingReserve(buttons: 192, columnToWindowEdge: 100), 92)
+    }
+
+    /// No measured field edge: the reserve is not taken off, so a column at
+    /// least `hiddenBelowColumnWidth` wide never hides the field (#130).
+    func testFallbackIgnoresTheReserve() {
+        let width = L.hiddenBelowColumnWidth
+        let w = L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: width,
+                              trailingReserve: 192)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w, L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: width))
+    }
+
     /// Narrow column: the field shrinks so its right edge stays left of the
     /// column's edge by the inset, and never grows past it.
     func testNarrowColumnShrinksTheFieldInsideTheColumn() {

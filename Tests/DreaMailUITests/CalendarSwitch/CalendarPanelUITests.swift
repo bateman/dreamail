@@ -438,6 +438,23 @@ final class CalendarPanelUITests: XCTestCase {
         toggle(app, open: false)
     }
 
+    /// List only, the panel pushed: the search field stays in the list's
+    /// toolbar. The room kept for the window's trailing buttons lies over
+    /// the panel, not the list: taken off the list, it hid the field.
+    func testSearchFieldStaysBesideAPushedPanelWithTheListOnly() {
+        let app = launch(env: ["DREAMAIL_CALENDAR_PANEL_MIN_WIDTH": "260"],
+                         args: ["-readingPaneHidden", "YES", "-calendarPanelWidth", "260"])
+        let field = element(app, "listSearchBox")
+        XCTAssertTrue(field.appears(timeout: 10), "the search field before opening")
+        toggle(app, open: true)
+        XCTAssertEqual(placement(app), "pushed")
+        XCTAssertTrue(UITestWait.until(5) { field.exists && field.isHittable },
+                      "the search field beside the pushed panel")
+        XCTAssertGreaterThanOrEqual(field.frame.width, 139, "at least its minimum (\(field.frame))")
+        XCTAssertLessThanOrEqual(field.frame.maxX, panel(app).frame.minX,
+                                 "left of the panel (field \(field.frame), panel \(panel(app).frame))")
+    }
+
     /// The panel's leading edge widens it; the sidebar stays; the width is
     /// kept across close, reopen and relaunch.
     func testPanelEdgeResizesAndTheWidthPersists() {
