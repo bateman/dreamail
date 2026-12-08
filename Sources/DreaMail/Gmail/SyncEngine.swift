@@ -2324,7 +2324,10 @@ actor SyncEngine {
             // own follow-ups never look like "they replied."
             lastInboundDate: lastInboundDate(messages: messages, accountId: accountId),
             mutedAt: existing?.mutedAt,
-            isEncrypted: messages.contains { $0.isEncrypted == true }
+            isEncrypted: messages.contains { $0.isEncrypted == true },
+            personalLevel: messages.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }
+                .map { PersonalLevel.of(to: $0.toHeader, cc: $0.ccHeader,
+                                        listUnsubscribe: $0.listUnsubscribe, own: accountId).rawValue } ?? 0
         )
     }
 
