@@ -42,8 +42,9 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     /// list only, the pane buttons share the row: the usual widths.
     var fillsColumn = false
     @Environment(MailStore.self) private var store
-    /// Screen x of the field's left edge and of the list column's edges.
+    /// Screen x of the field's edges and of the list column's edges.
     @State private var fieldMinX: CGFloat?
+    @State private var fieldMaxX: CGFloat?
     @State private var columnMinX: CGFloat?
     @State private var columnMaxX: CGFloat?
 
@@ -114,6 +115,8 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                     // good, so one bad first value hid it for good.
                     .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if fieldMinX != $0 { fieldMinX = $0 } }
                         .accessibilityHidden(true))
+                    .background(HorizontalEdgeReader(inScreen: true) { if fieldMaxX != $0 { fieldMaxX = $0 } }
+                        .accessibilityHidden(true))
                 }
                 .pmHideSharedBackground()
                 if let trailingButtons {
@@ -125,8 +128,12 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
             // side), never wider than the column.
             .overlay(alignment: .topLeading) {
                 if store.searchActive {
+                    // 600 pt, or as far as the field's right end where the
+                    // field ends further out (Gmail's panel spans its box):
+                    // at the default 1200-pt window it ended 17 pt short.
+                    let reach = fieldMaxX.flatMap { end in columnMinX.map { end - $0 - 10 } } ?? 0
                     SearchResultsPanel()
-                        .frame(maxWidth: 600, alignment: .leading)
+                        .frame(maxWidth: max(600, reach), alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.top, 6)
                         .accessibilityElement(children: .contain)
