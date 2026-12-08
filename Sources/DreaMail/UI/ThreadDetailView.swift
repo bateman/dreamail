@@ -53,6 +53,7 @@ private final class ThreadScrollAnchor {
 struct ThreadDetailView: View {
     @Environment(MailStore.self) var store
     @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage(ImportanceMarkers.markersKey) private var showImportanceMarkers = ImportanceMarkers.markersDefault
     let thread: MailThread
     let compactMode: Bool
     /// Full-app conversation (⌘↩) — back control exits focus, not the thread.
@@ -285,11 +286,15 @@ struct ThreadDetailView: View {
                 // own bottom padding, and message rows touch (hairline only),
                 // so each row's id sits on its real top edge.
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
-                        .font(.system(size: 19 * fontScale, weight: .semibold))
-                        .textSelection(.enabled)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
+                            .font(.system(size: 19 * fontScale, weight: .semibold))
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("threadSubject")
+                        if showImportanceMarkers { importanceMarker }
+                        Spacer(minLength: 0)
+                    }
                         .padding(.horizontal)
-                        .accessibilityIdentifier("threadSubject")
                         .id(ComposePlacement.threadTopScrollId)
                         .padding(.bottom, Self.headerBlockSpacing)
 
@@ -1576,6 +1581,24 @@ struct ThreadDetailView: View {
             })
     }
 
+    /// Gmail's importance marker by the subject; a click toggles IMPORTANT.
+    private var importanceMarker: some View {
+        let on = thread.isImportant
+        return Button {
+            store.setImportantTargets(!on, thread: thread)
+        } label: {
+            Image(systemName: on ? "tag.fill" : "tag")
+                .font(.system(size: 15 * fontScale))
+                .foregroundStyle(on ? Color.blue : Color.secondary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(ImportanceMarkers.help(important: on))
+        .accessibilityLabel(ImportanceMarkers.accessibilityLabel(important: on))
+        .accessibilityValue(ImportanceMarkers.accessibilityValue(important: on))
+        .accessibilityIdentifier("threadImportant")
+    }
+
     /// Meta row under the subject: an attachments menu
     /// (every file in the thread, one click to Quick Look), removable
     /// category chips (Gmail categories, Important, and user labels), and
@@ -1664,9 +1687,8 @@ struct ThreadDetailView: View {
         // flag, not `labels`: archive and its undo set only the flag.
         if thread.inInbox { items.append(("INBOX", "Inbox", nil)) }
         for label in thread.labels {
-            if label == "IMPORTANT" {
-                items.append((label, "Important", nil))
-            } else if label.hasPrefix("CATEGORY_"), label != "CATEGORY_PERSONAL",
+            // Important is the marker by the subject, not a chip.
+            if label.hasPrefix("CATEGORY_"), label != "CATEGORY_PERSONAL",
                       CategoryRows.showsChip(
                         label: label, accountOn: store.showsPromotionsAndSocial(thread.accountId)) {
                 items.append((label, String(label.dropFirst("CATEGORY_".count)).capitalized, nil))

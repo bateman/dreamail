@@ -74,6 +74,8 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// (v72): the list shows a padlock and "Encrypted message" in place of
     /// the snippet. Never a signature verdict.
     var isEncrypted: Bool = false
+    /// `PersonalLevel` raw value of the newest inbound message (v100).
+    var personalLevel: Int = 0
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
@@ -3289,6 +3291,13 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v99") { db in
             try ContactPhotoStore.migrate(db)
             try db.alter(table: "message") { t in t.add(column: "senderAuthDomain", .text) }
+        }
+        // v100: the thread's personal level indicator (› / »); threads from
+        // before stay 0 until they are derived again.
+        m.registerMigration("v100") { db in
+            try db.alter(table: "thread") { t in
+                t.add(column: "personalLevel", .integer).notNull().defaults(to: 0)
+            }
         }
         return m
     }
