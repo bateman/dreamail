@@ -31,7 +31,7 @@ release ships them is the owner's decision at distribution time.
 | | |
 |---|---|
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
-| Upstream | <https://github.com/bateman/dreamail-openpgp> |
+| Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
 | Release | `v0.3.2` |
 | Commit (`revision:` in `project.yml`) | `a74682b38d4da1bf6f492232e1f69a01c5332cb6` |
 | Binary | `DreaMailRPGP.xcframework.zip` from the `v0.3.2` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
