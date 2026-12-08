@@ -31,6 +31,59 @@ enum CIDImageInliner {
         return s.lowercased()
     }
 
+    /// The rows Gmail lists as attachments: a raster image the HTML shows
+    /// through `<img src="cid:">` (a signature logo) is part of the body; an
+    /// inline image the HTML does not use stays a file. The rows stay
+    /// stored: the body still needs their bytes. `shown` holds the
+    /// identities of rows whose `cid:` the reading pane already rewrote.
+    static func listed(_ rows: [AttachmentRow], html: String?,
+                       shown: Set<String> = []) -> [AttachmentRow] {
+        guard rows.contains(where: isHideableImage) else { return rows }
+        let hidden = hiddenIdentities(rows, html: html).union(shown)
+        return rows.filter { !hidden.contains($0.displayIdentity) }
+    }
+
+    /// Identities of the rows `listed` leaves out for this HTML.
+    static func hiddenIdentities(_ rows: [AttachmentRow], html: String?) -> Set<String> {
+        guard let html, rows.contains(where: isHideableImage) else { return [] }
+        let refs = imageReferencedIDs(in: html)
+        return Set(rows.filter { row in
+            isHideableImage(row) && row.contentId.map { refs.contains(normalize($0)) } == true
+        }.map(\.displayIdentity))
+    }
+
+    /// A real raster image with a Content-ID. Never SVG (it has a script
+    /// grammar and is not rendered inline anyway), never an unknown type.
+    private static func isHideableImage(_ row: AttachmentRow) -> Bool {
+        guard row.contentId != nil, row.mimeType.lowercased().hasPrefix("image/"),
+              !row.mimeType.lowercased().contains("svg") else { return false }
+        let name = row.filename.lowercased()
+        if name.hasPrefix("inline-") { return true }
+        return ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff", "tif", "heic"]
+            .contains((name as NSString).pathExtension)
+    }
+
+    /// Content IDs named by an `<img src="cid:…">` outside HTML comments.
+    private static func imageReferencedIDs(in html: String) -> Set<String> {
+        guard containsCIDReferences(html),
+              let comments = try? NSRegularExpression(
+                pattern: #"<!--.*?-->"#, options: [.dotMatchesLineSeparators]),
+              let img = try? NSRegularExpression(
+                pattern: #"<img\b[^>]*?\bsrc\s*=\s*(['"]?)cid:([^'"\s>]+)\1"#,
+                options: [.caseInsensitive]) else { return [] }
+        let clean = comments.stringByReplacingMatches(
+            in: html, range: NSRange(location: 0, length: (html as NSString).length),
+            withTemplate: "")
+        let ns = clean as NSString
+        var ids = Set<String>()
+        img.enumerateMatches(in: clean, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m, m.range(at: 2).location != NSNotFound else { return }
+            let key = normalize(ns.substring(with: m.range(at: 2)))
+            if !key.isEmpty { ids.insert(key) }
+        }
+        return ids
+    }
+
     /// True when the HTML references at least one `cid:` image source.
     static func containsCIDReferences(_ html: String) -> Bool {
         html.range(of: #"src\s*=\s*(['"]?)cid:"#,

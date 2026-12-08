@@ -1460,6 +1460,7 @@ actor SyncEngine {
                     SELECT id FROM message
                     WHERE id IN (\(placeholders(chunk.count))) AND hasAttachment = 0
                       AND isPGPMIME IS NOT 1
+                      AND NOT EXISTS (SELECT 1 FROM attachment WHERE messageId = message.id)
                     """,
                 arguments: StatementArguments(Array(chunk))))
         }
@@ -2472,6 +2473,48 @@ actor SyncEngine {
                 """, arguments: [accountId, accountId, accountId]))
         }
         try await deriveThreads(for: keys)
+    }
+
+    /// Once: a message whose only files are images its body shows through
+    /// `cid:` is not an attachment (Gmail), so its flag, and its thread's,
+    /// drop without a re-fetch. Rows and bodies are already stored.
+    func clearInlineOnlyAttachmentFlags() async throws {
+        // Read first, off the write lock; one short write after.
+        let found: (ids: [String], keys: Set<String>) = try await db.read { [accountId] db in
+            let candidates = try Row.fetchAll(db, sql: """
+                SELECT m.id, m.threadId FROM message m
+                WHERE m.accountId = ? AND m.hasAttachment = 1 AND m.labelIds NOT LIKE '%DRAFT%'
+                AND EXISTS (SELECT 1 FROM attachment a WHERE a.messageId = m.id
+                            AND a.contentId IS NOT NULL AND a.mimeType LIKE 'image/%')
+                """, arguments: [accountId])
+            var ids: [String] = [], keys = Set<String>()
+            for row in candidates {
+                let id: String = row["id"]
+                // A bad row is skipped, never a reason to stop for good.
+                guard let rows = try? AttachmentRow.filter(Column("messageId") == id).fetchAll(db),
+                      let html = (try? MessageBody.fetchOne(db, key: id))?.bodyHTML,
+                      CIDImageInliner.listed(rows, html: html).isEmpty else { continue }
+                ids.append(id)
+                keys.insert(row["threadId"])
+            }
+            return (ids, keys)
+        }
+        guard !found.ids.isEmpty else { return }
+        try await db.write { db in
+            for chunk in Self.sqlChunks(found.ids) {
+                try db.execute(sql: """
+                    UPDATE message SET hasAttachment = 0
+                    WHERE id IN (\(Self.placeholders(chunk.count))) AND hasAttachment = 1
+                    """, arguments: StatementArguments(Array(chunk)))
+            }
+        }
+        // Not the threads with a queued edit: their rows predate it.
+        let pending = try await db.read { [accountId] db in
+            Set(try String.fetchAll(db, sql: """
+                SELECT ? || ':' || gmailThreadId FROM pendingThreadOp WHERE accountId = ?
+                """, arguments: [accountId, accountId]))
+        }
+        try await deriveThreads(for: found.keys.subtracting(pending))
     }
 
     /// Recomputes every thread row for this account from scratch (used by
