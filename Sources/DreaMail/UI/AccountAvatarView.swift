@@ -44,7 +44,6 @@ struct AccountAvatarView: View {
     var body: some View {
         let ringWidth = emphasized ? Self.emphasizedRingWidth : CGFloat(AccountRingMetrics.ringWidth)
         let inner: CGFloat = ring == nil ? size
-            : emphasized ? size - 2 * (ringWidth + CGFloat(AccountRingMetrics.gap))
             : CGFloat(AccountRingMetrics(size: Double(size)).photoDiameter)
         ZStack {
             if let ring {
@@ -73,8 +72,8 @@ struct AccountAvatarView: View {
         .accessibilityHidden(decorative)
     }
 
-    /// Ring width of the selected rail entry (the normal ring is 3 pt).
-    static let emphasizedRingWidth: CGFloat = 4.5
+    /// Ring width of the selected rail entry (the normal ring is 3 pt); it eats into the gap, never the photo.
+    static let emphasizedRingWidth = CGFloat(AccountRingMetrics.emphasizedRingWidth)
 
     private var accessibilityText: String {
         let base = label ?? (photo == nil ? "\(name) account" : "\(name) account photo")

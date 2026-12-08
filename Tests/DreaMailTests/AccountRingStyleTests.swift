@@ -170,4 +170,15 @@ final class AccountRingStyleTests: XCTestCase {
                                                   + AccountRingMetrics.gap), size)
         }
     }
+
+    /// The selected entry's thicker ring does not shrink the photo: ring plus
+    /// gap fill the same band, so the photo frame is equal selected or not.
+    func testEmphasizedRingKeepsThePhotoSize() {
+        XCTAssertGreaterThan(AccountRingMetrics.emphasizedRingWidth, AccountRingMetrics.ringWidth)
+        XCTAssertGreaterThanOrEqual(AccountRingMetrics.emphasizedGap, 0.5)
+        XCTAssertEqual(AccountRingMetrics.emphasizedRingWidth + AccountRingMetrics.emphasizedGap,
+                       AccountRingMetrics.ringWidth + AccountRingMetrics.gap)
+        XCTAssertEqual((AccountRingMetrics.emphasizedRingWidth * 2).rounded(),
+                       AccountRingMetrics.emphasizedRingWidth * 2, "whole pixels at 2x")
+    }
 }

@@ -77,6 +77,12 @@ struct AccountRingMetrics: Equatable, Sendable {
     /// The avatar's outer frame (unchanged by the ring).
     let size: Double
 
-    /// Diameter of the photo or initial disc inside the gap.
+    /// The selected rail entry's ring: thicker, taking the width from the
+    /// gap, so ring plus gap stay `ringWidth + gap` and the photo keeps its size.
+    static let emphasizedRingWidth = 3.5
+    static let emphasizedGap = ringWidth + gap - emphasizedRingWidth
+
+    /// Diameter of the photo or initial disc inside the gap; the same
+    /// whether the ring is emphasized or not.
     var photoDiameter: Double { size - 2 * (Self.ringWidth + Self.gap) }
 }
