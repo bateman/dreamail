@@ -634,7 +634,8 @@ struct AskAIPanelView: View {
             if let body, !body.isEmpty {
                 let lineCount = AskAITools.confirmPreviewLineCount(body)
                 let preview = AskAITools.confirmPreviewText(body)
-                Text("\(isEvent ? "Event details" : "Draft body") · \(body.unicodeScalars.count) characters · \(lineCount) lines")
+                Text(isEvent ? "Event details"
+                     : "Draft body · \(body.unicodeScalars.count) characters · \(lineCount) line\(lineCount == 1 ? "" : "s")")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 if expanded {

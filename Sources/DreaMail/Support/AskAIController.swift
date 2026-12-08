@@ -751,7 +751,14 @@ final class AskAIController {
             default:
                 outcome = await calendar.askAICreateEvent(
                     argumentsJSON: call.argumentsJSON, accountIds: accountIds,
-                    preferredAccount: store.selectedThread?.accountId) { content in
+                    preferredAccount: store.selectedThread?.accountId,
+                    threadAddresses: store.selectedThread.map { thread in
+                        // Headers only, as create_draft's off-thread check.
+                        store.messageHeaders(inThread: thread.id).flatMap {
+                            AskAITools.addresses(in: $0.fromHeader) + AskAITools.addresses(in: $0.toHeader)
+                                + AskAITools.addresses(in: $0.ccHeader)
+                        }
+                    }) { content in
                     await self.askUser(PendingToolConfirmation(
                         id: UUID(), toolName: call.name, summary: content.summary,
                         argumentsJSON: call.argumentsJSON, bodyPreview: content.bodyPreview,
@@ -919,10 +926,16 @@ final class AskAIController {
                     if data.count > AskAIAttachmentText.maxBytes {
                         entry.skipped = "larger than \(AskAIAttachmentText.maxBytes / 1_000_000) MB"
                     } else {
-                        // PDFKit can take a while on a long file: off the main actor.
-                        let text = await Task.detached(priority: .userInitiated) {
+                        // PDFKit can take a while on a long file: off the main
+                        // actor, and stopped with the turn.
+                        let reading = Task.detached(priority: .userInitiated) {
                             AskAIAttachmentText.text(from: data, kind: kind)
-                        }.value
+                        }
+                        let text = await withTaskCancellationHandler {
+                            await reading.value
+                        } onCancel: {
+                            reading.cancel()
+                        }
                         entry.text = text
                         if text == nil { entry.skipped = "no text found (a scan or a locked file)" }
                     }

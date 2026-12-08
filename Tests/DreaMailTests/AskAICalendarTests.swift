@@ -84,7 +84,7 @@ final class AskAICalendarTests: XCTestCase {
 
     // MARK: Arguments
 
-    func testTimedEventInTheCalendarsZone() throws {
+    func testTimedEvent() throws {
         let d = try draft(#"{"title":"Esame","start":"2026-12-10T10:00","calendar":"uniba","location":"Aula 3"}"#)
         XCTAssertEqual(d.calendarId, "uniba@example.com")
         XCTAssertEqual(d.timeZone, "Europe/Rome")
@@ -132,9 +132,61 @@ final class AskAICalendarTests: XCTestCase {
         let d = try draft(#"{"title":"Esame","start":"2026-12-10T10:00","end":"2026-12-10T12:30","calendar":"Uniba","guests":["g@example.com"],"description":"Bring ID"}"#)
         let card = AskAICalendar.confirmContent(d, calendarName: "Uniba", displayZone: rome)
         XCTAssertEqual(card.summary, "Add “Esame” to the calendar Uniba (a@example.com), "
-            + "Thu 10 Dec 2026, 10:00–12:30 (Europe/Rome). Google emails an invitation to 1 guest.")
+            + "Thu 10 Dec 2026, 10:00–12:30 (Europe/Rome). Google emails an invitation to 1 guest: g@example.com.")
         XCTAssertEqual(card.bodyPreview, "Guests: g@example.com\n\nBring ID")
         XCTAssertTrue(card.requiresExplicitClick)
+    }
+
+    /// A title or location cannot carry line breaks that push the guests
+    /// below what the user reads on the card.
+    func testTitleAndLocationAreOneLine() {
+        XCTAssertEqual(message(#"{"title":"Esame\n\n\n\nreal","start":"2026-12-10T10:00"}"#),
+                       "title must be one line, without control characters")
+        XCTAssertEqual(message(#"{"title":"x","start":"2026-12-10T10:00","location":"Aula\u2028\u2028more"}"#),
+                       "location must be one line, without control characters")
+        XCTAssertEqual(message(#"{"title":"x\u0007","start":"2026-12-10T10:00"}"#),
+                       "title must be one line, without control characters")
+        let long = String(repeating: "a", count: CalendarPanelStore.maxLine + 1)
+        XCTAssertEqual(message(#"{"title":"x","start":"2026-12-10T10:00","location":"\#(long)"}"#),
+                       "The location is too long.")
+    }
+
+    func testGuestsOffTheThreadAreFlagged() throws {
+        let d = try draft(#"{"title":"Esame","start":"2026-12-10T10:00","guests":["Dana@example.com","eve@evil.example"]}"#)
+        let card = AskAICalendar.confirmContent(d, calendarName: "Me", displayZone: rome,
+                                                threadAddresses: ["dana@example.com", "a@example.com"])
+        XCTAssertTrue(card.summary.hasSuffix("Google emails an invitation to 2 guests: Dana@example.com, "
+            + "eve@evil.example. Warning: guest not on the thread: eve@evil.example."), card.summary)
+        let noThread = AskAICalendar.confirmContent(d, calendarName: "Me", displayZone: rome)
+        XCTAssertFalse(noThread.summary.contains("Warning"))
+    }
+
+    /// A bare time is the Mac's, not the calendar's (Rome here).
+    func testBareTimeIsTheMacsZone() throws {
+        let newYork = TimeZone(identifier: "America/New_York")!
+        let d = try AskAICalendar.draft(argumentsJSON: #"{"title":"x","start":"2026-12-10T10:00","calendar":"Uniba"}"#,
+                                        writable: writable, preferredAccount: nil,
+                                        accountOrder: ["a@example.com"], displayZone: newYork)
+        XCTAssertEqual(d.timeZone, "America/New_York")
+        XCTAssertEqual(d.start, ISO8601DateFormatter().date(from: "2026-12-10T15:00:00Z"))
+    }
+
+    func testMonthAcrossADSTChangeFits() throws {
+        XCTAssertNoThrow(try AskAICalendar.availabilityRange(
+            argumentsJSON: #"{"start":"2026-10-01T00:00","end":"2026-11-01T00:00"}"#, displayZone: rome))
+    }
+
+    func testBusyReportNamesMultiDayEndsCapsAndUnreadAccounts() {
+        let day = ISO8601DateFormatter().date(from: "2026-12-10T09:00:00Z")!
+        let long = DateInterval(start: day, end: day.addingTimeInterval(2 * 86_400))
+        let many = (0..<105).map { DateInterval(start: day.addingTimeInterval(Double($0) * 3_600), duration: 1_800) }
+        let report = AskAICalendar.busyReport(
+            [(calendar("a@example.com", "a@example.com", "Me"), CalendarFreeBusy(calendarId: "a", busy: [long], failed: false)),
+             (calendar("a@example.com", "w@example.com", "Work"), CalendarFreeBusy(calendarId: "w", busy: many, failed: false))],
+            unread: ["b@example.com"], range: long, zone: rome)
+        XCTAssertTrue(report.contains("- Me (a@example.com): busy Thu 10 Dec 10:00–Sat 12 Dec 10:00"), report)
+        XCTAssertTrue(report.contains(", …and 5 more"), report)
+        XCTAssertTrue(report.hasSuffix("- b@example.com: could not be read"), report)
     }
 
     func testAvailabilityRangeIsBounded() throws {
@@ -192,5 +244,10 @@ final class AskAICalendarTests: XCTestCase {
         XCTAssertTrue(result.text.hasPrefix("Busy times from Thu 10 Dec 2026 08:00"), result.text)
         XCTAssertTrue(result.text.contains("You (you@example.com)"), result.text)
         XCTAssertFalse(result.text.contains("Side project"), "not shown")
+
+        let other = await integration.askAIAvailability(
+            argumentsJSON: #"{"start":"2026-12-10T08:00","end":"2026-12-10T18:00"}"#,
+            accountIds: [CalendarPanelDemo.you, "nobody@example.com"], zone: rome)
+        XCTAssertTrue(other.text.hasSuffix("- nobody@example.com: could not be read"), other.text)
     }
 }

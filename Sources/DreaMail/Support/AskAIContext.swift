@@ -150,6 +150,9 @@ enum AskAIContext {
                                                characterBudget: characterBudget)
         } else if jsonListToolNames.contains(name) {
             clipped = truncatedJSONArray(content, keep: jsonListKeepCount)
+        } else if name == AskAIAttachmentText.toolName, content.count > characterBudget {
+            // The same budget as get_thread: tighter for a local model.
+            clipped = String(content.prefix(characterBudget)) + "\n[… cut: the text limit for this model]"
         } else {
             clipped = content
         }

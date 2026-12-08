@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import XCTest
 
 /// `get_thread_attachments` (DEC-172): which files are read, their text,
@@ -33,6 +34,41 @@ final class AskAIAttachmentTextTests: XCTestCase {
         XCTAssertNil(AskAIAttachmentText.text(from: Data("not a pdf".utf8), kind: .pdf))
     }
 
+    /// A long PDF is read page by page and stops just past the file's cap.
+    func testLongPDFStopsAtTheCap() throws {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 800))
+        view.font = .systemFont(ofSize: 4)
+        view.string = String(repeating: "lorem ipsum dolor sit amet ", count: 200)
+        let one = try XCTUnwrap(PDFDocument(data: view.dataWithPDF(inside: view.bounds)))
+        let pageLength = try XCTUnwrap(one.page(at: 0)?.string).count
+        XCTAssertGreaterThan(pageLength, 1_000)
+        let document = PDFDocument()
+        for index in 0..<AskAIAttachmentText.maxPDFPages {
+            document.insert(try XCTUnwrap(one.page(at: 0)?.copy() as? PDFPage), at: index)
+        }
+        let pages = AskAIAttachmentText.pdfPages(document)
+        XCTAssertEqual(pages.count, AskAIAttachmentText.maxCharactersPerFile / pageLength + 1,
+                       "reading stops just past the cap, not at all \(AskAIAttachmentText.maxPDFPages) pages")
+        let data = try XCTUnwrap(document.dataRepresentation())
+        let text = try XCTUnwrap(AskAIAttachmentText.text(from: data, kind: .pdf))
+        XCTAssertEqual(text.count, AskAIAttachmentText.maxCharactersPerFile + 1)
+    }
+
+    func testTextIsCutToTheFilesCap() throws {
+        let long = Data(String(repeating: "b", count: 3 * AskAIAttachmentText.maxCharactersPerFile).utf8)
+        XCTAssertEqual(AskAIAttachmentText.text(from: long, kind: .text)?.count,
+                       AskAIAttachmentText.maxCharactersPerFile + 1)
+    }
+
+    /// The result is clipped to the model's thread budget, as get_thread is.
+    func testLocalModelBudgetClipsTheResult() {
+        let content = String(repeating: "c", count: LLMPrompts.localToolThreadBudget * 2)
+        let wrapped = AskAIContext.wrapToolResult(name: AskAIAttachmentText.toolName, content: content,
+                                                  characterBudget: LLMPrompts.localToolThreadBudget)
+        XCTAssertEqual(wrapped.split { $0 != "c" }.map(\.count).max(), LLMPrompts.localToolThreadBudget)
+        XCTAssertTrue(wrapped.contains("[… cut: the text limit for this model]"))
+    }
+
     func testSkipReasons() {
         XCTAssertNotNil(AskAIAttachmentText.skipReason(kind: .unsupported, size: 10, index: 0))
         XCTAssertNotNil(AskAIAttachmentText.skipReason(kind: .pdf, size: AskAIAttachmentText.maxBytes + 1, index: 0))
@@ -50,7 +86,7 @@ final class AskAIAttachmentTextTests: XCTestCase {
         ]
         let report = AskAIAttachmentText.report(entries)
         XCTAssertTrue(report.contains("## one.txt (text/plain)\n"))
-        XCTAssertTrue(report.contains("[… cut: 50 more characters]"))
+        XCTAssertTrue(report.contains("[… cut here: the file is longer]"))
         XCTAssertTrue(report.contains("## three.txt (text/plain)\n[Skipped: the text limit for one call is reached.]"))
         XCTAssertTrue(report.contains("## photo.png (image/png)\n[Skipped: format not read]"))
         let kept = report.split { $0 != "a" }.filter { $0.count > 100 }.map(\.count).reduce(0, +)

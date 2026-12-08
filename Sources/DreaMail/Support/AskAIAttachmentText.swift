@@ -48,9 +48,7 @@ enum AskAIAttachmentText {
         switch kind {
         case .pdf:
             guard let document = PDFDocument(data: data), !document.isLocked else { return nil }
-            raw = (0..<min(document.pageCount, maxPDFPages))
-                .compactMap { document.page(at: $0)?.string }
-                .joined(separator: "\n\n")
+            raw = pdfPages(document).joined(separator: "\n\n")
         case .text:
             raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
         case .html:
@@ -60,7 +58,22 @@ enum AskAIAttachmentText {
             raw = nil
         }
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
+        // One character past the cap, so the report knows it was cut.
+        return String(trimmed.prefix(maxCharactersPerFile + 1))
+    }
+
+    /// The pages' text, read one by one until just past the file's cap or
+    /// the turn is cancelled.
+    static func pdfPages(_ document: PDFDocument) -> [String] {
+        var pages: [String] = []
+        var count = 0
+        for index in 0..<min(document.pageCount, maxPDFPages) {
+            if Task.isCancelled || count > maxCharactersPerFile { break }
+            guard let page = document.page(at: index)?.string else { continue }
+            pages.append(page)
+            count += page.count
+        }
+        return pages
     }
 
     /// One attachment as the report lists it.
@@ -93,7 +106,7 @@ enum AskAIAttachmentText {
                 if cap <= 0 {
                     part += "[Skipped: the text limit for one call is reached.]"
                 } else if text.count > cap {
-                    part += String(text.prefix(cap)) + "\n[… cut: \(text.count - cap) more characters]"
+                    part += String(text.prefix(cap)) + "\n[… cut here: the file is longer]"
                     budget -= cap
                 } else {
                     part += text

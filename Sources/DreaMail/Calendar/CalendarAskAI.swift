@@ -29,7 +29,7 @@ enum AskAICalendar {
                     description: "End, same form as start. Timed events default to one hour; for all_day it is the last day (inclusive), default the start day"),
                 "all_day": MCPTools.booleanSchema(description: "True for an all-day event"),
                 "time_zone": MCPTools.stringSchema(
-                    description: "IANA time zone, e.g. Europe/Rome. Default: the calendar's own zone"),
+                    description: "IANA time zone, e.g. Europe/Rome. Default: the Mac's time zone"),
                 "calendar": MCPTools.stringSchema(
                     description: "Name of the calendar, as the user calls it. Default: the account's primary calendar"),
                 "account": MCPTools.stringSchema(description: "Account email whose calendar to use (optional)"),
@@ -113,7 +113,8 @@ enum AskAICalendar {
         let calendar = try pickCalendar(name: text(args, "calendar"), account: text(args, "account"),
                                         writable: writable, preferredAccount: preferredAccount,
                                         accountOrder: accountOrder)
-        let zoneName = text(args, "time_zone") ?? calendar.timeZone ?? displayZone.identifier
+        // A bare time is the Mac's, as a new event in the panel (DEC-112).
+        let zoneName = text(args, "time_zone") ?? displayZone.identifier
         guard let zone = TimeZone(identifier: zoneName) else {
             throw MCPToolError("time_zone \(zoneName) is not an IANA time zone")
         }
@@ -151,6 +152,15 @@ enum AskAICalendar {
         draft.title = title
         draft.isAllDay = allDay
         draft.location = text(args, "location") ?? ""
+        // Single-line fields in Google: a line break here could push the
+        // guests below what the user reads on the card.
+        for (field, value) in [("title", draft.title), ("location", draft.location)]
+        where value.unicodeScalars.contains(where: {
+            CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+        }) {
+            throw MCPToolError("\(field) must be one line, without control characters")
+        }
+        if draft.location.count > CalendarPanelStore.maxLine { throw MCPToolError("The location is too long.") }
         draft.details = text(args, "description") ?? ""
         draft.guests = strings(args, "guests")
         if let problem = CalendarEventBody.problem(draft) { throw MCPToolError(problem) }
@@ -199,12 +209,22 @@ enum AskAICalendar {
 
     /// What the card shows: the whole event, the guests named (Google
     /// emails each one), the text fields in the reviewed body.
+    /// `threadAddresses`: From/To/Cc of the open thread, nil without one;
+    /// guests not among them are flagged, as `create_draft`'s recipients.
     static func confirmContent(_ draft: CalendarEventDraft, calendarName: String,
-                               displayZone: TimeZone) -> AskAITools.ConfirmContent {
+                               displayZone: TimeZone, threadAddresses: [String]? = nil) -> AskAITools.ConfirmContent {
         var summary = "Add “\(draft.title)” to the calendar \(calendarName) (\(draft.accountId)), "
             + when(draft, displayZone: displayZone) + "."
         if !draft.guests.isEmpty {
-            summary += " Google emails an invitation to \(draft.guests.count) guest\(draft.guests.count == 1 ? "" : "s")."
+            summary += " Google emails an invitation to \(draft.guests.count) guest\(draft.guests.count == 1 ? "" : "s"): "
+                + draft.guests.joined(separator: ", ") + "."
+            let outside = threadAddresses.map {
+                AskAITools.offThreadRecipients(sending: draft.guests, threadAddresses: $0)
+            } ?? []
+            if !outside.isEmpty {
+                summary += " Warning: guest\(outside.count == 1 ? "" : "s") not on the thread: "
+                    + outside.joined(separator: ", ") + "."
+            }
         }
         var lines: [String] = []
         if !draft.location.isEmpty { lines.append("Location: \(draft.location)") }
@@ -248,28 +268,39 @@ enum AskAICalendar {
             throw MCPToolError("start and end must be YYYY-MM-DDTHH:MM")
         }
         guard e > s else { throw MCPToolError("end must be after start") }
-        guard e.timeIntervalSince(s) <= 31 * 24 * 3_600 else {
+        // Calendar days, so a month across a DST change still fits.
+        var days = Calendar(identifier: .gregorian)
+        days.timeZone = zone
+        guard let limit = days.date(byAdding: .day, value: 31, to: s), e <= limit else {
             throw MCPToolError("Ask for at most 31 days at a time.")
         }
         return (DateInterval(start: s, end: e), zone, text(args, "account"))
     }
 
     /// One line per calendar: its busy periods in `zone`, or "free".
+    /// `unread`: accounts not checked (paused, no grant, no calendar shown).
     static func busyReport(_ rows: [(calendar: CalendarPanelCalendarRecord, busy: CalendarFreeBusy)],
-                           range: DateInterval, zone: TimeZone) -> String {
+                           unread: [String] = [], range: DateInterval, zone: TimeZone) -> String {
         let header = "Busy times from \(format(range.start, "EEE d MMM yyyy HH:mm", zone)) to "
             + "\(format(range.end, "EEE d MMM yyyy HH:mm", zone)) (\(zone.identifier)):"
         let lines = rows.map { row -> String in
             let name = "\(row.calendar.name) (\(row.calendar.accountId))"
             if row.busy.failed { return "- \(name): could not be read" }
             if row.busy.busy.isEmpty { return "- \(name): free" }
-            let periods = row.busy.busy.prefix(100).map {
-                "\(format($0.start, "EEE d MMM HH:mm", zone))–\(format($0.end, "HH:mm", zone))"
+            var periods = row.busy.busy.prefix(maxBusyPeriods).map { period -> String in
+                let sameDay = format(period.start, "yyyyMMdd", zone) == format(period.end, "yyyyMMdd", zone)
+                return "\(format(period.start, "EEE d MMM HH:mm", zone))–"
+                    + format(period.end, sameDay ? "HH:mm" : "EEE d MMM HH:mm", zone)
+            }
+            if row.busy.busy.count > maxBusyPeriods {
+                periods.append("…and \(row.busy.busy.count - maxBusyPeriods) more")
             }
             return "- \(name): busy \(periods.joined(separator: ", "))"
-        }
+        } + unread.map { "- \($0): could not be read" }
         return ([header] + (lines.isEmpty ? ["- No calendar to check."] : lines)).joined(separator: "\n")
     }
+
+    static let maxBusyPeriods = 100
 
     // MARK: - Parsing
 
@@ -353,7 +384,7 @@ extension CalendarIntegration {
     /// shows it and answers the user's choice, and only a yes writes it.
     /// Returns the tool result's text and whether it is an error.
     func askAICreateEvent(argumentsJSON: String, accountIds: [String], preferredAccount: String?,
-                          zone: TimeZone = .current,
+                          threadAddresses: [String]? = nil, zone: TimeZone = .current,
                           confirm: (AskAITools.ConfirmContent) async -> Bool) async -> (text: String, isError: Bool) {
         guard deps.enabled else { return (CalendarFeatures.disabledMessage, true) }
         let calendars = await askAICalendars(accountIds: accountIds, zone: zone)
@@ -368,7 +399,8 @@ extension CalendarIntegration {
         }
         let name = writable.first { $0.accountId == draft.accountId && $0.calendarId == draft.calendarId }?.name
             ?? draft.calendarId
-        let content = AskAICalendar.confirmContent(draft, calendarName: name, displayZone: zone)
+        let content = AskAICalendar.confirmContent(draft, calendarName: name, displayZone: zone,
+                                                   threadAddresses: threadAddresses)
         guard await confirm(content) else { return ("The user declined this action.", true) }
         var days = Calendar(identifier: .gregorian)
         days.timeZone = zone
@@ -398,10 +430,13 @@ extension CalendarIntegration {
         }
         let calendars = await askAICalendars(accountIds: ids, zone: zone)
         var rows: [(calendar: CalendarPanelCalendarRecord, busy: CalendarFreeBusy)] = []
+        var unread: [String] = []
         for id in ids {
-            guard let grant = status(for: id).grant, grant.canReadAvailability, !isPaused(id) else { continue }
             let shown = calendars.filter { $0.accountId == id && $0.shown }
-            guard !shown.isEmpty else { continue }
+            guard let grant = status(for: id).grant, grant.canReadAvailability, !isPaused(id), !shown.isEmpty else {
+                unread.append(id)
+                continue
+            }
             do {
                 let periods = try await client(id, grant).freeBusy(calendarIds: shown.map(\.calendarId), in: range)
                 for period in periods {
@@ -413,6 +448,6 @@ extension CalendarIntegration {
                 return (Self.message(for: error), true)
             }
         }
-        return (AskAICalendar.busyReport(rows, range: range, zone: readZone), false)
+        return (AskAICalendar.busyReport(rows, unread: unread, range: range, zone: readZone), false)
     }
 }
