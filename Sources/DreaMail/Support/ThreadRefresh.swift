@@ -86,7 +86,7 @@ enum ThreadRefresh {
         in payload: ThreadDetailPayload
     ) -> [(message: Message, attachment: AttachmentRow)] {
         threadAttachments(messages: payload.messages, byMessageId: payload.attachmentsByMessageId,
-                          shown: [:])
+                          shown: payload.inlineShownByMessageId)
     }
 
     /// Files only: images the body shows through `cid:` are left out.

@@ -34,7 +34,7 @@ final class AttachmentStripUITests: XCTestCase {
             .allElementsBoundByIndex
     }
 
-    /// t13 is near the bottom of the Inbox (only t14 and t15 are older): scroll the list down to it, open it.
+    /// A demo thread near the bottom of the Inbox (t13 to t17 are the oldest): scroll the list down to it, open it.
     private func openT13(_ app: XCUIApplication) { openThread("t13", app) }
 
     private func openThread(_ thread: String, _ app: XCUIApplication) {
@@ -128,7 +128,8 @@ final class AttachmentStripUITests: XCTestCase {
         let app = launch()
         openThread("t17", app)
         let header = element("attachmentsHeader", in: app)
-        XCTAssertEqual((header.value as? String) ?? header.label, "1 attachment")
+        XCTAssertTrue(UITestWait.until(5) { ((header.value as? String) ?? header.label) == "1 attachment" },
+                      "header: \((header.value as? String) ?? header.label)")
         XCTAssertTrue(UITestWait.until(5) { tiles(app).count == 1 }, "one tile: \(tiles(app).count)")
         XCTAssertTrue(tiles(app)[0].label.contains("Contract-signed.pdf"), tiles(app)[0].label)
         XCTAssertFalse(tiles(app).contains { $0.label.contains("logo.png") })

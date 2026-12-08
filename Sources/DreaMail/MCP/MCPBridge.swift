@@ -640,7 +640,8 @@ extension MailStore {
         // The send path rebuilds MIME from the fields below, so attachments
         // already on the server draft would be dropped silently. Refuse
         // instead — the user can send those from the compose window.
-        guard !draft.hasAttachment else {
+        // Stored files, not the flag: a signature logo is a file to carry too.
+        guard attachments(for: draft.id).isEmpty else {
             throw MCPToolError(
                 "Draft \(id) has attachments. Open it in DreaMail and send it there.")
         }

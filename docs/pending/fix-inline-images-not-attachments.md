@@ -2,11 +2,11 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/inline-images-not-attachments` | — | Unito (livello basso rischio): le immagini `cid:` usate dal corpo non sono allegati, come in Gmail. |
+| — | `fix/inline-images-not-attachments` | — | Unito (livello standard): le immagini `cid:` usate dal corpo non sono allegati, come in Gmail. |
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-255** Un messaggio con firma a immagine (`cid:`) non mostra la striscia allegati, né "N allegati" in testata, né la graffetta in lista; un'immagine inline non usata dal corpo resta un allegato ; dopo l'aggiornamento una conversazione già sincronizzata con solo il logo perde la graffetta al primo avvio (branch `fix/inline-images-not-attachments`).
+- ☐ **C-255** Un messaggio con firma a immagine (`cid:`) non mostra la striscia allegati, né "N allegati" in testata, né la graffetta in lista; un'immagine inline non usata dal corpo resta un allegato; dopo l'aggiornamento una conversazione già sincronizzata con solo il logo perde la graffetta al primo avvio (branch `fix/inline-images-not-attachments`).
 
 ## CHANGELOG.md: Unreleased
 

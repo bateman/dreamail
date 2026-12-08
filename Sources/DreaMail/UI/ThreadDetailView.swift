@@ -241,6 +241,7 @@ struct ThreadDetailView: View {
         _deletedSummary = State(initialValue: initialPayload.deletedSummary)
         _bodyPrepByMessageId = State(
             initialValue: initialPayload.bodyPrepByMessageId)
+        _inlineShownIds = State(initialValue: initialPayload.inlineShownByMessageId)
         _threadAttachments = State(
             initialValue: ThreadRefresh.threadAttachments(in: initialPayload))
         _scrollAnchor = State(
@@ -425,6 +426,7 @@ struct ThreadDetailView: View {
                 seenContentRevision = store.contentRevision(of: thread.id)
                 bodyLoadAttempted = []
                 cidInlinedHTMLById = [:]
+                inlineShownIds = [:]
                 cidPrepByMessageId = [:]
                 cidResolveAttempted = []
                 cidResolveInFlight = []
@@ -1033,6 +1035,7 @@ struct ThreadDetailView: View {
             let merged = ThreadRefresh.merge(
                 current: messages, fresh: load.payload.messages)
             attachmentsByMessageId = load.payload.attachmentsByMessageId
+            inlineShownIds.merge(load.payload.inlineShownByMessageId) { $0.union($1) }
             reactionsByMessageId = load.payload.reactionsByMessageId
             applyDeletedSummary(load.payload.deletedSummary)
             // Keep prep for bodies we already hydrated that the fresh payload
@@ -1297,9 +1300,7 @@ struct ThreadDetailView: View {
                 cidInlinedHTMLById[id] = result.html
                 cidPrepByMessageId[id] = cidPrep
                 inlineShownIds[id, default: []].formUnion(
-                    Set(result.attachments.map(\.displayIdentity))
-                        .subtracting(CIDImageInliner.listed(result.attachments, html: html)
-                            .map(\.displayIdentity)))
+                    CIDImageInliner.hiddenIdentities(result.attachments, html: html))
                 attachmentsByMessageId[id] = result.attachments
                 // `bodyPrepByMessageId[id]` keeps the DB-HTML prep: cards
                 // prefer `cidPrepByMessageId` while an inlined body exists.
@@ -1475,6 +1476,7 @@ struct ThreadDetailView: View {
         bodyLoadAttempted.formUnion(ThreadRefresh.initialBodyLoadSeedIds(in: loaded, threadUnread: thread.isUnread))
         messages = loaded
         attachmentsByMessageId = payload.attachmentsByMessageId
+        inlineShownIds.merge(payload.inlineShownByMessageId) { $0.union($1) }
         reactionsByMessageId = payload.reactionsByMessageId
         bodyPrepByMessageId = payload.bodyPrepByMessageId
         applyDeletedSummary(payload.deletedSummary)
@@ -1497,7 +1499,9 @@ struct ThreadDetailView: View {
         }
         // What this session already resolved stays.
         remoteBodyById.merge(warmRemote) { current, _ in current }
-        threadAttachments = ThreadRefresh.threadAttachments(in: payload)
+        threadAttachments = ThreadRefresh.threadAttachments(
+            messages: payload.messages, byMessageId: payload.attachmentsByMessageId,
+            shown: inlineShownIds)
         // Anchor on newest sent when multi-message; draft-only falls back to
         // the last row so a pure-draft pane still positions.
         applyScrollAnchor(
