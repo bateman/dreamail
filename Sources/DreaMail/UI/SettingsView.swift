@@ -1273,6 +1273,8 @@ struct AppearanceSettings: View {
     @Environment(MailStore.self) var store
     @AppStorage("fontScale") private var fontScale = 1.0
     @AppStorage(ListDensity.storageKey) private var listDensityRaw = ListDensity.comfortable.rawValue
+    @AppStorage(ImportanceMarkers.markersKey) private var showImportanceMarkers = ImportanceMarkers.markersDefault
+    @AppStorage(ImportanceMarkers.indicatorsKey) private var showPersonalIndicators = ImportanceMarkers.indicatorsDefault
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
         SidebarDensity.comfortable.rawValue
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
@@ -1436,6 +1438,16 @@ struct AppearanceSettings: View {
                     .accessibilityIdentifier("settings.listDensity")
                 } footer: {
                     Text("How much space the conversation list leaves around each row. Applies to every account.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show importance markers", isOn: $showImportanceMarkers)
+                        .accessibilityIdentifier("settings.importanceMarkers")
+                    Toggle("Show personal level indicators", isOn: $showPersonalIndicators)
+                        .accessibilityIdentifier("settings.personalLevelIndicators")
+                } footer: {
+                    Text("As in Gmail. Markers: a tag after the star, blue when the conversation is important; click it to change. Indicators: › for mail sent to you and others, » for mail sent only to you.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
