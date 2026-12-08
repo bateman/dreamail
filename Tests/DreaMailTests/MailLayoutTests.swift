@@ -75,7 +75,7 @@ final class MailLayoutTests: XCTestCase {
             XCTAssertEqual(MailLayout.mode(width: width, readingPaneHidden: false, hasSelection: true),
                            .threePane)
         }
-        // The threshold is where it was before the strip: 1080 + the 64 pt rail.
+        // The threshold is where it was before the strip: 1080 + the 66 pt rail.
         XCTAssertEqual(MailLayout.mode(
             width: MailLayout.modeWidth(host: 1_143 - 104, askAIPanel: 0, stripShown: true),
             readingPaneHidden: false, hasSelection: true), .compactDetail)

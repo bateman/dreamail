@@ -160,7 +160,7 @@ final class AccountRingStyleTests: XCTestCase {
                           "the hairline leaves the ring visible")
     }
 
-    /// Rail: 40 pt frame, 32 pt photo. Settings: 35 pt frame, 27 pt photo.
+    /// Settings (ring inside the frame, see the rail test below): 40 pt frame, 32 pt photo; 35 pt frame, 27 pt photo. Settings: 35 pt frame, 27 pt photo.
     func testPhotoFitsInsideTheRing() {
         XCTAssertEqual(AccountRingMetrics(size: 40).photoDiameter, 32)
         XCTAssertEqual(AccountRingMetrics(size: 35).photoDiameter, 27)
@@ -171,14 +171,22 @@ final class AccountRingStyleTests: XCTestCase {
         }
     }
 
-    /// The selected entry's thicker ring does not shrink the photo: ring plus
-    /// gap fill the same band, so the photo frame is equal selected or not.
-    func testEmphasizedRingKeepsThePhotoSize() {
-        XCTAssertGreaterThan(AccountRingMetrics.emphasizedRingWidth, AccountRingMetrics.ringWidth)
-        XCTAssertGreaterThanOrEqual(AccountRingMetrics.emphasizedGap, 0.5)
-        XCTAssertEqual(AccountRingMetrics.emphasizedRingWidth + AccountRingMetrics.emphasizedGap,
-                       AccountRingMetrics.ringWidth + AccountRingMetrics.gap)
-        XCTAssertEqual((AccountRingMetrics.emphasizedRingWidth * 2).rounded(),
-                       AccountRingMetrics.emphasizedRingWidth * 2, "whole pixels at 2x")
+    /// The rail's circles (42 pt) have a fixed outer band: the photo is 32 pt
+    /// selected or not, the selected ring is thicker by `railInset`.
+    func testRailPhotoSizeIsTheSameSelectedOrNot() {
+        let rail = AccountRingMetrics(size: Double(AccountRailMetrics.avatarSize),
+                                      inset: AccountRingMetrics.railInset)
+        XCTAssertEqual(AccountRailMetrics.avatarSize, 42)
+        XCTAssertEqual(rail.photoDiameter, 32)
+        XCTAssertEqual(AccountRingMetrics.emphasizedRingWidth - AccountRingMetrics.ringWidth,
+                       AccountRingMetrics.railInset)
+        // Normal: inset + ring + gap; selected: ring + gap. Both fill the band.
+        XCTAssertEqual(AccountRingMetrics.railInset + AccountRingMetrics.ringWidth + AccountRingMetrics.gap,
+                       AccountRingMetrics.emphasizedRingWidth + AccountRingMetrics.gap)
+        XCTAssertEqual(rail.photoDiameter + 2 * (AccountRingMetrics.emphasizedRingWidth
+                                                 + AccountRingMetrics.gap), 42)
+        for value in [AccountRingMetrics.emphasizedRingWidth, AccountRingMetrics.railInset] {
+            XCTAssertEqual((value * 2).rounded(), value * 2, "whole pixels at 2x")
+        }
     }
 }

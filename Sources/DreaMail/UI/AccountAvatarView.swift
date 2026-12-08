@@ -33,6 +33,9 @@ struct AccountAvatarView: View {
     var unread = 0
     /// The selected entry of the account rail: a thicker ring, same frame.
     var emphasized = false
+    /// Extra outer band of the account rail (`AccountRingMetrics.railInset`):
+    /// the normal ring sits inside it, the emphasized ring fills it.
+    var ringInset: CGFloat = 0
     /// An unselected entry of the account rail: ring and photo are drawn
     /// dimmed; the unread badge stays at full strength.
     var dimmed = false
@@ -42,22 +45,26 @@ struct AccountAvatarView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let ringWidth = emphasized ? Self.emphasizedRingWidth : CGFloat(AccountRingMetrics.ringWidth)
+        let ringWidth = CGFloat(AccountRingMetrics.ringWidth) + (emphasized ? ringInset : 0)
+        let ringPadding = emphasized ? 0 : ringInset
         let inner: CGFloat = ring == nil ? size
-            : CGFloat(AccountRingMetrics(size: Double(size)).photoDiameter)
+            : CGFloat(AccountRingMetrics(size: Double(size), inset: Double(ringInset)).photoDiameter)
         ZStack {
             if let ring {
                 let style = AccountRingStyle.resolve(
                     storedHex: ring.storedHex, accountId: key,
                     appearance: colorScheme == .dark ? .dark : .light, surface: ring.surface)
-                Circle()
-                    .strokeBorder(ringColor(ring, style),
-                                  lineWidth: ringWidth)
-                if style.needsHairline {
+                ZStack {
                     Circle()
-                        .strokeBorder(Self.color(style.hairline),
-                                      lineWidth: CGFloat(AccountRingMetrics.hairlineWidth))
+                        .strokeBorder(ringColor(ring, style),
+                                      lineWidth: ringWidth)
+                    if style.needsHairline {
+                        Circle()
+                            .strokeBorder(Self.color(style.hairline),
+                                          lineWidth: CGFloat(AccountRingMetrics.hairlineWidth))
+                    }
                 }
+                .padding(ringPadding)
             }
             disc(diameter: inner)
         }
@@ -72,7 +79,7 @@ struct AccountAvatarView: View {
         .accessibilityHidden(decorative)
     }
 
-    /// Ring width of the selected rail entry (the normal ring is 3 pt); it eats into the gap, never the photo.
+    /// Ring width of the selected rail entry (the rail inset thicker than normal).
     static let emphasizedRingWidth = CGFloat(AccountRingMetrics.emphasizedRingWidth)
 
     private var accessibilityText: String {
