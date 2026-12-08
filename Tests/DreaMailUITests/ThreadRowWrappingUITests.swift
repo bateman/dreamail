@@ -32,6 +32,10 @@ final class ThreadRowWrappingUITests: XCTestCase {
         addTeardownBlock { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        // The pointer off the rows: one left over a row by an earlier test
+        // hovers it at launch, and a hovered row hides its date.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 4)).hover()
         return app
     }
 
@@ -78,14 +82,18 @@ final class ThreadRowWrappingUITests: XCTestCase {
     }
 
     /// Hovering hides the date and the paperclip and shows the four actions,
-    /// in order, on the date's line and ending where the date ended.
+    /// in order, on the date's line and ending where the date ended; the
+    /// row's texts (`unmoved`) keep their place and height. Not the row's
+    /// own frame: its accessibility frame takes in the hover buttons' hit
+    /// area while nothing on screen moves.
     private func assertHoverActionsReplaceTheDate(_ app: XCUIApplication, _ row: XCUIElement,
-                                                  shot: String,
+                                                  unmoved: [String], shot: String,
                                                   file: StaticString = #filePath, line: UInt = #line) {
         let date = part(row, "rowDate")
         XCTAssertTrue(date.appears(timeout: 5), file: file, line: line)
         let dateFrame = date.frame
         XCTAssertFalse(action(row, "archive").exists, "no actions before hovering", file: file, line: line)
+        let before = frames(row, unmoved, file: file, line: line)
 
         row.hover()
         let ids = ["archive", "trash", "toggleRead", "snooze"]
@@ -104,6 +112,13 @@ final class ThreadRowWrappingUITests: XCTestCase {
         }
         XCTAssertEqual(buttons.last!.frame.maxX, dateFrame.maxX, accuracy: 6,
                        "the actions end where the date ended", file: file, line: line)
+        let during = frames(row, unmoved, file: file, line: line)
+        for id in unmoved {
+            XCTAssertEqual(during[id]!.minY, before[id]!.minY, accuracy: 0.5,
+                           "hover does not move \(id)", file: file, line: line)
+            XCTAssertEqual(during[id]!.height, before[id]!.height, accuracy: 0.5,
+                           "hover does not resize \(id)", file: file, line: line)
+        }
         screenshot(app, shot)
     }
 
@@ -128,7 +143,8 @@ final class ThreadRowWrappingUITests: XCTestCase {
             screenshot(app, "Wide list")
         }
         XCTContext.runActivity(named: "Hover: actions take the date's place") { _ in
-            assertHoverActionsReplaceTheDate(app, clipped, shot: "Wide list: hover")
+            assertHoverActionsReplaceTheDate(app, clipped, unmoved: ["rowSender", "rowSubject"],
+                                             shot: "Wide list: hover")
         }
     }
 
@@ -172,7 +188,8 @@ final class ThreadRowWrappingUITests: XCTestCase {
             screenshot(app, "Narrow list")
         }
         XCTContext.runActivity(named: "Hover: actions take the date's place on line 1") { _ in
-            assertHoverActionsReplaceTheDate(app, clipped, shot: "Narrow list: hover")
+            assertHoverActionsReplaceTheDate(app, clipped, unmoved: ["rowSender", "rowSubject", "rowSnippet"],
+                                             shot: "Narrow list: hover")
         }
     }
 }
