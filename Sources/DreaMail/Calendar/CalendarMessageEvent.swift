@@ -7,8 +7,10 @@ import Foundation
 // the recipients). Nothing reaches Google before the user saves; the save is
 // the panel's own create, with its guest prompt (`sendUpdates`).
 //
-// - Guests: From, To and Cc, never Bcc (owner's answer 7, §20), without
-//   the user's own addresses.
+// - Guests: only when the user sent the message (From is the account or
+//   one of the user's addresses): then To and Cc, never Bcc (owner's
+//   answer 7, §20), without the user's own addresses. On a message from
+//   someone else, none (DEC-169; Gmail adds every participant).
 // - Description: the stored text of the message, cleaned as an
 //   invitation's (`CalendarInvite.textSafe`: control, bidi and invisible
 //   characters removed, length capped); the create escapes it for HTML
@@ -81,13 +83,16 @@ enum CalendarMessageEvent {
         CalendarInvite.textSafe(bodyText, limit: CalendarEventBody.maxDescription - 1)
     }
 
-    /// From, To and Cc as guests: addresses only, lower-cased, each once,
-    /// in that order; the user's own left out. Bcc is never read.
+    /// To and Cc as guests when From is one of the user's own addresses,
+    /// else none: addresses only, lower-cased, each once, in that order;
+    /// the user's own left out. Bcc is never read.
     static func guests(from: String, to: String, cc: String, own: Set<String>) -> [String] {
         let mine = Set(own.map { $0.lowercased() })
+        guard MessageParser.splitAddresses(from).contains(where: {
+            mine.contains(MessageParser.emailAddress($0).lowercased()) }) else { return [] }
         var seen = Set<String>()
         var out: [String] = []
-        for header in [from, to, cc] {
+        for header in [to, cc] {
             for part in MessageParser.splitAddresses(header) {
                 let address = MessageParser.emailAddress(part).lowercased()
                 guard CalendarEventBody.isAddress(address), !mine.contains(address),
