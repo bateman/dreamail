@@ -24,6 +24,41 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertFalse(w.hidden)
     }
 
+    /// Buttons after the field take their room off it: the minimum window,
+    /// sidebar open, AI and Calendar on (field at 698, column end 1122).
+    func testTrailingReserveShrinksTheField() {
+        let w = L.fieldWidths(fieldMinX: 698, columnMinX: 422, columnMaxX: 1_122,
+                              trailingReserve: 88 + 104)
+        XCTAssertEqual(w.ideal, 1_122 - 698 - L.columnTrailingInset - 192)
+        XCTAssertEqual(w.min, L.fieldMinWidth)
+        XCTAssertEqual(L.fieldWidths(fieldMinX: 698, columnMinX: 422, columnMaxX: 1_122).ideal,
+                       L.fieldIdealWidth)
+    }
+
+    /// A pushed Calendar panel (260 pt) or an open Ask AI panel ends the
+    /// column before the window's edge: the buttons lie over the panel, and
+    /// the field keeps the column's room (1200-pt window, list only).
+    func testNoReserveWhenAPanelEndsTheColumnFirst() {
+        let reserve = L.trailingReserve(buttons: 88 + 104, columnToWindowEdge: 260)
+        XCTAssertEqual(reserve, 0)
+        let w = L.fieldWidths(fieldMinX: 412, columnMinX: 132, columnMaxX: 620,
+                              trailingReserve: reserve)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w.ideal, 620 - 412 - L.columnTrailingInset)
+        XCTAssertEqual(L.trailingReserve(buttons: 192, columnToWindowEdge: 0), 192)
+        XCTAssertEqual(L.trailingReserve(buttons: 192, columnToWindowEdge: 100), 92)
+    }
+
+    /// No measured field edge: the reserve is not taken off, so a column at
+    /// least `hiddenBelowColumnWidth` wide never hides the field (#130).
+    func testFallbackIgnoresTheReserve() {
+        let width = L.hiddenBelowColumnWidth
+        let w = L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: width,
+                              trailingReserve: 192)
+        XCTAssertFalse(w.hidden)
+        XCTAssertEqual(w, L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: width))
+    }
+
     /// Narrow column: the field shrinks so its right edge stays left of the
     /// column's edge by the inset, and never grows past it.
     func testNarrowColumnShrinksTheFieldInsideTheColumn() {

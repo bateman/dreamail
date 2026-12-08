@@ -1711,6 +1711,13 @@ struct AskAIPanelButton: View {
 struct CalendarTitlebarButton: NSViewRepresentable {
     let store: MailStore
 
+    /// The accessory's width: 44 pt per button and 8 pt on each side; none
+    /// installed with both switches off.
+    static var width: CGFloat {
+        let buttons = [AIFeatures.isEnabled, CalendarFeatures.isEnabled].filter { $0 }.count
+        return buttons == 0 ? 0 : 16 + 44 * CGFloat(buttons)
+    }
+
     func makeNSView(context: Context) -> NSView { InstallerView(store: store) }
     func updateNSView(_ view: NSView, context: Context) {}
 
