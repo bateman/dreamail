@@ -878,7 +878,9 @@ struct ContentView: View {
                 listColumnWithSearch
                     .navigationSplitViewColumnWidth(min: 420, ideal: 560)
                     // Inside the split view, so the holder finds it.
-                    .background(SplitDividerHolder())
+                    .background(SplitDividerHolder(isDivider1Pushed: { [splitColumns] in
+                        splitColumns.listGave != 0
+                    }))
                     // The Calendar panel moves divider 1 through it.
                     .background {
                         if CalendarFeatures.isEnabled { SplitColumnsLocator(columns: splitColumns) }
