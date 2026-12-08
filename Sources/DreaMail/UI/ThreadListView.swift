@@ -2526,10 +2526,8 @@ struct ThreadRow: View, Equatable {
         if showMarkers {
             let on = thread.isImportant
             Button(action: onToggleImportant) {
-                Image(systemName: on ? "tag.fill" : "tag")
-                    .font(.system(size: 13 * fontScale))
-                    .foregroundStyle(on ? inked(.blue) : inked(.secondary, emphasis: 0.8))
-                    .frame(width: 16 * fontScale, height: 16 * fontScale)
+                ImportanceMarkerShape(filled: on, color: on ? inked(.blue) : inked(.secondary, emphasis: 0.8))
+                    .frame(width: 17 * fontScale, height: 16 * fontScale)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleButtonStyle())
@@ -2547,7 +2545,7 @@ struct ThreadRow: View, Equatable {
         if showIndicators {
             let level = PersonalLevel(rawValue: thread.personalLevel) ?? .none
             Text(level.glyph ?? "")
-                .font(.system(size: 14 * fontScale, weight: .bold))
+                .font(.system(size: 15 * fontScale, weight: .semibold))
                 .foregroundStyle(thread.isImportant ? inked(.blue) : inked(.secondary, emphasis: 0.8))
                 .frame(width: 12 * fontScale)
                 .help(level.help ?? "")

@@ -1587,9 +1587,8 @@ struct ThreadDetailView: View {
         return Button {
             store.setImportantTargets(!on, thread: thread)
         } label: {
-            Image(systemName: on ? "tag.fill" : "tag")
-                .font(.system(size: 15 * fontScale))
-                .foregroundStyle(on ? Color.blue : Color.secondary)
+            ImportanceMarkerShape(filled: on, color: on ? .blue : .secondary)
+                .frame(width: 21 * fontScale, height: 20 * fontScale)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

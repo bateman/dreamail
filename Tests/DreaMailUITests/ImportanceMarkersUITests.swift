@@ -5,7 +5,7 @@ import XCTest
 /// sent only to the user, t7 to the user and Sarah.
 final class ImportanceMarkersUITests: XCTestCase {
     private func launch(density: String = "comfortable", indicators: Bool = false,
-                        markers: Bool = true) -> XCUIApplication {
+                        markers: Bool = true, theme: String = "light") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -13,7 +13,7 @@ final class ImportanceMarkersUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane", "-readingPaneHidden", "NO",
-                                "-listDensity", density,
+                                "-listDensity", density, "-appTheme", theme,
                                 "-showPersonalLevelIndicators", indicators ? "YES" : "NO",
                                 "-showImportanceMarkers", markers ? "YES" : "NO"]
         app.terminate()
@@ -87,5 +87,28 @@ final class ImportanceMarkersUITests: XCTestCase {
         let app = launch(markers: false)
         XCTAssertTrue(row(app, "t1").appears(timeout: 10))
         XCTAssertFalse(element(app, "rowImportant").exists)
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let s = app.windows.firstMatch.screenshot()
+        let a = XCTAttachment(screenshot: s)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        let dir = "/private/tmp/claude-501/s/178009541724/scratchpad/shots/feature-gmail-importance-markers"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? s.pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
+    func testScreenshots() {
+        for (theme, density, indicators) in [("light", "comfortable", false), ("dark", "comfortable", false),
+                                             ("light", "compact", true), ("dark", "compact", true)] {
+            let app = launch(density: density, indicators: indicators, theme: theme)
+            XCTAssertTrue(row(app, "t1").appears(timeout: 10))
+            row(app, "t1").click()
+            XCTAssertTrue(element(app, "threadImportant").appears(timeout: 10))
+            shot(app, "\(theme)-\(density)\(indicators ? "-indicators" : "")")
+            app.terminate()
+        }
     }
 }

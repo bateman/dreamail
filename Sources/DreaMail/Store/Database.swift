@@ -3292,11 +3292,31 @@ final class AppDatabase: @unchecked Sendable {
             try ContactPhotoStore.migrate(db)
             try db.alter(table: "message") { t in t.add(column: "senderAuthDomain", .text) }
         }
-        // v100: the thread's personal level indicator (› / »); threads from
-        // before stay 0 until they are derived again.
+        // v100: the thread's personal level indicator (› / »), filled in for
+        // the stored threads from their newest inbound message.
         m.registerMigration("v100") { db in
             try db.alter(table: "thread") { t in
                 t.add(column: "personalLevel", .integer).notNull().defaults(to: 0)
+            }
+            var done = Set<String>()
+            let rows = try Row.fetchCursor(db, sql:
+                "SELECT threadId, accountId, toHeader, ccHeader, fromHeader, labelIds, listUnsubscribe FROM message ORDER BY date DESC")
+            while let r = try rows.next() {
+                let threadId: String = r["threadId"]
+                guard !done.contains(threadId) else { continue }
+                let account: String = r["accountId"]
+                let labels = Set((r["labelIds"] as String).split(whereSeparator: \.isWhitespace).map(String.init))
+                let from = MessageParser.emailAddress(r["fromHeader"] as String).lowercased()
+                // Same rule as `SyncEngine.isOwnOutbound`.
+                if labels.contains("DRAFT") || (labels.contains("SENT") && !labels.contains("INBOX"))
+                    || (from == account.lowercased() && !labels.contains("INBOX")) { continue }
+                done.insert(threadId)
+                let level = PersonalLevel.of(to: r["toHeader"], cc: r["ccHeader"],
+                                             listUnsubscribe: r["listUnsubscribe"], own: account)
+                if level != .none {
+                    try db.execute(sql: "UPDATE thread SET personalLevel = ? WHERE id = ?",
+                                   arguments: [level.rawValue, threadId])
+                }
             }
         }
         return m

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// Gmail's importance markers and personal level indicators in the list and
 /// the reading pane. Sources: support.google.com/mail/answer/186543 and
@@ -10,10 +11,10 @@ enum ImportanceMarkers {
     static let markersDefault = true
     static let indicatorsDefault = false
 
-    // Gmail web's tooltips for the marker.
+    // Gmail web's tooltips (observed in Gmail web; the help pages give none).
     static func help(important: Bool) -> String {
-        important ? "Important because of your past actions. Click to mark as not important"
-                  : "Not important. Click to mark as important"
+        important ? "Click to teach Gmail this conversation is not important"
+                  : "Click to teach Gmail this conversation is important"
     }
     static func accessibilityLabel(important: Bool) -> String {
         important ? "Mark as not important" : "Mark as important"
@@ -56,5 +57,41 @@ enum PersonalLevel: Int {
             .filter { !$0.isEmpty }
         guard all.contains(own.lowercased()) else { return .none }
         return Set(all).count == 1 ? .onlyYou : .group
+    }
+}
+
+
+/// Material's `label_important` (the shape Gmail web uses): a label whose
+/// right edge points. Filled when important; outline otherwise.
+struct ImportanceMarkerShape: View {
+    let filled: Bool
+    let color: Color
+
+    private struct Outline: Shape {
+        func path(in r: CGRect) -> Path {
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: r.minX + x * r.width, y: r.minY + y * r.height)
+            }
+            var path = Path()
+            path.move(to: p(0.14, 0.22))
+            path.addLine(to: p(0.70, 0.22))
+            path.addLine(to: p(0.92, 0.50))
+            path.addLine(to: p(0.70, 0.78))
+            path.addLine(to: p(0.14, 0.78))
+            path.closeSubpath()
+            return path
+        }
+    }
+
+    var body: some View {
+        Group {
+            if filled {
+                Outline().fill(color)
+                    .overlay(Outline().stroke(color, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round)))
+            } else {
+                Outline().stroke(color, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
