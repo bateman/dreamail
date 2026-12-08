@@ -107,6 +107,25 @@ final class CalendarEventEditorUITests: XCTestCase {
         element(app, "calendarEditorCancel").click()
     }
 
+    /// The one editor serves the panel and the large view: one button.
+    func testRemoveAllGuests() {
+        let app = launch()
+        openEditor(app)
+        let remove = element(app, "calendarEditorRemoveGuests")
+        XCTAssertFalse(remove.exists, "no guests, no button")
+        let field = element(app, "calendarEditorGuests")
+        field.click()
+        field.typeText("kim@example.com,lee@example.org,")
+        XCTAssertTrue(chip(app, "lee@example.org").appears(timeout: 5))
+        XCTAssertTrue(remove.appears(timeout: 5), "guests: the button shows")
+        XCTAssertEqual(remove.label, "Remove all guests")
+        remove.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.chip(app, "kim@example.com").exists
+            && !self.chip(app, "lee@example.org").exists }, "all guests removed")
+        XCTAssertFalse(remove.exists, "the button goes with the guests")
+        element(app, "calendarEditorCancel").click()
+    }
+
     func testGuestsAreChips() {
         let app = launch()
         openEditor(app)

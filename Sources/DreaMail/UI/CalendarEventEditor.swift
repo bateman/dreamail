@@ -543,6 +543,27 @@ struct CalendarEventEditor: View {
     // MARK: Guests, Meet, description
 
     private var guests: some View {
+        HStack(alignment: .top, spacing: 4) {
+            guestsField
+            if !draft.guests.isEmpty && permissions.editGuests {
+                Button {
+                    draft.guests = []
+                    guestInput = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+                .help("Remove all guests")
+                .accessibilityLabel("Remove all guests")
+                .accessibilityIdentifier("calendarEditorRemoveGuests")
+            }
+        }
+        // The field's suggestions drop over the rows below: keep them on top.
+        .zIndex(1)
+    }
+
+    private var guestsField: some View {
         TokenAddressField(
             label: "Guests",
             tokens: Binding(get: { draft.guests },
