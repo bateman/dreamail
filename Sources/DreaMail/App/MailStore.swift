@@ -637,7 +637,7 @@ final class MailStore {
     let labelPicker = LabelPickerState()
 
     /// Open the label picker with fresh state — every entry point (shortcut,
-    /// command palette, toolbar/"Add category") must go through here so a
+    /// command palette, toolbar/"Add label") must go through here so a
     /// stale query/highlight from the last use never leaks in.
     func openLabelPicker(mode: LabelPickerState.Mode = .label, moveTargetIds: [String] = []) {
         labelPicker.query = ""

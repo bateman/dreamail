@@ -1607,7 +1607,7 @@ struct ThreadDetailView: View {
     /// Meta row under the subject: an attachments menu
     /// (every file in the thread, one click to Quick Look), removable
     /// category chips (Gmail categories and user labels), and
-    /// "Add category" opening the label picker.
+    /// "Add label" opening the label picker.
     private var threadMetaRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
@@ -1671,7 +1671,7 @@ struct ThreadDetailView: View {
                 Button {
                     store.openLabelPicker()
                 } label: {
-                    Text("Add category")
+                    Text("Add label")
                         .font(.system(size: 12 * fontScale))
                         .foregroundStyle(.secondary)
                 }
