@@ -2354,7 +2354,7 @@ struct Sidebar: View {
             // trackpad and keyboard.
             .scrollIndicators(.never)
             // The list spans the column edge to edge: macOS 26 insets a
-            // sidebar list by its safe area (CI: column x 64-313, list scroll
+            // sidebar list by its safe area (CI: column x 64-313, before the 66 pt rail, list scroll
             // view x 72-312), and no row background can paint outside it.
             .ignoresSafeArea(.container, edges: .horizontal)
 
@@ -2401,7 +2401,7 @@ struct Sidebar: View {
             ZStack {
                 Color.mailSidebar
                 // Into the column's safe-area margin like the colour above it
-                // (CI, macOS 26.7.2: the column starts at x 64, the list at 72).
+                // (CI, macOS 26.7.2: the column starts at x 64, the list at 72; before the 66 pt rail).
                 // A click on the current row: back to the top, as Gmail.
                 SidebarSelectionBand(accent: accent, onReselect: {
                     if let view = store.highlightedView { store.goTo(view) }
