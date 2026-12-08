@@ -71,3 +71,14 @@ extension XCUIApplication {
             CGVector(dx: row.frame.midX - window.frame.minX, dy: row.frame.midY - window.frame.minY))
     }
 }
+
+extension XCUIApplication {
+    /// A point half way down the window at screen x `x`: a wheel scroll
+    /// there reaches the pane under it, where an element scrolled out of
+    /// view has no hit point to scroll at.
+    func windowPoint(atX x: CGFloat) -> XCUICoordinate {
+        let window = windows.firstMatch
+        return window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: x - window.frame.minX, dy: window.frame.height / 2))
+    }
+}

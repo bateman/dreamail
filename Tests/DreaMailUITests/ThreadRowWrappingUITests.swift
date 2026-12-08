@@ -32,6 +32,10 @@ final class ThreadRowWrappingUITests: XCTestCase {
         addTeardownBlock { app.terminate() }
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        // The pointer off the rows: one left over a row by an earlier test
+        // hovers it at launch, and a hovered row hides its date.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 4)).hover()
         return app
     }
 

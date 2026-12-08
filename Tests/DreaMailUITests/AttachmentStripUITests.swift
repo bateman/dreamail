@@ -70,10 +70,13 @@ final class AttachmentStripUITests: XCTestCase {
         let paneRight = download.frame.maxX
         XCTAssertTrue(UITestWait.until(5) { tiles(app).count == fileCount },
                       "[\(when)] \(fileCount) tiles, found \(tiles(app).count)")
+        // A tile below the window's edge has no hit point: scroll the pane,
+        // at the tiles' column, not the tile.
+        let overPane = app.windowPoint(atX: header.frame.midX)
         for (index, tile) in tiles(app).enumerated() {
             var tries = 0
             while !tile.isHittable, tries < 10 {
-                tile.scroll(byDeltaX: 0, deltaY: -200)
+                overPane.scroll(byDeltaX: 0, deltaY: -200)
                 tries += 1
             }
             XCTAssertTrue(tile.isHittable, "[\(when)] tile \(index) is hittable")

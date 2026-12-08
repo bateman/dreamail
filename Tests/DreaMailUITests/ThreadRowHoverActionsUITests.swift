@@ -14,6 +14,11 @@ final class ThreadRowHoverActionsUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // Exposes the row's buttons to the accessibility tree (off by default).
         app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
+        // The wide one-line row (star first), as on CI's 1024 pt screen where
+        // the list fills the window. A wider screen would open three panes,
+        // whose narrow list wraps rows onto three lines with the star on the
+        // right (ThreadRowWrappingUITests covers that row).
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "100000"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
