@@ -404,6 +404,10 @@ struct ThreadDetailPayload: Equatable {
     /// The conversation's emoji reactions, left out of `messages`, by the
     /// local id of the message they react to (`EmailReaction.split`).
     var reactionsByMessageId: [String: [EmailReaction.Reaction]] = [:]
+    /// Per message: identities of attachment rows its body shows through
+    /// `<img src="cid:">` (not files). Read from the stored body in
+    /// `fetchPayload`, so a collapsed message (no body loaded) agrees.
+    var inlineShownByMessageId: [String: Set<String>] = [:]
 
     func suppressingDrafts(_ suppressedIds: Set<String>) -> ThreadDetailPayload {
         guard !suppressedIds.isEmpty else { return self }
@@ -425,6 +429,9 @@ struct ThreadDetailPayload: Equatable {
             },
             deletedSummary: deletedSummary,
             reactionsByMessageId: reactionsByMessageId.filter {
+                visibleIds.contains($0.key)
+            },
+            inlineShownByMessageId: inlineShownByMessageId.filter {
                 visibleIds.contains($0.key)
             })
     }
@@ -943,12 +950,26 @@ actor ThreadDetailRepository {
                 .fetchAll(db)
         }
 
+        let byMessage = Dictionary(grouping: attachments, by: \.messageId)
+        // The stored body is read only for a message with a logo-like row.
+        var shown: [String: Set<String>] = [:]
+        let candidates = byMessage.filter { $0.value.contains { $0.contentId != nil } }.map(\.key)
+        if !candidates.isEmpty {
+            let bodies = try MessageBody
+                .filter(candidates.contains(Column("messageId"))).fetchAll(db)
+            for body in bodies {
+                let hidden = CIDImageInliner.hiddenIdentities(
+                    byMessage[body.messageId] ?? [], html: body.bodyHTML)
+                if !hidden.isEmpty { shown[body.messageId] = hidden }
+            }
+        }
         return ThreadDetailPayload(
             messages: messages,
-            attachmentsByMessageId: Dictionary(grouping: attachments, by: \.messageId),
+            attachmentsByMessageId: byMessage,
             bodyPrepByMessageId: [:],
             deletedSummary: deletedSummary,
-            reactionsByMessageId: split.reactions)
+            reactionsByMessageId: split.reactions,
+            inlineShownByMessageId: shown)
     }
 
     /// Bodies rebuilt from persistently cached `cid:` images: the stored

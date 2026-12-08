@@ -34,13 +34,15 @@ final class AttachmentStripUITests: XCTestCase {
             .allElementsBoundByIndex
     }
 
-    /// t13 is near the bottom of the Inbox (only t14 and t15 are older): scroll the list down to it, open it.
-    private func openT13(_ app: XCUIApplication) {
+    /// A demo thread near the bottom of the Inbox (t13 to t17 are the oldest): scroll the list down to it, open it.
+    private func openT13(_ app: XCUIApplication) { openThread("t13", app) }
+
+    private func openThread(_ thread: String, _ app: XCUIApplication) {
         let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
         if back.exists { back.click() }
         let anchor = element("threadRow.\(account):t1", in: app)
         XCTAssertTrue(anchor.appears(timeout: 10))
-        let row = element("threadRow.\(account):t13", in: app)
+        let row = element("threadRow.\(account):\(thread)", in: app)
         guard let overList = app.threadListPoint() else {
             XCTFail("no thread row on screen"); return
         }
@@ -49,10 +51,10 @@ final class AttachmentStripUITests: XCTestCase {
             overList.scroll(byDeltaX: 0, deltaY: -300)
             tries += 1
         }
-        XCTAssertTrue(row.exists && row.isHittable, "the t13 row is on screen")
+        XCTAssertTrue(row.exists && row.isHittable, "the \(thread) row is on screen")
         row.click()
         XCTAssertTrue(element("attachmentsHeader", in: app).appears(timeout: 10),
-                      "t13 shows the attachments header")
+                      "\(thread) shows the attachments header")
     }
 
     /// Every tile is inside the pane horizontally and can be reached (the
@@ -118,5 +120,23 @@ final class AttachmentStripUITests: XCTestCase {
         tile.hover()
         XCTAssertTrue(element("attachmentPreview", in: app).appears(timeout: 3))
         XCTAssertTrue(element("attachmentDownload", in: app).appears(timeout: 3))
+    }
+
+    /// Demo t17: a signature logo shown through `cid:` plus one PDF. As in
+    /// Gmail the header says "1 attachment" and the strip holds the PDF only.
+    func testSignatureLogoIsNotListedAsAttachment() {
+        let app = launch()
+        openThread("t17", app)
+        let header = element("attachmentsHeader", in: app)
+        XCTAssertTrue(UITestWait.until(5) { ((header.value as? String) ?? header.label) == "1 attachment" },
+                      "header: \((header.value as? String) ?? header.label)")
+        XCTAssertTrue(UITestWait.until(5) { tiles(app).count == 1 }, "one tile: \(tiles(app).count)")
+        XCTAssertTrue(tiles(app)[0].label.contains("Contract-signed.pdf"), tiles(app)[0].label)
+        XCTAssertFalse(tiles(app).contains { $0.label.contains("logo.png") })
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5)) // the logo loads
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "signature-logo-not-an-attachment"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }

@@ -94,6 +94,9 @@ struct ThreadDetailView: View {
     @State private var deletedLoadTask: Task<Void, Never>?
     /// Off-main quote-trail + assembled HTML from `ThreadDetailRepository`.
     @State private var bodyPrepByMessageId: [String: MessageHTMLPrep] = [:]
+    /// Per message: attachment rows whose `cid:` the body now shows as
+    /// `data:`, still not files (the HTML no longer names them).
+    @State private var inlineShownIds: [String: Set<String>] = [:]
     @State private var threadAttachments: [(message: Message, attachment: AttachmentRow)] = []
     /// The conversation's calendar invitations, read once and checked for
     /// later updates and cancellations (DEC-156).
@@ -238,6 +241,7 @@ struct ThreadDetailView: View {
         _deletedSummary = State(initialValue: initialPayload.deletedSummary)
         _bodyPrepByMessageId = State(
             initialValue: initialPayload.bodyPrepByMessageId)
+        _inlineShownIds = State(initialValue: initialPayload.inlineShownByMessageId)
         _threadAttachments = State(
             initialValue: ThreadRefresh.threadAttachments(in: initialPayload))
         _scrollAnchor = State(
@@ -422,6 +426,7 @@ struct ThreadDetailView: View {
                 seenContentRevision = store.contentRevision(of: thread.id)
                 bodyLoadAttempted = []
                 cidInlinedHTMLById = [:]
+                inlineShownIds = [:]
                 cidPrepByMessageId = [:]
                 cidResolveAttempted = []
                 cidResolveInFlight = []
@@ -676,6 +681,7 @@ struct ThreadDetailView: View {
         MessageCard(message: message,
                     isLast: message.id == scrollTargetId,
                     attachments: attachmentsByMessageId[message.id] ?? [],
+                    inlineShown: inlineShownIds[message.id] ?? [],
                     reactions: reactionsByMessageId[message.id] ?? [],
                     bodyPrep: bodyPrepByMessageId[message.id],
                     cidInlinedHTML: cidInlinedHTMLById[message.id],
@@ -1029,6 +1035,7 @@ struct ThreadDetailView: View {
             let merged = ThreadRefresh.merge(
                 current: messages, fresh: load.payload.messages)
             attachmentsByMessageId = load.payload.attachmentsByMessageId
+            inlineShownIds.merge(load.payload.inlineShownByMessageId) { $0.union($1) }
             reactionsByMessageId = load.payload.reactionsByMessageId
             applyDeletedSummary(load.payload.deletedSummary)
             // Keep prep for bodies we already hydrated that the fresh payload
@@ -1038,11 +1045,9 @@ struct ThreadDetailView: View {
                 mergedPrep[id] = prep
             }
             bodyPrepByMessageId = mergedPrep
-            threadAttachments = merged.flatMap { msg in
-                (attachmentsByMessageId[msg.id] ?? []).map {
-                    (message: msg, attachment: $0)
-                }
-            }
+            threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: merged, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
             // Cheap display comparison: a full `!=` walked every hydrated
             // body (multi-MB HTML) on the main actor per sync refresh.
             guard !ThreadRefresh.isDisplayEquivalent(merged, messages) else { return }
@@ -1246,11 +1251,9 @@ struct ThreadDetailView: View {
                     }
                 }
                 attachmentsByMessageId[id] = result.attachments
-                threadAttachments = messages.flatMap { m in
-                    (attachmentsByMessageId[m.id] ?? []).map {
-                        (message: m, attachment: $0)
-                    }
-                }
+                threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: messages, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
             }
         }
     }
@@ -1296,6 +1299,8 @@ struct ThreadDetailView: View {
                 // its prep (it would fall back to the DB prep's `cid:` head).
                 cidInlinedHTMLById[id] = result.html
                 cidPrepByMessageId[id] = cidPrep
+                inlineShownIds[id, default: []].formUnion(
+                    CIDImageInliner.hiddenIdentities(result.attachments, html: html))
                 attachmentsByMessageId[id] = result.attachments
                 // `bodyPrepByMessageId[id]` keeps the DB-HTML prep: cards
                 // prefer `cidPrepByMessageId` while an inlined body exists.
@@ -1311,11 +1316,9 @@ struct ThreadDetailView: View {
                     copy.bodyHTML = result.html
                     messages[idx] = copy
                 }
-                threadAttachments = messages.flatMap { m in
-                    (attachmentsByMessageId[m.id] ?? []).map {
-                        (message: m, attachment: $0)
-                    }
-                }
+                threadAttachments = ThreadRefresh.threadAttachments(
+                    messages: messages, byMessageId: attachmentsByMessageId,
+                    shown: inlineShownIds)
                 // A re-fetch rewrote the message and bumped the revision;
                 // the next open loads the new rows and resolves again.
                 if !result.didRefetch {
@@ -1473,6 +1476,7 @@ struct ThreadDetailView: View {
         bodyLoadAttempted.formUnion(ThreadRefresh.initialBodyLoadSeedIds(in: loaded, threadUnread: thread.isUnread))
         messages = loaded
         attachmentsByMessageId = payload.attachmentsByMessageId
+        inlineShownIds.merge(payload.inlineShownByMessageId) { $0.union($1) }
         reactionsByMessageId = payload.reactionsByMessageId
         bodyPrepByMessageId = payload.bodyPrepByMessageId
         applyDeletedSummary(payload.deletedSummary)
@@ -1495,7 +1499,9 @@ struct ThreadDetailView: View {
         }
         // What this session already resolved stays.
         remoteBodyById.merge(warmRemote) { current, _ in current }
-        threadAttachments = ThreadRefresh.threadAttachments(in: payload)
+        threadAttachments = ThreadRefresh.threadAttachments(
+            messages: payload.messages, byMessageId: payload.attachmentsByMessageId,
+            shown: inlineShownIds)
         // Anchor on newest sent when multi-message; draft-only falls back to
         // the last row so a pure-draft pane still positions.
         applyScrollAnchor(
@@ -2108,6 +2114,8 @@ struct MessageCard: View {
     /// Session-only body with `cid:` images rewritten to `data:` URIs.
     /// When set, preferred over `message.bodyHTML` / repository docs.
     let cidInlinedHTML: String?
+    /// Rows the body shows through `cid:` (see `ThreadDetailView.inlineShownIds`).
+    let inlineShown: Set<String>
     /// Off-main prep for `cidInlinedHTML` (trail, pre-inline byte gate,
     /// documents). Set together with `cidInlinedHTML` by the parent.
     let cidPrep: MessageHTMLPrep?
@@ -2262,6 +2270,7 @@ struct MessageCard: View {
 
     init(message: Message, isLast: Bool,
          attachments: [AttachmentRow] = [],
+         inlineShown: Set<String> = [],
          reactions: [EmailReaction.Reaction] = [],
          bodyPrep: MessageHTMLPrep? = nil,
          cidInlinedHTML: String? = nil,
@@ -2290,6 +2299,7 @@ struct MessageCard: View {
         self.reactions = reactions
         self.bodyPrep = bodyPrep
         self.cidInlinedHTML = cidInlinedHTML
+        self.inlineShown = inlineShown
         self.cidPrep = cidPrep
         self.remoteBody = remoteBody
         self.remoteCheck = remoteCheck
@@ -3387,7 +3397,8 @@ struct MessageCard: View {
         // (and already-synced duplicate rows) to one card.
         let calendarAtts = CalendarInvite.uniqueCalendarAttachments(attachments)
         // A deleted message's invite is a plain file: no reply card.
-        let fileAtts = inTrash ? attachments : attachments.filter {
+        let fileAtts = inTrash ? attachments : CIDImageInliner.listed(
+            attachments, html: message.bodyHTML, shown: inlineShown).filter {
             !CalendarInvite.isCalendarAttachment(
                 mimeType: $0.mimeType, filename: $0.filename)
         }
