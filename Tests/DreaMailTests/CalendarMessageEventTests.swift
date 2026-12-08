@@ -39,14 +39,25 @@ final class CalendarMessageEventTests: XCTestCase {
     // MARK: Prefill
 
     func testPrefillFromAMessage() {
-        let r = request(message())
+        let r = request(message(from: "You <YOU@example.com>"))
         XCTAssertEqual(r.accountId, account)
         XCTAssertEqual(r.title, "Planning review", "Re: and Fwd: dropped, as Gmail")
         XCTAssertEqual(r.details, "Let's meet on Friday.\nAgenda attached.")
-        XCTAssertEqual(r.guests, ["ann@example.com", "bo@example.com", "carol@example.com"],
-                       "From, To, Cc in order, each once, the user's own address left out")
+        XCTAssertEqual(r.guests, ["bo@example.com", "carol@example.com", "ann@example.com"],
+                       "To, Cc in order, each once, the user's own address left out")
         XCTAssertFalse(r.encrypted)
         XCTAssertEqual(r.at, now)
+    }
+
+    func testNoGuestsWhenTheMessageIsFromSomeoneElse() {
+        // DEC-169: unlike Gmail, a received message gives no guests.
+        XCTAssertEqual(request(message()).guests, [])
+    }
+
+    func testAnAliasAsSenderCountsAsMe() {
+        let m = message(from: "Alias@Example.com", to: "ann@example.com", cc: "")
+        XCTAssertEqual(request(m).guests, ["ann@example.com"])
+        XCTAssertEqual(request(m, own: []).guests, [], "not an own address: no guests")
     }
 
     func testBccIsNeverAGuest() {
@@ -72,7 +83,7 @@ final class CalendarMessageEventTests: XCTestCase {
     }
 
     func testGroupsAndNonAddressesAreNotGuests() {
-        let m = message(from: "ann@example.com", to: "undisclosed-recipients:;", cc: "not an address")
+        let m = message(from: "you@example.com", to: "undisclosed-recipients:;, ann@example.com", cc: "not an address")
         XCTAssertEqual(request(m).guests, ["ann@example.com"])
     }
 
@@ -107,15 +118,17 @@ final class CalendarMessageEventTests: XCTestCase {
 
     func testAnEncryptedMessageGivesNoDescription() {
         let armored = "-----BEGIN PGP MESSAGE-----\n\nhQEMA...\n-----END PGP MESSAGE-----"
-        for (m, verdict) in [(message(body: armored), false),
-                             (message(body: "Hello\n" + armored), false),
-                             (message(body: "", pgpMIME: true), false),
-                             (message(body: "Decrypted on screen only", pgpMIME: true), true)] {
+        let me = "You <you@example.com>"
+        for (m, verdict) in [(message(from: me, body: armored), false),
+                             (message(from: me, body: "Hello\n" + armored), false),
+                             (message(from: me, body: "", pgpMIME: true), false),
+                             (message(from: me, body: "Decrypted on screen only", pgpMIME: true), true)] {
             let r = request(m, readingEncrypted: verdict)
             XCTAssertTrue(r.encrypted)
             XCTAssertEqual(r.details, "")
             XCTAssertEqual(r.title, "Planning review", "the subject is not encrypted")
-            XCTAssertEqual(r.guests.count, 3)
+            XCTAssertEqual(r.guests, ["bo@example.com", "carol@example.com", "ann@example.com"],
+                           "sent by me: To and Cc stay guests")
             XCTAssertNil(CalendarEventBody.insert(draft(from: r), displayZone: TimeZone(identifier: "UTC")!,
                                                   requestId: "r")["description"])
         }
