@@ -448,7 +448,8 @@ final class AskAIController {
     // MARK: - The loop
 
     private func runTurn(userText: String, shouldAppendUser: Bool) async {
-        guard let config = currentProviderConfig() else {
+        // The UI-test build's fake model answers Ask AI, never a provider.
+        guard let config = DemoLLM.isActive() ? DemoLLM.agentConfig : currentProviderConfig() else {
             if shouldAppendUser { unsentUserText = userText }
             appendError("No model is set up. Pick one in Settings → AI.")
             return
@@ -457,7 +458,14 @@ final class AskAIController {
         // Freeze the user's selection for the entire turn, even if they open
         // another email while the model or a tool is running.
         let currentThread = includeSelectedThread ? store?.selectedThread : nil
-        let turnSystemMessage = systemMessage(currentThread: currentThread)
+        // Calendar tools only when the switch is on and a grant allows them
+        // (DEC-171); otherwise the prompt says why.
+        let accountIds = store?.accounts.map(\.id) ?? []
+        let calendarAccess = await store?.calendarPanelIntegration.askAIAccess(accountIds: accountIds)
+        let turnSystemMessage = systemMessage(currentThread: currentThread,
+                                              calendarNote: calendarAccess.map {
+            $0.note + " The Mac's time zone is \(TimeZone.current.identifier)."
+        } ?? "")
         // The system prompt names the open thread (subject, account) even
         // when no body is injected, and on a retry.
         if let currentThread { provenance.noteThread(accountId: currentThread.accountId) }
@@ -466,7 +474,7 @@ final class AskAIController {
             await ensureConversation(firstUserText: userText)
             await appendUser(userText, currentThread: currentThread)
         }
-        let tools = AskAITools.llmToolSpecs()
+        let tools = AskAITools.llmToolSpecs(calendar: calendarAccess)
         let isLocal = config.kind == .ollama
         // Budget for `get_thread` tool results. Local context windows are
         // small, so a local model gets a tighter one than the injected thread.
@@ -498,10 +506,9 @@ final class AskAIController {
                 history, compactToolMessageIndices: compactToolMessages,
                 threadCharacterBudget: threadCharacterBudget)
             do {
-                for try await event in await LLMClient.shared.stream(
+                for try await event in await modelStream(
                     messages: request, tools: tools, config: config,
-                    model: wireModel,
-                    task: activeTask) {
+                    model: wireModel) {
                     switch event {
                     case .token(let token):
                         streamedText += token
@@ -655,9 +662,9 @@ final class AskAIController {
             history, compactToolMessageIndices: compactToolMessages,
             threadCharacterBudget: threadCharacterBudget)
         do {
-            for try await event in await LLMClient.shared.stream(
+            for try await event in await modelStream(
                 messages: request, tools: tools, config: config, model: model,
-                task: activeTask, toolChoiceNone: true) {
+                toolChoiceNone: true) {
                 switch event {
                 case .token(let token):
                     text += token
@@ -704,8 +711,62 @@ final class AskAIController {
         await recordAskAIUsage(aggregate, config: config, model: model)
     }
 
+    /// The provider's stream, or the UI-test build's fake model.
+    private func modelStream(messages: [LLMMessage], tools: [LLMToolSpec], config: LLMProviderConfig,
+                             model: String, toolChoiceNone: Bool = false) async
+        -> AsyncThrowingStream<LLMEvent, Error> {
+        if DemoLLM.isActive() {
+            let events = toolChoiceNone
+                ? [LLMEvent.done(stopReason: "end_turn", usage: nil)]
+                : DemoLLM.agentEvents(messages: messages, tools: tools)
+            return AsyncThrowingStream { continuation in
+                events.forEach { continuation.yield($0) }
+                continuation.finish()
+            }
+        }
+        return await LLMClient.shared.stream(messages: messages, tools: tools, config: config, model: model,
+                                             task: activeTask, toolChoiceNone: toolChoiceNone)
+    }
+
     /// Runs one tool call, gating writes behind the confirm card.
     private func execute(_ call: LLMToolCall) async -> LLMToolResult {
+        // Ask AI-only tools that run outside MCPRouter. The Calendar write
+        // builds its card from the resolved event, so it gates itself.
+        if call.name == AskAICalendar.createToolName || call.name == AskAICalendar.availabilityToolName
+            || call.name == AskAIAttachmentText.toolName {
+            guard let store else {
+                return LLMToolResult(callID: call.id, content: "DreaMail is closing.", isError: true)
+            }
+            let accountIds = store.accounts.map(\.id)
+            let calendar = store.calendarPanelIntegration
+            let outcome: (text: String, isError: Bool)
+            switch call.name {
+            case AskAIAttachmentText.toolName:
+                outcome = await attachmentText(argumentsJSON: call.argumentsJSON, store: store)
+            case _ where !CalendarFeatures.isEnabled:
+                outcome = (CalendarFeatures.disabledMessage, true)
+            case AskAICalendar.availabilityToolName:
+                outcome = await calendar.askAIAvailability(argumentsJSON: call.argumentsJSON,
+                                                           accountIds: accountIds)
+            default:
+                outcome = await calendar.askAICreateEvent(
+                    argumentsJSON: call.argumentsJSON, accountIds: accountIds,
+                    preferredAccount: store.selectedThread?.accountId,
+                    threadAddresses: store.selectedThread.map { thread in
+                        // Headers only, as create_draft's off-thread check.
+                        store.messageHeaders(inThread: thread.id).flatMap {
+                            AskAITools.addresses(in: $0.fromHeader) + AskAITools.addresses(in: $0.toHeader)
+                                + AskAITools.addresses(in: $0.ccHeader)
+                        }
+                    }) { content in
+                    await self.askUser(PendingToolConfirmation(
+                        id: UUID(), toolName: call.name, summary: content.summary,
+                        argumentsJSON: call.argumentsJSON, bodyPreview: content.bodyPreview,
+                        requiresExplicitClick: true))
+                }
+            }
+            return LLMToolResult(callID: call.id, content: outcome.text, isError: outcome.isError)
+        }
         var sendFingerprint: String?
         if AskAITools.isWriteTool(call.name) {
             switch await requestConfirmation(for: call) {
@@ -812,11 +873,79 @@ final class AskAIController {
             requiresExplicitClick: fallback.requiresExplicitClick,
             sendFingerprint: fingerprint,
             composeDraftID: composeDraftID)
-        let allowed: Bool = await withCheckedContinuation { continuation in
+        return await askUser(card) ? .allowed(sendFingerprint: fingerprint) : .declined
+    }
+
+    /// Shows the card and parks until the user answers; a cancelled turn
+    /// answers no.
+    private func askUser(_ card: PendingToolConfirmation) async -> Bool {
+        if Task.isCancelled { return false }
+        return await withCheckedContinuation { continuation in
             if Task.isCancelled { continuation.resume(returning: false) }
             else { confirmation = Confirmation(card: card, answer: continuation) }
         }
-        return allowed ? .allowed(sendFingerprint: fingerprint) : .declined
+    }
+
+    /// `get_thread_attachments` (DEC-172): the readable attachments of the
+    /// thread's messages, through the same download as Open and Quick Look,
+    /// within `AskAIAttachmentText`'s caps.
+    private func attachmentText(argumentsJSON: String, store: MailStore) async -> (text: String, isError: Bool) {
+        guard let args = try? AskAITools.decodeArguments(argumentsJSON),
+              case .string(let threadId)? = args["thread_id"], !threadId.isEmpty else {
+            return ("thread_id is required", true)
+        }
+        let rows: [(AttachmentRow, Message)]
+        do {
+            rows = try await AppDatabase.shared.dbPool.read { db in
+                guard let thread = try MailThread.fetchOne(db, key: threadId) else {
+                    throw MCPToolError("Thread not found: \(threadId)")
+                }
+                let messages = TrashedMessages.shown(
+                    try Message.filter(Column("threadId") == threadId).order(Column("date")).fetchAll(db),
+                    threadInTrash: thread.inTrash)
+                let byId = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+                return try AttachmentRow.filter(messages.map(\.id).contains(Column("messageId")))
+                    .fetchAll(db)
+                    .compactMap { row in byId[row.messageId].map { (row, $0) } }
+            }
+        } catch {
+            return (error.localizedDescription, true)
+        }
+        var entries: [AskAIAttachmentText.Entry] = []
+        var read = 0
+        for (row, message) in rows {
+            let kind = AskAIAttachmentText.kind(mimeType: row.mimeType, filename: row.filename)
+            var entry = AskAIAttachmentText.Entry(filename: MessageParser.safeFilename(row.filename),
+                                                  mimeType: row.mimeType)
+            if let reason = AskAIAttachmentText.skipReason(kind: kind, size: row.size, index: read) {
+                entry.skipped = reason
+            } else {
+                read += 1
+                do {
+                    let data = try await store.downloadAttachment(row, message: message)
+                    if data.count > AskAIAttachmentText.maxBytes {
+                        entry.skipped = "larger than \(AskAIAttachmentText.maxBytes / 1_000_000) MB"
+                    } else {
+                        // PDFKit can take a while on a long file: off the main
+                        // actor, and stopped with the turn.
+                        let reading = Task.detached(priority: .userInitiated) {
+                            AskAIAttachmentText.text(from: data, kind: kind)
+                        }
+                        let text = await withTaskCancellationHandler {
+                            await reading.value
+                        } onCancel: {
+                            reading.cancel()
+                        }
+                        entry.text = text
+                        if text == nil { entry.skipped = "no text found (a scan or a locked file)" }
+                    }
+                } catch {
+                    entry.skipped = "could not be downloaded"
+                }
+            }
+            entries.append(entry)
+        }
+        return (AskAIAttachmentText.report(entries), false)
     }
 
     // MARK: - Message assembly
@@ -842,13 +971,14 @@ final class AskAIController {
         "askAI.hostedAck.\(id.uuidString)"
     }
 
-    private func systemMessage(currentThread: MailThread?) -> LLMMessage {
+    private func systemMessage(currentThread: MailThread?, calendarNote: String) -> LLMMessage {
         LLMMessage(role: .system, text: AskAIContext.systemPrompt(
             date: Date(), accountEmails: store?.accounts.map(\.id) ?? [],
             currentThreadID: currentThread?.id,
             currentThreadSubject: currentThread?.subject ?? "",
             currentThreadAccount: currentThread?.accountId ?? "",
-            writingInstructions: AIWritingPreferences.instructions()))
+            writingInstructions: AIWritingPreferences.instructions(),
+            calendarNote: calendarNote))
     }
 
     // MARK: - Thread attachments
