@@ -83,6 +83,13 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         open(app, "t2")
         let remove = element(app, "labelChip.remove.Label_research")
         XCTAssertTrue(remove.appears(timeout: 10))
+        // The pane opens on the newest message: in a pane narrower than CI's
+        // the chips above it are scrolled out of view. Scroll back to them.
+        let overPane = app.readingPanePoint()
+        for _ in 0..<10 where !remove.isHittable {
+            overPane.scroll(byDeltaX: 0, deltaY: 300)
+        }
+        XCTAssertTrue(remove.isHittable, "the chip's x is on screen: \(remove.frame)")
         remove.hover()
         remove.click()
         XCTAssertTrue(UITestWait.until { !self.element(app, "labelChip.search.Label_research").exists },
