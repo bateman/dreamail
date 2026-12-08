@@ -52,6 +52,15 @@ final class AskAICalendarEventUITests: XCTestCase {
         shot.name = "Ask AI event confirm card"
         shot.lifetime = .keepAlways
         add(shot)
+        // The expanded card scrolls above the composer, its buttons below
+        // the body (the user passes the details on the way to them). On a
+        // short window (CI's 768 pt screen) they start below the fold, and
+        // `isHittable` still says yes there: compare with the scroll view.
+        let region = app.scrollViews.containing(.any, identifier: "askAIConfirmCard").firstMatch
+        for _ in 0..<8 where addButton.frame.maxY > region.frame.maxY {
+            region.scroll(byDeltaX: 0, deltaY: -200)
+        }
+        XCTAssertLessThanOrEqual(addButton.frame.maxY, region.frame.maxY, "Add to calendar is scrolled into view")
         addButton.click()
 
         let done = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Added “Budget review” to the calendar Side project", "Added “Budget review” to the calendar Side project")).firstMatch
