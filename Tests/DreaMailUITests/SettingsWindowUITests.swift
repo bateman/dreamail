@@ -121,6 +121,7 @@ final class SettingsWindowUITests: XCTestCase {
     /// and then quit while the Compact sidebar scrolled back up; the queries
     /// after it then failed one by one ("Application … is not running").
     /// This stops the test at the step instead, and points at the reports.
+    /// The cause found: the count's larger font in Compact (`SidebarCount`).
     private func stillRunning(_ app: XCUIApplication, after step: String) -> Bool {
         guard app.state != .runningForeground, app.state != .runningBackground else { return true }
         XCTFail("DreaMail quit (crash, or killed after a hang) after \(step), state \(app.state.rawValue). "
@@ -235,6 +236,15 @@ final class SettingsWindowUITests: XCTestCase {
                       "compact system rows: \(systemBase) → \(pitch(app, systemUpper, systemLower)) pt")
         XCTAssertTrue(waitUntil { labelBase - self.pitch(app, labelUpper, labelLower) >= 4 },
                       "compact label rows: \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
+        // A count is no taller than the small row: labels with one (Work,
+        // Research) and without (Travel, Family) share one pitch. A count in
+        // a larger font made its rows 3-4 pt taller, and on CI's 1x display
+        // AppKit's layout looped until it stopped the app (runs 47884583396,
+        // 47894905436).
+        let travel = "sidebar.label.\(account).Label_travel", family = "sidebar.label.\(account).Label_family"
+        XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - self.pitch(app, travel, family)) <= 1 },
+                      "compact rows with a count: \(pitch(app, labelUpper, labelLower)) pt, "
+                      + "without: \(pitch(app, travel, family)) pt")
         var after = titles.dropLast().map { titleHeight($0, in: app) }
         after.append(addViewHeight(app))
         guard stillRunning(app, after: "reading Add view in Compact") else { return }

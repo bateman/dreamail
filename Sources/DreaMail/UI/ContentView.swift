@@ -2532,26 +2532,21 @@ struct Sidebar: View {
 /// A sidebar row's count, hidden at zero. Without a painted selection it
 /// is exactly the old `.badge(Int)`; on a selection the app paints the
 /// number takes the selection ink (`SidebarBadgeStyle`).
+///
+/// In a Compact sidebar the count keeps the small row's own size, unlike the
+/// title: a larger font in the badge (drawn by AppKit in a constraint-based
+/// view of its own) is taller than the small row, and on a 1x display its
+/// layout never settled once the list scrolled to its end: the app froze,
+/// then AppKit's layout-loop guard (`_postWindowNeedsUpdateConstraints`)
+/// stopped it (CI runs 47884583396, 47894905436; locally at 1x, 3 of 3).
 struct SidebarCount: ViewModifier {
     let count: Int
     let selected: Bool
     let painted: Bool
 
-    @Environment(\.mailRowSizeOverride) private var sizeOverride
-
-    /// The count as `Text` (`badge` takes one); in a Compact sidebar it keeps
-    /// the font of the user's own row size.
-    private var countText: Text {
-        let text = Text("\(count)")
-        guard let size = sizeOverride else { return text }
-        return text.font(.system(size: MailIconMetrics(rowSize: size).pointSize))
-    }
-
     func body(content: Content) -> some View {
         if painted {
-            content.badge(count > 0 ? countText.foregroundStyle(SidebarBadgeStyle(selected: selected)) : nil)
-        } else if sizeOverride != nil {
-            content.badge(count > 0 ? countText : nil)
+            content.badge(count > 0 ? Text("\(count)").foregroundStyle(SidebarBadgeStyle(selected: selected)) : nil)
         } else {
             content.badge(count)
         }
