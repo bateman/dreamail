@@ -7,6 +7,55 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-08
+
+- **Ask AI adds events to Google Calendar.** As Gemini in Gmail: ask for an
+  event and Ask AI proposes it on a card (title, time, time zone, calendar,
+  place, guests); nothing is written until you click "Add to calendar". It
+  can also check when you are busy. Needs the Calendar connection with the
+  events permission; otherwise Ask AI says what is missing.
+- **Ask AI reads attachments.** It can read the text of a conversation's PDF,
+  plain-text and HTML attachments (up to 10 files, 10 MB and 30 pages each),
+  so a time or place that is only in the attached PDF is found. Images and
+  Office files are skipped. The hosted-model notice now says it sends mail
+  and attachment text.
+
+- **Column widths are kept across launches.** The widths of the sidebar and
+  the message list you drag are saved and set again when the app opens; the
+  list used to come back at its minimum width on some screens.
+
+- **Importance markers as in Gmail.** A tag after the star in the list
+  (grey outline: not important, blue: important) toggles Important with a
+  click; the reading pane shows it by the subject and no longer shows an
+  "Important" chip. Settings → Appearance: "Show importance markers" (on) and
+  "Show personal level indicators" (off): › for mail sent to you and others,
+  » for mail sent only to you.
+
+- **Signature images are not attachments.** An image the message body shows
+  through `cid:` (a logo in a signature) is no longer listed as an
+  attachment, in the strip, the "N attachments" header or the list paperclip,
+  as in Gmail. An inline image the body does not use is still listed. Messages
+  already synced lose their paperclip once, at the next launch, without a
+  re-fetch.
+
+- **Create event adds guests only to your own messages.** From a message
+  you sent (from the account or one of its aliases), the guests are its To
+  and Cc recipients; from a message you received there are none. The event
+  editor has a small X, "Remove all guests", next to the guest list.
+
+- **The account rail's selection ring no longer shrinks the photo.** Each
+  circle has a fixed outer band (42 pt, the rail is 2 pt wider): the photo
+  keeps its diameter and nothing moves when an account is selected; only the
+  ring gets thicker.
+
+- **Compact sidebar no longer freezes.** The unread count keeps the small
+  row's size in a Compact sidebar: in a larger font it made its rows taller,
+  and on a non-Retina display scrolling to the end of the sidebar froze the
+  app until macOS closed it.
+- **The search panel spans the search field.** The results and suggestions
+  panel under the field reaches at least the field's right end, as in Gmail:
+  in the default 1200-pt window it stopped 17 pt short.
+
 ## [0.8.2] - 2026-12-07
 
 - **More room to write.** In the compose window Polish now sits on the same
