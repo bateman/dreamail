@@ -457,6 +457,9 @@ struct ContentView: View {
     /// glass circle of its own: at rest the system toggle shows only its
     /// symbol on the title bar's band (TopBandSeamUITests failed on a painted
     /// circle). A default toolbar button with a `Label` came out 47 pt wide.
+    /// macOS 27.2 no longer adds those 4 pt (the button came out 36 pt wide,
+    /// the system toggle beside it 44; CI's 27.0.1 still adds them), so
+    /// there the label carries them itself. 27.1 not measured.
     private var sidebarToggleButton: some View {
         let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
         return Button {
@@ -465,6 +468,7 @@ struct ContentView: View {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 17, weight: .regular))
                 .frame(width: 36, height: 36)
+                .padding(.horizontal, Self.sidebarToggleInset)
                 .padding(.vertical, 8)
                 .contentShape(Rectangle())
         }
@@ -472,6 +476,11 @@ struct ContentView: View {
         .accessibilityIdentifier("sidebarToggle")
         .accessibilityLabel(label)
         .help(label, shortcut: .sidebar)
+    }
+
+    private static var sidebarToggleInset: CGFloat {
+        if #available(macOS 27.2, *) { return 4 }
+        return 0
     }
 
     /// The window's pane toggle and focus button. With a reading pane

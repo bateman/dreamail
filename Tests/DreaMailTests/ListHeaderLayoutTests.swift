@@ -24,6 +24,17 @@ final class ListHeaderFieldWidthTests: XCTestCase {
         XCTAssertFalse(w.hidden)
     }
 
+    /// Buttons after the field take their room off it: the minimum window,
+    /// sidebar open, AI and Calendar on (field at 698, column end 1122).
+    func testTrailingReserveShrinksTheField() {
+        let w = L.fieldWidths(fieldMinX: 698, columnMinX: 422, columnMaxX: 1_122,
+                              trailingReserve: 88 + 104)
+        XCTAssertEqual(w.ideal, 1_122 - 698 - L.columnTrailingInset - 192)
+        XCTAssertEqual(w.min, L.fieldMinWidth)
+        XCTAssertEqual(L.fieldWidths(fieldMinX: 698, columnMinX: 422, columnMaxX: 1_122).ideal,
+                       L.fieldIdealWidth)
+    }
+
     /// Narrow column: the field shrinks so its right edge stays left of the
     /// column's edge by the inset, and never grows past it.
     func testNarrowColumnShrinksTheFieldInsideTheColumn() {

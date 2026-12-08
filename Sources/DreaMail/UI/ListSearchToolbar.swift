@@ -49,8 +49,13 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     @State private var columnMaxX: CGFloat?
 
     func body(content: Content) -> some View {
+        // With the list only, the column reaches the window's trailing end,
+        // under the title bar's buttons.
+        let reserve = trailingButtons == nil ? 0
+            : ListHeaderLayout.paneButtonsWidth + CalendarTitlebarButton.width
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
-                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn)
+                                                  columnMaxX: columnMaxX, fillsColumn: fillsColumn,
+                                                  trailingReserve: reserve)
         content
             .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
                 .accessibilityHidden(true))

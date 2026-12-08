@@ -14,6 +14,9 @@ enum ListHeaderLayout {
     static let fieldFillMaxWidth: CGFloat = 720
     /// Room kept between the field and the list column's right edge.
     static let columnTrailingInset: CGFloat = 8
+    /// With the list only, the pane toggle and the focus button share the
+    /// row after the field (CI: 40 + 41 pt), with the toolbar's gaps.
+    static let paneButtonsWidth: CGFloat = 88
 
     struct FieldWidths: Equatable {
         var min: CGFloat
@@ -51,17 +54,24 @@ enum ListHeaderLayout {
     /// `fillsColumn` (three panes): ideal and maximum are the whole room, up
     /// to `fieldFillMaxWidth`, so the field reaches the column's end and
     /// widens and narrows with it.
+    ///
+    /// `trailingReserve`: what else takes the row right of the field, inside
+    /// the column (the pane buttons, the title bar's Ask AI and Calendar
+    /// buttons). Not taken off, the toolbar kept the field at its ideal
+    /// width and moved the pane buttons into its overflow menu at the
+    /// window's minimum size with AI and Calendar on.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
-                            columnMaxX: CGFloat?, fillsColumn: Bool = false) -> FieldWidths {
+                            columnMaxX: CGFloat?, fillsColumn: Bool = false,
+                            trailingReserve: CGFloat = 0) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
             return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
                                max: fieldMaxWidth, hidden: false)
         }
         let room: CGFloat
         if let fieldMinX, fieldMinX >= columnMinX, fieldMinX <= columnMinX + maxLead {
-            room = columnMaxX - fieldMinX - columnTrailingInset
+            room = columnMaxX - fieldMinX - columnTrailingInset - trailingReserve
         } else {
-            room = columnMaxX - columnMinX - maxLead - columnTrailingInset
+            room = columnMaxX - columnMinX - maxLead - columnTrailingInset - trailingReserve
         }
         // Hidden takes no width at all: the box's own content is wider than
         // a few points (CI: 33 pt at 20 pt of room, across the divider).
