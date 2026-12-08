@@ -1,0 +1,51 @@
+import XCTest
+
+/// Ask AI's `create_calendar_event` (DEC-171): the model proposes, the user
+/// sees the event on the confirm card and adds it. Needs both switches
+/// (CI's Calendar job turns AI on too). The UI-test build's fake model
+/// proposes "Budget review" tomorrow 10:00–11:00 in Room 2 on the demo's
+/// "Side project" calendar; the demo's fake transport keeps the write in
+/// memory, never the network.
+final class AskAICalendarEventUITests: XCTestCase {
+    func testEventIsAddedOnlyAfterTheUserConfirms() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-NSQuitAlwaysKeepsWindows", "NO"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        app.typeKey("m", modifierFlags: [.command, .option])
+        let input = app.descendants(matching: .any).matching(identifier: "askAIInput").firstMatch
+        XCTAssertTrue(input.appears(timeout: 5), "Ask AI opens")
+        input.click()
+        input.typeText("Add an event for the budget review\r")
+
+        let card = app.descendants(matching: .any).matching(identifier: "askAIConfirmCard").firstMatch
+        XCTAssertTrue(card.appears(timeout: 10), "the event waits on the confirm card")
+        let summary = card.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ AND value CONTAINS %@", "“Budget review”", "the calendar Side project")).firstMatch
+        XCTAssertTrue(summary.exists, "the card names the event and its calendar")
+        let addButton = card.buttons["Add to calendar"]
+        XCTAssertTrue(addButton.exists)
+        XCTAssertFalse(addButton.isEnabled, "the details are reviewed first")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Added “Budget review”", "Added “Budget review”"))
+            .firstMatch.exists, "nothing written before the click")
+        card.buttons["Show full details"].click()
+        XCTAssertTrue(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Location: Room 2", "Location: Room 2"))
+            .firstMatch.exists)
+        XCTAssertTrue(UITestWait.until(5) { addButton.isEnabled })
+        let shot = XCTAttachment(screenshot: card.screenshot())
+        shot.name = "Ask AI event confirm card"
+        shot.lifetime = .keepAlways
+        add(shot)
+        addButton.click()
+
+        let done = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Added “Budget review” to the calendar Side project", "Added “Budget review” to the calendar Side project")).firstMatch
+        XCTAssertTrue(done.appears(timeout: 10), "the tool result says the event was added")
+        XCTAssertFalse(card.exists, "the card is gone")
+    }
+}

@@ -613,6 +613,7 @@ struct AskAIPanelView: View {
     private func confirmCard(_ pending: AskAIController.PendingToolConfirmation) -> some View {
         let isSend = pending.toolName == AskAITools.sendDraftToolName
         let isCreate = pending.toolName == "create_draft"
+        let isEvent = pending.toolName == AskAICalendar.createToolName
         let expanded = expandedDraftIDs.contains(pending.id)
         let body = pending.bodyPreview
         // Require an explicit expansion for every non-empty draft. This is a
@@ -633,7 +634,7 @@ struct AskAIPanelView: View {
             if let body, !body.isEmpty {
                 let lineCount = AskAITools.confirmPreviewLineCount(body)
                 let preview = AskAITools.confirmPreviewText(body)
-                Text("Draft body · \(body.unicodeScalars.count) characters · \(lineCount) lines")
+                Text("\(isEvent ? "Event details" : "Draft body") · \(body.unicodeScalars.count) characters · \(lineCount) lines")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 if expanded {
@@ -653,11 +654,11 @@ struct AskAIPanelView: View {
                                 in: RoundedRectangle(cornerRadius: PMRadius.sm))
                 }
                 if bodyNeedsReview && !expanded {
-                    Button("Show full draft") {
+                    Button(isEvent ? "Show full details" : "Show full draft") {
                         expandedDraftIDs.insert(pending.id)
                     }
                     .buttonStyle(.borderless)
-                    Text("Show full draft before confirming.")
+                    Text(isEvent ? "Show full details before confirming." : "Show full draft before confirming.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }
@@ -669,7 +670,7 @@ struct AskAIPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
-                Button(isSend ? "Send" : (isCreate ? "Create draft" : "Allow")) {
+                Button(isSend ? "Send" : (isCreate ? "Create draft" : (isEvent ? "Add to calendar" : "Allow"))) {
                     controller.confirmPendingTool(id: pending.id, allow: true)
                 }
                 .buttonStyle(.borderedProminent)
@@ -694,6 +695,8 @@ struct AskAIPanelView: View {
         .background(Color.mailContent,
                     in: RoundedRectangle(cornerRadius: PMRadius.outer(
                         inner: PMRadius.sm, padding: 12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("askAIConfirmCard")
     }
 
     private func draftPreviewText(_ text: String) -> some View {
@@ -716,6 +719,7 @@ struct AskAIPanelView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Ask AI…", text: $input, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .accessibilityIdentifier("askAIInput")
                     .lineLimit(1...6)
                     .focused($inputFocused)
                     .onSubmit(submit)
@@ -768,7 +772,7 @@ struct AskAIPanelView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "lock.slash")
                 .foregroundStyle(.secondary)
-            Text("This chat sends mail text to \(providerConfig?.label ?? "the provider").")
+            Text("This chat sends mail and attachment text to \(providerConfig?.label ?? "the provider").")
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
