@@ -73,12 +73,18 @@ extension XCUIApplication {
 }
 
 extension XCUIApplication {
-    /// A point half way down the window at screen x `x`: a wheel scroll
-    /// there reaches the pane under it, where an element scrolled out of
-    /// view has no hit point to scroll at.
-    func windowPoint(atX x: CGFloat) -> XCUICoordinate {
+    /// A point half way down the reading pane: between the rightmost
+    /// divider and the window's right edge (the pane fills that span in
+    /// both the three-pane and the compact layout). A wheel scroll there
+    /// reaches the pane; an element scrolled out of view has a zero frame
+    /// and no hit point, so it cannot place the scroll itself.
+    func readingPanePoint() -> XCUICoordinate {
         let window = windows.firstMatch
+        let left = window.splitters.allElementsBoundByIndex
+            .filter { $0.exists && $0.frame.width < 20 }
+            .map(\.frame.maxX).max() ?? window.frame.minX
         return window.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: x - window.frame.minX, dy: window.frame.height / 2))
+            CGVector(dx: (left + window.frame.maxX) / 2 - window.frame.minX,
+                     dy: window.frame.height / 2))
     }
 }

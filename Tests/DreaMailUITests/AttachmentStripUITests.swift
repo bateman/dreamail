@@ -71,8 +71,8 @@ final class AttachmentStripUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { tiles(app).count == fileCount },
                       "[\(when)] \(fileCount) tiles, found \(tiles(app).count)")
         // A tile below the window's edge has no hit point: scroll the pane,
-        // at the tiles' column, not the tile.
-        let overPane = app.windowPoint(atX: header.frame.midX)
+        // not the tile.
+        let overPane = app.readingPanePoint()
         for (index, tile) in tiles(app).enumerated() {
             var tries = 0
             while !tile.isHittable, tries < 10 {

@@ -85,7 +85,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         XCTAssertTrue(remove.appears(timeout: 10))
         // The pane opens on the newest message: in a pane narrower than CI's
         // the chips above it are scrolled out of view. Scroll back to them.
-        let overPane = app.windowPoint(atX: remove.frame.midX)
+        let overPane = app.readingPanePoint()
         for _ in 0..<10 where !remove.isHittable {
             overPane.scroll(byDeltaX: 0, deltaY: 300)
         }
