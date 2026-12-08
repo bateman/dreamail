@@ -610,6 +610,37 @@ final class MessageParsingTests: XCTestCase {
         XCTAssertTrue(html.contains("Mailpiece Image"))
     }
 
+    /// Gmail lists only real attachments: a signature logo the HTML shows
+    /// through `cid:` is not one; an inline image the HTML never references is.
+    func testInlineImageReferencedByHTMLIsNotListedAsAttachment() throws {
+        func json(extra: String) -> String {
+            let html = b64url(#"<p>Hi</p><img src="cid:logo@sig">"#)
+            return """
+            {"id": "m-sig", "threadId": "t-sig", "internalDate": "1751500000000",
+             "payload": {"mimeType": "multipart/related", "headers": [],
+              "parts": [
+               {"mimeType": "text/html", "body": {"data": "\(html)"}},
+               {"mimeType": "image/png", "filename": "logo.png",
+                "headers": [{"name": "Content-ID", "value": "<logo@sig>"}],
+                "body": {"attachmentId": "att-logo", "size": 10}}\(extra)
+              ]}}
+            """
+        }
+        let (only, rows) = MessageParser.parse(try decodeGMessage(json(extra: "")), accountId: "a")
+        XCTAssertEqual(rows.count, 1, "the row stays: the body needs its bytes")
+        XCTAssertFalse(only.hasAttachment)
+        XCTAssertTrue(CIDImageInliner.listed(rows, html: only.bodyHTML).isEmpty)
+
+        let extra = """
+        , {"mimeType": "image/png", "filename": "photo.png",
+           "headers": [{"name": "Content-ID", "value": "<photo@x>"}],
+           "body": {"attachmentId": "att-photo", "size": 10}}
+        """
+        let (both, rows2) = MessageParser.parse(try decodeGMessage(json(extra: extra)), accountId: "a")
+        XCTAssertTrue(both.hasAttachment)
+        XCTAssertEqual(CIDImageInliner.listed(rows2, html: both.bodyHTML).map(\.filename), ["photo.png"])
+    }
+
     func testParseInlineImageDataOnlyIsInlinedAtParseTime() throws {
         let png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         let pngB64 = Data(png).base64URLEncoded()
