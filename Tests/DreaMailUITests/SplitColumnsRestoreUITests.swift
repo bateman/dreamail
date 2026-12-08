@@ -4,11 +4,15 @@ import XCTest
 /// a relaunch. The first launch clears the saved widths
 /// (`UITestLaunchDefaults`); the relaunch asks to keep them.
 final class SplitColumnsRestoreUITests: XCTestCase {
-    private func launch(keepDefaults: Bool = false) -> XCUIApplication {
+    private func launch(keepDefaults: Bool = false, dropAppKitFrames: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         if keepDefaults { app.launchEnvironment["DREAMAIL_UI_TEST_KEEP_DEFAULTS"] = "1" }
+        // An empty value hides AppKit's saved subview frames for this launch.
+        if dropAppKitFrames {
+            app.launchArguments += ["-NSSplitView Subview Frames main-AppWindow-1, SidebarNavigationSplitView", "()"]
+        }
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The three-pane threshold is lowered for the 1024 pt CI screen.
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
@@ -42,7 +46,18 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         return last
     }
 
+    /// AppKit's own autosave of the split view's frames brought the list back
+    /// only sometimes (CI run 48045283454: 500 pt saved, 420 pt back): the app
+    /// keeps the widths itself, so they survive without it too.
+    func testDraggedColumnWidthsSurviveARelaunchWithoutAppKitsFrames() {
+        dragAndRelaunch(dropAppKitFrames: true)
+    }
+
     func testDraggedColumnWidthsSurviveARelaunch() {
+        dragAndRelaunch(dropAppKitFrames: false)
+    }
+
+    private func dragAndRelaunch(dropAppKitFrames: Bool) {
         continueAfterFailure = false
         let first = launch()
         addTeardownBlock { first.terminate() }
@@ -56,9 +71,15 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         let initial = settled(window)
         XCTAssertEqual(initial.count, 2, "the two dividers")
 
+        // A drag the system delivers late moves nothing (the known divider
+        // input lag): one more try, as the drag itself is not what is tested.
         func drag(_ index: Int, by dx: CGFloat) {
-            let c = dividers(window)[index].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            c.drag(to: c.withOffset(CGVector(dx: dx, dy: 0)))
+            let before = settled(window)
+            for _ in 0..<2 {
+                let c = dividers(window)[index].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                c.drag(to: c.withOffset(CGVector(dx: dx, dy: 0)))
+                if abs(settled(window)[index] - before[index]) >= 5 { return }
+            }
         }
         drag(1, by: -30)
         _ = settled(window)
@@ -71,7 +92,7 @@ final class SplitColumnsRestoreUITests: XCTestCase {
         let frame = window.frame
         first.terminate()
 
-        let second = launch(keepDefaults: true)
+        let second = launch(keepDefaults: true, dropAppKitFrames: dropAppKitFrames)
         addTeardownBlock { second.terminate() }
         let reopened = second.windows.firstMatch
         XCTAssertTrue(reopened.appears(timeout: 10))

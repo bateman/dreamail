@@ -9,8 +9,17 @@ import AppKit
 /// Acts only on a mouse drag of a divider: a collapse, a pane shown or
 /// hidden, or a window move also post a resize with a divider index, without
 /// a left-mouse event; a window resize or a layout pass posts none.
+///
+/// It also keeps the sidebar and list widths the user dragged, in the app's
+/// own defaults, and sets them again when the split view appears: AppKit's
+/// own autosave of the subview frames did not bring the list back on CI
+/// (run 48045283454: saved 500 pt, back at the list's 420 pt minimum).
 struct SplitDividerHolder: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { HolderView() }
+    /// True while something else owns divider 1 (the Calendar panel has
+    /// pushed the list): the saved widths are not applied then.
+    var isDivider1Pushed: @MainActor () -> Bool = { false }
+
+    func makeNSView(context: Context) -> NSView { HolderView(isDivider1Pushed: isDivider1Pushed) }
     func updateNSView(_ view: NSView, context: Context) {}
 
     /// The three-column split view a view of the list column sits in: its
@@ -25,7 +34,21 @@ struct SplitDividerHolder: NSViewRepresentable {
         return nil
     }
 
+    /// The widths the user dragged: the sidebar's, and the list's between
+    /// its two dividers. UserDefaults keys of the app's own domain.
+    static let sidebarWidthKey = "splitSidebarWidth"
+    static let listWidthKey = "splitListWidth"
+
     private final class HolderView: NSView {
+        private let isDivider1Pushed: @MainActor () -> Bool
+
+        init(isDivider1Pushed: @escaping @MainActor () -> Bool) {
+            self.isDivider1Pushed = isDivider1Pushed
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { return nil }
+
         private var observer: NSObjectProtocol?
         private weak var controller: NSSplitViewController?
         /// The holding priorities before the drag, and the column held; non-nil
@@ -84,6 +107,15 @@ struct SplitDividerHolder: NSViewRepresentable {
             measureInputLag(window == nil ? nil : splitView())
             #endif
             guard window != nil, let split = splitView() else { return }
+            // The layout settles over a few passes at launch: set the saved
+            // widths once it has, again a little later if it moved them.
+            for delay in [0.0, 0.3, 0.9] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak split] in
+                    MainActor.assumeIsolated {
+                        if let self, let split { self.applySavedWidths(to: split) }
+                    }
+                }
+            }
             observer = NotificationCenter.default.addObserver(
                 forName: NSSplitView.willResizeSubviewsNotification, object: split, queue: .main
             ) { [weak self, weak split] notification in
@@ -91,6 +123,39 @@ struct SplitDividerHolder: NSViewRepresentable {
                     guard let self, let split else { return }
                     self.hold(split, notification)
                 }
+            }
+        }
+
+        /// Sidebar width and list width (between the dividers), or nil when
+        /// the split is collapsed or not the three columns.
+        private func widths(of split: NSSplitView) -> (sidebar: CGFloat, list: CGFloat)? {
+            let views = split.arrangedSubviews
+            guard views.count == 3, !split.isSubviewCollapsed(views[0]), !views[0].isHidden,
+                  !split.isSubviewCollapsed(views[1]), !views[1].isHidden else { return nil }
+            let sidebar = views[0].frame.maxX
+            return (sidebar, views[1].frame.maxX - sidebar - split.dividerThickness)
+        }
+
+        private func saveWidths(of split: NSSplitView) {
+            guard let current = widths(of: split) else { return }
+            UserDefaults.standard.set(Double(current.sidebar), forKey: SplitDividerHolder.sidebarWidthKey)
+            UserDefaults.standard.set(Double(current.list), forKey: SplitDividerHolder.listWidthKey)
+        }
+
+        /// Sets divider 0, then divider 1, to the saved widths (the split
+        /// view keeps them within each column's limits). Not during a drag
+        /// of ours, nor while the Calendar panel has pushed the list.
+        private func applySavedWidths(to split: NSSplitView) {
+            let defaults = UserDefaults.standard
+            guard saved == nil, window != nil, !isDivider1Pushed(),
+                  let sidebar = defaults.object(forKey: SplitDividerHolder.sidebarWidthKey) as? Double,
+                  let list = defaults.object(forKey: SplitDividerHolder.listWidthKey) as? Double,
+                  let current = widths(of: split) else { return }
+            if abs(current.sidebar - sidebar) >= 1 {
+                split.setPosition(CGFloat(sidebar), ofDividerAt: 0)
+            }
+            if let now = widths(of: split), abs(now.list - list) >= 1 {
+                split.setPosition(now.sidebar + split.dividerThickness + CGFloat(list), ofDividerAt: 1)
             }
         }
 
@@ -125,8 +190,11 @@ struct SplitDividerHolder: NSViewRepresentable {
             // The drag ends without a notification of its own: put the
             // priorities back shortly after the last drag step.
             restoreWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated { self?.restore() }
+            let work = DispatchWorkItem { [weak self, weak split] in
+                MainActor.assumeIsolated {
+                    self?.restore()
+                    if let split { self?.saveWidths(of: split) }
+                }
             }
             restoreWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
