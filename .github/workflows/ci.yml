@@ -364,7 +364,7 @@ jobs:
         # the restored DerivedData (which holds main's unit-test results).
         run: |
           set -o pipefail
-          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # ui-watchdog.sh: at the first launch failure or test timeout it saves
           # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
           # stops the tests at once instead of after 30+ minutes.
           bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
@@ -524,7 +524,7 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
-          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # ui-watchdog.sh: at the first launch failure or test timeout it saves
           # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
           # stops the tests at once instead of after 30+ minutes.
           bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &
@@ -620,7 +620,7 @@ jobs:
         timeout-minutes: 33
         run: |
           set -o pipefail
-          # ui-watchdog.sh: at the first "does not have a process ID" it saves
+          # ui-watchdog.sh: at the first launch failure or test timeout it saves
           # WindowServer diagnostics and, on the runner's GPU-driver deadlock,
           # stops the tests at once instead of after 30+ minutes.
           bash .github/scripts/ui-watchdog.sh "$RUNNER_TEMP/ui-tests.log" "$RUNNER_TEMP/ui-failure/WindowServer" &

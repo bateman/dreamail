@@ -8,8 +8,20 @@ final class SearchSuggestionsAccountScopeUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// ⌘A: the query is `text` alone even when the field kept the last one
+    /// and its focus. CI run 48045283454: the Esc before an account switch
+    /// took 5.1 s to synthesize and never reached the app, so the next `/`
+    /// was typed into the still-focused field ("priya/priya", no contact).
+    /// The field focuses asynchronously: ⌘A waits for it, or it would go to the list.
     private func search(_ app: XCUIApplication, _ text: String) {
         app.typeKey("/", modifierFlags: [])
+        let field = element(app, "listSearchBox").textFields.firstMatch
+        let deadline = Date().addingTimeInterval(5)
+        while !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false, "/ focuses the search field")
+        app.typeKey("a", modifierFlags: .command)
         app.typeText(text)
     }
 
