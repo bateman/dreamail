@@ -1078,11 +1078,23 @@ class UIWatchdogTests(TempFiles):
     def test_no_host_delete_is_not(self):
         self.assertNotEqual(self.check(self.MAIN_STUCK), 0)
 
-    def trigger(self, text: str) -> int:
+    TIMEOUT = ("Test Case '-[DreaMailUITests.A b]' exceeded execution time allowance "
+               "of 3 minutes.\n")
+
+    def trigger(self, text: str, checked: int | None = None) -> int:
         log = Path(self._dir.name) / "ui-tests.log"
         log.write_text(text)
-        return subprocess.run(["bash", str(HERE / "ui-watchdog.sh"), "--trigger", str(log)],
+        extra = [] if checked is None else [str(checked)]
+        return subprocess.run(["bash", str(HERE / "ui-watchdog.sh"), "--trigger", str(log), *extra],
                               capture_output=True).returncode
+
+    def test_a_checked_timeout_does_not_start_another_check(self):
+        # A healthy dump after the first timeout: the watchdog waits on.
+        self.assertNotEqual(self.trigger(self.TIMEOUT, checked=1), 0)
+
+    def test_a_later_timeout_starts_a_new_check(self):
+        self.assertEqual(self.trigger(self.TIMEOUT + "Test Case '-[A b]' passed.\n"
+                                      + self.TIMEOUT, checked=1), 0)
 
     def test_launch_failure_starts_the_check(self):
         self.assertEqual(self.trigger(
