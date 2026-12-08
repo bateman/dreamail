@@ -354,9 +354,12 @@ final class CalendarPanelUITests: XCTestCase {
             .withOffset(CGVector(dx: -1, dy: 0))
         // Shrink the conversation beside the panel (minimum 20 pt) to nothing:
         // its width depends on the screen (CI 1024 pt: 36 pt; a 1200-pt
-        // window: 177 pt, where a fixed 120-pt drag left it pushed).
+        // window: 177 pt, where a fixed 120-pt drag left it pushed). At least
+        // 120 pt: on CI the window fills the screen and an edge drag of 50
+        // or 57 pt left it unresized (SplitDividerUITests' "before" frame,
+        // train 43), while 120 and 150 pt shrank it.
         let conversation = open.pane - panel(app).frame.width
-        drag(edge, by: -(conversation + 20))
+        drag(edge, by: -max(120, conversation + 20))
         XCTAssertTrue(UITestWait.until(3) { self.placement(app) == "overlay" },
                       "the shrink did not turn the panel into an overlay: \(placement(app))")
         guard let shrunk = columns(app, "shrunk") else { return }
