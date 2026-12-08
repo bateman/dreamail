@@ -41,7 +41,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
-UPSTREAM = "https://github.com/bateman/dreamail-openpgp"
+UPSTREAM = "https://github.com/dreamail-app/dreamail-openpgp"
 ASSET = "DreaMailRPGP.xcframework.zip"
 PROJECT = REPO / "project.yml"
 DEPENDENCIES = REPO / "docs" / "DEPENDENCIES.md"
