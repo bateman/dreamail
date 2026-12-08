@@ -74,6 +74,8 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// (v72): the list shows a padlock and "Encrypted message" in place of
     /// the snippet. Never a signature verdict.
     var isEncrypted: Bool = false
+    /// `PersonalLevel` raw value of the newest inbound message (v100).
+    var personalLevel: Int = 0
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
@@ -3289,6 +3291,36 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v99") { db in
             try ContactPhotoStore.migrate(db)
             try db.alter(table: "message") { t in t.add(column: "senderAuthDomain", .text) }
+        }
+        // v100: the thread's personal level indicator (› / »), filled in for
+        // the stored threads from their newest inbound message.
+        m.registerMigration("v100") { db in
+            try db.alter(table: "thread") { t in
+                t.add(column: "personalLevel", .integer).notNull().defaults(to: 0)
+            }
+            var lastThread = ""
+            let rows = try Row.fetchCursor(db, sql:
+                "SELECT threadId, accountId, toHeader, ccHeader, fromHeader, labelIds, listUnsubscribe FROM message ORDER BY threadId, date DESC")
+            while let r = try rows.next() {
+                let threadId: String = r["threadId"]
+                guard threadId != lastThread else { continue }
+                let account: String = r["accountId"]
+                let labels = Set((r["labelIds"] as String).split(whereSeparator: \.isWhitespace).map(String.init))
+                // shortcut: an individually trashed message is skipped as in derive; a thread
+                // trashed whole (derive keeps its messages) gets level 0 until it is derived again.
+                if labels.contains("TRASH") { continue }
+                let from = MessageParser.emailAddress(r["fromHeader"] as String).lowercased()
+                // Same rule as `SyncEngine.isOwnOutbound`.
+                if labels.contains("DRAFT") || (labels.contains("SENT") && !labels.contains("INBOX"))
+                    || (from == account.lowercased() && !labels.contains("INBOX")) { continue }
+                lastThread = threadId
+                let level = PersonalLevel.of(to: r["toHeader"], cc: r["ccHeader"],
+                                             listUnsubscribe: r["listUnsubscribe"], own: account)
+                if level != .none {
+                    try db.execute(sql: "UPDATE thread SET personalLevel = ? WHERE id = ?",
+                                   arguments: [level.rawValue, threadId])
+                }
+            }
         }
         return m
     }

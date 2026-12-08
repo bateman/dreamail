@@ -855,4 +855,59 @@ final class DatabaseMigrationTests: XCTestCase {
                                  "message_fts_vocab must reflect new FTS terms")
         }
     }
+
+    /// v100 adds thread.personalLevel and computes it for the stored threads
+    /// from their newest inbound message; no other column changes.
+    func testUpgradeToV100BackfillsPersonalLevel() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v99")
+        let me = "ron@x.com"
+        try q.write { db in
+            try db.execute(sql: "INSERT INTO account (id, displayName, senderName) VALUES (?, 'P', '')",
+                           arguments: [me])
+            func message(_ id: String, thread: String, to: String, cc: String = "", labels: String,
+                         unsub: String? = nil, day: Int) throws {
+                try db.execute(sql: """
+                    INSERT INTO message (id, accountId, gmailId, threadId, fromHeader, toHeader,
+                        ccHeader, bccHeader, subject, date, snippet, bodyText, messageIdHeader,
+                        referencesHeader, labelIds, isUnread, hasAttachment, listUnsubscribe)
+                    VALUES (?, ?, ?, ?, 'jane@y.com', ?, ?, '', 'S', ?, '', '', '<i@m>', '', ?, 0, 0, ?)
+                    """, arguments: ["\(me):\(id)", me, id, "\(me):\(thread)", to, cc,
+                                     String(format: "2026-01-%02d 00:00:00", day), labels, unsub])
+            }
+            func thread(_ t: String) throws {
+                try db.execute(sql: """
+                    INSERT INTO thread (id, accountId, gmailThreadId, subject, snippet, fromDisplay,
+                        lastDate, isUnread, isStarred, inInbox, inTrash, labelIds, participants,
+                        messageCount, hasAttachment)
+                    VALUES (?, ?, ?, 'S', '', 'Jane', '2026-01-05 00:00:00', 0, 0, 1, 0, 'INBOX', 'Jane', 1, 0)
+                    """, arguments: ["\(me):\(t)", me, t])
+            }
+            for t in ["only", "group", "list", "mine", "out"] { try thread(t) }
+            try message("m1", thread: "only", to: me, labels: "INBOX", day: 1)
+            try message("m2", thread: "group", to: "\(me), a@y.com", labels: "INBOX", day: 1)
+            try message("m3", thread: "list", to: me, labels: "INBOX", unsub: "<mailto:u@y.com>", day: 1)
+            // The newest message is the user's own reply: the older inbound one decides.
+            try message("m4", thread: "mine", to: me, labels: "INBOX", day: 1)
+            try message("m5", thread: "mine", to: "jane@y.com", labels: "SENT", day: 2)
+            // Only outbound messages: no inbound one to judge.
+            try message("m6", thread: "out", to: "\(me), a@y.com", labels: "SENT", day: 1)
+        }
+        let before = try q.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, subject, labelIds, lastDate FROM thread ORDER BY id")
+        }
+        try AppDatabase.migrator.migrate(q)
+        try q.read { db in
+            let levels = try Dictionary(uniqueKeysWithValues: Row.fetchAll(
+                db, sql: "SELECT id, personalLevel FROM thread").map { ($0["id"] as String, $0["personalLevel"] as Int) })
+            XCTAssertEqual(levels["\(me):only"], PersonalLevel.onlyYou.rawValue)
+            XCTAssertEqual(levels["\(me):group"], PersonalLevel.group.rawValue)
+            XCTAssertEqual(levels["\(me):list"], PersonalLevel.none.rawValue)
+            XCTAssertEqual(levels["\(me):mine"], PersonalLevel.onlyYou.rawValue)
+            XCTAssertEqual(levels["\(me):out"], PersonalLevel.none.rawValue)
+            let after = try Row.fetchAll(db, sql: "SELECT id, subject, labelIds, lastDate FROM thread ORDER BY id")
+            XCTAssertEqual(after, before, "no other thread column changes")
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM message"), 6)
+        }
+    }
 }
