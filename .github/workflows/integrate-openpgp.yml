@@ -106,7 +106,10 @@ jobs:
       # main (not on another branch, a pull request or a self-hosted
       # runner), from the release tag's commit, which the script checked
       # lies between the old and the new pin. Releases up to v0.2.0 have no
-      # attestation and cannot be integrated this way.
+      # attestation and cannot be integrated this way. Releases up to v0.3.2
+      # were signed as bateman/dreamail-openpgp, before the repository moved
+      # to dreamail-app; only releases newer than the pin are integrated, so
+      # only the new identity is accepted.
       - name: Verify the release's build provenance
         if: steps.integrate.outputs.changed == 'true'
         env:
@@ -114,8 +117,8 @@ jobs:
           BUILT: ${{ steps.integrate.outputs.built }}
         run: |
           gh attestation verify build/openpgp/DreaMailRPGP.xcframework.zip \
-            --repo bateman/dreamail-openpgp \
-            --cert-identity https://github.com/bateman/dreamail-openpgp/.github/workflows/release.yml@refs/heads/main \
+            --repo dreamail-app/dreamail-openpgp \
+            --cert-identity https://github.com/dreamail-app/dreamail-openpgp/.github/workflows/release.yml@refs/heads/main \
             --source-ref refs/heads/main \
             --source-digest "$BUILT" \
             --deny-self-hosted-runners

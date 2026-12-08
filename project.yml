@@ -31,8 +31,8 @@ packages:
   # downloaded zip with another SHA-256. Linked always; called only when the
   # build turns OpenPGP on (the build switch, see PGPFeatures).
   DreaMailRPGP:
-    url: https://github.com/bateman/dreamail-openpgp
-    revision: a74682b38d4da1bf6f492232e1f69a01c5332cb6
+    url: https://github.com/dreamail-app/dreamail-openpgp
+    revision: e008a085782a9d0fbb4b78819c7b14bbbbaaa5c1
 targets:
   DreaMail:
     type: application
