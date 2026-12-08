@@ -109,6 +109,10 @@ struct SplitDividerHolder: NSViewRepresentable {
             guard window != nil, let split = splitView() else { return }
             // The layout settles over a few passes at launch: set the saved
             // widths once it has, again a little later if it moved them.
+            // shortcut: retries because the CI cause is unknown; replace with the first
+            // didResizeSubviews after appear once it's known. The Calendar panel
+            // opening at launch can measure before the first apply, and then its push
+            // is not undone by a later one (skipped while listGave != 0).
             for delay in [0.0, 0.3, 0.9] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak split] in
                     MainActor.assumeIsolated {
@@ -133,29 +137,50 @@ struct SplitDividerHolder: NSViewRepresentable {
             guard views.count == 3, !split.isSubviewCollapsed(views[0]), !views[0].isHidden,
                   !split.isSubviewCollapsed(views[1]), !views[1].isHidden else { return nil }
             let sidebar = views[0].frame.maxX
-            return (sidebar, views[1].frame.maxX - sidebar - split.dividerThickness)
+            return (sidebar, SplitColumns.visibleList(split))
         }
 
         private func saveWidths(of split: NSSplitView) {
             guard let current = widths(of: split) else { return }
             UserDefaults.standard.set(Double(current.sidebar), forKey: SplitDividerHolder.sidebarWidthKey)
-            UserDefaults.standard.set(Double(current.list), forKey: SplitDividerHolder.listWidthKey)
+            // A list the Calendar panel has narrowed is not the user's width.
+            if !isDivider1Pushed() {
+                UserDefaults.standard.set(Double(current.list), forKey: SplitDividerHolder.listWidthKey)
+            }
         }
 
-        /// Sets divider 0, then divider 1, to the saved widths (the split
-        /// view keeps them within each column's limits). Not during a drag
-        /// of ours, nor while the Calendar panel has pushed the list.
-        private func applySavedWidths(to split: NSSplitView) {
+        /// Sets divider 0, then divider 1, to the saved widths, each within the
+        /// range the split view allows (as `SplitColumns.moveListDivider`: a
+        /// position outside it pushed the other divider). Not during a drag
+        /// or while the mouse is down (a window resize), nor while the
+        /// Calendar panel has pushed the list. These moves are ours, not a
+        /// user drag: `settling` keeps `hold` out.
+        private func applySavedWidths(to split: NSSplitView, retry: Bool = true) {
+            guard NSEvent.pressedMouseButtons & 1 == 0 else {
+                if retry {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak split] in
+                        MainActor.assumeIsolated {
+                            if let self, let split { self.applySavedWidths(to: split, retry: false) }
+                        }
+                    }
+                }
+                return
+            }
             let defaults = UserDefaults.standard
             guard saved == nil, window != nil, !isDivider1Pushed(),
                   let sidebar = defaults.object(forKey: SplitDividerHolder.sidebarWidthKey) as? Double,
                   let list = defaults.object(forKey: SplitDividerHolder.listWidthKey) as? Double,
                   let current = widths(of: split) else { return }
-            if abs(current.sidebar - sidebar) >= 1 {
-                split.setPosition(CGFloat(sidebar), ofDividerAt: 0)
+            func move(_ position: CGFloat, _ index: Int) {
+                let clamped = min(max(position, split.minPossiblePositionOfDivider(at: index)),
+                                  split.maxPossiblePositionOfDivider(at: index))
+                settling = true
+                split.setPosition(clamped, ofDividerAt: index)
+                settling = false
             }
+            if abs(current.sidebar - sidebar) >= 1 { move(CGFloat(sidebar), 0) }
             if let now = widths(of: split), abs(now.list - list) >= 1 {
-                split.setPosition(now.sidebar + split.dividerThickness + CGFloat(list), ofDividerAt: 1)
+                move(now.sidebar + split.dividerThickness + CGFloat(list), 1)
             }
         }
 
