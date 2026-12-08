@@ -191,7 +191,7 @@ enum MCPTools {
 
     // MARK: - Schema builders
 
-    private static func objectSchema(
+    static func objectSchema(
         properties: [String: [String: AnyCodableJSON]],
         required: [String]
     ) -> [String: AnyCodableJSON] {
@@ -205,19 +205,19 @@ enum MCPTools {
         return schema
     }
 
-    private static func stringSchema(description: String) -> [String: AnyCodableJSON] {
+    static func stringSchema(description: String) -> [String: AnyCodableJSON] {
         ["type": .string("string"), "description": .string(description)]
     }
 
-    private static func booleanSchema(description: String) -> [String: AnyCodableJSON] {
+    static func booleanSchema(description: String) -> [String: AnyCodableJSON] {
         ["type": .string("boolean"), "description": .string(description)]
     }
 
-    private static func integerSchema(description: String) -> [String: AnyCodableJSON] {
+    static func integerSchema(description: String) -> [String: AnyCodableJSON] {
         ["type": .string("integer"), "description": .string(description)]
     }
 
-    private static func arrayOfStringsSchema(description: String) -> [String: AnyCodableJSON] {
+    static func arrayOfStringsSchema(description: String) -> [String: AnyCodableJSON] {
         [
             "type": .string("array"),
             "description": .string(description),

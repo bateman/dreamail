@@ -43,6 +43,7 @@ enum AskAITools {
         "set_vip_groups",
         "remove_vip",
         sendDraftToolName,
+        AskAICalendar.createToolName,
     ]
 
     /// Read tools. Every offered tool must be in this set or `writeToolNames`
@@ -54,6 +55,8 @@ enum AskAITools {
         "get_thread",
         "list_drafts",
         "list_vips",
+        AskAIAttachmentText.toolName,
+        AskAICalendar.availabilityToolName,
     ]
 
     /// Writes that can put mail on the wire. Return must not confirm these.
@@ -71,12 +74,16 @@ enum AskAITools {
         return !readToolNames.contains(name) && !writeToolNames.contains(name)
     }
 
-    /// MCP catalog + `send_draft`, converted for the LLM wire codecs.
-    static func llmToolSpecs() -> [LLMToolSpec] {
+    /// MCP catalog + the Ask AI-only tools, converted for the LLM wire
+    /// codecs. The Calendar tools only as `calendar` allows (DEC-171).
+    static func llmToolSpecs(calendar: AskAICalendar.Access? = nil) -> [LLMToolSpec] {
         let encoder = JSONEncoder()
         // Stable key order: the specs go into a prompt that gets cached.
         encoder.outputFormatting = [.sortedKeys]
-        return (MCPTools.catalog + [sendDraftTool]).map { definition in
+        var definitions = MCPTools.catalog + [sendDraftTool, AskAIAttachmentText.tool]
+        if calendar?.canCheck == true { definitions.append(AskAICalendar.availabilityTool) }
+        if calendar?.canCreate == true { definitions.append(AskAICalendar.createTool) }
+        return definitions.map { definition in
             // Schemas are literal `AnyCodableJSON` trees, so encoding cannot
             // fail; an empty object would only lose the tool's arguments.
             let json = (try? encoder.encode(definition.inputSchema))
