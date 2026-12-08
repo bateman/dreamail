@@ -10,11 +10,15 @@ silent auto-sort refusing cloud providers.
 > keyboard-driven inbox that runs entirely on their own
 > hardware. Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-![DreaMail inbox](docs/screenshots/inbox.png)
+![DreaMail inbox](docs/screenshots/hero-light.png)
 
 | Read a conversation | Compose without leaving your inbox |
 |---|---|
 | ![DreaMail reading pane](docs/screenshots/reading-pane.png) | ![DreaMail composer](docs/screenshots/compose.png) |
+| **Google Calendar beside your mail** | **Your contacts, one click away** |
+| ![DreaMail Google Calendar panel](docs/screenshots/calendar-panel.png) | ![DreaMail contacts panel](docs/screenshots/contacts-panel.png) |
+| **Google Chat in the same window** | **Dark appearance** |
+| ![DreaMail Google Chat panel](docs/screenshots/chat-panel.png) | ![DreaMail inbox in dark appearance](docs/screenshots/hero-dark.png) |
 
 ## Try DreaMail
 
@@ -247,12 +251,11 @@ from source stays a first-class path.
 
 ### Screenshots
 
-The images in this README come straight from the real app (`make run` or
-`make install`). Before capturing, pick or set up an inbox you're comfortable
-publishing — redact/crop anything sensitive (real names, subjects, addresses)
-before saving. Capture with **⌘⇧4 then Space** to grab the window, and save
-into [`docs/screenshots/`](docs/screenshots/) using the filenames referenced
-above.
+The images in this README show the fictional demo inbox (`make demo`), never a
+real account, in a window of about 1440×900 points on a Retina screen, light
+appearance unless the image is about dark mode. Capture only the app window
+(**⌘⇧4 then Space**) and save into [`docs/screenshots/`](docs/screenshots/)
+using the filenames referenced above.
 
 
 ## Keyboard shortcuts
