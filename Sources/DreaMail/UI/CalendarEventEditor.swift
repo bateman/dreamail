@@ -66,6 +66,8 @@ struct CalendarEventEditor: View {
     @State private var guestInput = ""
     @State private var datePicked: DateField?
     @FocusState private var titleFocused: Bool
+    /// Bumped by "Remove all guests": focus goes back to the guest field.
+    @State private var guestFocus = 0
     /// "Discard unsaved changes?" is up.
     @State private var confirmDiscard = false
     /// "Event time zone" is up (a series).
@@ -549,11 +551,14 @@ struct CalendarEventEditor: View {
                 Button {
                     draft.guests = []
                     guestInput = ""
+                    guestFocus += 1
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .padding(4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 6)
+                .padding(.top, 2)
                 .help("Remove all guests")
                 .accessibilityLabel("Remove all guests")
                 .accessibilityIdentifier("calendarEditorRemoveGuests")
@@ -574,7 +579,8 @@ struct CalendarEventEditor: View {
             placeholder: "Add guests",
             icon: "person.2",
             fieldIdentifier: "calendarEditorGuests",
-            suggestionWidth: width.map { $0 - 70 } ?? Self.panelSuggestionWidth)
+            suggestionWidth: width.map { $0 - 70 } ?? Self.panelSuggestionWidth,
+            focusRequest: guestFocus)
             .disabled(!permissions.editGuests)
             .help("Email addresses: Return, comma or Tab makes each a guest")
     }

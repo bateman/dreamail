@@ -118,15 +118,17 @@ final class CalendarMessageEventTests: XCTestCase {
 
     func testAnEncryptedMessageGivesNoDescription() {
         let armored = "-----BEGIN PGP MESSAGE-----\n\nhQEMA...\n-----END PGP MESSAGE-----"
-        for (m, verdict) in [(message(body: armored), false),
-                             (message(body: "Hello\n" + armored), false),
-                             (message(body: "", pgpMIME: true), false),
-                             (message(body: "Decrypted on screen only", pgpMIME: true), true)] {
+        let me = "You <you@example.com>"
+        for (m, verdict) in [(message(from: me, body: armored), false),
+                             (message(from: me, body: "Hello\n" + armored), false),
+                             (message(from: me, body: "", pgpMIME: true), false),
+                             (message(from: me, body: "Decrypted on screen only", pgpMIME: true), true)] {
             let r = request(m, readingEncrypted: verdict)
             XCTAssertTrue(r.encrypted)
             XCTAssertEqual(r.details, "")
             XCTAssertEqual(r.title, "Planning review", "the subject is not encrypted")
-            XCTAssertEqual(r.guests, [])
+            XCTAssertEqual(r.guests, ["bo@example.com", "carol@example.com", "ann@example.com"],
+                           "sent by me: To and Cc stay guests")
             XCTAssertNil(CalendarEventBody.insert(draft(from: r), displayZone: TimeZone(identifier: "UTC")!,
                                                   requestId: "r")["description"])
         }
