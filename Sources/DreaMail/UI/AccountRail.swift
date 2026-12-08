@@ -111,7 +111,8 @@ struct AccountRail: View {
                 photo: store.accountPhotos[account.id],
                 ring: .init(storedHex: account.labelColor, surface: .rail),
                 decorative: true, unread: unread,
-                emphasized: selected, dimmed: !selected)
+                emphasized: selected, ringInset: CGFloat(AccountRingMetrics.railInset),
+                dimmed: !selected)
                 .overlay(alignment: .bottomTrailing) {
                     if needsReauth {
                         Image(systemName: "exclamationmark.triangle.fill")

@@ -21,9 +21,9 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
     /// Corners and heights: half a point, so a radius of 3 does not pass.
     private static let fine = 0.5
     /// `AccountRailMetrics.width`: the sidebar column starts where the rail ends.
-    private static let railWidth = 64.0
+    private static let railWidth = 66.0
     /// The sidebar column's own inset from the rail: none on macOS 27 (CI:
-    /// the column and its content both start at x 64; macOS 26 had 8 pt).
+    /// the column and its content both start at x 66; macOS 26 had 8 pt).
     private static let systemInset = 0.0
 
     func testBandGeometryIsStableWithTheDefaultAccent() throws {
