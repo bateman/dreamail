@@ -79,8 +79,6 @@ final class AccentColorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
-        // The narrow layout the CI screen gives, whatever the host's screen.
-        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The reading pane hidden: moving the selection in the list only
@@ -234,9 +232,13 @@ final class AccentColorUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH 'threadRow.'"))
         XCTAssertTrue(rows.firstMatch.appears(timeout: 10))
         var seen: [String] = []
-        for attempt in 0..<4 {
+        for attempt in 0..<8 {
             app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
-            if attempt == 0 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+            // ↓ after every Tab: with room the search field is the first stop
+            // (it opens its suggestions, which hide the rows), then the
+            // filter bar; the list comes later. Without room the field is
+            // hidden and the first Tab reaches the list.
+            app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
             RunLoop.current.run(until: Date().addingTimeInterval(0.6))
             for row in rows.allElementsBoundByIndex.prefix(8) {
                 let frame = row.frame
