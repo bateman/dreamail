@@ -42,9 +42,14 @@ final class ToolbarMoreMenuUITests: XCTestCase {
     private func menuFromScreen(below more: CGRect) -> (rows: Int, problems: [String]) {
         let scale = NSScreen.main?.backingScaleFactor ?? 1
         guard let shot = XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              // Right-aligned with the button, from just under its middle.
-              let crop = shot.cropping(to: CGRect(x: (more.maxX - 175) * scale, y: (more.midY + 10) * scale,
-                                                  width: 171 * scale, height: 290 * scale)) else {
+              // Right-aligned with the button, from just under its middle. The
+              // crop starts 10 pt left of where the icons do (the menu is ~190
+              // pt wide): from 175 the icons sat at x = 3, and `MenuInk.problems`
+              // drops marks under 4 pt as the border, so a 1 pt shift in the
+              // button's frame made the icon vanish and the title read as a
+              // glyph (run 48255932409).
+              let crop = shot.cropping(to: CGRect(x: (more.maxX - 185) * scale, y: (more.midY + 10) * scale,
+                                                  width: 181 * scale, height: 290 * scale)) else {
             return (0, ["no screenshot"])
         }
         let rows = MenuInk.rows(crop, scale: scale)
