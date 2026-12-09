@@ -53,7 +53,20 @@ enum MailLayout {
 
     /// First-launch window width. Must fit three panes, since the default
     /// open style is the reading pane (`ThreadOpenStyle.defaultStyle`).
-    static let defaultWindowWidth: CGFloat = 1_200
+    /// UI tests only (`DREAMAIL_UI_TEST=1`) may set it with
+    /// `DREAMAIL_UI_TEST_WINDOW_WIDTH`: the CI screen opens 1024 pt, a bigger
+    /// host 1200, and a test that assumes the narrow layout pins it.
+    static let defaultWindowWidth: CGFloat = resolvedDefaultWindowWidth(
+        environment: ProcessInfo.processInfo.environment)
+
+    static func resolvedDefaultWindowWidth(environment: [String: String]) -> CGFloat {
+        if environment["DREAMAIL_UI_TEST"] == "1",
+           let raw = environment["DREAMAIL_UI_TEST_WINDOW_WIDTH"],
+           let value = Double(raw), value > 0 {
+            return CGFloat(value)
+        }
+        return 1_200
+    }
 
     static func mode(width: CGFloat, readingPaneHidden: Bool,
                      hasSelection: Bool,

@@ -101,6 +101,16 @@ final class MailLayoutTests: XCTestCase {
             environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_THREE_PANE_MIN_WIDTH": "-5"]), 1_080)
     }
 
+    func testDefaultWindowWidthOverrideIsForUITestsOnly() {
+        XCTAssertEqual(MailLayout.resolvedDefaultWindowWidth(environment: [:]), 1_200)
+        XCTAssertEqual(MailLayout.resolvedDefaultWindowWidth(
+            environment: ["DREAMAIL_UI_TEST_WINDOW_WIDTH": "1024"]), 1_200)
+        XCTAssertEqual(MailLayout.resolvedDefaultWindowWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_UI_TEST_WINDOW_WIDTH": "1024"]), 1_024)
+        XCTAssertEqual(MailLayout.resolvedDefaultWindowWidth(
+            environment: ["DREAMAIL_UI_TEST": "1", "DREAMAIL_UI_TEST_WINDOW_WIDTH": "x"]), 1_200)
+    }
+
     func testHiddenPaneOpensConversationsFullWindow() {
         XCTAssertTrue(MailLayout.opensFullWindow(fullWindowThreads: false, readingPaneHidden: true))
         XCTAssertTrue(MailLayout.opensFullWindow(fullWindowThreads: true, readingPaneHidden: false))
