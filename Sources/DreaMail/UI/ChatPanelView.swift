@@ -1119,7 +1119,7 @@ private struct ChatPanelMessageRow: View {
 
 /// Subviews left to right at their own size, onto a new line when the
 /// next one does not fit the proposed width.
-private struct ChipFlow: Layout {
+struct ChipFlow: Layout {
     var spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

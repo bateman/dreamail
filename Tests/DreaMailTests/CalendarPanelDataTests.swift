@@ -691,6 +691,9 @@ final class CalendarPanelDataTests: XCTestCase {
             // Ask AI's create tool (DEC-171) writes through panelCreate,
             // after the user's confirm; it reads no event and logs nothing.
             "Sources/DreaMail/Calendar/CalendarAskAI.swift",
+            // Compose's Help me schedule (DEC-188) reads the shown
+            // calendars' busy times; it writes nothing and logs nothing.
+            "Sources/DreaMail/Calendar/CalendarMeetingTimes.swift",
             "Sources/DreaMail/Calendar/CalendarDayLayout.swift",
             "Sources/DreaMail/Calendar/CalendarStore.swift",
             "Sources/DreaMail/Store/Database.swift",
