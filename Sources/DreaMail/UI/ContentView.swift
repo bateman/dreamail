@@ -1859,6 +1859,11 @@ private extension ContentView {
                    minimized: store.composeMinimized,
                    finishing: store.composeFinishing),
                store.editingView == nil {
+                // A held Esc must not outlive the dialog it dismissed: once a
+                // sheet (label edit, picker...) has closed on the first
+                // keyDown, the repeats would walk this ladder and collapse
+                // the reading pane. Gmail: a held Esc closes one thing only.
+                if event.isARepeat { return nil }
                 // The global monitor also fires for the Settings window. There,
                 // Esc should close Settings and return to the mailbox — not
                 // toggle the main window's reading pane. Drop text-field focus
