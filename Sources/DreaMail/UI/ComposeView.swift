@@ -58,6 +58,17 @@ struct ComposeView: View {
     @State private var confirmPlainText = false
     /// "⋮" → Label: Gmail label ids put on the message once sent.
     @State private var sendLabelIds: [String] = []
+    /// "⋮" → Help me schedule (DEC-188): the card in the body, kept out
+    /// of the editor's text and added to what is saved and sent.
+    @State private var meeting: MeetingProposal?
+    /// The proposal the "Meeting with …" window opens on.
+    @State private var meetingWindowProposal: MeetingProposal?
+    /// The card was clicked: its toolbar is up.
+    @State private var meetingToolbar = false
+    /// While the card is selected (its toolbar up), Delete removes it, as
+    /// Gmail's block; the editor gives up the focus so the key reaches it.
+    @State private var meetingKeyMonitor: Any?
+    @Environment(\.undoManager) private var undoManager
     /// Send + archive was clicked: the conversation is archived once queued.
     @State private var archivesOnSend = false
     @State private var attachmentURLs: [URL] = []
@@ -84,7 +95,7 @@ struct ComposeView: View {
     /// picker is up — the NSTextView behind TextEditor consumes those keys
     /// before SwiftUI's onKeyPress ever sees them.
     @State private var slashKeyMonitor: Any?
-    private enum Accessory { case files, snippets, link, schedule }
+    private enum Accessory { case files, snippets, link, schedule, meeting }
     @State private var accessory: Accessory?
 
     private func presenting(_ item: Accessory) -> Binding<Bool> {
@@ -350,8 +361,8 @@ struct ComposeView: View {
     /// signature at the end of the authored head (text/plain carries it;
     /// the HTML part swaps it for the signature's HTML by `outgoingSignatureStyle`).
     private var outgoingBody: String {
-        guard let rich = shownRichSignature else { return fullBody }
-        return ComposeSignature.assembled(body: fullBody, signature: rich)
+        let body = shownRichSignature.map { ComposeSignature.assembled(body: fullBody, signature: $0) } ?? fullBody
+        return MeetingProposal.inserting(meeting, into: body)
     }
 
     /// The compose signature state as the send path takes it. A rendered
@@ -475,6 +486,7 @@ struct ComposeView: View {
                 != initialBody.trimmingCharacters(in: .whitespacesAndNewlines)
             || !attachmentURLs.isEmpty
             || restoredAttachments.map(\.filename) != prefilledAttachmentNames
+            || meeting != nil
     }
 
     /// Fingerprint of fields that participate in draft persistence.
@@ -1097,6 +1109,7 @@ struct ComposeView: View {
         // Its own view, so this chain stays within the type checker's limit.
         .background(sendPermissionAlertAnchor)
         .background(plainTextAlertAnchor)
+        .background(meetingAnchor)
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
@@ -1552,6 +1565,11 @@ struct ComposeView: View {
                 }
                 .onChange(of: fromEmail) {
                     applyDefaultSignature()
+                    // The card's links name the sender.
+                    if var proposal = meeting {
+                        (proposal.organizerName, proposal.organizerEmail) = meetingOrganizer
+                        meeting = proposal
+                    }
                     scheduleAutosave()
                 }
                 // A rendered signature swapped or removed leaves the text
@@ -1597,6 +1615,10 @@ struct ComposeView: View {
                 .padding(.bottom, 8)
                 .transition(.opacity)
             }
+
+            // Help me schedule's card, where it goes in the message: after
+            // the text, before the signature.
+            if let meeting { meetingCard(meeting).layoutPriority(1) }
 
             // A Gmail signature, once, as it is sent: under the text the user
             // writes and above the quote, where it goes in the message.
@@ -2137,7 +2159,13 @@ struct ComposeView: View {
             Divider()
             Button("Save draft as snippet", action: saveCurrentAsSnippet)
         } label: { Label("Templates", systemImage: "doc.text") }
-        // "Help me schedule" comes here, after a Divider (its own branch).
+        // Calendar alone, not Gemini as in Gmail (DEC-188).
+        if offersHelpMeSchedule {
+            Divider()
+            Button(action: openHelpMeSchedule) {
+                Label("Help me schedule", systemImage: "calendar.badge.clock")
+            }
+        }
     }
 
     /// Gmail's "Send + archive" button, in a reply only, when Settings →
@@ -2270,7 +2298,8 @@ struct ComposeView: View {
     /// some would be lost; off only turns the tools back on.
     private func setPlainTextMode(_ on: Bool) {
         guard on else { plainTextMode = false; return }
-        if Markdown.sentPlainText(body_, emphasis: "") == body_ {
+        // A card has formatting: Gmail's warning first (`convertToPlainText`).
+        if meeting == nil, Markdown.sentPlainText(body_, emphasis: "") == body_ {
             plainTextMode = true
         } else {
             confirmPlainText = true
@@ -2278,6 +2307,8 @@ struct ComposeView: View {
     }
 
     private func convertToPlainText() {
+        // Plain text has no card: its text form, as Gmail's "T".
+        meetingToText()
         let stripped = Markdown.sentPlainText(body_, emphasis: "")
         if formatTarget.replaceText?(stripped, 0) != true { setBody(stripped, caretUTF16: 0) }
         plainTextMode = true
@@ -2289,7 +2320,8 @@ struct ComposeView: View {
             subject: subject, from: fromEmail, to: toTokens.joined(separator: ", "),
             cc: ccTokens.joined(separator: ", "), date: Date())
         let content: MessagePrint.Body = plainTextMode
-            ? .text(Markdown.sentPlainText(body_, emphasis: "")) : .html(Markdown.toHTML(body_))
+            ? .text(Markdown.sentPlainText(body_, emphasis: ""))
+            : .html(Markdown.toHTML(MeetingProposal.inserting(meeting, into: body_)))
         MessagePrinter.print(
             document: MessagePrint.document(header: header, body: content, allowRemoteImages: false),
             allowRemoteImages: false, jobTitle: subject.isEmpty ? "New Message" : subject,
@@ -2391,7 +2423,9 @@ struct ComposeView: View {
             bccTokens = MessageParser.splitAddresses(r.bcc).filter { $0.contains("@") }
             if !bccTokens.isEmpty { showBcc = true }
             subject = r.subject
-            setBody(r.body, caretUTF16: 0)
+            let restored = MeetingProposal.extract(from: r.body)
+            setBody(restored.body, caretUTF16: 0)
+            meeting = restored.proposal
             restoredAttachments = r.attachments
             sendLabelIds = r.labelIds
             // As it was sent or scheduled (the mode is kept for the next ones too).
@@ -2434,7 +2468,9 @@ struct ComposeView: View {
             bccTokens = DraftRecipients.chips(draft.bccHeader)
             if !bccTokens.isEmpty { showBcc = true }
             subject = draft.subject
-            setBody(draft.bodyText, caretUTF16: 0)
+            let saved = MeetingProposal.extract(from: draft.bodyText)
+            setBody(saved.body, caretUTF16: 0)
+            meeting = saved.proposal
             initialBody = ""   // a draft always counts as content
             // The draft's files come back as chips — re-saving keeps them.
             prefillAttachments(of: draft)
@@ -4278,6 +4314,229 @@ struct ComposeView: View {
             pendingSendPermissionPrompt = nil
             sendPermissionPrompt = next
         }
+    }
+
+    // MARK: Help me schedule (DEC-188)
+
+    /// Calendar on in this build and connected for the From account.
+    private var offersHelpMeSchedule: Bool {
+        CalendarFeatures.isEnabled && store.calendarPanelIntegration.offersMeetingTimes(accountId: fromAccountId)
+    }
+
+    /// The window, on the card's times (none: it suggests them).
+    /// The From identity's name and address.
+    private var meetingOrganizer: (String, String) {
+        let name = store.sendIdentities.first {
+            $0.email.caseInsensitiveCompare(fromEmail) == .orderedSame
+        }?.displayName ?? ""
+        return (name.trimmingCharacters(in: .whitespaces), fromEmail.isEmpty ? fromAccountId : fromEmail)
+    }
+
+    private func openHelpMeSchedule() {
+        let (name, email) = meetingOrganizer
+        meetingWindowProposal = meeting ?? MeetingProposal(
+            zone: .current, starts: [], organizerName: name, organizerEmail: email)
+        meetingToolbar = false
+        accessory = .meeting
+    }
+
+    /// "Propose N times": the card, or its text form in Plain text mode.
+    private func propose(_ proposal: MeetingProposal) {
+        accessory = nil
+        if plainTextMode {
+            meeting = nil
+            insertMeetingText(proposal)
+        } else {
+            meeting = proposal
+        }
+    }
+
+    /// × "Remove", or Delete on the selected card: one ⌘Z brings it back.
+    private func removeMeeting() {
+        guard let removed = meeting else { return }
+        meeting = nil
+        meetingToolbar = false
+        let card = $meeting
+        undoManager?.registerUndo(withTarget: formatTarget) { _ in card.wrappedValue = removed }
+        undoManager?.setActionName("Remove")
+    }
+
+    /// Delete or Forward Delete, outside text, removes the selected card.
+    private func selectMeeting(_ selected: Bool) {
+        if let monitor = meetingKeyMonitor { NSEvent.removeMonitor(monitor) }
+        meetingKeyMonitor = nil
+        guard selected else { return }
+        if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
+        meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard [51, 117].contains(event.keyCode), meeting != nil,
+                  event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                  !(event.window?.firstResponder is NSText) else { return event }
+            removeMeeting()
+            return nil
+        }
+    }
+
+    /// Gmail's "T", "Change to text format".
+    private func meetingToText() {
+        guard let meeting else { return }
+        self.meeting = nil
+        meetingToolbar = false
+        insertMeetingText(meeting)
+    }
+
+    /// Where the card sits: after the text, before the signature and quote.
+    private func insertMeetingText(_ proposal: MeetingProposal) {
+        let next = MeetingProposal.inserting(block: proposal.textForm(), into: body_)
+        // shortcut: no ⌘Z step (undoing the text could not bring the card back).
+        setBody(next, caretUTF16: (next as NSString).length)
+    }
+
+    /// The card's duration: suggested times are suggested again, picked
+    /// ones keep their starts.
+    private func setMeetingMinutes(_ minutes: Int) {
+        guard var proposal = meeting else { return }
+        proposal.minutes = minutes
+        meeting = proposal
+        guard !proposal.custom else { return }
+        suggestMeetingTimes()
+    }
+
+    /// "Custom dates ▾" → Suggested times: Gmail's choice again.
+    private func suggestMeetingTimes() {
+        guard let proposal = meeting else { return }
+        let integration = store.calendarPanelIntegration
+        var calendar = Calendar.current
+        calendar.timeZone = proposal.zone
+        Task {
+            let starts = await integration.meetingSuggestions(accountId: fromAccountId, minutes: proposal.minutes,
+                                                              calendar: calendar)
+            // The user changed the times or the length meanwhile: theirs stay.
+            guard var current = meeting, !starts.isEmpty, current.minutes == proposal.minutes,
+                  current.starts == proposal.starts else { return }
+            current.starts = starts
+            current.custom = false
+            meeting = current
+        }
+    }
+
+    /// The card as Gmail draws it in compose; a click shows its toolbar.
+    private func meetingCard(_ proposal: MeetingProposal) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(proposal.zoneLine())
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            ForEach(proposal.days(), id: \.heading) { day in
+                Text(day.heading).font(.system(size: 12, weight: .semibold))
+                ChipFlow(spacing: 6) {
+                    ForEach(day.slots, id: \.start) { slot in
+                        Text(slot.label)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                            .overlay(Capsule().stroke(Color.secondary.opacity(0.4)))
+                    }
+                }
+            }
+            Label("View in Calendar", systemImage: "calendar")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 14))
+        .opacity(meetingToolbar ? 0.55 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { meetingToolbar.toggle() }
+        .overlay(alignment: .topTrailing) {
+            if meetingToolbar {
+                meetingToolbarView(proposal).padding(8)
+            } else {
+                Button { meetingToolbar = true } label: { Label("Edit", systemImage: "pencil") }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .padding(8)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                    .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                    .padding(8)
+                    .accessibilityIdentifier("compose.meeting.edit")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("compose.meetingCard")
+        .padding(.bottom, 8)
+        // Typing again puts the toolbar away, as a click elsewhere in Gmail.
+        .onChange(of: body_) { meetingToolbar = false }
+    }
+
+    /// Gmail's toolbar over the card, without "Create a booking page" (DEC-190).
+    private func meetingToolbarView(_ proposal: MeetingProposal) -> some View {
+        HStack(spacing: 4) {
+            Menu("\(proposal.minutes) min") {
+                ForEach(MeetingProposal.durations, id: \.self) { minutes in
+                    Button("\(minutes) min") { setMeetingMinutes(minutes) }
+                }
+            }
+            .fixedSize()
+            .accessibilityIdentifier("compose.meeting.duration")
+            Menu(proposal.custom ? "Custom dates" : "Suggested times") {
+                Button("Suggested times", action: suggestMeetingTimes)
+                Button("Custom dates…", action: openHelpMeSchedule)
+            }
+            .fixedSize()
+            .accessibilityIdentifier("compose.meeting.dates")
+            Button(action: meetingToText) {
+                Text("T").font(.system(size: 15, weight: .semibold))
+            }
+            .buttonStyle(.borderless)
+            .help("Change to text format")
+            .accessibilityLabel("Change to text format")
+            .accessibilityIdentifier("compose.meeting.text")
+            Menu {
+                Toggle("Suggest times you're available", isOn: .constant(true))
+            } label: {
+                Image(systemName: "ellipsis").rotationEffect(.degrees(90))
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More options")
+            Button(action: removeMeeting) { Label("Remove", systemImage: "xmark") }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Remove")
+                .accessibilityIdentifier("compose.meeting.remove")
+            Button(action: openHelpMeSchedule) { Label("Edit times", systemImage: "pencil") }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Edit times")
+                .accessibilityIdentifier("compose.meeting.window")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+        .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+    }
+
+    /// The window and the card's draft bookkeeping, on their own view so
+    /// the body's chain stays within the type checker's limit.
+    private var meetingAnchor: some View {
+        Color.clear
+            .sheet(isPresented: presenting(.meeting), onDismiss: { meetingWindowProposal = nil }) {
+                if let proposal = meetingWindowProposal {
+                    HelpMeScheduleView(integration: store.calendarPanelIntegration, accountId: fromAccountId,
+                                       offline: store.isOffline, proposal: proposal,
+                                       onPropose: propose, onCancel: { accessory = nil })
+                }
+            }
+            .onChange(of: meeting) { scheduleAutosave() }
+            .onChange(of: meetingToolbar) { _, selected in selectMeeting(selected) }
+            .onDisappear { selectMeeting(false) }
+            // The grant is read once (a local read): the menu needs it.
+            .task(id: fromAccountId) {
+                guard CalendarFeatures.isEnabled, !fromAccountId.isEmpty else { return }
+                await store.calendarPanelIntegration.loadIfNeeded(accountId: fromAccountId)
+            }
     }
 
     /// Asks for Google's permission to send OpenPGP mail (DEC-104).
