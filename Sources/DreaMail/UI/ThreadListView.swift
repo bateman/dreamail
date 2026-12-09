@@ -1358,9 +1358,8 @@ struct FilterBar: View {
         guard widths.count == items.count, let more = chipWidths["more"], chipRowWidth > 0 else {
             return items.count
         }
-        // +4: the borderless menu's own margin around the "…" label.
         return FilterChipOverflow.shownCount(widths: widths, available: chipRowWidth,
-                                             spacing: 8, moreWidth: more + 4)
+                                             spacing: 8, moreWidth: more)
     }
 
     /// Every chip's label and the "…" label, hidden: their widths feed
@@ -1368,10 +1367,10 @@ struct FilterBar: View {
     private var chipMeasurements: some View {
         HStack(spacing: 8) {
             ForEach(barItems) { item in
-                chipMeasureLabel(item.id).fixedSize()
+                chipLabelView(item.id).fixedSize()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths[item.id] = $0 }
             }
-            moreLabel.fixedSize()
+            moreMenu { Button("") {} }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chipWidths["more"] = $0 }
         }
         .fixedSize()
@@ -1380,8 +1379,10 @@ struct FilterBar: View {
         .accessibilityHidden(true)
     }
 
+    /// The one label of each chip: `chipView`, its buttons and the
+    /// measurements all use it, so they cannot drift apart.
     @ViewBuilder
-    private func chipMeasureLabel(_ id: String) -> some View {
+    private func chipLabelView(_ id: String) -> some View {
         switch id {
         case "categories":
             chipLabel("Categories: \(store.chips.category.title)",
@@ -1404,11 +1405,15 @@ struct FilterBar: View {
         }
     }
 
-    private var moreLabel: some View {
-        Image(systemName: "ellipsis")
-            .font(.caption).foregroundStyle(.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .contentShape(Capsule())
+    /// The "…" menu: measured with a placeholder entry, shown with the hidden chips.
+    private func moreMenu<Entries: View>(@ViewBuilder entries: () -> Entries) -> some View {
+        Menu(content: entries) {
+            Image(systemName: "ellipsis")
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .contentShape(Capsule())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
     private func chipCluster(shown: Int) -> some View {
@@ -1417,12 +1422,7 @@ struct FilterBar: View {
         return HStack(spacing: 8) {
             ForEach(split.visible) { item in chipView(item.id) }
             if !hidden.isEmpty {
-                Menu {
-                    ForEach(split.hidden) { item in menuEntry(item.id) }
-                } label: {
-                    moreLabel
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                moreMenu { ForEach(split.hidden) { item in menuEntry(item.id) } }
                 .help("More filters")
                 .accessibilityLabel("More filters")
                 .accessibilityIdentifier("filterBar.more")
@@ -1445,8 +1445,7 @@ struct FilterBar: View {
             Button {
                 showCategoriesPopover = true
             } label: {
-                chipLabel("Categories: \(store.chips.category.title)",
-                          icon: "bookmark.fill", active: store.chips.category.isActive)
+                chipLabelView("categories")
             }
             .buttonStyle(.plain)
             // Lead-edge anchor: chip title grows right when toggles change
@@ -1458,11 +1457,11 @@ struct FilterBar: View {
             }
         case "labels": labelsChip
         case "unread":
-            quickChip("Is unread", icon: "envelope.badge", active: store.chips.unreadOnly) {
+            quickChip("unread") {
                 store.chips.read = store.chips.unreadOnly ? .any : .unread
             }
         case "archived":
-            quickChip("Show archived", icon: "archivebox", active: store.chips.showArchived) {
+            quickChip("archived") {
                 store.chips.showArchived.toggle()
             }
         case "filter": filterButton
@@ -1508,7 +1507,7 @@ struct FilterBar: View {
                 Button {
                     store.showFilterMenu = true
                 } label: {
-                    chipLabel("Filter", icon: "plus", active: false)
+                    chipLabelView("filter")
                 }
                 .buttonStyle(.plain)
                 .help("Filter (Ctrl-F)")
@@ -1955,10 +1954,9 @@ struct FilterBar: View {
     }
 
     /// A persistent toggle chip: highlighted while its filter is on.
-    private func quickChip(_ title: String, icon: String, active: Bool,
-                           toggle: @escaping () -> Void) -> some View {
+    private func quickChip(_ id: String, toggle: @escaping () -> Void) -> some View {
         Button(action: toggle) {
-            chipLabel(title, icon: icon, active: active)
+            chipLabelView(id)
         }
         .buttonStyle(.plain)
     }
@@ -1970,16 +1968,7 @@ struct FilterBar: View {
             labelQuery = ""
             showLabelsPopover = true
         } label: {
-            if let name = store.chips.labelName {
-                // Active: label's own color as a leading dot; same hover lift
-                // as FilterChipLabel so the pill doesn't feel dead.
-                ActiveLabelChipLabel(
-                    name: "\(store.chips.labelExclude ? "≠ " : "")\(name)",
-                    colors: store.labelColors(anyAccount: name)
-                )
-            } else {
-                chipLabel("Labels", icon: "tag", active: false)
-            }
+            chipLabelView("labels")
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showLabelsPopover, arrowEdge: .bottom) {
