@@ -90,6 +90,10 @@ enum Markdown {
         // Drop a single trailing empty line so the last block isn't blank.
         while lines.last == "" { lines.removeLast() }
         if lines.isEmpty { return "" }
+        // A card only in the authored text: a block in a quoted original
+        // is someone else's and stays code.
+        let quoteLine = ComposeQuote.quoteStart(in: normalized)
+            .map { normalized[..<$0].components(separatedBy: "\n").count } ?? Int.max
 
         var html: [String] = []
         var i = 0
@@ -99,13 +103,20 @@ enum Markdown {
             // Fenced code block — always LTR (code is LTR source).
             if line.hasPrefix("```") {
                 let lang = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
-                var body: [String] = []
+                let inHead = i < quoteLine
+                var raw: [String] = []
                 i += 1
                 while i < lines.count, !lines[i].hasPrefix("```") {
-                    body.append(escapeHTML(lines[i]))
+                    raw.append(lines[i])
                     i += 1
                 }
                 if i < lines.count { i += 1 }  // closing fence
+                // Help me schedule's card (DEC-188).
+                if inHead, lang == MeetingProposal.fenceInfo, let proposal = MeetingProposal(fenceLines: raw) {
+                    html.append(proposal.cardHTML())
+                    continue
+                }
+                let body = raw.map(escapeHTML)
                 let classAttr = lang.isEmpty ? "" : " class=\"language-\(escapeAttr(lang))\""
                 html.append("<pre dir=\"ltr\"><code\(classAttr)>\(body.joined(separator: "\n"))</code></pre>")
                 continue
@@ -527,14 +538,30 @@ enum Markdown {
             .split(separator: "\n", omittingEmptySubsequences: false)
         var out: [String] = []
         var inFence = false
+        var meeting: [String]?
         for line in lines {
+            // Help me schedule's card: its text form (DEC-188).
+            if let held = meeting {
+                if line.hasPrefix("```") {
+                    meeting = nil
+                    inFence = false
+                    out.append(MeetingProposal(fenceLines: held).map { plainText($0.textForm(), emphasis: emphasis) }
+                               ?? held.joined(separator: "\n"))
+                } else {
+                    meeting?.append(String(line))
+                }
+                continue
+            }
             if line.hasPrefix("```") {
+                if !inFence, line == "```\(MeetingProposal.fenceInfo)" { meeting = [] }
                 inFence.toggle()
                 continue
             }
             out.append(inFence ? String(line)
                        : inlinePlainText(stripHeadingPrefix(String(line)), emphasis: emphasis))
         }
+        // An unclosed block stays as typed, as any fenced code.
+        if let held = meeting { out += held }
         return out.joined(separator: "\n")
     }
 
