@@ -1550,8 +1550,7 @@ struct ComposeRequest: Identifiable {
         req.presentation = ComposePlacement.preferred(
             replyTo: req.replyTo,
             editDraft: req.editDraft,
-            forward: req.forward,
-            selectedThreadId: selectedThreadId,
+            openThreadId: openedThreadId,
             readingPaneHidden: paneHidden)
         composeRequest = req
     }
@@ -1790,8 +1789,7 @@ struct ComposeRequest: Identifiable {
         req.presentation = ComposePlacement.preferred(
             replyTo: req.replyTo,
             editDraft: req.editDraft,
-            forward: req.forward,
-            selectedThreadId: selectedThreadId,
+            openThreadId: openedThreadId,
             readingPaneHidden: readingPaneHiddenForCompose)
         composeRequest = req
     }
@@ -1822,13 +1820,14 @@ struct ComposeRequest: Identifiable {
 
     /// If compose was inline for a thread we left or hid, keep the work as a
     /// floating card instead of tearing it down.
-    func promoteInlineComposeIfNeeded(selectedThreadId: String?,
+    func promoteInlineComposeIfNeeded(openThreadId: String?,
                                       readingPaneHidden: Bool) {
         guard var req = composeRequest, req.presentation == .inline else { return }
-        let stillHere = !readingPaneHidden
-            && req.boundThreadId != nil
-            && req.boundThreadId == selectedThreadId
-        guard !stillHere else { return }
+        // The rule that placed it inline: still met means still on screen.
+        guard ComposePlacement.preferred(
+            replyTo: req.replyTo, editDraft: req.editDraft,
+            openThreadId: openThreadId,
+            readingPaneHidden: readingPaneHidden) != .inline else { return }
         req.presentation = .floating
         composeRequest = req
     }

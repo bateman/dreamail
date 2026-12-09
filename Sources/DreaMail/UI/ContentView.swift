@@ -264,11 +264,6 @@ struct ContentView: View {
     /// the open policy.
     private func handleListFocusChange() {
         let intent = store.consumeSelectionIntent()
-        // Leaving a thread (or clearing selection) promotes inline compose
-        // to the floating card so the draft stays editable.
-        store.promoteInlineComposeIfNeeded(
-            selectedThreadId: store.selectedThreadId,
-            readingPaneHidden: effectivePaneHidden)
         // Focus mode requires a conversation; drop it when selection clears.
         if store.selectedThreadId == nil {
             store.threadFocusMode = false
@@ -334,13 +329,20 @@ struct ContentView: View {
             guard let selectedId = store.selectedThreadId else { return }
             openClickedThread(selectedId)
         }
+        // Another conversation opened (or the open one closed): an inline
+        // reply to the one left keeps working as a floating card.
+        .onChange(of: store.openedThreadId) {
+            store.promoteInlineComposeIfNeeded(
+                openThreadId: store.openedThreadId,
+                readingPaneHidden: effectivePaneHidden)
+        }
         .onChange(of: readingPaneHidden) {
             // Full-window style ignores the reading-pane flag entirely; the
             // focus-mode onChange below owns compose placement there.
             guard !fullWindowThreads else { return }
             store.readingPaneHiddenForCompose = readingPaneHidden
             store.promoteInlineComposeIfNeeded(
-                selectedThreadId: store.selectedThreadId,
+                openThreadId: store.openedThreadId,
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
             else {
@@ -359,7 +361,7 @@ struct ContentView: View {
             // Going back to the list with an inline reply open keeps the
             // draft as a floating card instead of tearing it down.
             store.promoteInlineComposeIfNeeded(
-                selectedThreadId: store.selectedThreadId,
+                openThreadId: store.openedThreadId,
                 readingPaneHidden: !store.threadFocusMode)
             if store.threadFocusMode, let selected = store.selectedThreadId {
                 detailSelectionTask?.cancel()
@@ -1078,6 +1080,11 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
+        // The overlay also spans the account rail and the sidebar strip,
+        // which the host excludes: without this width the leading inset,
+        // measured from the host, put the card that far left, over the list.
+        .frame(width: inline && composeHostFrame.width > 1
+               ? max(0, composeHostFrame.width - chrome.trailingPadding) : nil)
         .padding(inline
                  ? EdgeInsets(top: 0, leading: 0,
                               bottom: ComposePlacement.inlineBottomPadding,
@@ -1154,14 +1161,15 @@ struct ContentView: View {
         return chrome.trailingPadding + chrome.width
     }
 
-    /// True when expanded inline compose is open for the selected thread —
+    /// True when expanded inline compose is open for the open conversation —
     /// detail pane reserves bottom safe area so the scroll doesn't hide under it.
+    /// Keyed on the open conversation, as placement and promotion are: the
+    /// highlight can sit elsewhere (Ask AI browsing, the browse debounce).
     private var reservesInlineComposeSpace: Bool {
-        // `composeBoundToSelection` is `boundThreadId == selectedThreadId`,
-        // maintained by ListFocusObserver so this body never reads focus.
         guard let req = store.composeRequest,
               !store.composeMinimized,
-              focusFacts.composeBoundToSelection else { return false }
+              req.boundThreadId != nil,
+              req.boundThreadId == store.openedThreadId else { return false }
         return ComposePlacement.resolvedPresentation(
                 req.presentation,
                 paneHeight: readingPaneFrame.height
@@ -1260,9 +1268,6 @@ struct ContentView: View {
 private struct ListFocusFacts: Equatable {
     /// Something is highlighted (enables "Focus Conversation").
     var hasSelection = false
-    /// The open compose request is bound to the highlighted thread (inline
-    /// compose reserves space in the reading pane).
-    var composeBoundToSelection = false
 }
 
 /// Invisible child that owns ContentView's list-focus observation, so the
@@ -1278,10 +1283,7 @@ private struct ListFocusObserver: View {
 
     private var currentFacts: ListFocusFacts {
         let selected = listFocus.id
-        return ListFocusFacts(
-            hasSelection: selected != nil,
-            composeBoundToSelection: selected != nil
-                && store.composeRequest?.boundThreadId == selected)
+        return ListFocusFacts(hasSelection: selected != nil)
     }
 
     var body: some View {
@@ -2084,6 +2086,8 @@ private extension ContentView {
         if store.isDraftOnly(thread) {
             store.editDraft(inThread: thread)
             store.clearSelection()
+            // Floating, as from a click (`openClickedThread`).
+            store.promoteInlineComposeIfNeeded(openThreadId: nil, readingPaneHidden: true)
             return
         }
         detailSelectionTask?.cancel()
@@ -2191,6 +2195,9 @@ private extension ContentView {
            store.isDraftOnly(thread) {
             store.editDraft(inThread: thread)
             store.clearSelection()
+            // Gmail: a draft from Drafts is the floating window. Its thread
+            // was opened above, but there is no conversation to dock under.
+            store.promoteInlineComposeIfNeeded(openThreadId: nil, readingPaneHidden: true)
             return
         }
         guard intent.opensConversation else { return }

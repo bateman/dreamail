@@ -16,20 +16,20 @@ enum ComposePresentation: String, Equatable {
 /// Pure placement rules for compose — kept free of MailStore so tests can
 /// cover reply-vs-forward without spinning up the app.
 enum ComposePlacement {
-    /// Prefer inline reply when the reading pane already shows this thread.
-    /// New mail, forwards, and off-thread drafts stay floating.
+    /// As Gmail web: reply, reply all and forward open inside the
+    /// conversation when it is on screen (reading pane, focus view, compact
+    /// detail). New mail, and any compose whose conversation is not the open
+    /// one, float.
     static func preferred(
         replyTo: Message?,
         editDraft: Message? = nil,
-        forward: Bool,
-        selectedThreadId: String?,
+        openThreadId: String?,
         readingPaneHidden: Bool
     ) -> ComposePresentation {
-        if forward { return .floating }
         if readingPaneHidden { return .floating }
         let threadId = replyTo?.threadId ?? editDraft?.threadId
-        guard let threadId, let selectedThreadId else { return .floating }
-        return threadId == selectedThreadId ? .inline : .floating
+        guard let threadId, let openThreadId else { return .floating }
+        return threadId == openThreadId ? .inline : .floating
     }
 
     /// Whether an open compose request should render in the given thread's
