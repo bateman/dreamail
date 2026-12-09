@@ -49,6 +49,17 @@ struct ComposeView: View {
     @State private var signatureConflict: SignatureConflict?
     /// Where the signature menu pops up.
     @State private var signatureMenuAnchor = SignatureMenuAnchor()
+    @State private var scheduleMenuAnchor = SignatureMenuAnchor()
+    /// Compose "⋮" options (Gmail's): kept for the next messages.
+    @AppStorage(MailStore.composePlainTextKey) private var plainTextMode = false
+    @AppStorage(MailStore.composeDefaultFullScreenKey) private var defaultFullScreen = false
+    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
+    /// Plain text mode asked while the body has formatting: Gmail's warning.
+    @State private var confirmPlainText = false
+    /// "⋮" → Label: Gmail label ids put on the message once sent.
+    @State private var sendLabelIds: [String] = []
+    /// Send + archive was clicked: the conversation is archived once queued.
+    @State private var archivesOnSend = false
     @State private var attachmentURLs: [URL] = []
     /// Attachments carried back from an undone send, or pulled off the
     /// original message on a forward (data already loaded).
@@ -1085,6 +1096,7 @@ struct ComposeView: View {
         }
         // Its own view, so this chain stays within the type checker's limit.
         .background(sendPermissionAlertAnchor)
+        .background(plainTextAlertAnchor)
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
@@ -1107,16 +1119,13 @@ struct ComposeView: View {
             ensureFromSelection(preferCurrent: true)
         }
         .sheet(isPresented: presenting(.schedule), onDismiss: scheduleSheetDismissed) {
-            // Same natural-language picker as snooze (type "tomorrow 9am"),
-            // with send-time presets. Past dates are filtered out.
-            DatePickSheet(
-                placeholder: "Send when? — try \"tomorrow 9am\", \"mon\", \"aug 12\"",
-                presets: SendSchedule.allCases.map { .init(title: $0.title, date: $0.date()) },
-                footnote: "Scheduled mail sends while DreaMail is open",
-                minDate: Date()
-            ) { date in
-                if let date { scheduleSend(at: date) }
-            }
+            // Gmail's "Pick date & time" (the menu beside Send opens it).
+            ScheduleSendPicker(schedule: { date in
+                // While the sheet is up: a signed schedule asks its
+                // passphrase once it is gone (`scheduleSheetDismissed`).
+                scheduleSend(at: date)
+                accessory = nil
+            }, cancel: { accessory = nil })
         }
         .sheet(isPresented: presenting(.link)) {
             ComposeLinkSheet(
@@ -1773,15 +1782,19 @@ struct ComposeView: View {
           .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
           .clipped()
 
-            // Priority split: right cluster (draft status + trash + Send) is
-            // fixedSize so it never clips under the card's topLeading frame;
-            // left tools (attach / snippets / format) take only the remainder
-            // and may clip when the card is tight. A single HStack of fixedSize
-            // children used to overflow and cut "Saving…" mid-word + Send.
+            // Gmail's footer: Send (and Send + archive) at the far left, the
+            // tools and "⋮" in the middle, Discard at the far right. The two
+            // ends are fixedSize so they never clip; the tools take the rest
+            // and overflow into "⋮" in order (`toolbarCluster`).
             HStack(spacing: 10) {
+                sendCluster
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+
                 // The tools in the user's order (Settings → Compose toolbar).
-                // ViewThatFits drops the last ones into a "…" menu, as Gmail's
-                // "More options", instead of cutting them at the card's edge.
+                // ViewThatFits measures each candidate and keeps the first
+                // that fits: the last tools move into "⋮", Gmail's "More
+                // options", instead of being cut at the card's edge.
                 ViewThatFits(in: .horizontal) {
                     ForEach(Array(stride(from: toolbarItems.count, through: 0, by: -1)), id: \.self) { shown in
                         toolbarCluster(shown: shown)
@@ -1799,21 +1812,16 @@ struct ComposeView: View {
                         .appShortcut(.snippets) // hidden: no tooltip
                     }
                 }
-                // minWidth 0 lets the left cluster shrink below its ideal so the
-                // right cluster keeps Send + status fully visible; clip hides
-                // overflow format icons rather than pushing Send off-card.
+                // minWidth 0 lets the tools shrink below their ideal so both
+                // ends stay whole; the clip hides what is left over.
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 // Visual clip only (SwiftUI .clipped does not block hit tests).
-                // Right cluster is drawn later so Send still wins overlapping hits.
+                // The right cluster is drawn later so it wins overlapping hits.
                 .clipped()
                 .layoutPriority(0)
 
-                // Order: reserved status | trash | Send. Status width stays
-                // reserved (no idle→saved reflow) but sits *left* of trash so
-                // trash stays glued to Send — status-between-them left a large
-                // empty hole when idle (screenshot).
                 HStack(spacing: 10) {
-                    // OpenPGP "Sign", left of Send as Gmail's S/MIME controls
+                    // OpenPGP "Sign", beside Discard as Gmail's S/MIME controls
                     // (analysis 6.1). Shown while on even without a key, so a
                     // From change never turns it off unseen.
                     if PGPFeatures.isEnabled && (signKey != nil || signOn) {
@@ -1854,54 +1862,7 @@ struct ComposeView: View {
                     .hoverCircle(diameter: 26).pmPointingHandCursor()
                     .help(liveDraft != nil || encryptedDraft != nil ? "Discard (deletes this draft)" : "Discard without saving")
                     .accessibilityLabel(liveDraft != nil || encryptedDraft != nil ? "Discard draft" : "Discard without saving")
-
-                    // Split send button: Send now | schedule menu. Drawn by hand
-                    // so both halves match; the presets are a native menu (a
-                    // popover can fail to present from the docked card's edge).
-                    HStack(spacing: 1) {
-                        Button {
-                            send()
-                        } label: {
-                            Text("Send")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.onAccentFill)
-                                .padding(.horizontal, 12)
-                                .frame(height: ComposeDraftStatusLayout.rowHeight)
-                                .background(UnevenRoundedRectangle(
-                                    topLeadingRadius: 6, bottomLeadingRadius: 6,
-                                    bottomTrailingRadius: 0, topTrailingRadius: 0)
-                                    .fill(.accentFill))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(didFinish)
-                        // Never compress to "Se…" when the footer gets crowded.
-                        .fixedSize()
-                        .appShortcut(.commandReturn)
-                        .help("Send", shortcut: .commandReturn)
-
-                        // Opens the same natural-language picker as snooze —
-                        // presets plus "type a date" — instead of a menu.
-                        Button {
-                            accessory = .schedule
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.onAccentFill)
-                                .padding(.horizontal, 7)
-                                .frame(height: ComposeDraftStatusLayout.rowHeight)
-                                .background(UnevenRoundedRectangle(
-                                    topLeadingRadius: 0, bottomLeadingRadius: 0,
-                                    bottomTrailingRadius: 6, topTrailingRadius: 6)
-                                    .fill(.accentFill))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .fixedSize()
-                        .help("Schedule send")
-                    }
-                    .opacity(cannotSend ? 0.5 : 1)
-                    .disabled(cannotSend)
+                    .accessibilityIdentifier("compose.discard")
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
@@ -2091,10 +2052,14 @@ struct ComposeView: View {
                 // AI off with Encrypt on: the text would go to the provider in
                 // cleartext (analysis 6.6).
                 && ($0 != .ai || (!encryptsOutgoing && !holdsPlaintextForPGPDefault))
+                // Plain text mode has no formatting, as Gmail hides "Aa".
+                // shortcut: ⌘B and typed Markdown still mark the text; the
+                // send strips them (`Markdown.sentPlainText`).
+                && !(plainTextMode && $0.isFormat)
         }
     }
 
-    /// The first `shown` tools, the rest behind "…".
+    /// The first `shown` tools, then "⋮" with the rest and Gmail's options.
     private func toolbarCluster(shown: Int) -> some View {
         let items = toolbarItems
         return HStack(spacing: 2) {
@@ -2106,28 +2071,229 @@ struct ComposeView: View {
                 }
                 toolButton(item)
             }
-            if shown < items.count {
-                Menu {
-                    ForEach(items.suffix(from: shown)) { item in
-                        Button { runTool(item) } label: { Label(item.title, systemImage: item.systemImage) }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.7))
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
+            Menu {
+                ForEach(items.suffix(from: shown)) { item in
+                    Button { runTool(item) } label: { Label(item.title, systemImage: item.systemImage) }
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .tint(Color.primary.opacity(0.7))
-                .fixedSize()
-                .hoverCircle(diameter: 26).pmPointingHandCursor()
-                .help("More options")
-                .accessibilityLabel("More options")
-                .accessibilityIdentifier("compose.moreTools")
+                if shown < items.count { Divider() }
+                moreOptionsItems
+            } label: {
+                Image(systemName: "ellipsis")
+                    .rotationEffect(.degrees(90))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.7))
+                    .frame(width: 24, height: 22)
+                    .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .tint(Color.primary.opacity(0.7))
+            .fixedSize()
+            .hoverCircle(diameter: 26).pmPointingHandCursor()
+            .help("More options")
+            .accessibilityLabel("More options")
+            .accessibilityIdentifier("compose.moreTools")
         }
         .fixedSize()
+    }
+
+    /// Gmail's "More options", below the tools that did not fit.
+    @ViewBuilder
+    private var moreOptionsItems: some View {
+        Toggle(isOn: Binding(get: { defaultFullScreen }, set: { on in
+            defaultFullScreen = on
+            // Gmail switches the open message too.
+            store.composeFullScreen = on
+        })) {
+            Label("Default to full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+        }
+        Toggle(isOn: Binding(get: { plainTextMode }, set: setPlainTextMode)) {
+            Label("Plain text mode", systemImage: "textformat")
+        }
+        Divider()
+        Button(action: printDraft) { Label("Print", systemImage: "printer") }
+        Button { formatTarget.checkSpelling?() } label: {
+            Label("Spell check", systemImage: "textformat.abc.dottedunderline")
+        }
+        Divider()
+        Menu {
+            let labels = store.userLabels(forAccount: fromAccountId)
+            if labels.isEmpty { Text("No labels") }
+            ForEach(labels) { label in
+                Toggle(label.name, isOn: Binding(
+                    get: { sendLabelIds.contains(label.gmailLabelId) },
+                    set: { on in
+                        sendLabelIds.removeAll { $0 == label.gmailLabelId }
+                        if on { sendLabelIds.append(label.gmailLabelId) }
+                    }))
+            }
+        } label: { Label("Label", systemImage: "tag") }
+        // DreaMail's templates are its snippets.
+        Menu {
+            let snippets = store.allSnippets.filter { $0.isAvailable(for: fromAccountId) }
+            if snippets.isEmpty { Text("No snippets yet") }
+            ForEach(snippets) { snippet in
+                Button(snippet.name) { insertSnippet(snippet) }
+            }
+            Divider()
+            Button("Save draft as snippet", action: saveCurrentAsSnippet)
+        } label: { Label("Templates", systemImage: "doc.text") }
+        // "Help me schedule" comes here, after a Divider (its own branch).
+    }
+
+    /// Gmail's "Send + archive" button, in a reply only, when Settings →
+    /// General → "Send and Archive" shows it (off, as Gmail's default).
+    private var offersSendAndArchive: Bool {
+        showSendAndArchive && request.replyTo != nil && !request.forward
+    }
+
+    /// Send + archive (filled) then the Send split button, outlined next to
+    /// it as Gmail draws them; Send alone is filled.
+    private var sendCluster: some View {
+        let outlined = offersSendAndArchive
+        let fill = AnyShapeStyle(outlined ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.accentFill))
+        let ink = outlined ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.onAccentFill)
+        func half(leading: Bool) -> UnevenRoundedRectangle {
+            UnevenRoundedRectangle(topLeadingRadius: leading ? 6 : 0, bottomLeadingRadius: leading ? 6 : 0,
+                                   bottomTrailingRadius: leading ? 0 : 6, topTrailingRadius: leading ? 0 : 6)
+        }
+        return HStack(spacing: 8) {
+            if outlined {
+                Button {
+                    archivesOnSend = true
+                    send()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Send +")
+                        Image(systemName: "archivebox")
+                    }
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.onAccentFill)
+                    .padding(.horizontal, 12)
+                    .frame(height: ComposeDraftStatusLayout.rowHeight)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.accentFill))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Send and archive")
+                .accessibilityLabel("Send and archive")
+                .accessibilityIdentifier("compose.sendAndArchive")
+            }
+            // Split send button: Send now | Schedule send menu.
+            HStack(spacing: 1) {
+                Button {
+                    archivesOnSend = false
+                    send()
+                } label: {
+                    Text("Send")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 12)
+                        .frame(height: ComposeDraftStatusLayout.rowHeight)
+                        .background(half(leading: true).fill(fill))
+                        .overlay { if outlined { half(leading: true).stroke(.accentFill) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // Never compress to "Se…" when the footer gets crowded.
+                .fixedSize()
+                .appShortcut(.commandReturn)
+                .help("Send", shortcut: .commandReturn)
+                .accessibilityIdentifier("compose.send")
+
+                // A native menu, as Gmail's (the owner asked for a menu): a
+                // popover can fail to present from the docked card's edge.
+                Button {
+                    showScheduleMenu()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(ink)
+                        .padding(.horizontal, 7)
+                        .frame(height: ComposeDraftStatusLayout.rowHeight)
+                        .background(half(leading: false).fill(fill))
+                        .overlay { if outlined { half(leading: false).stroke(.accentFill) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .background(SignatureMenuAnchorView(anchor: scheduleMenuAnchor))
+                .help("Schedule send")
+                .accessibilityLabel("Schedule send")
+                .accessibilityIdentifier("compose.scheduleSend")
+            }
+        }
+        .disabled(didFinish)
+        .opacity(cannotSend ? 0.5 : 1)
+        .disabled(cannotSend)
+    }
+
+    /// Gmail's Schedule send menu: the zone, the presets with their date on
+    /// the right, then "Pick date & time".
+    private func showScheduleMenu() {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(.sectionHeader(title: "Schedule send"))
+        let zone = NSMenuItem(title: SendSchedule.timeZoneName(), action: nil, keyEquivalent: "")
+        zone.isEnabled = false
+        menu.addItem(zone)
+        menu.addItem(.separator())
+        let tab = NSMutableParagraphStyle()
+        tab.tabStops = [NSTextTab(textAlignment: .right, location: 280)]
+        for row in SendSchedule.presets() {
+            let item = ClosureMenuItem(title: row.preset.title, checked: false) {
+                scheduleSend(at: row.date)
+            }
+            let title = NSMutableAttributedString(string: row.preset.title + "\t",
+                                                  attributes: [.paragraphStyle: tab])
+            title.append(NSAttributedString(string: SendSchedule.menuDate(row.date), attributes: [
+                .paragraphStyle: tab, .foregroundColor: NSColor.secondaryLabelColor]))
+            item.attributedTitle = title
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let pick = ClosureMenuItem(title: "Pick date & time", checked: false) { accessory = .schedule }
+        pick.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        menu.addItem(pick)
+        popUp(menu, from: scheduleMenuAnchor)
+    }
+
+    /// Opens `menu` under its button, or at the pointer when the button is gone.
+    private func popUp(_ menu: NSMenu, from anchor: SignatureMenuAnchor) {
+        if let view = anchor.view, view.window != nil {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -2), in: view)
+        } else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    /// Plain text mode on strips the formatting, after Gmail's warning when
+    /// some would be lost; off only turns the tools back on.
+    private func setPlainTextMode(_ on: Bool) {
+        guard on else { plainTextMode = false; return }
+        if Markdown.sentPlainText(body_, emphasis: "") == body_ {
+            plainTextMode = true
+        } else {
+            confirmPlainText = true
+        }
+    }
+
+    private func convertToPlainText() {
+        let stripped = Markdown.sentPlainText(body_, emphasis: "")
+        if formatTarget.replaceText?(stripped, 0) != true { setBody(stripped, caretUTF16: 0) }
+        plainTextMode = true
+    }
+
+    /// "⋮" → Print: the message as it stands, through the reading pane's printer.
+    private func printDraft() {
+        let header = MessagePrint.headerHTML(
+            subject: subject, from: fromEmail, to: toTokens.joined(separator: ", "),
+            cc: ccTokens.joined(separator: ", "), date: Date())
+        let content: MessagePrint.Body = plainTextMode
+            ? .text(Markdown.sentPlainText(body_, emphasis: "")) : .html(Markdown.toHTML(body_))
+        MessagePrinter.print(
+            document: MessagePrint.document(header: header, body: content, allowRemoteImages: false),
+            allowRemoteImages: false, jobTitle: subject.isEmpty ? "New Message" : subject,
+            window: NSApp.keyWindow)
     }
 
     private func runTool(_ item: ComposeToolbarItem) {
@@ -2227,6 +2393,9 @@ struct ComposeView: View {
             subject = r.subject
             setBody(r.body, caretUTF16: 0)
             restoredAttachments = r.attachments
+            sendLabelIds = r.labelIds
+            // As it was sent or scheduled (the mode is kept for the next ones too).
+            plainTextMode = r.plainText
             // A signed or encrypted message brought back is protected the
             // same way again when resent: Sign as it was on undo, on for a
             // scheduled encrypted row (Encrypt turns Sign on).
@@ -2692,11 +2861,7 @@ struct ComposeView: View {
                 })
             }
         }
-        if let view = signatureMenuAnchor.view, view.window != nil {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -2), in: view)
-        } else {
-            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-        }
+        popUp(menu, from: signatureMenuAnchor)
     }
 
     /// The Gmail signature compose shows rendered, while it exists and keeps
@@ -3602,7 +3767,7 @@ struct ComposeView: View {
         error = nil
         do {
             let attachments = try collectAttachments()
-            return MailStore.PendingSend(
+            var pending = MailStore.PendingSend(
                 accountId: fromAccountId,
                 fromEmail: fromEmail,
                 to: toTokens.joined(separator: ", "),
@@ -3618,6 +3783,12 @@ struct ComposeView: View {
                 replacingDraft: liveDraft,
                 signatureStyle: outgoingSignatureStyle,
                 decryptedQuote: decryptedQuote)
+            pending.plainText = plainTextMode
+            // Labels of the From account only (From may have changed).
+            pending.labelIds = sendLabelIds.filter { id in
+                store.userLabels(forAccount: fromAccountId).contains { $0.gmailLabelId == id }
+            }
+            return pending
         } catch {
             self.error = error.localizedDescription
             return nil
@@ -3655,7 +3826,15 @@ struct ComposeView: View {
         retireLocalDraft()
         retireEncryptedDraft()
         store.queueSend(pending)
+        archiveIfAsked(pending)
         close()
+    }
+
+    /// Send + archive: once the reply is queued its conversation is
+    /// archived, as `e` would.
+    private func archiveIfAsked(_ pending: MailStore.PendingSend) {
+        guard archivesOnSend, let threadId = request.replyTo?.threadId else { return }
+        store.archiveAfterSend(threadId: threadId, messageId: pending.messageId)
     }
 
     // MARK: OpenPGP signing and encryption (DEC-097)
@@ -4102,6 +4281,19 @@ struct ComposeView: View {
     }
 
     /// Asks for Google's permission to send OpenPGP mail (DEC-104).
+    /// Gmail's warning before Plain text mode drops the formatting; on its
+    /// own view, as one view presents a single alert.
+    private var plainTextAlertAnchor: some View {
+        Color.clear
+            .alert("Plain text mode", isPresented: $confirmPlainText) {
+                Button("Cancel", role: .cancel) {}
+                Button("OK", action: convertToPlainText)
+            } message: {
+                // Gmail's wording.
+                Text("Converting this message to plain text will lose some formatting changes. Are you sure you want to continue?")
+            }
+    }
+
     private var sendPermissionAlertAnchor: some View {
         Color.clear
             .alert("Allow sending OpenPGP mail?",
@@ -4197,6 +4389,7 @@ struct ComposeView: View {
                 retireLocalDraft()
                 retireEncryptedDraft()
                 store.queueSend(pending)
+                archiveIfAsked(pending)
             case .schedule(let date):
                 guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
                                          retiringEncryptedID: encryptedDraft?.id) else {

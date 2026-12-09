@@ -12,3 +12,18 @@ extension Account {
             """, arguments: [id, displayName, historyId, lastSyncAt, senderName])
     }
 }
+
+extension ScheduledSend {
+    /// As `Account.insertIntoEarlierSchema`: the columns of v74 to v100
+    /// (v101 added `plainText` and `labelIds`).
+    func insertIntoEarlierSchema(_ db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO scheduledSend (accountId, fromEmail, toHeader, ccHeader, bccHeader, subject,
+                body, sendAt, replyToMessageId, forward, replacingDraftId, attachmentsJSON,
+                createdAt, messageId, signatureStyle, rawMessage)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [accountId, fromEmail, toHeader, ccHeader, bccHeader, subject,
+                             body, sendAt, replyToMessageId, forward, replacingDraftId, attachmentsJSON,
+                             createdAt, messageId, signatureStyle, rawMessage])
+    }
+}

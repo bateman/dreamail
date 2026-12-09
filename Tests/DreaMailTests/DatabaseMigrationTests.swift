@@ -235,6 +235,34 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertEqual(fetched?.attachments.first?.filename, "a.pdf")
         XCTAssertEqual(fetched?.attachments.first?.data, Data([1, 2, 3]))
         XCTAssertEqual(fetched?.messageId, "<fixed@dreamail.local>")
+        XCTAssertEqual(fetched?.plainText, false)
+        XCTAssertEqual(fetched?.labelIds, "")
+
+        var plain = row
+        plain.plainText = true
+        plain.labelIds = "Label_1 Label_2"
+        try q.write { db in try plain.insert(db) }
+        let second = try q.read { db in try ScheduledSend.order(Column("id").desc).fetchOne(db) }
+        XCTAssertEqual(second?.plainText, true)
+        XCTAssertEqual(second?.labelIds, "Label_1 Label_2")
+    }
+
+    /// v101: a row scheduled before it reads as formatted and unlabelled.
+    func testUpgradeToV101KeepsScheduledRows() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v100")
+        try q.write { db in
+            try db.execute(sql: """
+                INSERT INTO scheduledSend (accountId, toHeader, ccHeader, bccHeader, subject, body,
+                    sendAt, forward, attachmentsJSON, createdAt)
+                VALUES ('ron@x.com', 'jane@y.com', '', '', 'Later', 'hi', ?, 0, ?, ?)
+                """, arguments: [Date(), Data("[]".utf8), Date()])
+        }
+        try AppDatabase.migrator.migrate(q)
+        let row = try q.read { db in try ScheduledSend.fetchOne(db) }
+        XCTAssertEqual(row?.subject, "Later")
+        XCTAssertEqual(row?.plainText, false)
+        XCTAssertEqual(row?.labelIds, "")
     }
 
     /// Records round-trip through the schema (catches record/column drift).
