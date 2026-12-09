@@ -34,7 +34,7 @@ struct LabelPicker: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.2)
+            Color.clear.contentShape(Rectangle())
                 .ignoresSafeArea()
                 .onTapGesture { store.mailboxOverlay = nil }
 
@@ -208,7 +208,7 @@ struct LabelPicker: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .background(Color.mailContent, in: RoundedRectangle(cornerRadius: 12))
                 .frame(width: 380)
                 .shadow(radius: 24)
                 .padding(.top, 130)
