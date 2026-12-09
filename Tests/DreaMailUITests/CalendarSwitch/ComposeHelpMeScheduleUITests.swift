@@ -89,6 +89,25 @@ final class ComposeHelpMeScheduleUITests: XCTestCase {
         XCTAssertTrue(toText.appears(timeout: 5), "the toolbar is up")
         XCTAssertTrue(element(card, "compose.meeting.duration").exists)
         XCTAssertTrue(element(card, "compose.meeting.dates").exists)
+
+        // × Remove takes the card away; ⌘Z brings it back.
+        let remove = element(card, "compose.meeting.remove")
+        XCTAssertTrue(remove.exists, "the toolbar has Remove")
+        remove.click()
+        XCTAssertTrue(UITestWait.until(5) { !meeting.exists }, "Remove takes the card away")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(meeting.appears(timeout: 5), "⌘Z brings the card back")
+
+        // Selected, Delete removes it too (and ⌘Z restores it again).
+        meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).click()
+        app.typeKey(XCUIKeyboardKey.delete, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { !meeting.exists }, "Delete removes the selected card")
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t1").exists, "and never the conversation")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(meeting.appears(timeout: 5), "⌘Z brings it back")
+
+        element(card, "compose.meeting.edit").click()
+        XCTAssertTrue(toText.appears(timeout: 5), "the toolbar is up again")
         toText.click()
         XCTAssertTrue(UITestWait.until(5) { !meeting.exists }, "the card is gone")
         XCTAssertTrue(UITestWait.until(5) {

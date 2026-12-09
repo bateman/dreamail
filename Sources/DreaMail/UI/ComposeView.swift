@@ -65,6 +65,10 @@ struct ComposeView: View {
     @State private var meetingWindowProposal: MeetingProposal?
     /// The card was clicked: its toolbar is up.
     @State private var meetingToolbar = false
+    /// While the card is selected (its toolbar up), Delete removes it, as
+    /// Gmail's block; the editor gives up the focus so the key reaches it.
+    @State private var meetingKeyMonitor: Any?
+    @Environment(\.undoManager) private var undoManager
     /// Send + archive was clicked: the conversation is archived once queued.
     @State private var archivesOnSend = false
     @State private var attachmentURLs: [URL] = []
@@ -4347,6 +4351,31 @@ struct ComposeView: View {
         }
     }
 
+    /// × "Remove", or Delete on the selected card: one ⌘Z brings it back.
+    private func removeMeeting() {
+        guard let removed = meeting else { return }
+        meeting = nil
+        meetingToolbar = false
+        let card = $meeting
+        undoManager?.registerUndo(withTarget: formatTarget) { _ in card.wrappedValue = removed }
+        undoManager?.setActionName("Remove")
+    }
+
+    /// Delete or Forward Delete, outside text, removes the selected card.
+    private func selectMeeting(_ selected: Bool) {
+        if let monitor = meetingKeyMonitor { NSEvent.removeMonitor(monitor) }
+        meetingKeyMonitor = nil
+        guard selected else { return }
+        if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
+        meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard [51, 117].contains(event.keyCode), meeting != nil,
+                  event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+                  !(event.window?.firstResponder is NSText) else { return event }
+            removeMeeting()
+            return nil
+        }
+    }
+
     /// Gmail's "T", "Change to text format".
     private func meetingToText() {
         guard let meeting else { return }
@@ -4472,6 +4501,11 @@ struct ComposeView: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More options")
+            Button(action: removeMeeting) { Label("Remove", systemImage: "xmark") }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Remove")
+                .accessibilityIdentifier("compose.meeting.remove")
             Button(action: openHelpMeSchedule) { Label("Edit times", systemImage: "pencil") }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -4496,6 +4530,8 @@ struct ComposeView: View {
                 }
             }
             .onChange(of: meeting) { scheduleAutosave() }
+            .onChange(of: meetingToolbar) { _, selected in selectMeeting(selected) }
+            .onDisappear { selectMeeting(false) }
             // The grant is read once (a local read): the menu needs it.
             .task(id: fromAccountId) {
                 guard CalendarFeatures.isEnabled, !fromAccountId.isEmpty else { return }
