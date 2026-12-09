@@ -1561,6 +1561,11 @@ struct ComposeView: View {
                 }
                 .onChange(of: fromEmail) {
                     applyDefaultSignature()
+                    // The card's links name the sender.
+                    if var proposal = meeting {
+                        (proposal.organizerName, proposal.organizerEmail) = meetingOrganizer
+                        meeting = proposal
+                    }
                     scheduleAutosave()
                 }
                 // A rendered signature swapped or removed leaves the text
@@ -2289,9 +2294,8 @@ struct ComposeView: View {
     /// some would be lost; off only turns the tools back on.
     private func setPlainTextMode(_ on: Bool) {
         guard on else { plainTextMode = false; return }
-        // Plain text has no card: its text form, as Gmail's "T".
-        if meeting != nil { meetingToText() }
-        if Markdown.sentPlainText(body_, emphasis: "") == body_ {
+        // A card has formatting: Gmail's warning first (`convertToPlainText`).
+        if meeting == nil, Markdown.sentPlainText(body_, emphasis: "") == body_ {
             plainTextMode = true
         } else {
             confirmPlainText = true
@@ -2299,6 +2303,8 @@ struct ComposeView: View {
     }
 
     private func convertToPlainText() {
+        // Plain text has no card: its text form, as Gmail's "T".
+        meetingToText()
         let stripped = Markdown.sentPlainText(body_, emphasis: "")
         if formatTarget.replaceText?(stripped, 0) != true { setBody(stripped, caretUTF16: 0) }
         plainTextMode = true
@@ -4314,13 +4320,18 @@ struct ComposeView: View {
     }
 
     /// The window, on the card's times (none: it suggests them).
-    private func openHelpMeSchedule() {
+    /// The From identity's name and address.
+    private var meetingOrganizer: (String, String) {
         let name = store.sendIdentities.first {
             $0.email.caseInsensitiveCompare(fromEmail) == .orderedSame
         }?.displayName ?? ""
+        return (name.trimmingCharacters(in: .whitespaces), fromEmail.isEmpty ? fromAccountId : fromEmail)
+    }
+
+    private func openHelpMeSchedule() {
+        let (name, email) = meetingOrganizer
         meetingWindowProposal = meeting ?? MeetingProposal(
-            zone: .current, starts: [], organizerName: name.trimmingCharacters(in: .whitespaces),
-            organizerEmail: fromEmail.isEmpty ? fromAccountId : fromEmail)
+            zone: .current, starts: [], organizerName: name, organizerEmail: email)
         meetingToolbar = false
         accessory = .meeting
     }
@@ -4347,9 +4358,8 @@ struct ComposeView: View {
     /// Where the card sits: after the text, before the signature and quote.
     private func insertMeetingText(_ proposal: MeetingProposal) {
         let next = MeetingProposal.inserting(block: proposal.textForm(), into: body_)
-        if formatTarget.replaceText?(next, (next as NSString).length) != true {
-            setBody(next, caretUTF16: (next as NSString).length)
-        }
+        // shortcut: no ⌘Z step (undoing the text could not bring the card back).
+        setBody(next, caretUTF16: (next as NSString).length)
     }
 
     /// The card's duration: suggested times are suggested again, picked
@@ -4371,7 +4381,9 @@ struct ComposeView: View {
         Task {
             let starts = await integration.meetingSuggestions(accountId: fromAccountId, minutes: proposal.minutes,
                                                               calendar: calendar)
-            guard var current = meeting, !starts.isEmpty else { return }
+            // The user changed the times or the length meanwhile: theirs stay.
+            guard var current = meeting, !starts.isEmpty, current.minutes == proposal.minutes,
+                  current.starts == proposal.starts else { return }
             current.starts = starts
             current.custom = false
             meeting = current

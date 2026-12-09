@@ -99,7 +99,10 @@ struct HelpMeScheduleView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("helpMeSchedule")
         .task {
-            if !offline { await integration.meetingRefresh(accountId: accountId, calendar: calendar) }
+            // The cache first; the refresh may take long on a bad network.
+            await load(suggest: offline)
+            guard !offline else { return }
+            await integration.meetingRefresh(accountId: accountId, calendar: calendar)
             await load()
         }
         .onChange(of: weekStart) { Task { await load() } }
@@ -107,20 +110,25 @@ struct HelpMeScheduleView: View {
         // ones keep their starts.
         .onChange(of: draft.minutes) {
             guard !draft.custom else { return }
+            let minutes = draft.minutes
             Task {
-                draft.starts = await integration.meetingSuggestions(accountId: accountId, minutes: draft.minutes,
-                                                                     calendar: calendar)
+                let starts = await integration.meetingSuggestions(accountId: accountId, minutes: minutes,
+                                                                  calendar: calendar)
+                // A time picked meanwhile, or another length, wins.
+                guard !draft.custom, draft.minutes == minutes else { return }
+                draft.starts = starts
             }
         }
     }
 
     // MARK: Data
 
-    private func load() async {
+    /// `suggest`: Gmail's times may be picked (once the cache is fresh).
+    private func load(suggest: Bool = true) async {
         let shown = weekStart
         let week = DateInterval(start: shown, end: days.last?.end ?? shown)
         let records = await integration.meetingEvents(accountId: accountId, in: week)
-        if !suggested, draft.starts.isEmpty {
+        if suggest, !suggested, draft.starts.isEmpty {
             suggested = true
             draft.starts = await integration.meetingSuggestions(accountId: accountId, minutes: draft.minutes,
                                                                  calendar: calendar)
@@ -131,7 +139,6 @@ struct HelpMeScheduleView: View {
                 return
             }
         }
-        suggested = true
         guard shown == weekStart else { return }
         events = records.map { CalendarDayEvent($0, calendarName: $0.calendarId) }
     }
@@ -377,7 +384,7 @@ struct HelpMeScheduleView: View {
                         .offset(x: geo.size.width * placed.x, y: top)
                         .allowsHitTesting(false)
                 }
-                ForEach(draft.starts.filter { day.contains($0) }, id: \.self) { start in
+                ForEach(draft.starts.filter { day.start <= $0 && $0 < day.end }, id: \.self) { start in
                     proposedBlock(start, day: day, width: geo.size.width)
                 }
             }

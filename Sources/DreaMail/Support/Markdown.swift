@@ -90,6 +90,10 @@ enum Markdown {
         // Drop a single trailing empty line so the last block isn't blank.
         while lines.last == "" { lines.removeLast() }
         if lines.isEmpty { return "" }
+        // A card only in the authored text: a block in a quoted original
+        // is someone else's and stays code.
+        let quoteLine = ComposeQuote.quoteStart(in: normalized)
+            .map { normalized[..<$0].components(separatedBy: "\n").count } ?? Int.max
 
         var html: [String] = []
         var i = 0
@@ -99,6 +103,7 @@ enum Markdown {
             // Fenced code block — always LTR (code is LTR source).
             if line.hasPrefix("```") {
                 let lang = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                let inHead = i < quoteLine
                 var raw: [String] = []
                 i += 1
                 while i < lines.count, !lines[i].hasPrefix("```") {
@@ -107,7 +112,7 @@ enum Markdown {
                 }
                 if i < lines.count { i += 1 }  // closing fence
                 // Help me schedule's card (DEC-188).
-                if lang == MeetingProposal.fenceInfo, let proposal = MeetingProposal(fenceLines: raw) {
+                if inHead, lang == MeetingProposal.fenceInfo, let proposal = MeetingProposal(fenceLines: raw) {
                     html.append(proposal.cardHTML())
                     continue
                 }

@@ -1130,7 +1130,13 @@ final class CalendarIntegrationTests: XCTestCase {
             }
         }
         XCTAssertEqual(users, ["App/MailStore+CalendarAccess.swift", "UI/CalendarInviteCard.swift",
-                               "UI/CalendarAccountSettings.swift", "UI/CalendarPanelView.swift"])
+                               "UI/CalendarAccountSettings.swift", "UI/CalendarPanelView.swift",
+                               "UI/HelpMeScheduleView.swift"])
+        // Help me schedule (DEC-188): its window opens only from the compose
+        // "⋮" item, offered behind the build switch.
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains(
+            "CalendarFeatures.isEnabled && store.calendarPanelIntegration.offersMeetingTimes"))
 
         let access = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+CalendarAccess.swift")
         XCTAssertTrue(access.contains("CalendarFeatures.isEnabled && !demoMode"))

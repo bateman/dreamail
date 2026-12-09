@@ -175,6 +175,16 @@ final class MeetingProposalTests: XCTestCase {
         XCTAssertEqual(back.body, body)
     }
 
+    /// A block in the quoted original is the sender's text, never a card.
+    func testABlockInTheQuoteIsNotTaken() {
+        let quoted = "Hi\n\nOn Mon, Dec 7, 2026 at 9:00 AM Eve <eve@example.com> wrote:\n> x\n"
+            + proposal([date(2026, 12, 10, 10)]).fence
+        let back = MeetingProposal.extract(from: quoted)
+        XCTAssertNil(back.proposal)
+        XCTAssertEqual(back.body, quoted)
+        XCTAssertFalse(Markdown.toHTML(quoted).contains("<table"), "nor sent as one")
+    }
+
     func testInsertingIntoAnEmptyBodyAndWithoutAProposal() {
         let p = proposal([date(2026, 12, 10, 10)])
         XCTAssertEqual(MeetingProposal.inserting(p, into: ""), p.fence)
@@ -203,6 +213,16 @@ final class MeetingProposalTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("Hi\n\n" + p.zoneLine() + "\n"), "in the user's locale: \(text)")
         XCTAssertTrue(text.contains(" <https://calendar.google.com/calendar/render?action=TEMPLATE"),
                       "each time with its link: \(text)")
+    }
+
+    /// The send path's HTML (signature head): the card, never the block.
+    func testOutgoingHTMLCarriesTheCard() {
+        let body = MeetingProposal.inserting(proposal([date(2026, 12, 10, 10)]), into: "Hi\n\n-- \nAnn")
+        let html = OutgoingHTML.build(body: body, forwardOf: nil, replyTo: nil, draft: nil,
+                                      threadMessages: [], signatures: []) ?? ""
+        XCTAssertTrue(html.contains("<table role=\"presentation\""), html)
+        XCTAssertFalse(html.contains("dreamail-meeting"))
+        XCTAssertTrue(html.contains("gmail_signature"))
     }
 
     func testABrokenBlockStaysCode() {

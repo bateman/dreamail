@@ -299,8 +299,12 @@ extension MeetingProposal {
     }
 
     /// `body` with the first proposal block taken out, and that proposal.
+    /// Only the authored head is read: a quoted original is someone
+    /// else's text, and a block there must never become the user's card.
     static func extract(from body: String) -> (body: String, proposal: MeetingProposal?) {
-        var lines = body.components(separatedBy: "\n")
+        let quote = ComposeQuote.quoteStart(in: body) ?? body.endIndex
+        let tail = String(body[quote...])
+        var lines = String(body[..<quote]).components(separatedBy: "\n")
         guard let open = lines.firstIndex(of: "```\(fenceInfo)"),
               let close = lines[(open + 1)...].firstIndex(of: "```"),
               let proposal = MeetingProposal(fenceLines: Array(lines[(open + 1)..<close])) else {
@@ -311,7 +315,7 @@ extension MeetingProposal {
         if lower > 0, lines[lower - 1].isEmpty { lower -= 1 }
         else if upper < lines.count, lines[upper].isEmpty { upper += 1 }
         lines.removeSubrange(lower..<upper)
-        return (lines.joined(separator: "\n"), proposal)
+        return (lines.joined(separator: "\n") + tail, proposal)
     }
 
     /// `body` with `proposal`'s block at the end of the authored text:
