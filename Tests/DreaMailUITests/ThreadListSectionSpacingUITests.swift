@@ -36,12 +36,17 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
     /// The same thread can appear in two sections (Labels view), so frames
     /// are not merged by identifier.
     private func frames(_ prefix: String, in app: XCUIApplication) -> [CGRect] {
-        let window = app.windows.firstMatch.frame
-        let all = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
-            .allElementsBoundByIndex
-            .map { ($0.identifier, $0.frame) }
-            .filter { !$0.1.isEmpty && window.contains($0.1) }
+        // One snapshot per read: each element access is a fresh AX query (~0.2 s).
+        guard let root = try? app.snapshot() else { return [] }
+        var window = CGRect.zero
+        var found: [(String, CGRect)] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if window.isEmpty, node.elementType == .window { window = node.frame }
+            if node.identifier.hasPrefix(prefix) { found.append((node.identifier, node.frame)) }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        let all = found.filter { !$0.1.isEmpty && window.contains($0.1) }
         let outer = all.filter { id, frame in
             !all.contains { $0.0 == id && $0.1 != frame && $0.1.contains(frame) }
         }
