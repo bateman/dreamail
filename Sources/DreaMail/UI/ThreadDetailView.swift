@@ -38,10 +38,11 @@ private final class InlineScrollDisarmGate {
 /// the viewport while the user scrolls. As `@State`, each of those writes
 /// invalidated the entire (eager) thread body — on a thread with many replies
 /// that re-diffed every message card per crossing and made scrolling stutter.
-/// As an `@Observable` box, user-scroll writes only touch the scroll-position
-/// machinery that reads it; programmatic moves also go through
-/// `ScrollViewProxy.scrollTo` explicitly.
-@Observable
+/// It is not observable either: the scroll machinery writes it during layout,
+/// and as an `@Observable` box a column leaving side by side flipped it
+/// between nil and a message id every frame, each write laying the view out
+/// again — a main-thread hang (v0.8.3). The binding is read for the initial
+/// position only; programmatic moves go through `ScrollViewProxy.scrollTo`.
 private final class ThreadScrollAnchor {
     var id: String?
 
