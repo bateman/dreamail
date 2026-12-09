@@ -6,7 +6,7 @@ import XCTest
 /// and the demo inbox alike. Element queries time out when that happens, so
 /// this test fails fast under the bug.
 final class SplitComposeUITests: XCTestCase {
-    func testSplitComposeEntersAndExitsWithoutLivelock() {
+    private func launchDemo() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -23,7 +23,11 @@ final class SplitComposeUITests: XCTestCase {
 
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        return app
+    }
 
+    func testSplitComposeEntersAndExitsWithoutLivelock() {
+        let app = launchDemo()
         let demoThread = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:t1").firstMatch
         XCTAssertTrue(demoThread.appears(timeout: 10))
@@ -61,21 +65,7 @@ final class SplitComposeUITests: XCTestCase {
     /// hung the main thread for good: the conversation's scroll position
     /// binding was written inside layout, and each write laid it out again.
     func testFocusTogglesThenSplitAndBackStayResponsive() {
-        let app = XCUIApplication()
-        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
-        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
-        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
-                                "-accentColor", "",
-                                "-NSQuitAlwaysKeepsWindows", "NO",
-                                "-readingPaneHidden", "NO"]
-        app.terminate()
-        app.launch()
-        addTeardownBlock { app.terminate() }
-
-        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
-        app.activate()
-
+        let app = launchDemo()
         // t2: the demo conversation with the most messages.
         let demoThread = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:t2").firstMatch
