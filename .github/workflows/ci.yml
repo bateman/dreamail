@@ -290,9 +290,9 @@ jobs:
       # One shard failing must not cancel the others: every result counts.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     # Each shard restores the unit-test job's build cache (read-only, below)
-    # and runs about half of the suite's measured time. The limit is
+    # and runs about a third of the suite's measured time. The limit is
     # headroom for slow runners; a shard regularly over fifteen minutes
     # wants another shard, not a higher limit. The test step stops at 32
     # (loaded runners ran the same tests 40% slower on 4 December 2026),

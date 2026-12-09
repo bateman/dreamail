@@ -53,7 +53,7 @@ I rapporti delle sessioni si leggono anche dalla trascrizione:
   `https://github.com/bateman/dreamail`, con ramo d'uscita descrittivo.
   Le sessioni girano su Linux e non compilano Swift: aprono una PR in bozza e
   usano la CI macOS (`ci.yml`). La run della PR (`pull_request`) è la CI
-  completa: workflow hardening, build e test unitari, i due shard dei test UI.
+  completa: workflow hardening, build e test unitari, i tre shard dei test UI.
   - **Cancello dell'unione**: una run completa verde, `pull_request` oppure
     `workflow_dispatch`, sull'head SHA esatto della PR. Una run annullata non
     è mai il cancello.

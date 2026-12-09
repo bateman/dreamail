@@ -4,42 +4,66 @@
 # entry. Update the numbers when the shards drift apart, from a manual run's
 # logs ("Test Case ... passed (N seconds)", summed per class).
 #
-# Manual run 46066576429 on main, 2026-11-27 (64 tests, 1849 s), before the
-# UI tests stopped paying XCTest's first-poll delay on every wait: absolute
-# times are now lower, the proportions are what the split uses.
+# Mean of two green runs, 2026-12-08 and 2026-12-09 (push run 48173818308
+# on main and pull request run 48265557097: 127 tests, 2903 s each on average); a class whose tests
+# take well under a second counts as 1 s.
 AccentColorUITests 73
-AccountLabelColorUITests 43
-AccountRailUITests 35
-AccountUnreadBadgeUITests 10
-CategoryRowsUITests 46
-ComposeTabFocusUITests 49
-ConversationKeysUITests 25
-DeletedMessagesInConversationUITests 40
-DreaMailSmokeTests 33
-GoToMailboxUITests 29
-LabelOrganizerOrderUITests 60
-LabelPickerUITests 61
-ListSearchFieldUITests 220  # estimate: 113 s measured for 7 tests, plus one added in #126, two in #130, two for the moved window and one for three panes with nothing selected
-MessageHeaderActionsUITests 91
-MoveToInboxUITests 53
-OpenPGPSettingsUITests 9
-SelectionBarIconsUITests 82
-SettingsWindowUITests 95
-SidebarIconStripUITests 33
-SidebarIconTintUITests 44
-SidebarLabelMenuUITests 211
-SidebarLabelTreeUITests 71
-SidebarNavUITests 16
-SidebarSelectionGeometryUITests 59
-SidebarSheetEscapeUITests 19
-SidebarSingleSelectionUITests 28
-SignatureMenuUITests 73
-SingleMessageReadingPaneUITests 16
-SplitComposeUITests 17
-ThreadListSectionSpacingUITests 99
-ThreadMessageRowsUITests 68
-ThreadRowHoverActionsUITests 32
-TopBandSeamUITests 35
-TrashUndoUITests 24
-UnifiedInboxUITests 45
-WindowFrameRestoreUITests 12
+AccountLabelColorUITests 57
+AccountRailUITests 41
+AccountUnreadBadgeUITests 8
+ArchiveAccessibilityUITests 10
+AttachmentStripUITests 40
+CategoryRowsUITests 37
+ComposeFooterUITests 74
+ComposeInvalidRecipientUITests 11
+ComposeTabFocusUITests 102
+ContactsPanelUITests 60
+ConversationKeysUITests 24
+DeletedMessagesInConversationUITests 31
+DreaMailSmokeTests 23
+EmailReactionsUITests 91
+FilterBarOverflowUITests 32
+GoToMailboxUITests 22
+ImportanceMarkersUITests 45
+LabelOrganizerOrderUITests 76
+LabelPickerUITests 36
+ListSearchFieldUITests 365
+MarkReadOnOpenUITests 37
+MenuInkUITests 1
+MessageHeaderActionsUITests 70
+MoveToInboxUITests 23
+OlderMailOnScrollUITests 67
+OpenPGPSettingsUITests 5
+PanelShortcutsUITests 25
+ReadingPaneAutolinkUITests 10
+ReadingPaneLabelChipUITests 31
+SearchSuggestionsAccountScopeUITests 18
+SelectionBarIconsUITests 52
+SenderBadgeSlotUITests 14
+SettingsWindowUITests 93
+SidebarIconStripUITests 22
+SidebarIconTintUITests 31
+SidebarLabelMenuUITests 205
+SidebarLabelTreeUITests 64
+SidebarNavUITests 10
+SidebarSelectionGeometryUITests 49
+SidebarSelectionPerAccountUITests 23
+SidebarSheetEscapeUITests 17
+SidebarSingleSelectionUITests 36
+SidebarToggleShortcutUITests 7
+SidebarToggleUITests 104
+SignatureMenuUITests 43
+SingleMessageReadingPaneUITests 13
+SplitColumnsRestoreUITests 139
+SplitComposeUITests 11
+SplitDividerUITests 52
+SupersededInviteUITests 14
+ThreadListSectionSpacingUITests 151
+ThreadMessageRowsUITests 46
+ThreadRowHoverActionsUITests 21
+ThreadRowWrappingUITests 33
+ToolbarMoreMenuUITests 19
+TopBandSeamUITests 27
+TrashUndoUITests 14
+UnifiedInboxUITests 34
+WindowFrameRestoreUITests 9

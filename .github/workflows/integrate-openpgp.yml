@@ -15,8 +15,8 @@ name: Integrate dreamail-openpgp
 #   3. Branch deps/dreamail-openpgp-v<version> is pushed and the whole CI
 #      workflow runs on it as a manual run: workflow hardening, package
 #      pins, the build with warnings as errors, the unit tests (the
-#      linked-library tests included), the test-skip check and both UI
-#      shards.
+#      linked-library tests included), the test-skip check and every UI
+#      shard.
 #   4. CI green: the pull request is opened and squash-merged, then CI runs
 #      on main (a merge made with GITHUB_TOKEN starts no workflow). It stays
 #      open for a person instead when `merge` is off, when the accepted
@@ -185,7 +185,7 @@ jobs:
             echo "CI failed on $BRANCH: draft pull request opened, nothing merged." | tee -a "$GITHUB_STEP_SUMMARY" >&2
             exit 1
           fi
-          printf '\nRegression check: the whole CI (workflow hardening, package pins, build with warnings as errors, unit tests including the linked-library tests, test-skip check, both UI shards) passed on this branch, where only the pin changed, after it passed on main: %s\n\nOpened by the Integrate dreamail-openpgp workflow (%s/%s/actions/runs/%s).\n' \
+          printf '\nRegression check: the whole CI (workflow hardening, package pins, build with warnings as errors, unit tests including the linked-library tests, test-skip check, every UI shard) passed on this branch, where only the pin changed, after it passed on main: %s\n\nOpened by the Integrate dreamail-openpgp workflow (%s/%s/actions/runs/%s).\n' \
             "$run_url" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$body"
           gh pr create --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$body"
           if [ "$REVIEW" = "true" ] || [ "$MERGE" != "true" ]; then
