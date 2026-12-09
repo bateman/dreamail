@@ -51,14 +51,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/train-" --jq '.[].ref' |
-          sed 's#^refs/heads/##' | while read -r branch; do
+          gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/train-" \
+            --jq '.[] | "\(.ref) \(.object.sha)"' |
+          while read -r ref sha; do
+            branch=${ref#refs/heads/}
             [[ "$branch" =~ ^ci/train-[0-9]+$ ]] || continue
-            states=$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" --jq '.[].state')
-            # No pull request yet (pushed, not opened) or one still open: keep.
-            if [ -z "$states" ] || grep -qx open <<<"$states"; then
+            prs=$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" \
+              --jq '.[] | "\(.state) \(.head.sha)"')
+            # Delete only a branch whose current commit a closed pull request
+            # carried, with none open: a train pushed again keeps its branch
+            # until its own pull request closes.
+            if grep -q '^open ' <<<"$prs" || ! grep -qx "closed $sha" <<<"$prs"; then
               echo "Keep $branch"
               continue
             fi
-            gh api -X DELETE "repos/$REPO/git/refs/heads/$branch" && echo "Deleted $branch"
+            if gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"; then
+              echo "Deleted $branch"
+            else
+              echo "::warning::Could not delete $branch"
+            fi
           done
