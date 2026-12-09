@@ -104,7 +104,11 @@ of trains, and so do branches allowed to edit the shared documents
   cancel the push run of the newest commit.
 - CI recognises a train by its branch name: "Shared docs" accepts every
   fragment on it, and still rejects edits of the shared documents.
-- Before opening any pull request, the orchestrator checks whether another pull request's CI is running. If one is, it opens nothing alone: it cancels that run and builds a train with both branches.
+- Before opening any pull request, the orchestrator checks whether another pull request's CI is running. If one is, it opens nothing alone: it cancels that run and builds a train with both branches. A run on
+  `main` counts too: GitHub starts a push run after every push to `main`
+  (a merge, a force push). The orchestrator waits for it, or cancels it
+  when a pull request already passed with the same tree, before opening a
+  pull request: two runs at once compete for the macOS runners.
 - Changes to documents only (plans, analyses, decisions) collect on one branch and reach `main` once, not one pull request each: every merge to `main` starts a CI run.
 - When more branches are expected within about half an hour, the orchestrator waits and puts them in the same train.
 
