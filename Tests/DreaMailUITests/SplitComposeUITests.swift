@@ -6,7 +6,7 @@ import XCTest
 /// and the demo inbox alike. Element queries time out when that happens, so
 /// this test fails fast under the bug.
 final class SplitComposeUITests: XCTestCase {
-    func testSplitComposeEntersAndExitsWithoutLivelock() {
+    private func launchDemo() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -23,7 +23,11 @@ final class SplitComposeUITests: XCTestCase {
 
         XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
         app.activate()
+        return app
+    }
 
+    func testSplitComposeEntersAndExitsWithoutLivelock() {
+        let app = launchDemo()
         let demoThread = app.descendants(matching: .any)
             .matching(identifier: "threadRow.you@example.com:t1").firstMatch
         XCTAssertTrue(demoThread.appears(timeout: 10))
@@ -54,5 +58,49 @@ final class SplitComposeUITests: XCTestCase {
         app.typeKey("\r", modifierFlags: [.command, .shift])
         XCTAssertTrue(anyCompose.appears(timeout: 8),
                       "exiting split should restore the inline/floating composer")
+    }
+
+    /// Regression (v0.8.3, owner's spindump): with an inline reply open,
+    /// toggling Focus Conversation a few times, then side by side and back,
+    /// hung the main thread for good: the conversation's scroll position
+    /// binding was written inside layout, and each write laid it out again.
+    func testFocusTogglesThenSplitAndBackStayResponsive() {
+        let app = launchDemo()
+        // t2: the demo conversation with the most messages.
+        let demoThread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t2").firstMatch
+        XCTAssertTrue(demoThread.appears(timeout: 10))
+        demoThread.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch.appears(timeout: 5))
+
+        let reply = app.buttons.matching(NSPredicate(format: "label == 'Reply'")).firstMatch
+        XCTAssertTrue(reply.appears(timeout: 5))
+        reply.click()
+        let inline = app.descendants(matching: .any)
+            .matching(identifier: "composeInline").firstMatch
+        XCTAssertTrue(inline.appears(timeout: 5), "reading pane reply should open inline")
+
+        // The toolbar's expand / collapse arrows, several times in a row.
+        let focusToggle = app.buttons.matching(NSPredicate(
+            format: "label IN {'Focus Conversation', 'Exit Focus'}")).firstMatch
+        for round in 0..<6 {
+            XCTAssertTrue(focusToggle.appears(timeout: 8),
+                          "focus toggle should stay reachable (round \(round))")
+            focusToggle.click()
+        }
+
+        app.typeKey("\r", modifierFlags: [.command, .shift])
+        let exitSplit = app.buttons.matching(identifier: "exitSplitButton").firstMatch
+        XCTAssertTrue(exitSplit.appears(timeout: 8), "split should mount and settle")
+        exitSplit.click()
+
+        // Under the hang this query never resolves.
+        let anyCompose = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+        XCTAssertTrue(anyCompose.appears(timeout: 8),
+                      "exiting split should restore the composer")
+        XCTAssertTrue(focusToggle.appears(timeout: 8), "the app should stay responsive")
+        focusToggle.click()
+        XCTAssertTrue(focusToggle.appears(timeout: 8), "the app should stay responsive")
     }
 }
