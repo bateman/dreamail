@@ -963,7 +963,7 @@ class IntegrateOpenPGPTests(unittest.TestCase):
 
     def test_advisories_read_from_the_table(self):
         self.assertEqual(integrate_openpgp.table_advisories(self.dependencies),
-                         ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387"])
+                         ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620"])
 
     def test_changelog_entry_first_under_unreleased(self):
         edited = integrate_openpgp.edit_changelog(self.changelog, "9.8.7", "1.2.3")
