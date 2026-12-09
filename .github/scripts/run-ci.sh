@@ -37,7 +37,7 @@ if [ "$reuse" = true ]; then
           | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests ("))
                    or .name == "UI tests with Google Calendar on"
                    or .name == "UI tests with Google Chat on")]
-          | (length >= 4 and any(.name == "UI tests with Google Calendar on")
+          | (length >= 6 and any(.name == "UI tests with Google Calendar on")
              and any(.name == "UI tests with Google Chat on")
              and all(.conclusion == "success"))')" = true ]; then
       echo "A CI run with the UI shards already passed on $ref ($sha): run $id." >&2
