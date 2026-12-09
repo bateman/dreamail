@@ -817,7 +817,8 @@ class RunCIReuseTests(TempFiles):
         return {"databaseId": run_id, "event": event, "status": "completed", "conclusion": "success"}
 
     FULL = [("Workflow hardening", "success"), ("Unit tests & build", "success"),
-            ("UI smoke tests (1 of 2)", "success"), ("UI smoke tests (2 of 2)", "success"),
+            ("UI smoke tests (1 of 3)", "success"), ("UI smoke tests (2 of 3)", "success"),
+            ("UI smoke tests (3 of 3)", "success"),
             ("UI tests with Google Calendar on", "success"), ("UI tests with Google Chat on", "success")]
 
     def test_run_without_the_calendar_job_passed_is_not_reused(self):
@@ -852,7 +853,7 @@ class RunCIReuseTests(TempFiles):
         self.assertEqual(result.returncode, 2)
 
     def test_run_with_a_failed_shard_or_of_another_event_is_not_reused(self):
-        failed = self.FULL[:-1] + [("UI smoke tests (2 of 2)", "cancelled")]
+        failed = self.FULL[:-1] + [("UI smoke tests (3 of 3)", "cancelled")]
         result, dispatched = self.run_ci(
             [self.green(9, "push"), self.green(10, "release")], {9: failed, 10: self.FULL})
         self.assertTrue(dispatched)

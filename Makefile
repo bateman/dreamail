@@ -352,7 +352,7 @@ ui-test-ci:
 # splits the test classes by measured duration (.github/ui-test-durations.txt);
 # a new class gets a shard with no list to edit, and the last shard runs
 # every class the others do not, so none falls out of all of them.
-# `python3 .github/scripts/ui-shards.py show 2` prints the split.
+# `python3 .github/scripts/ui-shards.py show 3` prints the split.
 # CI passes WARNINGS_AS_ERRORS=1 as for `build`, so the UI job reuses the
 # unit-test job's DerivedData cache instead of recompiling the app.
 # The app under test is io.github.bateman.DreaMail.uitest (UI_TEST_BUNDLE_ID
