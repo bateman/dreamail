@@ -14,8 +14,7 @@ final class ComposePlacementTests: XCTestCase {
         let msg = message()
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: msg, forward: false,
-                selectedThreadId: msg.threadId, readingPaneHidden: false),
+                replyTo: msg, openThreadId: msg.threadId, readingPaneHidden: false),
             .inline)
     }
 
@@ -23,25 +22,43 @@ final class ComposePlacementTests: XCTestCase {
         let msg = message()
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: msg, forward: false,
-                selectedThreadId: msg.threadId, readingPaneHidden: true),
+                replyTo: msg, openThreadId: msg.threadId, readingPaneHidden: true),
             .floating)
     }
 
-    func testForwardIsAlwaysFloating() {
+    /// Gmail web: a forward from the open conversation opens inside it too.
+    func testForwardFromOpenThreadIsInline() {
         let msg = message()
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: msg, forward: true,
-                selectedThreadId: msg.threadId, readingPaneHidden: false),
+                replyTo: msg,
+                openThreadId: msg.threadId, readingPaneHidden: false),
+            .inline)
+    }
+
+    /// Placement, promotion and the pane's reserve all key on the open
+    /// conversation: opening another one takes the reply out of the dock.
+    func testOpeningAnotherConversationTakesTheReplyOutOfTheDock() {
+        let msg = message(threadId: "a:t1")
+        XCTAssertEqual(ComposePlacement.preferred(
+            replyTo: msg, openThreadId: "a:t1", readingPaneHidden: false), .inline)
+        XCTAssertEqual(ComposePlacement.preferred(
+            replyTo: msg, openThreadId: "a:t2", readingPaneHidden: false), .floating)
+    }
+
+    /// A highlighted row with no conversation open: nothing to dock into.
+    func testReplyWithNoOpenConversationIsFloating() {
+        XCTAssertEqual(
+            ComposePlacement.preferred(
+                replyTo: message(),
+                openThreadId: nil, readingPaneHidden: false),
             .floating)
     }
 
     func testNewComposeIsFloating() {
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: nil, forward: false,
-                selectedThreadId: "a:t1", readingPaneHidden: false),
+                replyTo: nil, openThreadId: "a:t1", readingPaneHidden: false),
             .floating)
     }
 
@@ -50,8 +67,7 @@ final class ComposePlacementTests: XCTestCase {
         draft.labelIds = "DRAFT"
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: nil, editDraft: draft, forward: false,
-                selectedThreadId: "a:t2", readingPaneHidden: false),
+                replyTo: nil, editDraft: draft, openThreadId: "a:t2", readingPaneHidden: false),
             .inline)
     }
 
@@ -59,8 +75,7 @@ final class ComposePlacementTests: XCTestCase {
         let msg = message(threadId: "a:other")
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: msg, forward: false,
-                selectedThreadId: "a:t1", readingPaneHidden: false),
+                replyTo: msg, openThreadId: "a:t1", readingPaneHidden: false),
             .floating)
     }
 
@@ -362,8 +377,7 @@ final class ComposePlacementTests: XCTestCase {
     func testNewComposePreferredIsStillFloating() {
         XCTAssertEqual(
             ComposePlacement.preferred(
-                replyTo: nil, forward: false,
-                selectedThreadId: nil, readingPaneHidden: false),
+                replyTo: nil, openThreadId: nil, readingPaneHidden: false),
             .floating)
     }
 
