@@ -4,9 +4,16 @@ name: Delete closed train branch
 # so "Automatically delete head branches" never removes its branch. This
 # deletes it when the pull request closes. Other branches are left to that
 # setting.
+#
+# GitHub sometimes starts no run at all for the "closed" event: train 45
+# (#365), closed while main was moving under it, got none. The schedule
+# sweeps any train branch whose pull requests are all closed.
 on:
   pull_request:
     types: [closed]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +21,7 @@ permissions:
 jobs:
   delete:
     name: Delete the train branch
-    if: startsWith(github.head_ref, 'ci/train-') && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'ci/train-') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -29,3 +36,38 @@ jobs:
           [[ "$BRANCH" =~ ^ci/train-[0-9]+$ ]] || { echo "Not a train: $BRANCH"; exit 0; }
           # Already gone (deleted by hand) is fine.
           gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" || echo "Branch $BRANCH already deleted"
+
+  sweep:
+    name: Sweep closed train branches
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write  # delete the branches
+      pull-requests: read
+    steps:
+      - name: Delete train branches whose pull requests are all closed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/train-" \
+            --jq '.[] | "\(.ref) \(.object.sha)"' |
+          while read -r ref sha; do
+            branch=${ref#refs/heads/}
+            [[ "$branch" =~ ^ci/train-[0-9]+$ ]] || continue
+            prs=$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" \
+              --jq '.[] | "\(.state) \(.head.sha)"')
+            # Delete only a branch whose current commit a closed pull request
+            # carried, with none open: a train pushed again keeps its branch
+            # until its own pull request closes.
+            if grep -q '^open ' <<<"$prs" || ! grep -qx "closed $sha" <<<"$prs"; then
+              echo "Keep $branch"
+              continue
+            fi
+            if gh api -X DELETE "repos/$REPO/git/refs/heads/$branch"; then
+              echo "Deleted $branch"
+            else
+              echo "::warning::Could not delete $branch"
+            fi
+          done
