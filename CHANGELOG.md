@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.3.3 (rPGP `pgp` 0.21.1);
+  docs/DEPENDENCIES.md has the pin and its checks.
 ## [0.8.3] - 2026-12-08
 
 - **Ask AI adds events to Google Calendar.** As Gemini in Gmail: ask for an

@@ -32,14 +32,20 @@ release ships them is the owner's decision at distribution time.
 |---|---|
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
 | Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
-| Release | `v0.3.2` |
-| Commit (`revision:` in `project.yml`) | `e008a085782a9d0fbb4b78819c7b14bbbbaaa5c1` |
-| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.3.2` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
-| Binary SHA-256 (declared in `Package.swift` at that commit) | `b0d6e1727707b5fee30dc84a138c1bcae984d3105e4b820830ef293ee7b16aba` |
-| Recorded | 30 November 2026 |
+| Release | `v0.3.3` |
+| Commit (`revision:` in `project.yml`) | `79bc8494a356040b8bd0898fec08628f0bae9176` |
+| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.3.3` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
+| Binary SHA-256 (declared in `Package.swift` at that commit) | `4b2d84dbe71f2b5732d8248f8a60609dcc80510709fb3bff49a4681800fd3577` |
+| Recorded | 9 December 2026 |
 | Contents | rPGP (`pgp` =0.21.1, MIT OR Apache-2.0) and 145 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
-| Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`) |
+| Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`), RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512, nightly-only: not affected) |
 | Linked when | always, also with `DREAMAIL_PGP` off (DEC-060); with the switch off no code path reaches it |
+
+Recorded for `v0.3.3`: the checksum in `Package.swift` at the commit, the
+release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
+(9 December 2026, Integrate dreamail-openpgp workflow). The previous pin,
+`v0.3.2`, was commit `e008a085782a9d0fbb4b78819c7b14bbbbaaa5c1`, checksum
+`b0d6e1727707b5fee30dc84a138c1bcae984d3105e4b820830ef293ee7b16aba`.
 
 Recorded for `v0.3.2`: the checksum in `Package.swift` at the commit, the
 release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
