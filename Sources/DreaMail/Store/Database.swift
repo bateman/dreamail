@@ -401,6 +401,10 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     var messageId: String = ""
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
     var signatureStyle: String? = nil
+    /// Sent as text/plain only: compose's Plain text mode (v101).
+    var plainText: Bool = false
+    /// Gmail label ids put on the sent message, space-separated (v101).
+    var labelIds: String = ""
     /// The final message when it was OpenPGP-signed before it was queued
     /// (v74, DEC-097): sent as it is, so a scheduled send needs no
     /// passphrase. Nil: built from the fields above at send time.
@@ -3320,6 +3324,14 @@ final class AppDatabase: @unchecked Sendable {
                     try db.execute(sql: "UPDATE thread SET personalLevel = ? WHERE id = ?",
                                    arguments: [level.rawValue, threadId])
                 }
+            }
+        }
+        // v101: a scheduled message keeps compose's Plain text mode and the
+        // labels picked in its "⋮" menu (Gmail's Label on send).
+        m.registerMigration("v101") { db in
+            try db.alter(table: "scheduledSend") { t in
+                t.add(column: "plainText", .boolean).notNull().defaults(to: false)
+                t.add(column: "labelIds", .text).notNull().defaults(to: "")
             }
         }
         return m

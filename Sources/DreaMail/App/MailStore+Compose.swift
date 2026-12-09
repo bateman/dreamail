@@ -52,6 +52,10 @@ extension MailStore {
         /// The row showing this message in its conversation during the
         /// undo window (`SentEcho`). In memory only; nil: none shown.
         var echo: Message? = nil
+        /// Plain text mode: sent as text/plain only, as Gmail does.
+        var plainText = false
+        /// Gmail label ids put on the sent message (compose "⋮" → Label).
+        var labelIds: [String] = []
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -73,6 +77,7 @@ extension MailStore {
                 attachmentsJSON: ScheduledSend.encodeAttachments(attachments),
                 createdAt: Date(), messageId: messageId,
                 signatureStyle: signatureStyle?.storageValue,
+                plainText: plainText, labelIds: labelIds.joined(separator: " "),
                 rawMessage: rawMessage)
                 // Encrypted: only the encrypted bytes are stored.
                 .keepingOnlyEncryptedRaw()
@@ -108,6 +113,24 @@ extension MailStore {
             }
         }
         sendWindow = SendWindow(message: pending, undo: undo, timer: timer)
+    }
+
+    /// Gmail's "Send + archive": the conversation replied to is archived
+    /// as `e` does (auto-advance included) once its reply is queued. The
+    /// send's own Undo stays the toast shown, as in Gmail. Nothing happens
+    /// when the message was not queued (the demo inbox).
+    func archiveAfterSend(threadId: String, messageId: String) {
+        guard sendWindow?.message.messageId == messageId else { return }
+        guard let thread = threads.first(where: { $0.id == threadId }) else {
+            // shortcut: archives from the list on screen only; a reply sent
+            // after switching folders says so instead of loading the thread.
+            showNotice("Sent. Archive the conversation from its folder.")
+            return
+        }
+        archive(thread)
+        triageUndo = nil
+        undoTimer?.invalidate()
+        undoTimer = nil
     }
 
     /// Undo: pull the message back into compose, nothing sent. While the
@@ -223,13 +246,18 @@ extension MailStore {
     /// Hand `p` to Gmail. Throws with nothing changed locally, so the caller
     /// decides where an unsent message waits.
     private func deliver(_ p: PendingSend) async throws {
-        try await send(from: p.accountId, fromEmail: p.effectiveFromEmail,
-                       to: p.to, cc: p.cc, bcc: p.bcc,
-                       subject: p.subject, body: p.body, replyTo: p.replyTo,
-                       forward: p.forward,
-                       attachments: p.attachments, replacingDraft: p.replacingDraft,
-                       messageId: p.messageId, signatureStyle: p.signatureStyle,
-                       rawMessage: p.rawMessage, replacingEcho: p.echo)
+        let sentId = try await send(from: p.accountId, fromEmail: p.effectiveFromEmail,
+                                    to: p.to, cc: p.cc, bcc: p.bcc,
+                                    subject: p.subject, body: p.body, replyTo: p.replyTo,
+                                    forward: p.forward,
+                                    attachments: p.attachments, replacingDraft: p.replacingDraft,
+                                    messageId: p.messageId, signatureStyle: p.signatureStyle,
+                                    plainText: p.plainText,
+                                    rawMessage: p.rawMessage, replacingEcho: p.echo)
+        if !p.labelIds.isEmpty {
+            // Not awaited: the message is sent, a failed label is only said.
+            Task { await self.labelSentMessage(p, gmailId: sentId) }
+        }
         isOffline = false
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         showNotice("Sent")
@@ -517,7 +545,9 @@ extension MailStore {
                            messageId: messageId,
                            signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
                            rawMessage: s.rawMessage,
-                           restorable: !s.holdsEncryptedRaw)
+                           restorable: !s.holdsEncryptedRaw,
+                           plainText: s.plainText,
+                           labelIds: s.labelIds.split(separator: " ").map(String.init))
     }
 
     private func armScheduledSendTimer() {
@@ -659,6 +689,8 @@ extension MailStore {
         reloadScheduledSends()
     }
 
+    /// Returns the sent message's Gmail id (nil when sent over SMTP).
+    @discardableResult
     func send(from accountId: String, fromEmail: String = "",
               to: String, cc: String, bcc: String = "", subject: String,
               body: String, replyTo message: Message? = nil, forward: Bool = false,
@@ -666,8 +698,9 @@ extension MailStore {
               replacingDraft draft: Message? = nil,
               messageId: String? = nil,
               signatureStyle: ComposeSignatureStyle? = nil,
+              plainText: Bool = false,
               rawMessage: Data? = nil,
-              replacingEcho echo: Message? = nil) async throws {
+              replacingEcho echo: Message? = nil) async throws -> String? {
         // As Gmail: an entry that is not an address stops the send before
         // anything leaves the Mac (the header would drop it otherwise).
         if let invalid = RecipientCheck.firstInvalid(to: to, cc: cc, bcc: bcc) { throw invalid }
@@ -686,7 +719,7 @@ extension MailStore {
                 subject: subject, body: body, replyTo: message, forward: forward,
                 attachments: attachments, replacingDraft: draft,
                 messageId: messageId ?? MIMEBuilder.makeMessageID(),
-                signatureStyle: signatureStyle)
+                signatureStyle: signatureStyle, plainText: plainText)
             return MIMEBuilder.build(built.envelope, built.content)
         }
         // A reply keeps its thread; so does a draft that lives in one — but
@@ -728,6 +761,33 @@ extension MailStore {
         } else {
             Task { await self.sync(accountId: apiAccountId) }
         }
+        return sent?.id
+    }
+
+    /// Puts the labels picked in compose on the sent message, as Gmail
+    /// does. A message that went over SMTP (OpenPGP) has no id from the
+    /// send: it is looked up by its Message-ID.
+    private func labelSentMessage(_ p: PendingSend, gmailId: String?) async {
+        let account = apiAccountId(for: p)
+        let gmail = client(for: account)
+        do {
+            var id = gmailId
+            // Gmail indexes an SMTP send after a few seconds (`adoptSentCopy`).
+            if let query = SendThreading.rfc822MessageIdQuery(p.messageId) {
+                for _ in 0..<4 where id == nil {
+                    try await Task.sleep(for: .seconds(3))
+                    id = try await gmail.listMessages(query: query, maxResults: 1).messages?.first?.id
+                }
+            }
+            guard let id else {
+                lastError = "Sent, but the labels couldn’t be added: the sent message wasn’t found yet"
+                return
+            }
+            try await gmail.modifyMessage(id: id, add: p.labelIds)
+            await sync(accountId: account)
+        } catch {
+            lastError = "Sent, but the labels couldn’t be added: \(error.localizedDescription)"
+        }
     }
 
     /// The message `send` builds from these fields, as envelope and
@@ -738,7 +798,7 @@ extension MailStore {
                                  body: String, replyTo message: Message?, forward: Bool,
                                  attachments: [MIMEBuilder.Attachment],
                                  replacingDraft draft: Message?, messageId: String,
-                                 signatureStyle: ComposeSignatureStyle?)
+                                 signatureStyle: ComposeSignatureStyle?, plainText: Bool = false)
         -> (envelope: MIMEBuilder.Envelope, content: MIMEBuilder.Content,
             apiAccountId: String, identityEmail: String) {
         let threadParent = forward ? nil : message
@@ -769,8 +829,9 @@ extension MailStore {
         // text/plain as Gmail writes it (`label <url>`, `*bold*`, no other
         // markers); the HTML part keeps the formatting. Drafts keep the
         // Markdown (`saveDraft`): they reopen from it.
-        let content = MIMEBuilder.Content(bodyText: Markdown.sentPlainText(body),
-                                          bodyHTML: bodyHTML, attachments: attachments)
+        // Plain text mode: text/plain only, as Gmail sends it.
+        let content = MIMEBuilder.Content(bodyText: Markdown.sentPlainText(body, emphasis: plainText ? "" : "*"),
+                                          bodyHTML: plainText ? nil : bodyHTML, attachments: attachments)
         return (envelope, content, apiAccountId, identityEmail)
     }
 
@@ -784,7 +845,7 @@ extension MailStore {
             from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
             subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
             attachments: p.attachments, replacingDraft: p.replacingDraft,
-            messageId: p.messageId, signatureStyle: p.signatureStyle)
+            messageId: p.messageId, signatureStyle: p.signatureStyle, plainText: p.plainText)
         return try await openPGP.signedMessage(built.envelope, built.content,
                                                accountId: built.apiAccountId,
                                                address: built.identityEmail,
@@ -803,7 +864,7 @@ extension MailStore {
             from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
             subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
             attachments: p.attachments, replacingDraft: p.replacingDraft,
-            messageId: p.messageId, signatureStyle: p.signatureStyle)
+            messageId: p.messageId, signatureStyle: p.signatureStyle, plainText: p.plainText)
         return try await openPGP.encryptedMessage(built.envelope, built.content,
                                                   accountId: built.apiAccountId,
                                                   address: built.identityEmail,
@@ -1053,7 +1114,7 @@ extension MailStore {
             from: p.accountId, fromEmail: p.effectiveFromEmail, to: p.to, cc: p.cc, bcc: p.bcc,
             subject: p.subject, body: p.body, replyTo: p.replyTo, forward: p.forward,
             attachments: p.attachments, replacingDraft: p.replacingDraft,
-            messageId: p.messageId, signatureStyle: p.signatureStyle)
+            messageId: p.messageId, signatureStyle: p.signatureStyle, plainText: p.plainText)
         guard let threadId = SentEcho.threadId(
             replyThreadId: p.forward ? nil : p.replyTo?.threadId,
             draftThreadId: p.replacingDraft?.threadId,

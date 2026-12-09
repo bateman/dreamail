@@ -28,7 +28,9 @@ final class ComposeFooterUITests: XCTestCase {
         max(260, hostHeight(app) - 28)
     }
 
-    private func launchDemo() -> XCUIApplication {
+    /// `pinsOptions`: the "⋮" toggles kept to Gmail's defaults (off) for
+    /// this run, whatever an earlier run left; false lets a test flip them.
+    private func launchDemo(pinsOptions: Bool = true, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -38,7 +40,10 @@ final class ComposeFooterUITests: XCTestCase {
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
-                                "-threadOpenStyle", "readingPane"]
+                                "-threadOpenStyle", "readingPane"] + extra
+        if pinsOptions {
+            app.launchArguments += ["-composePlainText", "NO", "-composeDefaultFullScreen", "NO"]
+        }
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -240,5 +245,212 @@ final class ComposeFooterUITests: XCTestCase {
         let bcc = card.buttons.matching(NSPredicate(format: "label == 'Bcc'")).firstMatch
         XCTAssertTrue(UITestWait.until(5) { !cc.exists && !bcc.exists }, "Cc and Bcc are open")
         assertFooterInside(card, "Cc and Bcc open")
+    }
+
+    // MARK: Gmail's footer: order, Schedule send, More options, Send + archive
+
+    private func element(_ id: String, in root: XCUIElement) -> XCUIElement {
+        root.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// Send at the far left, a tool, "⋮", Discard at the far right.
+    func testFooterOrderIsGmails() {
+        let app = launchDemo()
+        let card = openNewMessage(app)
+        let send = element("compose.send", in: card)
+        let schedule = element("compose.scheduleSend", in: card)
+        let bold = element("composeFormat.bold", in: card)
+        let more = element("compose.moreTools", in: card)
+        let discard = element("compose.discard", in: card)
+        for (name, item) in [("Send", send), ("Schedule send", schedule), ("Bold", bold),
+                             ("More options", more), ("Discard", discard)] {
+            XCTAssertTrue(item.appears(timeout: 5), "\(name) is in the footer")
+        }
+        XCTAssertLessThanOrEqual(send.frame.maxX, schedule.frame.minX + 1, "▾ is right of Send")
+        XCTAssertLessThan(schedule.frame.maxX, bold.frame.minX, "the tools follow Send")
+        XCTAssertLessThan(bold.frame.maxX, more.frame.minX, "⋮ follows the tools")
+        XCTAssertLessThan(more.frame.maxX, discard.frame.minX, "Discard is last")
+        XCTAssertLessThanOrEqual(send.frame.minX - card.frame.minX, 40, "Send at the far left: \(send.frame)")
+        XCTAssertLessThanOrEqual(card.frame.maxX - discard.frame.maxX, 40,
+                                 "Discard at the far right: \(discard.frame) in \(card.frame)")
+        XCTAssertFalse(element("compose.sendAndArchive", in: card).exists,
+                       "no Send + archive on a new message")
+    }
+
+    /// ▾ opens a menu: the zone, three presets with their date, Pick date &
+    /// time, which opens Gmail's dialog; a past time is refused there.
+    func testScheduleSendMenuAndPickDateAndTime() {
+        let app = launchDemo()
+        let card = openNewMessage(app)
+        // Send and its ▾ wait for a recipient.
+        let to = app.textFields.matching(identifier: "addressField.To").firstMatch
+        XCTAssertTrue(to.appears(timeout: 5))
+        to.click()
+        to.typeText("ann@example.net")
+        let caret = element("compose.scheduleSend", in: card)
+        XCTAssertTrue(caret.appears(timeout: 5))
+        XCTAssertTrue(UITestWait.until(5) { caret.isEnabled }, "▾ is on once there is a recipient")
+        caret.click()
+        let zone = TimeZone.current.localizedName(
+            for: TimeZone.current.isDaylightSavingTime(for: Date()) ? .daylightSaving : .standard,
+            locale: .current) ?? ""
+        XCTAssertTrue(app.menuItems["Schedule send"].appears(timeout: 5), "the menu's header")
+        // The app may name the zone in English while the test runs in the Mac's language.
+        let english = TimeZone.current.localizedName(
+            for: TimeZone.current.isDaylightSavingTime(for: Date()) ? .daylightSaving : .standard,
+            locale: Locale(identifier: "en_US")) ?? ""
+        XCTAssertTrue(app.menuItems[zone].exists || app.menuItems[english].exists,
+                      "the time zone \(zone) / \(english)")
+        let morning = app.menuItems.matching(NSPredicate(
+            format: "title BEGINSWITH 'Tomorrow morning' OR label BEGINSWITH 'Tomorrow morning'")).firstMatch
+        XCTAssertTrue(morning.exists, "Tomorrow morning")
+        XCTAssertTrue(app.menuItems.matching(NSPredicate(
+            format: "title BEGINSWITH 'Tomorrow afternoon' OR label BEGINSWITH 'Tomorrow afternoon'"))
+            .firstMatch.exists, "Tomorrow afternoon")
+        let pick = app.menuItems["Pick date & time"]
+        XCTAssertTrue(pick.exists)
+        pick.click()
+
+        let confirm = element("scheduleSend.confirm", in: app)
+        XCTAssertTrue(confirm.appears(timeout: 5), "Pick date & time opens its dialog")
+        XCTAssertTrue(confirm.isEnabled, "now, to the minute, can be scheduled")
+        // Days before today cannot be picked (when the grid shows yesterday).
+        let calendar = Calendar.current
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
+        let parts = calendar.dateComponents([.year, .month, .day], from: yesterday)
+        let key = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        let past = element("calendarPickerDay.\(key)", in: app)
+        if past.exists { XCTAssertFalse(past.isEnabled, "yesterday is not selectable") }
+
+        // A time earlier today is refused, as Gmail does.
+        let time = element("scheduleSend.time", in: app)
+        XCTAssertTrue(time.exists)
+        time.click()
+        time.typeKey("a", modifierFlags: .command)
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        let earlier = Date().addingTimeInterval(-3 * 3600)
+        // Before 3 AM "three hours ago" is yesterday: use the date field instead.
+        if calendar.isDateInToday(earlier) {
+            time.typeText(formatter.string(from: earlier))
+        } else {
+            time.typeText(formatter.string(from: Date()))
+            let date = element("scheduleSend.date", in: app)
+            date.click()
+            date.typeKey("a", modifierFlags: .command)
+            let day = DateFormatter()
+            day.dateStyle = .medium
+            day.timeStyle = .none
+            date.typeText(day.string(from: yesterday))
+        }
+        XCTAssertTrue(element("scheduleSend.problem", in: app).appears(timeout: 5),
+                      "a past time says why")
+        XCTAssertFalse(confirm.isEnabled, "a past time cannot be scheduled")
+        app.buttons["Cancel"].click()
+        XCTAssertTrue(UITestWait.until(5) { !confirm.exists }, "Cancel closes the dialog")
+        XCTAssertTrue(card.exists, "the message is still open")
+    }
+
+    /// "⋮" holds Gmail's options; Plain text mode strips the formatting
+    /// after Gmail's warning and hides the format tools; Default to full
+    /// screen fills the host. Both go back off at the end.
+    func testMoreOptionsMenu() {
+        let app = launchDemo(pinsOptions: false)
+        let card = openNewMessage(app)
+        let more = element("compose.moreTools", in: card)
+        XCTAssertTrue(more.appears(timeout: 5))
+        more.click()
+        for title in ["Default to full screen", "Plain text mode", "Print", "Spell check",
+                      "Label", "Templates"] {
+            XCTAssertTrue(app.menuItems[title].appears(timeout: 3), "⋮ has \(title)")
+        }
+        // Default to full screen: on fills the host, off gives the card back.
+        let floating = card.frame
+        app.menuItems["Default to full screen"].click()
+        let full = fullScreenHeight(app)
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - full) <= 1 },
+                      "full screen is \(full) pt high: \(card.frame)")
+        more.click()
+        app.menuItems["Default to full screen"].click()
+        XCTAssertTrue(UITestWait.until(5) { abs(card.frame.height - floating.height) <= 1 },
+                      "off again: \(card.frame)")
+
+        // Plain text mode on a formatted body: Gmail's warning, then plain.
+        // The text view itself, at its first line: the rest of the body
+        // area may be the rendered signature.
+        let byId = app.textViews.matching(identifier: "compose.body").firstMatch
+        let editor = byId.exists ? byId : card.textViews.firstMatch
+        XCTAssertTrue(editor.exists)
+        editor.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).click()
+        app.typeText("**Agenda** for _today_")
+        func text() -> String {
+            let byId = app.textViews.matching(identifier: "compose.body").firstMatch
+            if byId.exists { return byId.value as? String ?? "" }
+            return card.textViews.allElementsBoundByIndex
+                .compactMap { $0.value as? String }.first { $0.contains("Agenda") } ?? ""
+        }
+        XCTAssertTrue(UITestWait.until(5) { text().contains("**Agenda**") }, "typed in the body: \(text())")
+        more.click()
+        app.menuItems["Plain text mode"].click()
+        let ok = app.buttons["OK"]
+        XCTAssertTrue(ok.appears(timeout: 5), "converting asks first, as Gmail")
+        ok.click()
+        let bold = element("composeFormat.bold", in: card)
+        XCTAssertTrue(UITestWait.until(5) { !bold.exists }, "no format tools in plain text mode")
+        XCTAssertTrue(UITestWait.until(5) { text().contains("Agenda for today") },
+                      "the formatting is gone: \(text())")
+        XCTAssertFalse(text().contains("**"), "no markers left: \(text())")
+
+        // Off: the tools come back (and the next runs start formatted).
+        more.click()
+        app.menuItems["Plain text mode"].click()
+        XCTAssertTrue(bold.appears(timeout: 5), "the format tools come back")
+    }
+
+    /// Send + archive: hidden by default, as Gmail; with the setting on it
+    /// leads a reply's footer, never a new message's.
+    func testSendAndArchiveFollowsTheSetting() {
+        func reply(_ app: XCUIApplication) -> XCUIElement {
+            let thread = app.descendants(matching: .any)
+                .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+            XCTAssertTrue(thread.appears(timeout: 10))
+            thread.click()
+            XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
+                .appears(timeout: 5), "the conversation is open")
+            app.typeKey("r", modifierFlags: [])
+            let card = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
+            XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
+            return card
+        }
+
+        var app = launchDemo(extra: ["-showSendAndArchive", "NO"])
+        var card = reply(app)
+        XCTAssertTrue(element("compose.send", in: card).appears(timeout: 5))
+        XCTAssertFalse(element("compose.sendAndArchive", in: card).exists, "hidden by default")
+        app.terminate()
+
+        app = launchDemo(extra: ["-showSendAndArchive", "YES"])
+        card = reply(app)
+        let both = element("compose.sendAndArchive", in: card)
+        let send = element("compose.send", in: card)
+        XCTAssertTrue(both.appears(timeout: 5), "shown in a reply with the setting on")
+        XCTAssertLessThan(both.frame.maxX, send.frame.minX, "Send + archive comes before Send")
+    }
+
+    /// Settings → General has Gmail's "Send and Archive" choice.
+    func testSendAndArchiveSettingIsInGeneral() {
+        let app = launchDemo(extra: ["-showSendAndArchive", "NO"])
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        let pane = element("settings.pane.general", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        let choice = element("settings.sendAndArchive", in: settings)
+        XCTAssertTrue(choice.appears(timeout: 5), "General has Send and Archive")
+        XCTAssertTrue(choice.radioButtons["Show “Send & Archive” button in reply"].exists)
+        XCTAssertTrue(choice.radioButtons["Hide “Send & Archive” button in reply"].exists)
     }
 }
