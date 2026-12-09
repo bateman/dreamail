@@ -10,6 +10,30 @@ final class ListHeaderLayoutTests: XCTestCase {
 final class ListHeaderFieldWidthTests: XCTestCase {
     private typealias L = ListHeaderLayout
 
+    /// The field's left edge moves by a few points with each hide/show: the
+    /// decision must not follow it back and forth around the threshold.
+    func testHiddenStateDoesNotFlipOnSmallEdgeMoves() {
+        // Column 0...500, field edge e: room = 500 - e - inset.
+        func hidden(_ e: CGFloat, was: Bool) -> Bool {
+            L.fieldWidths(fieldMinX: e, columnMinX: 0, columnMaxX: 500, wasHidden: was).hidden
+        }
+        let edge = 500 - L.columnTrailingInset - L.fieldMinWidth // room == minimum
+        XCTAssertFalse(hidden(edge, was: false))
+        XCTAssertTrue(hidden(edge + 1, was: false))
+        // Hidden: stays hidden until the room is clearly back.
+        XCTAssertTrue(hidden(edge, was: true))
+        XCTAssertTrue(hidden(edge - L.showHysteresis + 1, was: true))
+        XCTAssertFalse(hidden(edge - L.showHysteresis, was: true))
+        // Alternating inputs around the threshold settle at once.
+        var state = false
+        var seen: [Bool] = []
+        for i in 0..<10 {
+            state = hidden(edge + (i.isMultiple(of: 2) ? 1 : -10), was: state)
+            seen.append(state)
+        }
+        XCTAssertEqual(Set(seen.dropFirst()).count, 1)
+    }
+
     func testNotMeasuredYetKeepsTheDefaults() {
         let w = L.fieldWidths(fieldMinX: nil, columnMinX: 0, columnMaxX: 1_000)
         XCTAssertEqual(w, .init(min: L.fieldMinWidth, ideal: L.fieldIdealWidth,

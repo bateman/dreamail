@@ -40,6 +40,12 @@ enum ListHeaderLayout {
     /// or left of the column, is not believed (another space, stale).
     static let maxLead: CGFloat = 420
 
+    /// A hidden field comes back only with this much room beyond the minimum.
+    /// Hiding and showing move the field's left edge (the item is re-placed by
+    /// its width), which changes the room: without the margin the two states
+    /// could trade places on every layout pass.
+    static let showHysteresis: CGFloat = 32
+
     /// With no plausible left edge, a column narrower than this hides the field.
     static var hiddenBelowColumnWidth: CGFloat {
         maxLead + fieldMinWidth + columnTrailingInset
@@ -63,6 +69,8 @@ enum ListHeaderLayout {
     /// to `fieldFillMaxWidth`, so the field reaches the column's end and
     /// widens and narrows with it.
     ///
+    /// `wasHidden`: the previous result's `hidden`, for the hysteresis above.
+    ///
     /// `trailingReserve` (`trailingReserve(buttons:columnToWindowEdge:)`):
     /// what else takes the row right of the field, inside the column. Not
     /// taken off, the toolbar kept the field at its ideal width and moved
@@ -70,7 +78,8 @@ enum ListHeaderLayout {
     /// with AI and Calendar on. Only with a measured field edge.
     static func fieldWidths(fieldMinX: CGFloat?, columnMinX: CGFloat?,
                             columnMaxX: CGFloat?, fillsColumn: Bool = false,
-                            trailingReserve: CGFloat = 0) -> FieldWidths {
+                            trailingReserve: CGFloat = 0,
+                            wasHidden: Bool = false) -> FieldWidths {
         guard let columnMinX, let columnMaxX, columnMaxX > columnMinX else {
             return FieldWidths(min: fieldMinWidth, ideal: fieldIdealWidth,
                                max: fieldMaxWidth, hidden: false)
@@ -85,7 +94,7 @@ enum ListHeaderLayout {
         }
         // Hidden takes no width at all: the box's own content is wider than
         // a few points (CI: 33 pt at 20 pt of room, across the divider).
-        guard room >= fieldMinWidth else {
+        guard room >= fieldMinWidth + (wasHidden ? showHysteresis : 0) else {
             return FieldWidths(min: 0, ideal: 0, max: 0, hidden: true)
         }
         if fillsColumn {

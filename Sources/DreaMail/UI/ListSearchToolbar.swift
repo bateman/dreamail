@@ -50,11 +50,14 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
     @State private var fieldMaxX: CGFloat?
     @State private var columnMinX: CGFloat?
     @State private var columnMaxX: CGFloat?
+    /// The last `widths.hidden` (hysteresis input, see `ListHeaderLayout.showHysteresis`).
+    @State private var fieldHidden = false
 
     func body(content: Content) -> some View {
         let widths = ListHeaderLayout.fieldWidths(fieldMinX: fieldMinX, columnMinX: columnMinX,
                                                   columnMaxX: columnMaxX, fillsColumn: fillsColumn,
-                                                  trailingReserve: trailingReserve)
+                                                  trailingReserve: trailingReserve,
+                                                  wasHidden: fieldHidden)
         content
             .background(HorizontalEdgeReader(edge: .leading, inScreen: true) { if columnMinX != $0 { columnMinX = $0 } }
                 .accessibilityHidden(true))
@@ -66,6 +69,7 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
             // `.automatic` to the trailing end of the window when the list is
             // the only column.
             .toolbarRole(.editor)
+            .onChange(of: widths.hidden) { _, hidden in fieldHidden = hidden }
             .toolbar {
                 // Shared glass hidden (macOS 26): the field is the one rounded
                 // box, not a box inside the system capsule.
