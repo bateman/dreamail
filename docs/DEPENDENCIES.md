@@ -38,7 +38,7 @@ release ships them is the owner's decision at distribution time.
 | Binary SHA-256 (declared in `Package.swift` at that commit) | `4b2d84dbe71f2b5732d8248f8a60609dcc80510709fb3bff49a4681800fd3577` |
 | Recorded | 9 December 2026 |
 | Contents | rPGP (`pgp` =0.21.1, MIT OR Apache-2.0) and 145 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
-| Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`) |
+| Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`), RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512, nightly-only: not affected) |
 | Linked when | always, also with `DREAMAIL_PGP` off (DEC-060); with the switch off no code path reaches it |
 
 Recorded for `v0.3.3`: the checksum in `Package.swift` at the commit, the
