@@ -162,7 +162,7 @@ struct ChatPanelView: View {
             }
         }
         .frame(width: frame.width, height: frame.height)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.mailContent)
         .background(ChatPanelFrameReader(shell: shell).accessibilityHidden(true))
         .clipShape(RoundedRectangle(cornerRadius: PMRadius.lg))
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
@@ -277,7 +277,7 @@ struct PanelCollapsedBar<Badge: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.mailContent)
         .clipShape(RoundedRectangle(cornerRadius: PMRadius.md))
         .pmCardElevation(cornerRadius: PMRadius.md, intense: true)
     }
@@ -902,7 +902,7 @@ private struct ChatPanelMessageRow: View {
                             Image(systemName: "plus")
                                 .font(.system(size: 7, weight: .bold))
                                 .padding(1)
-                                .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                                .background(Color.mailContent, in: Circle())
                                 .offset(x: 3, y: -3)
                         }
                         .chatHoverCircle(size: 26)
@@ -957,7 +957,7 @@ private struct ChatPanelMessageRow: View {
         }
         .buttonStyle(.plain)
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: PMRadius.sm).fill(Color(nsColor: .windowBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: PMRadius.sm).fill(Color.mailContent))
         .overlay(RoundedRectangle(cornerRadius: PMRadius.sm).strokeBorder(Color.secondary.opacity(0.25)))
     }
 

@@ -62,7 +62,7 @@ struct AskAIPanelView: View {
             Divider()
             composer
         }
-        .background(Color.mailSidebar)
+        .background(Color.mailContent)
         .task { await refreshConversations() }
         .onAppear { refreshProviderConfig() }
         .task {
@@ -693,7 +693,7 @@ struct AskAIPanelView: View {
             }
         }
         .padding(12)
-        .background(Color.mailContent,
+        .background(Color.primary.opacity(0.04),
                     in: RoundedRectangle(cornerRadius: PMRadius.outer(
                         inner: PMRadius.sm, padding: 12)))
         .accessibilityElement(children: .contain)
@@ -729,7 +729,7 @@ struct AskAIPanelView: View {
                     .disabled(controller.isRunning)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(Color.mailContent,
+                    .background(Color.primary.opacity(0.04),
                                 in: RoundedRectangle(cornerRadius: PMRadius.md))
                 if controller.isRunning {
                     Button {

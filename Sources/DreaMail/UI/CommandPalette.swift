@@ -33,7 +33,7 @@ struct CommandPalette: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.2)
+            Color.clear.contentShape(Rectangle())
                 .ignoresSafeArea()
                 .onTapGesture { store.mailboxOverlay = nil }
 
@@ -89,7 +89,7 @@ struct CommandPalette: View {
                     }
                 }
             }
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.lg))
+            .background(Color.mailContent, in: RoundedRectangle(cornerRadius: PMRadius.lg))
             .frame(width: 480)
             .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
             .padding(.top, 120)

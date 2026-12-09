@@ -67,7 +67,7 @@ struct ContactsPanelView: View {
             }
         }
         .frame(width: frame.width, height: frame.height)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color.mailContent)
         .clipShape(RoundedRectangle(cornerRadius: PMRadius.lg))
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
         .accessibilityElement(children: .contain)
