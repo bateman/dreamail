@@ -551,14 +551,19 @@ final class MailStore {
         didSet {
             guard oldValue?.id != composeRequest?.id else { return }
             composeMode = .expanded
-            composeFullScreen = false
+            composeFullScreen = UserDefaults.standard.bool(forKey: Self.composeDefaultFullScreenKey)
             slashPickerVisible = false
             fromPickerOpen = false
         }
     }
     /// The floating card fills the window's height (Gmail's Full screen);
-    /// off again for every new card.
+    /// each new card starts as compose's "⋮" → "Default to full screen" says.
     var composeFullScreen = false
+    static let composeDefaultFullScreenKey = "composeDefaultFullScreen"
+    /// Compose "⋮" → "Plain text mode", kept for the next messages (Gmail).
+    static let composePlainTextKey = "composePlainText"
+    /// Settings → General → "Send and Archive" (Gmail's; off as Gmail's).
+    static let sendAndArchiveKey = "showSendAndArchive"
     enum ComposeMode { case expanded, minimized, finishing }
     var composeMode: ComposeMode = .expanded
     /// Compose card is collapsed to a title strip. Draft

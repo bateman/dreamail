@@ -531,6 +531,17 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(sent.hasSuffix("\n\n[x](https://e.org) ```code```"), sent)
     }
 
+    /// Compose's Plain text mode drops every marker, the emphasis stars too,
+    /// keeps links readable and leaves a reply's quote as it is.
+    func testPlainTextModeStripsAllFormatting() {
+        let body = "# Hi\n**bold** *it* _it2_ ~~gone~~ <u>under</u> `code` [docs](https://e.org)\n\nOn Mon, 1 Dec 2026 at 10:00, Ann <a@e.org> wrote:\n> **kept**"
+        XCTAssertEqual(Markdown.sentPlainText(body, emphasis: ""),
+                       "Hi\nbold it it2 gone under code docs <https://e.org>\n\nOn Mon, 1 Dec 2026 at 10:00, Ann <a@e.org> wrote:\n> **kept**")
+        // Already plain: nothing to convert, so no warning is needed.
+        let plain = "Hi Ann,\n2 * 3 * 4 and snake_case"
+        XCTAssertEqual(Markdown.sentPlainText(plain, emphasis: ""), plain)
+    }
+
     /// What is not formatting stays as typed.
     func testSentPlainTextKeepsWhatIsNotFormatting() {
         let kept = "- one\n- two\n1. a\n> quoted\nsnake_case 2 * 3 * 4 $E=mc^2$ https://x.org/a_b_"

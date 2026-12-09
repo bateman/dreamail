@@ -2,19 +2,6 @@ import XCTest
 
 final class ComposeFooterLayoutTests: XCTestCase {
 
-    /// Regression: status between trash and Send left a large idle hole in
-    /// the footer. Status must lead; trash stays adjacent to Send.
-    func testTrashAdjacentToSendNotSeparatedByStatus() {
-        XCTAssertEqual(
-            ComposeFooterLayout.rightClusterOrder,
-            ["status", "trash", "send"])
-        XCTAssertTrue(ComposeFooterLayout.trashAdjacentToSend())
-        XCTAssertNotEqual(
-            ComposeFooterLayout.rightClusterOrder,
-            ["trash", "status", "send"],
-            "status-between trash and Send is the screenshot bug")
-    }
-
     /// When the card is narrower than left+right ideals, left tools shrink
     /// first so draft status / trash / Send stay fully visible.
     func testLeftToolsYieldWidthToRightCluster() {

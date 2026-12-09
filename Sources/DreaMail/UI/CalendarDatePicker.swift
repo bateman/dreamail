@@ -12,13 +12,16 @@ struct CalendarDatePicker: View {
     /// The day the panel shows.
     let selected: Date
     let calendar: Calendar
+    /// Days before it are grey and cannot be picked (Schedule send).
+    var earliest: Date?
     let onPick: (Date) -> Void
 
     @State private var month: Date
 
-    init(selected: Date, calendar: Calendar, onPick: @escaping (Date) -> Void) {
+    init(selected: Date, calendar: Calendar, earliest: Date? = nil, onPick: @escaping (Date) -> Void) {
         self.selected = selected
         self.calendar = calendar
+        self.earliest = earliest
         self.onPick = onPick
         _month = State(initialValue: selected)
     }
@@ -78,6 +81,7 @@ struct CalendarDatePicker: View {
     private func dayCell(_ cell: CalendarMonthGrid.Cell) -> some View {
         let isSelected = calendar.isDate(cell.start, inSameDayAs: selected)
         let isToday = calendar.isDateInToday(cell.start)
+        let isPast = earliest.map { cell.start < calendar.startOfDay(for: $0) } ?? false
         var label = CalendarMonthGrid.fullDate(cell.start, calendar: calendar)
         if isToday { label += ", " + String(localized: "today") }
         return Button { onPick(cell.start) } label: {
@@ -85,7 +89,7 @@ struct CalendarDatePicker: View {
                 .font(.system(size: 12, weight: isToday || isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? Color.white
                                  : isToday ? Color.accentColor
-                                 : cell.inMonth ? Color.primary : Color.secondary.opacity(0.6))
+                                 : cell.inMonth && !isPast ? Color.primary : Color.secondary.opacity(0.6))
                 .frame(width: Self.cell, height: Self.cell)
                 .background {
                     if isSelected {
@@ -97,6 +101,7 @@ struct CalendarDatePicker: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .disabled(isPast)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("calendarPickerDay.\(CalendarMonthGrid.key(cell.start, calendar: calendar))")

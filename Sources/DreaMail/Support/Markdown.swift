@@ -520,7 +520,9 @@ enum Markdown {
     /// code fences). Lists, `>` quotes, math and bare URLs stay as typed.
     /// A draft keeps the Markdown: it reopens from it. Callers pass the
     /// authored text only (`sentPlainText`): a quoted original is verbatim.
-    static func plainText(_ source: String) -> String {
+    /// `emphasis` "" drops the bold and italic stars too: compose's Plain
+    /// text mode, which keeps no formatting at all (Gmail).
+    static func plainText(_ source: String, emphasis: String = "*") -> String {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
         var out: [String] = []
@@ -530,7 +532,8 @@ enum Markdown {
                 inFence.toggle()
                 continue
             }
-            out.append(inFence ? String(line) : inlinePlainText(stripHeadingPrefix(String(line))))
+            out.append(inFence ? String(line)
+                       : inlinePlainText(stripHeadingPrefix(String(line)), emphasis: emphasis))
         }
         return out.joined(separator: "\n")
     }
@@ -538,14 +541,14 @@ enum Markdown {
     /// The text/plain part of an outgoing body: the authored head through
     /// `plainText`, the quoted or forwarded original after it untouched, as
     /// Gmail quotes it.
-    static func sentPlainText(_ body: String) -> String {
-        guard let quote = ComposeQuote.quoteStart(in: body) else { return plainText(body) }
-        return plainText(String(body[..<quote])) + String(body[quote...])
+    static func sentPlainText(_ body: String, emphasis: String = "*") -> String {
+        guard let quote = ComposeQuote.quoteStart(in: body) else { return plainText(body, emphasis: emphasis) }
+        return plainText(String(body[..<quote]), emphasis: emphasis) + String(body[quote...])
     }
 
     /// One line of `plainText`. Code, math and URLs are set aside first so
     /// the emphasis rules never touch them (`snake_case` in a URL).
-    private static func inlinePlainText(_ text: String) -> String {
+    private static func inlinePlainText(_ text: String, emphasis: String) -> String {
         var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
         var protected: [String] = []
         func protect(_ kept: String) -> String {
@@ -568,11 +571,14 @@ enum Markdown {
         work = replaceAll(work, regex: CompiledPattern.underline) { $0[2] }
         // Twice: `***x***` is bold around `*x*` and leaves `**x**` once.
         for _ in 0..<2 {
-            work = replaceAll(work, regex: CompiledPattern.boldStar) { "*\($0[2])*" }
+            work = replaceAll(work, regex: CompiledPattern.boldStar) { emphasis + $0[2] + emphasis }
         }
-        work = replaceAll(work, regex: CompiledPattern.boldUnderscore) { "*\($0[2])*" }
+        work = replaceAll(work, regex: CompiledPattern.boldUnderscore) { emphasis + $0[2] + emphasis }
         work = replaceAll(work, regex: CompiledPattern.strikethrough) { $0[1] }
-        work = replaceAll(work, regex: CompiledPattern.italicUnderscore) { "*\($0[2])*" }
+        work = replaceAll(work, regex: CompiledPattern.italicUnderscore) { emphasis + $0[2] + emphasis }
+        if emphasis.isEmpty {
+            work = replaceAll(work, regex: CompiledPattern.italicStar) { $0[2] }
+        }
         for (index, kept) in protected.enumerated().reversed() {
             work = work.replacingOccurrences(of: "\u{FFFC}\(index)\u{FFFC}", with: kept)
         }
