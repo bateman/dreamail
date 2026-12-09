@@ -201,7 +201,7 @@ struct SnoozeSheet: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.opacity(0.2)
+            Color.clear.contentShape(Rectangle())
                 .ignoresSafeArea()
                 .onTapGesture(perform: cancel)
 
@@ -214,7 +214,7 @@ struct SnoozeSheet: View {
                 onCancel: cancel,
                 pick: snooze
             )
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.lg))
+            .background(Color.mailContent, in: RoundedRectangle(cornerRadius: PMRadius.lg))
             .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
             .padding(.top, 120)
         }
