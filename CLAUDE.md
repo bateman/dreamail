@@ -93,9 +93,10 @@ of trains, and so do branches allowed to edit the shared documents
 - Green train: the orchestrator opens each pull request at the head the
   train carried, cancels its CI at once (the train verified that head) and
   squash-merges them in train order. Then the train is closed; closing it
-  deletes its branch (`delete-closed-train.yml`). A push to `main` cancels the push run before it, and each
-  run compares with the last green push run, so only the run of the last
-  merge finishes and it judges them all. It must be green.
+  deletes its branch (`delete-closed-train.yml`). A push to `main` cancels
+  the push run before it, and each run compares with the last green push
+  run, so only the run of the last merge finishes and it judges them all.
+  It must be green.
 - Red train: the culprit (the branch whose files or tests the failure
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
   built without it. One re-run per job, as always. On `main`, CI is run
