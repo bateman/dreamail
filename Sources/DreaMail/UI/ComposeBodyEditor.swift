@@ -12,6 +12,8 @@ final class ComposeBodyFormatTarget {
     /// Forgets the editor's undo history: after text was removed that ⌘Z
     /// must not bring back (decrypted text, before a save to Gmail).
     var forgetUndo: (() -> Void)?
+    /// Compose "⋮" → Spell check: the macOS checker over the body.
+    var checkSpelling: (() -> Void)?
 }
 
 /// Markdown-aware compose body editor.
@@ -302,6 +304,13 @@ struct ComposeBodyEditor: NSViewRepresentable {
             }
             formatTarget?.forgetUndo = { [weak self] in
                 self?.textView?.undoManager?.removeAllActions()
+            }
+            formatTarget?.checkSpelling = { [weak self] in
+                guard let textView = self?.textView else { return }
+                textView.window?.makeFirstResponder(textView)
+                // Opens Spelling and Grammar on the first misspelled word.
+                textView.showGuessPanel(nil)
+                textView.checkSpelling(nil)
             }
         }
 

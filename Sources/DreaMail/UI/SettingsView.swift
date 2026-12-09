@@ -1184,6 +1184,7 @@ struct GeneralSettings: View {
     @State private var isDefaultMailApp = false
     @State private var settingDefaultMail = false
     @State private var defaultMailError: String?
+    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
 
     /// Debug builds use a separate bundle id + sandbox; claiming mailto: only
     /// affects this build (not the installed Release app in /Applications).
@@ -1256,6 +1257,18 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("Notifications")
+                }
+                Section {
+                    // Gmail's Settings → General → "Send and Archive".
+                    Picker("Send and Archive", selection: $showSendAndArchive) {
+                        Text("Show “Send & Archive” button in reply").tag(true)
+                        Text("Hide “Send & Archive” button in reply").tag(false)
+                    }
+                    .pickerStyle(.radioGroup)
+                    .accessibilityIdentifier("settings.sendAndArchive")
+                } footer: {
+                    Text("Send & Archive sends your reply and archives the conversation, then moves on as archiving does.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
