@@ -492,6 +492,9 @@ struct ThreadListView: View {
             }
         }
         // Undo toast and notice toast (both bottom-leading) live in ContentView.
+        .sheet(item: Binding(get: { store.rowFilterTarget }, set: { store.rowFilterTarget = $0 })) {
+            GmailFilterEditorSheet(target: $0)
+        }
     }
 
     private var isSearching: Bool { store.isSearchActive }
@@ -1105,6 +1108,15 @@ private struct ThreadListSections: View, Equatable {
             if let address {
                 Button { store.commitSearch(SenderSearch.query(address)) } label: { label }
             }
+        case .filterLikeThis:
+            // As the header's menu, over the newest message that is not a draft.
+            Button {
+                guard let msg = store.newestSentMessage(inThread: thread.id) else { return }
+                var draft = GmailFilterDraft()
+                draft.from = MessageActions.filterFromAddress(msg.fromHeader)
+                store.rowFilterTarget = GmailFilterEditTarget(
+                    accountId: msg.accountId, original: nil, prefill: draft)
+            } label: { label }
         case .star, .unstar:
             Button {
                 if bulk { store.toggleStarChecked() } else { store.toggleStar(thread) }

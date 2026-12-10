@@ -626,6 +626,8 @@ final class MailStore {
         case commands, labels, snoozeThread(MailThread), snoozeChecked
     }
     var mailboxOverlay: MailboxOverlay?
+    /// The filter editor opened from a list row's menu ("Filter messages like this").
+    var rowFilterTarget: GmailFilterEditTarget?
     var showLabelPicker: Bool { if case .labels = mailboxOverlay { return true }; return false }
     var showCommandPalette: Bool { if case .commands = mailboxOverlay { return true }; return false }
     var snoozingThread: MailThread? {
