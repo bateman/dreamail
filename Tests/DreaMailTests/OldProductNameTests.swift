@@ -49,28 +49,8 @@ final class OldProductNameTests: XCTestCase {
             "+ \"Based on \(name) by Ron Boger.\",",
         ],
         "README.md": [
-            // Upstream binaries and the credit in the licence section.
-            "builds of the upstream project, \(name), are on",
-            "[\(name)](https://github.com/ronboger/\(name.lowercased())) by Ron Boger. Depends on",
-            // How to remove what a pre-rename install left behind.
-            "### Coming from a \(name) install of this fork",
-            "Until November 2026 this fork was called \(name), with bundle identifier",
-            "`io.github.bateman.\(name)` (Debug: `io.github.bateman.\(name).debug`).",
-            "works, quit \(name) and remove what it left behind:",
-            "rm -rf /Applications/\(name).app",
-            "rm -rf ~/Library/Containers/io.github.bateman.\(name) ~/Library/Containers/io.github.bateman.\(name).debug",
-            "rm -f ~/Library/Logs/\(name)Relauncher.log /tmp/\(name.lowercased())-summarize.log /tmp/\(name.lowercased())-summarize.err",
-            "rm -rf ~/.config/\(name.lowercased())",
-            "client, so removing \(name)'s Keychain items is enough; to end the grant",
-            "security delete-generic-password -s io.github.bateman.\(name)",
-            "security delete-generic-password -s io.github.bateman.\(name).debug",
-            "security delete-generic-password -s io.github.bateman.\(name).openpgp",
-            "security delete-generic-password -s io.github.bateman.\(name).debug.openpgp",
-            "`launchctl bootout gui/$(id -u)/io.github.bateman.\(name.lowercased())-summarize` and",
-            "delete `~/Library/LaunchAgents/io.github.bateman.\(name.lowercased())-summarize.plist`.",
-            "A `Config/Local.xcconfig` that still sets `\(name.uppercased())_…` switches is ignored:",
-            "notarization profile stored as `\(name)-notary` must be stored again as",
-            "rm -rf \(name).xcodeproj ~/Library/Developer/Xcode/DerivedData/\(name)-*",
+            // The credit line.
+            "DreaMail contains code from [\(name)](https://github.com/ronboger/\(name.lowercased())).",
         ],
     ]
 
