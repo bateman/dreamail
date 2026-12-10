@@ -32,6 +32,7 @@ struct ShortcutsHelpView: View {
             ("⇧U", "Mark as unread"),
             ("⇧N", "Refresh (sync all accounts)"),
             ("⌘↩", "Focus conversation full-app (Send while composing)"),
+            (AppShortcut.sendAndArchive.glyphs, "Send and archive (reply, when shown in Settings → General)"),
             ("⇧⌘↩", "Compose side by side with the conversation"),
             ("Shift-click checkbox", "Select a range"),
             ("⌘A", "Select all (multi-select)"),

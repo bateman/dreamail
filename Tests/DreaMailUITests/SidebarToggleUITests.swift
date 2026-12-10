@@ -215,29 +215,6 @@ final class SidebarToggleUITests: XCTestCase {
         XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
     }
 
-    /// Hovers `button` and waits for a help tag; keeps a screenshot of the
-    /// window with the tag up.
-    private func helpTagAppears(over button: XCUIElement, in app: XCUIApplication,
-                                record name: String) -> Bool {
-        let tag = app.descendants(matching: .helpTag).firstMatch
-        let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        // One more pass on a miss: on the runner the tag right after the
-        // toggle's click sometimes never comes (run 47558398575); the
-        // button must still show one.
-        var appeared = false
-        for _ in 0..<2 where !appeared {
-            away.hover()
-            _ = tag.waitForNonExistence(timeout: 5)
-            button.hover()
-            appeared = tag.appears(timeout: 5)
-        }
-        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        shot.name = "tooltip, \(name)"
-        shot.lifetime = .keepAlways
-        add(shot)
-        return appeared
-    }
-
     /// The window's top 60 pt at full width, kept in the result bundle (CI
     /// uploads it as `sidebar-toolbar-screenshots`).
     private func attachToolbar(_ window: XCUIElement, _ state: String) {

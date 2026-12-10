@@ -439,6 +439,9 @@ final class ComposeFooterUITests: XCTestCase {
         let send = element("compose.send", in: card)
         XCTAssertTrue(both.appears(timeout: 5), "shown in a reply with the setting on")
         XCTAssertLessThan(both.frame.maxX, send.frame.minX, "Send + archive comes before Send")
+        // Text and glyphs are pinned by AppShortcutTooltipTests; here the tag shows.
+        XCTAssertTrue(helpTagAppears(over: both, in: app, record: "Send and archive"),
+                      "no help tag on hover")
     }
 
     /// Settings → General has Gmail's "Send and Archive" choice.
