@@ -2,7 +2,7 @@ import XCTest
 
 /// Gmail's importance marker after the star, and in the reading pane by the
 /// subject (no Important chip). Demo inbox: t1 is important, t2 is not; t1 is
-/// sent only to the user, t7 to the user and Sarah.
+/// sent only to the user, t7 to the user and another recipient.
 final class ImportanceMarkersUITests: XCTestCase {
     private func launch(density: String = "comfortable", indicators: Bool = false,
                         markers: Bool = true, theme: String = "light",
@@ -70,15 +70,35 @@ final class ImportanceMarkersUITests: XCTestCase {
         XCTAssertTrue(marker(row(app, "t1")).appears(timeout: 10))
     }
 
-    func testPersonalLevelIndicatorsAreOffByDefaultAndShowWhenOn() {
+    /// Markers and indicators on: one marker per row, as in Gmail web (DEC-196).
+    /// Its shape follows the level and its fill the importance; a click still
+    /// toggles importance.
+    func testIndicatorsOnMergeIntoTheMarker() {
         let off = launch()
         XCTAssertTrue(row(off, "t1").appears(timeout: 10))
-        XCTAssertFalse(element(off, "rowPersonalLevel").exists)
+        XCTAssertEqual(marker(row(off, "t1")).value as? String, "Important", "indicators off by default")
         off.terminate()
         let app = launch(indicators: true)
-        XCTAssertTrue(row(app, "t1").appears(timeout: 10))
-        let ind = row(app, "t1").descendants(matching: .any).matching(identifier: "rowPersonalLevel").firstMatch
-        XCTAssertTrue(ind.exists)
+        let r1 = row(app, "t1")
+        XCTAssertTrue(r1.appears(timeout: 10))
+        XCTAssertFalse(element(app, "rowPersonalLevel").exists, "no separate indicator column")
+        XCTAssertEqual(r1.descendants(matching: .any).matching(identifier: "rowImportant").count, 1)
+        XCTAssertEqual(marker(r1).value as? String, "Important. Sent only to me")
+        let v7 = { self.marker(self.row(app, "t7")).value as? String ?? "" }
+        XCTAssertTrue(v7().hasSuffix(". Sent to me and others"), v7())
+        let before = v7()
+        marker(row(app, "t7")).click()
+        XCTAssertTrue(UITestWait.until { v7() != before && v7().hasSuffix(". Sent to me and others") },
+                      "a click toggles importance and keeps the level")
+    }
+
+    /// Indicators without markers: the chevrons only, not clickable.
+    func testIndicatorsWithoutMarkersShowChevronsOnly() {
+        let app = launch(indicators: true, markers: false)
+        let r1 = row(app, "t1")
+        XCTAssertTrue(r1.appears(timeout: 10))
+        XCTAssertFalse(element(app, "rowImportant").exists)
+        let ind = r1.descendants(matching: .any).matching(identifier: "rowPersonalLevel").firstMatch
         XCTAssertEqual(ind.label, "Sent only to me")
         let g = row(app, "t7").descendants(matching: .any).matching(identifier: "rowPersonalLevel").firstMatch
         XCTAssertEqual(g.label, "Sent to me and others")
@@ -90,7 +110,7 @@ final class ImportanceMarkersUITests: XCTestCase {
         XCTAssertFalse(element(app, "rowImportant").exists)
     }
 
-    /// Wide single-line layout: [check] [star] [marker] [chevron] sender, as in Gmail web.
+    /// Wide single-line layout: [check] [star] [marker] sender, as in Gmail web.
     func testWideListPutsTheMarkerRightAfterTheStar() {
         let app = launch(indicators: true, wide: true)
         let r = row(app, "t2")

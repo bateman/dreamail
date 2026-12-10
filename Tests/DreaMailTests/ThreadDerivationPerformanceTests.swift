@@ -136,8 +136,9 @@ final class ThreadDerivationPerformanceTests: XCTestCase {
                 let chunks = SyncEngine.deriveChunks(touched).count
                 XCTAssertEqual(legacySelects, count * 3)
                 // Per chunk: the existing rows, their labels and their mute
-                // records (`MutedThread`); per thread: its messages.
-                XCTAssertEqual(selects, count + 3 * chunks)
+                // records (`MutedThread`); per thread: its messages; plus
+                // the account's own addresses once (`OwnAddresses`).
+                XCTAssertEqual(selects, count + 3 * chunks + 1)
                 print("PERF derive \(count): legacy=\(legacySelects) SELECTs, \(legacySeconds)s; batch=\(selects) SELECTs, \(batchSeconds)s")
             }
         }
