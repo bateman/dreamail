@@ -2197,6 +2197,9 @@ actor SyncEngine {
     static func deriveThreads(_ db: Database, for keys: Set<String>, accountId: String,
                              localEdits: [String: [LocalThreadEdits.Edit]] = [:],
                              derivationCount: (() -> Void)? = nil) throws {
+        guard !keys.isEmpty else { return }
+        // Once per call: the account's addresses for the personal level.
+        let own = try OwnAddresses.of(db, accountId: accountId)
         for chunk in deriveChunks(keys) {
             // Snapshot metadata on the caller's connection/transaction. Fetching
             // it once per bounded chunk avoids two extra SELECTs per thread.
@@ -2237,7 +2240,8 @@ actor SyncEngine {
                 derivationCount?()
                 guard var thread = deriveThread(
                     threadKey: threadKey, gmailThreadId: gmailThreadId,
-                    accountId: accountId, messages: messages, existing: existing) else { continue }
+                    accountId: accountId, messages: messages, existing: existing,
+                    ownAddresses: own) else { continue }
                 thread.mutedAt = verdict?.unmute == false ? mute?.mutedAt : nil
                 // Most touched threads come out identical (a label-only change on
                 // an old message, a replayed history record). Skipping the no-op
@@ -2259,7 +2263,8 @@ actor SyncEngine {
     /// Derives a thread row from its messages (sorted newest first).
     /// Pure — exercised directly by the test suite.
     static func deriveThread(threadKey: String, gmailThreadId: String, accountId: String,
-                             messages every: [Message], existing: MailThread?) -> MailThread? {
+                             messages every: [Message], existing: MailThread?,
+                             ownAddresses: Set<String>? = nil) -> MailThread? {
         guard !every.isEmpty else { return nil }
         // Discarded drafts are DRAFT+TRASH on individual messages. A naive
         // union would pin inTrash and hide the live conversation from Inbox
@@ -2328,7 +2333,8 @@ actor SyncEngine {
             isEncrypted: messages.contains { $0.isEncrypted == true },
             personalLevel: messages.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }
                 .map { PersonalLevel.of(to: $0.toHeader, cc: $0.ccHeader,
-                                        listUnsubscribe: $0.listUnsubscribe, own: accountId).rawValue } ?? 0
+                                        listUnsubscribe: $0.listUnsubscribe,
+                                        own: ownAddresses ?? [accountId.lowercased()]).rawValue } ?? 0
         )
     }
 

@@ -2387,7 +2387,6 @@ struct ThreadRow: View, Equatable {
             // Gmail's place for the star: first, before the sender.
             starButton
             importanceMarker
-            personalIndicator
             unreadDot
 
             // Middle content: when this row is already selected (e.g. the
@@ -2436,7 +2435,6 @@ struct ThreadRow: View, Equatable {
             HStack(alignment: .center, spacing: 8) {
                 checkButton
                 unreadDot
-                personalIndicator
                 sender
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
@@ -2468,7 +2466,7 @@ struct ThreadRow: View, Equatable {
                     .frame(height: metrics.rowContentHeight)
                 }
                 // Under the sender, past the checkbox and the dot.
-                .padding(.leading, 16 * fontScale + 8 + 7 + 8 + (showIndicators ? 12 * fontScale + 8 : 0))
+                .padding(.leading, 16 * fontScale + 8 + 7 + 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 starButton
@@ -2509,39 +2507,41 @@ struct ThreadRow: View, Equatable {
         .accessibilityIdentifier("rowStar")
     }
 
-    /// Gmail's importance marker after the star: outlined grey tag when not
-    /// important, filled blue when important; a click toggles IMPORTANT.
+    /// Gmail's importance marker after the star, one marker for both
+    /// settings (DEC-196): the tag, or with indicators on the personal
+    /// level's chevrons (› to you and others, » to you only); filled blue
+    /// when important, grey outline when not, and a click toggles IMPORTANT.
+    /// Indicators without markers: grey chevrons only, as in Gmail. A fixed
+    /// width keeps rows aligned when a conversation has no level.
     @ViewBuilder
     private var importanceMarker: some View {
+        let level = showIndicators ? PersonalLevel(rawValue: thread.personalLevel) ?? .none : .none
         if showMarkers {
             let on = thread.isImportant
             Button(action: onToggleImportant) {
-                ImportanceMarkerShape(filled: on, color: on ? inked(.blue) : inked(.secondary, emphasis: 0.8))
+                ImportanceMarkerShape(filled: on, color: on ? inked(.blue) : inked(.secondary, emphasis: 0.8),
+                                      level: level)
                     .frame(width: 17 * fontScale, height: 16 * fontScale)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressScaleButtonStyle())
-            .help(ImportanceMarkers.help(important: on))
+            .help(ImportanceMarkers.help(important: on, level: level))
             .accessibilityLabel(ImportanceMarkers.accessibilityLabel(important: on))
-            .accessibilityValue(ImportanceMarkers.accessibilityValue(important: on))
+            .accessibilityValue(ImportanceMarkers.accessibilityValue(important: on, level: level))
             .accessibilityIdentifier("rowImportant")
-        }
-    }
-
-    /// Gmail's personal level indicator: › to you and others, » to you only;
-    /// blue when the conversation is important. Blank width keeps rows aligned.
-    @ViewBuilder
-    private var personalIndicator: some View {
-        if showIndicators {
-            let level = PersonalLevel(rawValue: thread.personalLevel) ?? .none
-            Text(level.glyph ?? "")
-                .font(.system(size: 15 * fontScale, weight: .semibold))
-                .foregroundStyle(thread.isImportant ? inked(.blue) : inked(.secondary, emphasis: 0.8))
-                .frame(width: 12 * fontScale)
-                .help(level.help ?? "")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(level.help ?? "")
-                .accessibilityIdentifier("rowPersonalLevel")
+        } else if showIndicators {
+            Group {
+                if level != .none {
+                    ImportanceMarkerShape(filled: false, color: inked(.secondary, emphasis: 0.8), level: level)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 17 * fontScale, height: 16 * fontScale)
+            .help(level.help ?? "")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(level.help ?? "")
+            .accessibilityIdentifier("rowPersonalLevel")
         }
     }
 
