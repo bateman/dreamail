@@ -214,7 +214,7 @@ struct TokenAddressField: View {
                     }
                 }
                 .frame(width: suggestionWidth, alignment: .leading)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.mailContent, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
                 .shadow(radius: 10)
                 .offset(x: 36, y: 38)
