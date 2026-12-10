@@ -31,12 +31,14 @@ enum TrashedMessages {
     /// The Trash view's row for a live conversation with trashed messages:
     /// derived from those messages only (`messages` newest first), so it
     /// shows their sender, snippet and date. Nil when none is trashed.
-    static func trashViewRow(_ thread: MailThread, messages: [Message]) -> MailThread? {
+    static func trashViewRow(_ thread: MailThread, messages: [Message],
+                             ownAddresses: Set<String>? = nil) -> MailThread? {
         let trashed = messages.filter { isTrashed($0) && !SyncEngine.labelIdsContain($0.labelIds, "DRAFT") }
         guard !trashed.isEmpty,
               var row = SyncEngine.deriveThread(
                 threadKey: thread.id, gmailThreadId: thread.gmailThreadId,
-                accountId: thread.accountId, messages: trashed, existing: thread)
+                accountId: thread.accountId, messages: trashed, existing: thread,
+                ownAddresses: ownAddresses)
         else { return nil }
         row.inTrash = true
         return row
@@ -55,7 +57,8 @@ enum TrashedMessages {
             guard !row.inTrash else { out.append(row); continue }
             let messages = try Message.filter(Column("threadId") == row.id)
                 .order(Column("date").desc).fetchAll(db)
-            if let shown = trashViewRow(row, messages: messages) {
+            if let shown = trashViewRow(row, messages: messages,
+                                        ownAddresses: try OwnAddresses.of(db, accountId: row.accountId)) {
                 out.append(shown)
                 projected.insert(row.id)
             } else {

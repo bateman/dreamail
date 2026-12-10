@@ -2708,6 +2708,7 @@ struct ComposeRequest: Identifiable {
             dict[id.accountId, default: []].append(id)
         }
         // Keep non-targeted accounts; replace targeted ones.
+        var fetched: [String] = []
         for id in targets {
             let senderName = accounts.first { $0.id == id }?.senderName ?? ""
             let rows: [GSendAs]
@@ -2723,7 +2724,7 @@ struct ComposeRequest: Identifiable {
                 accountId: id, senderName: senderName, sendAs: rows)
             // Only a fetched list replaces the stored one: a failed fetch
             // (rows empty) must not drop the aliases' indicators.
-            if !rows.isEmpty { await storeOwnAddresses(accountId: id, identities: byAccount[id] ?? []) }
+            if !rows.isEmpty { fetched.append(id) }
         }
         // Drop removed accounts.
         let live = Set(accounts.map(\.id))
@@ -2736,6 +2737,8 @@ struct ComposeRequest: Identifiable {
                 if a.isPrimary != b.isPrimary { return a.isPrimary }
                 return a.email.lowercased() < b.email.lowercased()
             })
+        // After the From picker has its list: the first store recomputes levels.
+        for id in fetched { await storeOwnAddresses(accountId: id, identities: byAccount[id] ?? []) }
     }
 
     /// The account's send-as addresses count as "you" for the personal level
