@@ -1,7 +1,7 @@
 # Client Gmail per macOS — Registro delle decisioni
 
-Versione: 1.16
-Ultimo aggiornamento: 9 dicembre 2026
+Versione: 1.19
+Ultimo aggiornamento: 10 dicembre 2026
 Stato: documento in evoluzione
 
 ## 1. Obiettivo
@@ -187,6 +187,8 @@ Sviluppare un client e-mail desktop per macOS, dedicato esclusivamente agli acco
 | DEC-188 | **Help me schedule con il solo Google Calendar** | In Gmail la funzione è di Gemini; in DreaMail basta l'interruttore di Calendar e un account con Calendar collegato (anche solo libero/occupato), senza AI (richiesta del proprietario); la scelta degli orari dal testo della mail con l'AI non è inclusa. Gli orari suggeriti sono quattro, al massimo due al giorno (dalle 10:00 la mattina, dalle 14:00 il pomeriggio, poi la mezz'ora libera più vicina), nei giorni lavorativi dal giorno dopo e nell'orario 9:00–17:00, calcolati sulla cache del pannello laterale (finestra −7/+30 giorni): eventi tutto il giorno, segnati "libero" o rifiutati non occupano. La scheda sta dopo il testo e prima della firma, non al punto del cursore come in Gmail; nell'editor non è testo ma uno stato della composizione, che la bozza salva come blocco Markdown recintato e ritrova alla riapertura. Il fuso orario dell'ospite appare solo nella griglia della finestra, non nella scheda. Motivo: l'editor di DreaMail è Markdown e non contiene oggetti; Calendar dà già gli orari occupati. |
 | DEC-189 | **Un orario della scheda apre Google Calendar già compilato** | Ogni orario inviato è un link a `calendar.google.com/calendar/render?action=TEMPLATE` con il titolo "Meeting with <mittente>", inizio e fine in UTC e come invitati il mittente e gli ospiti della scheda Guests; "View in Calendar" apre la settimana del primo orario nel Google Calendar del destinatario. Nulla viene prenotato né scritto nel calendario del mittente: l'invito parte quando il destinatario salva l'evento. La parte HTML è una tabella con stili in linea, la parte text/plain elenca gli orari come `orario <link>`; "T" ("Change to text format") mette nel corpo lo stesso testo in Markdown. Motivo: Gmail usa un suo flusso di prenotazione che l'API di Calendar non offre; un link di Google Calendar funziona da qualsiasi client. |
 | DEC-190 | **Barra della scheda senza "Create a booking page"** | La barra mostra durata, "Custom dates ▾" (Suggested times / Custom dates…, che apre la finestra), "T", "⋮" con la sola voce "Suggest times you're available" spuntata, la × "Remove" e la matita. "Create a booking page" di Gmail è omesso (decisione del proprietario): l'API di Calendar non crea pagine di prenotazione. Cambiare la durata suggerisce di nuovo gli orari suggeriti e mantiene l'inizio di quelli scelti a mano. La × "Remove" della barra, o Canc/Backspace con la scheda selezionata, la toglie come in Gmail; ⌘Z la riporta; bozze e invii successivi non la contengono. Motivo: nessuna funzione che DreaMail non possa svolgere. |
+| DEC-196 | **Precisa DEC-170: alias contati e un solo marcatore, come Gmail web** | Il livello personale conta come "tu" l'indirizzo dell'account e i suoi indirizzi "Send mail as" (principale e alias con verifica "accepted"), come Gmail; "solo tu" vale quando A e Cc contengono solo indirizzi tuoi. Gli indirizzi si salvano per account a ogni lettura riuscita di sendAs (una lettura fallita non li cancella) e un cambiamento ricalcola i livelli delle conversazioni già scaricate. Account non Gmail: nessun elenco di alias, solo l'indirizzo dell'account. Con marcatori e indicatori attivi c'è un solo marcatore dopo la stella, come in Gmail web: il livello ne dà la forma (un chevron tu e altri, due solo tu; il tag senza livello), l'importanza il riempimento (blu pieno o contorno grigio); clic e testo di accessibilità sono uno. Con i soli indicatori restano chevron grigi senza clic (la pagina di aiuto non lo descrive; si segue il Gmail web osservato). Nella lettura accanto all'oggetto resta il solo tag di importanza: Gmail web non vi mostra il livello. |
+| DEC-197 | **Tolto `OldProductNameTests` (precisa DEC-069)** | Il fork è staccato da MishMail: nessun codice arriva più dall'upstream, quindi il nome vecchio non può tornare per una fusione. Il test, che vietava il nome nell'albero del prodotto con un elenco di righe ammesse, costringeva solo a tenere quell'elenco allineato a ogni modifica del README. Restano il credito nel README e nel pannello About, che ora dice solo "Based on MishMail." con il nome collegato alla pagina GitHub del progetto, senza il nome dello sviluppatore. Decisione del proprietario. |
 
 ## 3. Stack (verificato nel fork al commit `18294fa`, salvo dove indicato)
 
@@ -679,6 +681,8 @@ Fonte canonica: questo documento unifica piano e risultati essenziali dell'audit
 | 2026-12-09 | **1.15** | Aggiunte DEC-180 (menu "⋮" della composizione), DEC-181 (menu Schedule send e Pick date & time), DEC-182 (Send + archive). |
 | 2026-12-09 | **1.16** | Aggiunte DEC-188 (Help me schedule con il solo Calendar), DEC-189 (orari come link di Google Calendar), DEC-190 (niente "Create a booking page"). |
 | 2026-12-09 | **1.17** | Aggiornata DEC-051: accettato RUSTSEC-2026-0620 (`curve25519-dalek`, ramo AVX-512), che non riguarda la libreria v0.3.3. |
+| 2026-12-10 | **1.18** | Aggiunta DEC-196: livello personale con gli alias "Send mail as" e un solo marcatore (precisa DEC-170). |
+| 2026-12-10 | **1.19** | Aggiunta DEC-197: tolto `OldProductNameTests`, il fork è staccato. |
 
 ---
 
