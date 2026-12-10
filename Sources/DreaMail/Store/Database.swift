@@ -3302,29 +3302,7 @@ final class AppDatabase: @unchecked Sendable {
             try db.alter(table: "thread") { t in
                 t.add(column: "personalLevel", .integer).notNull().defaults(to: 0)
             }
-            var lastThread = ""
-            let rows = try Row.fetchCursor(db, sql:
-                "SELECT threadId, accountId, toHeader, ccHeader, fromHeader, labelIds, listUnsubscribe FROM message ORDER BY threadId, date DESC")
-            while let r = try rows.next() {
-                let threadId: String = r["threadId"]
-                guard threadId != lastThread else { continue }
-                let account: String = r["accountId"]
-                let labels = Set((r["labelIds"] as String).split(whereSeparator: \.isWhitespace).map(String.init))
-                // shortcut: an individually trashed message is skipped as in derive; a thread
-                // trashed whole (derive keeps its messages) gets level 0 until it is derived again.
-                if labels.contains("TRASH") { continue }
-                let from = MessageParser.emailAddress(r["fromHeader"] as String).lowercased()
-                // Same rule as `SyncEngine.isOwnOutbound`.
-                if labels.contains("DRAFT") || (labels.contains("SENT") && !labels.contains("INBOX"))
-                    || (from == account.lowercased() && !labels.contains("INBOX")) { continue }
-                lastThread = threadId
-                let level = PersonalLevel.of(to: r["toHeader"], cc: r["ccHeader"],
-                                             listUnsubscribe: r["listUnsubscribe"], own: account)
-                if level != .none {
-                    try db.execute(sql: "UPDATE thread SET personalLevel = ? WHERE id = ?",
-                                   arguments: [level.rawValue, threadId])
-                }
-            }
+            try PersonalLevel.store(db, accountId: nil) { [$0.lowercased()] }
         }
         // v101: a scheduled message keeps compose's Plain text mode and the
         // labels picked in its "⋮" menu (Gmail's Label on send).
@@ -3333,6 +3311,11 @@ final class AppDatabase: @unchecked Sendable {
                 t.add(column: "plainText", .boolean).notNull().defaults(to: false)
                 t.add(column: "labelIds", .text).notNull().defaults(to: "")
             }
+        }
+        // v102: each account's send-as addresses, which count as "you" for
+        // the personal level (DEC-196); filled at the next send-as fetch.
+        m.registerMigration("v102") { db in
+            try OwnAddresses.createTable(db)
         }
         return m
     }
