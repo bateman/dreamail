@@ -9,7 +9,7 @@ minor versions may still change behavior.
 
 ## [0.9.1] - 2026-12-10
 
-- **README rewritten.** It follows the website: install from the release zip, updates from the app, the one-time Google setup and the features. The About panel's credit reads "Based on MishMail.", linked to its GitHub page.
+- **README rewritten.** It follows the website: install from the release zip, updates from the app, the one-time Google setup and the features. The About panel's credit reads "Based on MishMail.", linked to its GitHub page. A "Support DreaMail" section links Patreon and Buy Me a Coffee.
 
 - **Filter messages like this from the list.** The right-click menu of a
   conversation row has "Filter messages like this" after "Find emails from …",

@@ -261,6 +261,14 @@ are off unless you turn them on in `Config/Local.xcconfig` (see
 `Config/Signing.xcconfig`). `make install` turns them on. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/RELEASING.md](docs/RELEASING.md).
 
+## Support DreaMail
+
+DreaMail is free and open source, with no ads and no tracking. If it is
+useful to you, you can support its development:
+
+- [Patreon](https://patreon.com/DreaMail): a monthly membership.
+- [Buy Me a Coffee](https://buymeacoffee.com/bateman): a one-off thank you.
+
 ## Credits
 
 DreaMail contains code from [MishMail](https://github.com/ronboger/mishmail).
