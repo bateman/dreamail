@@ -1,507 +1,269 @@
 # DreaMail
 
-A native, local-first Gmail client for macOS. SwiftUI, Gmail REST API, SQLite.
-No DreaMail server, no telemetry. Mail stays on your Mac except calls to
-Google's Gmail API. Optional AI can stay on-device (Ollama) or, if you turn it
-on, send mail text to a hosted model you choose — with host consent, and with
-silent auto-sort refusing cloud providers.
+Gmail, as a real Mac app.
 
-> **Status:** early but usable (v0.x). Built for people who want a fast,
-> keyboard-driven inbox that runs entirely on their own
-> hardware. Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+DreaMail is a native, local-first Gmail client for macOS. Fast,
+keyboard-driven and private: your mail stays on your Mac and talks only to
+Google. Free and open source.
 
 ![DreaMail inbox](docs/screenshots/hero-light.png)
 
-| Read a conversation | Compose without leaving your inbox |
-|---|---|
-| ![DreaMail reading pane](docs/screenshots/reading-pane.png) | ![DreaMail composer](docs/screenshots/compose.png) |
-| **Google Calendar beside your mail** | **Your contacts, one click away** |
-| ![DreaMail Google Calendar panel](docs/screenshots/calendar-panel.png) | ![DreaMail contacts panel](docs/screenshots/contacts-panel.png) |
-| **Google Chat in the same window** | **Dark appearance** |
-| ![DreaMail Google Chat panel](docs/screenshots/chat-panel.png) | ![DreaMail inbox in dark appearance](docs/screenshots/hero-dark.png) |
+- Built on the Gmail API
+- No DreaMail server, no telemetry
+- Encrypted on your Mac
+- AI with the model you choose, off until you turn it on
+- OpenPGP built in
 
-## Try DreaMail
+Website: [dreamail-app.github.io](https://dreamail-app.github.io/)
 
-- **Build from source (recommended):** clone the repository, install
-  `xcodegen`, then run `make demo`. The Debug app opens an isolated demo inbox.
-  `make run` opens the same app with your real account and needs stable signing.
-- **Binaries:** this fork publishes none; build from source. Development
-  builds of the upstream project, MishMail, are on
-  [ronboger/mishmail's GitHub Releases](https://github.com/ronboger/mishmail/releases/latest)
-  under the upstream bundle identifier, and this fork's builds
-  (`io.github.bateman.DreaMail`) never update from them.
-- **Explore safely:** on first launch, choose **Try demo inbox** to browse
-  fictional mail before connecting Google. Demo mode never syncs or sends.
-Connecting a real inbox requires your own free Google Desktop OAuth client;
-the guided setup is below. You can evaluate the entire interface first.
+## Get DreaMail
 
-## Features
+**Requirements:** macOS 27 or later on a Mac with Apple silicon, and a Gmail
+or Google Workspace account.
 
-- **Unified multi-account inbox** — connect several Google accounts; view them
-  together or scoped to one, with per-account nicknames and send-as names.
-- **Saved views & live filters** — build a filtered inbox from ~18 dimensions
-  (label, category, from/to/cc/bcc, subject, date, calendar-invite, read
-  state…) and save it as a reusable view.
-- **Keyboard-first** — archive, trash, star, snooze, reply, navigate, and a
-  `Cmd-K` command palette without touching the mouse.
-- **Local-first sync** — mail is cached in an encrypted SQLite database with
-  FTS5 full-text search; the app is fast and works offline for cached mail.
-- **Compose that gets out of the way** — recipient chips with autocomplete from
-  mined contacts, Cc/Bcc, quote-on-reply, reply-all dedup, attachments, drafts
-  that round-trip to Gmail, and markdown in the body (bold/italic/headings/
-  lists/code/math) with shortcuts and an HTML alternative on send.
-- **Scheduled send, undo send, snooze, follow-up reminders, snippets.**
-  Snippets trigger with `/name` in the body, fill variables like
-  `{first_name}` and `{my_first_name}`, and can move an introducer to Bcc for
-  you.
-- **Optional AI** — draft, summarize, triage, and Ask AI. The default is a
-  local [Ollama](https://ollama.com) model (nothing is uploaded; it works in
-  airplane mode). You can also attach hosted providers (Claude, ChatGPT, Grok,
-  Gemini, OpenRouter, or a custom endpoint). Hosted tasks send mail text off
-  this Mac only after you configure them; custom hosts need an explicit consent
-  toggle; silent auto-sort never uses a cloud model.
-- **Private by construction** — see [Security](#security).
+1. Download `DreaMail-<version>.zip` from the
+   [latest release](https://github.com/bateman/dreamail/releases/latest).
+2. Open the zip and drag **DreaMail.app** into your **Applications** folder.
+3. Open DreaMail. The release is not notarized by Apple, so the first time
+   macOS says it cannot verify the app. Click **Done**, then open
+   **System Settings → Privacy & Security**, scroll down and click
+   **Open Anyway** next to the DreaMail message. Confirm, and DreaMail opens.
+   You only do this once.
 
-## Requirements
+### Updates
 
-- **macOS 27.0+**
-- **Xcode 27+** (Swift 5.10 language mode) to build; CI uses Xcode 27.2
-- **[xcodegen](https://github.com/yonaskolb/XcodeGen)** — `brew install xcodegen`
-- A **free Google account** and a personal OAuth client (see below)
-- *(optional)* **Ollama** for on-device AI, or a hosted provider in Settings → AI
+DreaMail updates itself from this repository's
+[GitHub releases](https://github.com/bateman/dreamail/releases). It checks
+about once a day; when a new version is out, an **Update app** button appears
+at the bottom of the sidebar. You can also check now in **Settings →
+Updates → Check for Updates**.
+
+The update is downloaded, checked (SHA-256 checksum, code signature and the
+same publisher as the app you run), installed over the old app, and
+DreaMail restarts. The first update asks once for access to the folder
+DreaMail is in (usually Applications).
+
+### Try the demo first
+
+On first launch, choose **Try demo inbox**: a fictional mailbox, no Google
+account needed. Nothing syncs or sends, and you can leave it at any time.
 
 ## One-time Google setup (~5 minutes)
 
-The app uses **your own** free Google OAuth client, so no third party ever sees
-your mail. (See [Why bring your own client?](#why-bring-your-own-oauth-client)
-for the reasoning.)
+DreaMail connects to Gmail with your own free Google OAuth client. Your mail
+goes only between your Mac and Google; nobody else, including the
+DreaMail project, is in between. The welcome screen walks you through these
+steps, with links to each page.
 
-1. Go to https://console.cloud.google.com/ and create a project (e.g. "DreaMail").
-2. **APIs & Services → Library** → search "Gmail API" → **Enable**.
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a
+   project (for example "DreaMail").
+2. **APIs & Services → Library**: find **Gmail API** and click **Enable**.
 3. **APIs & Services → OAuth consent screen**:
-   - User type: **External**, fill in app name + your email, save.
-   - Under **Audience / Test users**, add every Google account you want to
-     connect. (Testing mode allows up to **100** test users — plenty for
-     personal use.)
-   - **Testing is only for the initial setup.** Google expires refresh tokens
-     after **7 days** for External apps in Testing when Gmail scopes are
-     requested. Accounts connected together will therefore ask to reauthorize
-     together a week later.
-   - For normal daily use, switch **Publishing status → In production** when
-     your Google account or Workspace policy permits it. A personal unverified
-     app may still show the expected “Google hasn't verified this app” warning;
-     if you keep the project in Testing, plan to reauthorize weekly.
-4. **APIs & Services → Credentials → Create Credentials → OAuth client ID**:
-   - Application type: **Desktop app**.
-   - Copy the **Client ID** and **Client Secret** (or download the
-     `client_secret_*.json`).
-5. Launch DreaMail → **Settings (Cmd-,) → Google API** → paste both.
-   (Debug and Release are separate apps with separate Keychains — paste into
-   whichever build you're using. Never commit client secrets; each person brings
-   their own free Desktop client.)
-6. Sidebar → **Add Google Account…** → your browser opens → sign in → the
-   browser redirects to `http://127.0.0.1:<port>/oauth2/callback` → you should
-   see **“Signed in.”** → return to DreaMail; the account appears. Repeat for
-   each account.
+   - User type **External**. Fill in the app name and your e-mail address.
+   - Under **Audience → Test users**, add every Google account you want to
+     connect.
+   - Google ends sign-ins after 7 days while the app is in **Testing**. For
+     daily use, set **Publishing status → In production** if your account
+     or Workspace policy allows it. Otherwise, sign in again every week.
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**,
+   application type **Desktop app**. Download the JSON file, or copy the
+   Client ID and Client secret.
+5. In DreaMail, drop the JSON file on the welcome screen or paste both
+   values (later: **Settings → Google API**).
+6. Click **Add Google Account…**. Your browser opens; sign in and allow
+   access. Repeat for each account.
 
-> During sign-in Google shows a **"Google hasn't verified this app"** screen
-> because it's your own unverified test client. That's expected — click
-> **Advanced → Continue**. The requested scope is `gmail.modify` plus your basic
-> profile (email/name); DreaMail never sees a password.
+During sign-in Google shows **"Google hasn't verified this app"**. That is
+expected for your own client: click **Advanced**, then **Continue**.
+DreaMail never sees your password.
 
-> **OpenPGP sending (optional).** Signed or encrypted messages go out through
-> Gmail's SMTP server, because Gmail's API rewrites them on delivery and the
-> signature no longer verifies. SMTP with OAuth needs the full-mail scope
-> `https://mail.google.com/`. DreaMail asks for it separately, only for an
-> account that sends OpenPGP mail (at the first signed or encrypted send, or
-> Settings → OpenPGP keys → Allow…). To use it, add
-> `https://mail.google.com/` under **OAuth consent screen → Data access →
-> Add or remove scopes** of your project; accounts that never send OpenPGP
-> mail are never asked.
+### Optional: Calendar, Contacts, Chat and OpenPGP
 
-> **Google Contacts (optional).** Settings → Accounts → Google Contacts →
-> Connect… adds your saved contacts and "Other contacts" to address
-> suggestions, through a separate consent. To use it, enable the **People
-> API** in your project and add `https://www.googleapis.com/auth/contacts`
-> and `https://www.googleapis.com/auth/contacts.other.readonly` under **Data
-> access**.
+Each of these is connected per account in **Settings → Accounts**, with its
+own consent. Each needs one more step in the same Google Cloud project:
+enable its API under **APIs & Services → Library**, and add its scopes under
+**OAuth consent screen → Data access → Add or remove scopes**.
 
-### Why bring your own OAuth client?
+| Feature | Enable | Scopes |
+|---|---|---|
+| Google Calendar | Google Calendar API | `calendar.events`, `calendar.events.freebusy`, `calendar.calendarlist.readonly` |
+| Google Contacts | People API | `contacts`, `contacts.other.readonly` |
+| Google Chat | Google Chat API | `chat.spaces.readonly`, `chat.messages.readonly`, `chat.messages.create`, `chat.messages`, `chat.messages.reactions`, `chat.memberships.readonly`, `chat.users.readstate` |
+| OpenPGP sending | (nothing) | `https://mail.google.com/` |
 
-Shipping a shared client ID would make DreaMail a data broker for every
-user's mailbox and would drag the project through Google's restricted-scope
-verification (a CASA security assessment for `gmail.modify`). Bring-your-own
-client keeps your mail flowing only between your Mac and Google — nobody else,
-including the author, is ever in the loop. It costs you five minutes once.
+All scopes except the last start with `https://www.googleapis.com/auth/`.
 
-## Build & run
+- **Google Chat** works with personal Gmail accounts (`@gmail.com`), not
+  Workspace accounts. Sending messages and marking them read also needs the
+  **Google Chat API → Configuration** page filled in (app name, avatar URL,
+  description).
+- **OpenPGP:** DreaMail asks for this permission only for an account that
+  sends signed or encrypted mail (at the first such send, or from
+  **Settings → OpenPGP keys**).
 
-```sh
-brew install xcodegen        # once
-xcodegen generate
-xcodebuild -project DreaMail.xcodeproj -scheme DreaMail -configuration Release build
-```
+## Features
 
-Or, with the included Makefile:
+### Your Gmail, the way it works on the web
 
-```sh
-make run      # build + open the isolated Debug app with your real account
-make demo     # build + open the isolated fictional inbox (same as make run DEMO=1)
-make build    # generate + build without launching
-make test     # run the hostless unit tests
-make ui-test  # run the demo-inbox UI smoke test
-make hooks    # pre-commit runs unit tests; post-merge removes merged branches and worktrees
-make checks   # shellcheck + Python script tests + CI pin checks (no Xcode)
-```
+DreaMail is not a generic IMAP client. It speaks Gmail's own API, so labels,
+categories, threads, filters and search work as they do in Gmail, inside a
+window that behaves like the Mac.
 
-You can also open `DreaMail.xcodeproj` in Xcode. Configure the free Personal
-Team signing described below before running a real inbox; use `make demo` (or
-`make run DEMO=1`) for the no-signing, Keychain-free demo.
+![DreaMail reading pane](docs/screenshots/reading-pane.png)
 
-### Signing
+**Read without losing your place.** A reading pane next to the list, or the
+whole window for one conversation. Light and dark, as your Mac is.
 
-By default the app is **ad-hoc signed** ("Sign to Run Locally"), so it compiles
-and runs the fictional demo on any Mac with no Apple account. The demo never
-touches Keychain. Signing settings live in
-[`Config/Signing.xcconfig`](Config/Signing.xcconfig).
+- Several accounts, together in one inbox or one at a time
+- Gmail's keyboard shortcuts and a command palette (⌘K)
+- Full-text search, also offline
+- Filters you can see: combine categories, labels, unread or archived in one
+  row above the list, and save the result as a view
+- Snooze and reminders
+- React to a message with an emoji, as in Gmail
 
-Do not use an ad-hoc build with a real inbox. Apple ties an ad-hoc app's
-identity to that exact build, so macOS asks for Keychain access again after the
-code changes. `make install` and `make run` (without `DEMO=1`) therefore require a stable
-local signing identity instead of silently installing an app that will
-re-prompt. Run `make signing-doctor` if the identity is missing.
+![DreaMail composer](docs/screenshots/compose.png)
 
-**The $99 Apple Developer Program is not required for personal use.** Sign in
-with any Apple Account under **Xcode → Settings → Apple Accounts**. Xcode gives
-unpaid accounts a free **Personal Team**. Select it, open **Manage
-Certificates**, and create an **Apple Development** certificate. Then create
-`Config/Local.xcconfig` (git-ignored) using the Team ID shown in the
-certificate's name:
+**Write, schedule, take it back.** The composer opens over your inbox.
 
-```
-CODE_SIGN_STYLE = Automatic
-DEVELOPMENT_TEAM = XXXXXXXXXX
-CODE_SIGN_IDENTITY = Apple Development
-```
+- Undo send and scheduled send
+- Snippets with variables, signatures, attachments
+- Drafts that stay in sync with Gmail
 
-The first stable build may ask once for each item created by an older ad-hoc
-build; choose **Always Allow**. Subsequent rebuilds keep the same identity and
-do not ask again.
+### AI assistant, with the model you choose
 
-Paid membership is only needed to distribute a Developer ID signed and
-notarized build to other Macs. An ad-hoc/source installation never updates
-itself in place, even with a release channel configured: with no Team ID of
-its own there is no publisher to check an update against, and "any notarized
-Developer ID" is something any publisher can provide. Update it with
-`make install`. `make release` explicitly rejects
-free Personal Team and ad-hoc identities so they cannot accidentally be
-published as updates for other users.
+Write, rewrite, summarise and ask about your mail. Run it on your Mac with
+[Ollama](https://ollama.com), or connect a provider you already use with your
+own key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
 
-### Releases & updates
+- **Help me write:** describe the message and get a draft. Refine it with
+  Polish, Formalize, Friendly, Shorten, Elaborate or your own instruction,
+  with Undo between versions.
+- **Suggestions as you type:** grey text after the cursor, as in Gmail's
+  Smart Compose. Press Tab to accept. Off until you turn it on.
+- **Summaries** of long threads in a few lines.
+- **Ask AI:** ask questions about your mail and get answers with the
+  conversations they come from.
+- **Triage:** sorting suggestions for your inbox.
 
-**In this fork the updater is disabled.** The release channel is a build
-setting with no default (`DREAMAIL_UPDATE_CHANNEL` in
-[`Config/Signing.xcconfig`](Config/Signing.xcconfig), `OWNER/REPO`), and the
-tracked value is empty: the app makes no release checks, never contacts a
-releases API, and never replaces itself; Settings → Updates says updates are
-disabled. Update a source build with `make install`. The rest of this section
-describes the updater as it behaves once a channel you publish and sign is
-configured in `Config/Local.xcconfig` **and** the build is signed with a Team
-ID; an ad-hoc build stays inert even with a channel.
+AI is off until you turn it on in **Settings → AI**. With Ollama nothing
+leaves your Mac. With a hosted provider, only the text needed for the task
+goes to it, with your key, stored in the Keychain. Automatic sorting only
+ever uses a model on your Mac. Google Chat, Calendar and Contacts data never
+reaches the AI. A built-in MCP server lets AI apps such as Claude work with
+your mail; it never sees decrypted OpenPGP mail.
 
-With a channel configured, the
-app checks once a day; when a newer version exists, an **Update app** button
-appears at the bottom of the sidebar and an **Install and Relaunch** button in
-**Settings → Updates** — clicking either downloads and verifies the release
-zip, replaces DreaMail where it's installed, and restarts it. Because the app
-is sandboxed, the *first* update asks once for permission to its own install
-folder (usually `/Applications`); the grant is remembered, so later updates are
-a single click. If that permission is declined or the swap fails, the verified
-app is revealed in Finder to drag in by hand.
+### More than mail
 
-To update from the terminal instead — or to cross from a build older than
-0.4.1, whose updater predates all of this — run:
+| Google Calendar | Google Contacts |
+|---|---|
+| ![DreaMail Google Calendar panel](docs/screenshots/calendar-panel.png) | ![DreaMail contacts panel](docs/screenshots/contacts-panel.png) |
+| **Google Chat** | **Dark appearance** |
+| ![DreaMail Google Chat panel](docs/screenshots/chat-panel.png) | ![DreaMail inbox in dark appearance](docs/screenshots/hero-dark.png) |
 
-```sh
-scripts/update-dreamail.sh --repo OWNER/REPO
-```
+- **Google Calendar:** a side panel for your day. Create and edit events,
+  and answer invitations from the message.
+- **Google Contacts:** your contacts and "Other contacts", with their photos,
+  in address suggestions and in a Contacts panel.
+- **Google Chat:** conversations and spaces in a panel next to your mail,
+  with reactions, photos, files and link previews.
 
-The repository is required: there is no default channel. It runs the same
-checks the app does (SHA-256 against `SHA256SUMS`, code signature, Team ID
-continuity and bundle identifier of the install it's replacing, and the
-release version against the bundle's own), installs only a strictly newer
-version, then replaces `/Applications/DreaMail.app` and relaunches. Pass a
-path as the last argument if DreaMail lives elsewhere; `--allow-downgrade`
-reinstalls the same or an older release, for recovery only.
+### OpenPGP: signed and encrypted mail, without plugins
 
-To cut a release: bump `MARKETING_VERSION` in `project.yml`, then
+OpenPGP is built in, on [rPGP](https://github.com/rpgp/rpgp), a modern
+library written in Rust. Your private keys stay in the macOS Keychain.
 
-```sh
-make release    # runs tests, builds Release, zips, gh release create v<version>
-```
+- **Read:** encrypted messages are decrypted on your Mac. Signatures are
+  verified and shown with a badge, and with a seal in the message list.
+- **Sign and encrypt** from the composer, with a default per account.
+  Standard PGP/MIME that other OpenPGP apps read.
+- **Your keys:** generate a key (a backup is required) or import yours and
+  your contacts' public keys. Export your public key to share it.
+- **Signatures that still verify:** Gmail's API rewrites messages on
+  delivery, which breaks signatures. So signed and encrypted mail goes out
+  through Gmail's own SMTP server, untouched.
+- **Modern cryptography only:** Ed25519 and P-256 signing keys and the
+  current encryption format (SEIPD v2). Old, weak algorithms are refused.
+  Encrypted drafts are kept only on your Mac.
 
-See [docs/RELEASING.md](docs/RELEASING.md) for the full step-by-step checklist,
-tag/version rules, Developer ID signing + notarization, and troubleshooting.
+### Private by construction
 
-For a distributable binary, sign with a Developer ID, keep
-`ENABLE_HARDENED_RUNTIME` on (it already is), and notarize with `notarytool`.
-Each user still needs their own Google OAuth client (see above), so building
-from source stays a first-class path.
+There is nothing in between: your Mac talks to Google, and that's it. No
+DreaMail server, no analytics, no trackers.
 
+- **Encrypted on disk:** the local copy is encrypted, with its key in the
+  macOS Keychain. What you delete is wiped, not just hidden.
+- **Your own Google sign-in:** OAuth with PKCE. DreaMail never sees your
+  password; tokens stay in this Mac's Keychain.
+- **Safe HTML mail:** scripts off, a strict content policy, attachments
+  under macOS's safety checks.
+- **Remote images** load when you open a message, as in Gmail. To ask each
+  time instead, choose **Settings → Appearance → Load remote images**.
 
-### Screenshots
-
-The images in this README show the fictional demo inbox (`make demo`), never a
-real account, in a window of about 1440×900 points on a Retina screen, light
-appearance unless the image is about dark mode. Capture only the app window
-(**⌘⇧4 then Space**) and save into [`docs/screenshots/`](docs/screenshots/)
-using the filenames referenced above.
-
+Read the [privacy policy](https://dreamail-app.github.io/privacy.html), and
+[SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Keyboard shortcuts
 
-Press **`?`** anywhere to see the full cheat sheet, reflecting any custom
-bindings. The single-key commands below are **customizable** in **Settings →
-Keyboard shortcuts** — click a key, press the new one (conflicts are refused).
-The defaults are Gmail's:
+The defaults are Gmail's. Press **?** in the app for the full list, and
+change single-key shortcuts in **Settings → Keyboard shortcuts**.
 
-| Key | Action | | Key | Action |
-|---|---|---|---|---|
-| j / k | Next (older) / previous (newer) thread | | r | Reply |
-| o | Open thread (Return also opens) | | a | Reply all |
-| u | Back to the thread list | | f | Forward newest message (new conversation; use thread ⋮ → Forward all for the whole thread) |
-| x | Select / deselect (multi-select) | | l | Label… |
-| e | Archive | | c | Compose |
-| ] / [ | Archive the open conversation, go to the next / previous | | | |
-| # | Trash | | z | Undo last action |
-| s | Star / unstar | | ! | Report spam / not spam |
-| b or h | Snooze… (picker) | | — | Toggle read / unread (no default key; Gmail uses Shift-I / Shift-U) |
+| Key | Action | Key | Action |
+|---|---|---|---|
+| j / k | Next / previous conversation | r / a / f | Reply / reply all / forward |
+| o or Return | Open conversation | c | Compose |
+| u | Back to the list | e | Archive |
+| x | Select | # | Delete |
+| s | Star | b | Snooze |
+| l / v | Label / move to | z | Undo |
+| / | Search | ⌘K | Command palette |
 
-A custom key always keeps its place: if it is a key that a later version makes
-the default of another command, that command is left without a key (shown as
-"—" in Settings) until you give it one.
+## Questions
 
-Fixed shortcuts (not customizable):
+**Does DreaMail read my mail?** No. There is no DreaMail server: the app on
+your Mac talks directly to Google. Nothing is sent to the project or its
+developers.
 
-| Key | Action |
-|---|---|
-| Shift-I / Shift-U | Mark as read / Mark as unread (Gmail) |
-| Shift-N | Refresh (sync all accounts) |
-| g then i / s / b / t / d / a / l / p | Go to Inbox / Starred / Snoozed / Sent / Drafts / All mail / Labels / Promotions |
-| * then a / n / r / u / s / t | Select all / none / read / unread / starred / unstarred threads |
-| ↑ / ↓ | Browse threads (without opening the reading pane) |
-| Return | Open selected thread · Esc closes the reading pane |
-| / | Search |
-| ? | Show the keyboard-shortcut cheat sheet |
-| Cmd-K | Command palette · in compose body: insert/edit link |
-| Cmd-L | Copy Gmail link to the selected thread |
-| Ctrl-F | Filter menu |
-| Cmd-N | Compose · Cmd-Enter send |
-| Cmd-Shift-C / Cmd-Shift-B / Cmd-Shift-F (in compose) | Add Cc / add Bcc / choose the From address |
-| / (in compose body) | Snippet picker — type `/name` to filter, Return inserts |
-| Cmd-/ (in compose) | Toggle the snippets panel |
-| ⌘B / ⌘I / ⌘⇧X / ⌘E | Bold / italic / strikethrough / code (compose body) |
-| ⌘⇧M / ⌘⌥1–3 / ⌘⇧9 or ⌘⇧. / ⌘⇧8 | Math / H1–H3 / quote / bullet (compose body) |
-| Cmd-Shift-R | Sync all |
-| Cmd-+ / Cmd-− / Cmd-0 | Text size |
-| Cmd-, | Settings |
+**Does it work with accounts other than Gmail?** No. DreaMail is built for
+Gmail and Google Workspace accounts, through the Gmail API.
 
-Single-key shortcuts never fire while you are typing in a field (search,
-compose, Settings).
+**Is it free?** Yes. DreaMail is open source under the MIT licence.
 
-## AI (optional)
+**Why does Google say the app is not verified?** Each user connects DreaMail
+with their own free Google OAuth client, which Google does not verify. It is
+expected during setup: choose **Advanced**, then **Continue**.
 
-**In a build from source the AI features and the MCP server are switched
-off** (the owner's `make install` and `make release` builds turn them on,
-with no provider or key built in). The switch is a build setting
-(`DREAMAIL_AI_FEATURES` in [`Config/Signing.xcconfig`](Config/Signing.xcconfig))
-whose tracked value is empty: no AI control is shown, no model provider, custom endpoint or Ollama
-daemon is contacted, no stored provider key is read, and the MCP server never
-starts, whatever an earlier build stored. Set `DREAMAIL_AI_FEATURES = YES` in
-`Config/Local.xcconfig` to build them in; the rest of this section and the
-MCP section describe that build.
+**Why does macOS say it cannot verify DreaMail?** The release is signed but
+not notarized by Apple. Allow it once in **System Settings → Privacy &
+Security → Open Anyway** (see [Get DreaMail](#get-dreamail)).
 
-Mail text stays on this Mac unless you assign a task to a hosted model.
+**Does the AI send my mail somewhere?** Only if you turn it on and choose a
+hosted provider. By default it is off, or it can use a model running on your
+Mac. Automatic sorting never uses a cloud provider.
 
-In compose, **AI draft** opens a short instruction field (for example, “ask
-for two more days”). Replies use the conversation, including earlier
-decisions, and stream into a separate preview. **Use draft** applies it;
-**Undo** restores your text. Rewrite, shorten, and tone changes work on a
-selection or the whole authored draft. Generated text never overwrites edits
-made while the model is working. Set your preferred tone, sign-off, or booking
-link once in **Settings → AI → How I write**; drafts, suggested replies, and
-Ask AI reuse it.
+## Build from source
 
-Thread summaries include the current state and a **Next** action. Completed
-summaries are saved locally; new replies flag them for **Refresh**. In
-**Settings → AI**, you can opt into summaries when opening long threads with
-Ollama on this Mac. Hosted and LAN models always use the explicit summary
-button. Ask AI refreshes changed open and pinned conversations on the next
-question, and keeps each question tied to the thread that was selected when
-you asked it.
-
-**Local (default).** Install [Ollama](https://ollama.com) and pull a small model:
+For developers. Needs Xcode 27 on macOS 27 or later, and
+[XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
-ollama pull llama3.2
+make demo     # build and open the Debug app on the fictional demo inbox
+make build    # generate the Xcode project and build, without launching
+make test     # unit tests
+make run      # build and open the Debug app with your real accounts
+make install  # build Release and install it in /Applications
 ```
 
-Then in **Settings → AI** point DreaMail at your local Ollama (default
-`http://127.0.0.1:11434`). Drafts, summaries, triage, and Ask AI run on
-this Mac. DreaMail refuses cleartext non-loopback endpoints. LAN Ollama
-(RFC1918 / link-local) is treated as on-network, not as a cloud host.
+`make run` and `make install` need a stable signing identity; `make
+signing-doctor` explains how to set one up with a free Apple account. A
+build from source has no update channel, and AI, OpenPGP, Calendar and Chat
+are off unless you turn them on in `Config/Local.xcconfig` (see
+`Config/Signing.xcconfig`). `make install` turns them on. See
+[CONTRIBUTING.md](CONTRIBUTING.md) and [docs/RELEASING.md](docs/RELEASING.md).
 
-**Hosted.** Settings → AI can connect Claude, ChatGPT, Grok, Gemini,
-OpenRouter, or a custom OpenAI-compatible endpoint. Each task (drafts,
-summaries, triage, Ask AI) has its own assignment. A hosted assignment
-sends that task's mail text to the provider. Preset hosts are expected;
-a typed-in host requires an explicit consent that matches scheme, host, and
-port. Silent inbox auto-sort skips when Triage is a cloud model so new-mail
-snippets are not uploaded in the background. Ask AI shows a one-time notice
-before a hosted chat.
+## Credits
 
-## Where things live
+DreaMail contains code from [MishMail](https://github.com/ronboger/mishmail).
 
-This fork's bundle identifier is `io.github.bateman.DreaMail` (Debug:
-`io.github.bateman.DreaMail.debug`; the app built by `make ui-test`:
-`io.github.bateman.DreaMail.uitest`), so it has its own sandbox container,
-defaults domain and Keychain items:
-
-- Mail cache (SQLCipher-encrypted): `~/Library/Containers/io.github.bateman.DreaMail/Data/Library/Application Support/DreaMail/mail.sqlite`
-- OAuth refresh tokens, client secret, and the DB key: macOS Keychain (`io.github.bateman.DreaMail`)
-
-### Coming from a MishMail install of this fork
-
-Until November 2026 this fork was called MishMail, with bundle identifier
-`io.github.bateman.MishMail` (Debug: `io.github.bateman.MishMail.debug`).
-DreaMail is a new app to macOS: nothing is migrated, so install DreaMail,
-paste the Google client ID and secret again, sign in to each account and let
-it resync. Local-only data (signatures, saved views, VIPs, blocked senders,
-local drafts, scheduled sends) stays in the old container. Once DreaMail
-works, quit MishMail and remove what it left behind:
-
-```sh
-# The old app, and its mail cache, attachments, logs and preferences
-rm -rf /Applications/MishMail.app
-rm -rf ~/Library/Containers/io.github.bateman.MishMail ~/Library/Containers/io.github.bateman.MishMail.debug
-rm -f ~/Library/Logs/MishMailRelauncher.log /tmp/mishmail-summarize.log /tmp/mishmail-summarize.err
-# Only if you set up the MCP helper scripts
-rm -rf ~/.config/mishmail
-# Old Google refresh tokens, client secret, database key and OpenPGP keys.
-# Each command deletes one item; repeat until it reports that none was found.
-security delete-generic-password -s io.github.bateman.MishMail
-security delete-generic-password -s io.github.bateman.MishMail.debug
-security delete-generic-password -s io.github.bateman.MishMail.openpgp
-security delete-generic-password -s io.github.bateman.MishMail.debug.openpgp
-```
-
-Neither app revokes the Google grant when it deletes its own copy: the old
-refresh tokens stay valid at Google until they expire (after 7 days for an
-OAuth client in "Testing") or until you revoke them. DreaMail reuses the same
-client, so removing MishMail's Keychain items is enough; to end the grant
-anyway, remove the app at https://myaccount.google.com/permissions and sign in
-to DreaMail again.
-
-If you installed the daily-summary agent, unload it with
-`launchctl bootout gui/$(id -u)/io.github.bateman.mishmail-summarize` and
-delete `~/Library/LaunchAgents/io.github.bateman.mishmail-summarize.plist`.
-A `Config/Local.xcconfig` that still sets `MISHMAIL_…` switches is ignored:
-rename them to `DREAMAIL_…` (same suffix: `DREAMAIL_AI_FEATURES`,
-`DREAMAIL_CALENDAR`, `DREAMAIL_PGP`, `DREAMAIL_UPDATE_CHANNEL`). A
-notarization profile stored as `MishMail-notary` must be stored again as
-`DreaMail-notary`.
-
-In a development checkout, git leaves behind the folders of the old names
-when they still hold untracked or ignored files, and the unit tests scan the
-disk: `make test` fails until they are gone. After pulling the rename:
-
-```sh
-git clean -ndX Sources Tests   # check what would be deleted
-git clean -fdX Sources Tests
-find Sources Tests -type d -empty -delete
-rm -rf MishMail.xcodeproj ~/Library/Developer/Xcode/DerivedData/MishMail-*
-make gen
-```
-
-### Coming from an upstream (`dev.ronboger.MishMail`) install
-
-Nothing is migrated: the first launch of this fork starts fresh, so sign in
-to Google again and let it resync. The old install's data stays where it was
-until you remove it. Quit both apps first, then:
-
-```sh
-# Old mail cache, attachments and preferences (Release and Debug)
-rm -rf ~/Library/Containers/dev.ronboger.MishMail ~/Library/Containers/dev.ronboger.MishMail.debug
-# Old Google refresh tokens, client secret and database key. Each command
-# deletes one item; repeat until it reports that none was found.
-security delete-generic-password -s dev.ronboger.MishMail
-security delete-generic-password -s dev.ronboger.MishMail.debug
-```
-
-Then revoke the old app's access in your Google Account (Security → Your
-connections to third-party apps & services), unless this fork uses the same
-OAuth client and you want to keep the grant.
-
-## Security
-
-- **OAuth 2.0 Authorization Code + PKCE**, loopback redirect bound to
-  `127.0.0.1` only (RFC 8252), fixed callback path, 5-minute listener timeout,
-  and state-checked responses so a local probe can't abort or hijack sign-in.
-  Tokens go straight to the Keychain (device-bound, not synced to iCloud,
-  excluded from backups).
-- **Encrypted at rest** — the local mail cache is SQLCipher-encrypted with a
-  256-bit key held only in the Keychain.
-- **HTML email is sandboxed** — rendered with JavaScript disabled, a strict CSP
-  (`default-src 'none'`, `base-uri 'none'`, no forms/frames/objects), an
-  ephemeral web data store, and a default-deny navigation policy, so crafted
-  mail cannot navigate the pane or submit forms. Its only network access is
-  fetching HTTPS images (never cleartext http), when remote images are allowed.
-  Links open in your default browser.
-- **Remote images load by default when a message is opened**: clicking it,
-  moving to it in the list while the reading pane is showing, or landing on it
-  after archive or delete. The sender's servers then learn when you opened it,
-  your IP address (approximate location and network), and details of the mail
-  client (macOS WebKit User-Agent, language). Exceptions under every setting:
-  mail in Spam needs its own click, and conversations you have not opened
-  (including the neighbors DreaMail pre-renders for fast navigation) never load
-  remote images. To stop it, choose Settings → Appearance → Load remote images
-  → Ask each time (or VIP senders, which loads only for VIPs that pass Gmail's
-  authentication checks); Load images then works per message or per
-  conversation. Residual risks are listed in [SECURITY.md](SECURITY.md#remote-images).
-- **Attachments** written to disk are tagged with the quarantine attribute, so
-  Gatekeeper's first-open checks still apply; opening app/script/installer-like
-  filenames asks for confirmation first.
-- **Updates are verified** — "Update App" downloads the release zip, checks the
-  published **SHA-256**, the embedded app's code signature, **Team ID** continuity
-  with the running build, and **notarization** for Developer ID releases, then
-  reveals the app in Finder. A failed check opens the GitHub release page
-  instead of handing you an unverified binary.
-- **App Sandbox** enabled with a minimal entitlement set (network client, the
-  transient loopback listener for sign-in, and user-selected file access).
-  `make release` uses `DreaMail.Distribution.entitlements` (library validation
-  on) whenever `Config/Local.xcconfig` sets a `DEVELOPMENT_TEAM` — see
-  [docs/RELEASING.md](docs/RELEASING.md).
-- **No secret logging**, parameterized SQL throughout, CRLF-folded MIME headers,
-  and path-traversal-safe attachment filenames.
-- **No bundled Google secrets** — every user (and every Debug vs Release copy)
-  pastes their own OAuth client in Settings. Gmail traffic goes to Google.
-  Each account's own profile photo is fetched from Google's photo hosts
-  (`lh3`–`lh6.googleusercontent.com`, HTTPS only, no token, no redirects),
-  at most once a day, and stored with the account in the encrypted cache.
-  Accounts without a photo show the letter image Google generates for them.
-  Optional AI is local Ollama by default; a hosted model you assign in
-  Settings → AI sends that task's mail text to that provider, only after
-  host-consent checks. Silent auto-sort never uses a hosted provider.
-- Snooze, mute and reminders are local-only (Gmail's API has no snooze and no
-  usable mute): a snooze or mute set in DreaMail archives the conversation on
-  Gmail, and one set on gmail.com or the phone does not show here. Everything
-  else — archive, trash, star, read state, send/reply — syncs to Gmail
-  immediately.
-
-See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
-
-## License
-
-[MIT](LICENSE) © 2026 Ron Boger. DreaMail is derived from
-[MishMail](https://github.com/ronboger/mishmail) by Ron Boger. Depends on
-[GRDB.swift](https://github.com/duckduckgo/GRDB.swift) (SQLCipher build, MIT).
+Gmail, Google Chat, Google Calendar and Google Contacts are trademarks of
+Google LLC. DreaMail is not affiliated with Google.
