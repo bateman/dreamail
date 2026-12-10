@@ -7,6 +7,89 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+- **White menus and side panels, as in Gmail.** In the light theme the label
+  picker, the command palette and the snooze picker are solid white cards
+  with a shadow and no longer dim the window; the Ask AI, Chat and Contacts
+  panels are white. Clicking outside still closes the pickers. Dark mode
+  keeps its dark surfaces.
+
+- **Holding Esc no longer closes the reading pane.** Cancelling a dialog
+  such as the sidebar label editor with a held Esc used to let the key
+  repeat reach the mailbox and hide the reading pane. Repeated Esc presses
+  are now ignored there, as in Gmail.
+
+- **Help me schedule.** With Google Calendar connected, "⋮" → "Help me
+  schedule" in compose opens a "Meeting with …" window on your week: it
+  suggests free times in the next working days, and you can add times by
+  clicking free time, remove them, change the length, add guests and show
+  a guest's time zone. "Propose N times" puts Gmail's card in the message:
+  each time opens Google Calendar with the meeting filled in for the
+  recipient, and mail clients without Gmail get the same card, or the
+  times as text. Click the card for its toolbar: length, suggested or
+  custom dates, "T" to turn it into text, × to remove it (Delete also
+  removes a selected card; ⌘Z brings it back), and the pencil to edit the
+  times.
+
+- **Compose footer as in Gmail.** Send now sits at the far left and
+  Discard at the far right, with the tools and a "⋮" More options menu
+  between them. The arrow beside Send opens Gmail's "Schedule send" menu:
+  your time zone, Tomorrow morning, Tomorrow afternoon and Monday morning
+  with their dates, and "Pick date & time", a month calendar with date and
+  time fields that refuses a time in the past.
+- **More options in compose.** The "⋮" menu holds the tools that do not
+  fit, then Default to full screen, Plain text mode (sends text only, after
+  Gmail's warning that formatting will be lost), Print, Spell check, Label
+  (labels put on the message once it is sent, scheduled ones included) and
+  Templates (your snippets).
+- **Send + archive.** Settings → General → "Send and Archive" shows Gmail's
+  "Send +" button in replies: it sends the reply and archives the
+  conversation. Hidden by default, as in Gmail.
+
+- **Replies and forwards open inside the conversation, as in Gmail.**
+  Reply, reply all and forward from an open conversation now dock under
+  it in the reading pane, the full conversation view and the compact
+  layout. The inline card used to sit too far left, over the thread list,
+  where it looked like the floating window, and forwards always floated.
+  New mail still opens in the floating window; the pop-out button moves a
+  reply out.
+
+- **No more freeze when leaving side by side.** With an inline reply open,
+  toggling Focus Conversation, then side by side (⇧⌘↩) and back could hang
+  the app for good: the conversation's scroll position was written during
+  layout and each write laid it out again.
+
+- **CI: closed train branches are deleted.** A `ci/train-N` branch is
+  deleted when its pull request closes; merged pull requests already lose
+  their branch through the repository setting.
+
+- **CI: UI smoke tests run in three shards.** Each of the two shards had
+  about 24 minutes of tests and one reached the step's 32-minute limit;
+  three shards have about 16 minutes each. The per-class durations the
+  split uses are measured again from two green runs.
+
+- **"Add label" under the subject.** The button beside the label chips of an
+  open conversation now reads "Add label" instead of "Add category".
+
+- **OpenPGP library moved.** The `dreamail-openpgp` package now comes from
+  `github.com/dreamail-app/dreamail-openpgp`, pinned at `e008a08`: that
+  repository's rewritten `main` holds the same tree and content as the old
+  pin (`v0.3.2`). The integration workflow verifies new releases against
+  that repository's signing identity.
+
+- **Toolbar at the minimum window size.** With Ask AI and Calendar on, the
+  search field now makes room for the reading-pane and focus buttons
+  instead of pushing them into the toolbar's overflow menu. The sidebar
+  button keeps its 44 pt width on macOS 27.2, which no longer pads toolbar
+  buttons.
+
+- **CI: the WindowServer watchdog also starts on a test timeout.** The
+  runner's paravirtual-GPU deadlock can begin mid-test: the test then
+  "exceeded execution time allowance" and the job ran into its 32-minute
+  limit, since the watchdog waited for "does not have a process ID". It
+  now checks after a test timeout too.
+
 - The OpenPGP library moves to v0.3.3 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.
 ## [0.8.3] - 2026-12-08
