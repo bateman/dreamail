@@ -600,7 +600,7 @@ RULES = [
 NOT_MIRRORED = {
     "LogHygieneTests.testNoLogCallExposesAnErrorDescriptionOrAnIdentifier":
         "a Swift/ObjC lexer of log calls (LogScan in the test file)",
-    "OldProductNameTests / RemovedProductReferenceTests / ForkIdentityTests":
+    "RemovedProductReferenceTests / ForkIdentityTests":
         "name bans with allow-lists built by Swift string interpolation",
     "Tests that assert fixed lines of one file (repoFile(...).contains(...))":
         "they break only when that file is edited; read the test before editing it",
