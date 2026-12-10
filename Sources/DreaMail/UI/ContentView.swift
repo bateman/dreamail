@@ -2705,7 +2705,8 @@ struct SearchResultsPanel: View {
                 }
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.md + 2))
+        // Solid white in the light theme, as Gmail and the other popups (#368).
+        .background(Color.mailContent, in: RoundedRectangle(cornerRadius: PMRadius.md + 2))
         .pmCardElevation(cornerRadius: PMRadius.md + 2, intense: true)
         .onAppear {
             store.searchHighlight = 0
