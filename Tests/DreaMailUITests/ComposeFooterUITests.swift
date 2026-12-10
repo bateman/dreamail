@@ -439,6 +439,9 @@ final class ComposeFooterUITests: XCTestCase {
         let send = element("compose.send", in: card)
         XCTAssertTrue(both.appears(timeout: 5), "shown in a reply with the setting on")
         XCTAssertLessThan(both.frame.maxX, send.frame.minX, "Send + archive comes before Send")
+        both.hover()
+        XCTAssertTrue(app.staticTexts["Send and archive (⌥⌘↩)"].appears(timeout: 5),
+                      "the tooltip names the button and its shortcut")
     }
 
     /// Settings → General has Gmail's "Send and Archive" choice.
