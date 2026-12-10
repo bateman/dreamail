@@ -14,6 +14,8 @@ enum AppShortcut: Equatable {
     /// ⌘↩: Send in compose, Save in the snippet / signature editors.
     case commandReturn
     case focusConversation
+    /// ⌥⌘↩: Send + archive in a reply (the button's shortcut; Gmail has none).
+    case sendAndArchive
     case sideBySide
     case copyLink
     case snippets
@@ -32,7 +34,7 @@ enum AppShortcut: Equatable {
     /// One of each, for tests that walk the table.
     static let all: [AppShortcut] = [
         .settings, .account(1), .compose, .syncAll, .commandReturn,
-        .focusConversation, .sideBySide, .copyLink, .snippets, .readingPane,
+        .focusConversation, .sendAndArchive, .sideBySide, .copyLink, .snippets, .readingPane,
         .askAI, .calendar, .chat, .contacts, .sidebar, .signOpenPGP, .encryptOpenPGP, .polish,
     ]
 
@@ -42,7 +44,7 @@ enum AppShortcut: Equatable {
         case .account(let n): return KeyEquivalent(Character(String(n % 10)))
         case .compose: return "n"
         case .syncAll: return "r"
-        case .commandReturn, .focusConversation, .sideBySide: return .return
+        case .commandReturn, .focusConversation, .sendAndArchive, .sideBySide: return .return
         case .copyLink: return "l"
         case .snippets: return "/"
         case .readingPane: return "0"
@@ -63,7 +65,7 @@ enum AppShortcut: Equatable {
         case .syncAll: return [.command, .shift]
         case .sidebar: return [.control, .command]
         case .polish: return .option
-        case .readingPane, .askAI, .calendar, .chat, .contacts, .signOpenPGP, .encryptOpenPGP:
+        case .sendAndArchive, .readingPane, .askAI, .calendar, .chat, .contacts, .signOpenPGP, .encryptOpenPGP:
             return [.command, .option]
         default: return .command
         }

@@ -2202,7 +2202,8 @@ struct ComposeView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Send and archive")
+                .appShortcut(.sendAndArchive)
+                .help("Send and archive", shortcut: .sendAndArchive)
                 .accessibilityLabel("Send and archive")
                 .accessibilityIdentifier("compose.sendAndArchive")
             }
