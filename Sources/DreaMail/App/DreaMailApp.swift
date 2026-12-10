@@ -63,11 +63,14 @@ enum AboutPanel {
     static func show() {
         let credits = NSMutableAttributedString(
             string: "A native, local-first Gmail client for macOS.\n\n"
-                + "Based on MishMail by Ron Boger.",
+                + "Based on MishMail.",
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11),
                 .foregroundColor: NSColor.secondaryLabelColor,
             ])
+        let upstream = (credits.string as NSString).range(of: "MishMail")
+        credits.addAttribute(.link, value: URL(string: "https://github.com/ronboger/mishmail")!,
+                             range: upstream)
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
