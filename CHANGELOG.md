@@ -7,6 +7,17 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-10
+
+- **White compose popups, as in Gmail.** In the light theme the address
+  suggestions under To, Cc and Bcc and the "From" sender list are solid
+  white cards, like the search popup. Dark mode keeps its dark surface.
+
+- **White search suggestions, as in Gmail.** In the light theme the popup
+  under the search field (recent searches, contacts, conversations) is a
+  solid white card with a shadow, like the other popups. Dark mode keeps
+  its dark surface.
+
 ## [0.9.1] - 2026-12-10
 
 - **README rewritten.** It follows the website: install from the release zip, updates from the app, the one-time Google setup and the features. The About panel's credit reads "Based on MishMail.", linked to its GitHub page. A "Support DreaMail" section links Patreon and Buy Me a Coffee.
