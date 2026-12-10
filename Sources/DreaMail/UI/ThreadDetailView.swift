@@ -3491,6 +3491,7 @@ struct MessageCard: View {
                         .font(.system(size: 12.5 * fontScale))
                 }
                 .buttonStyle(.bordered)
+                .help("Reply (\(store.keyBindings.displayKey(for: .reply)))")
                 .accessibilityIdentifier("messageActionReply")
                 if ReplyComposer.hasAdditionalReplyAllRecipients(
                     message, ownAddresses: store.ownEmailAddresses) {
@@ -3510,7 +3511,7 @@ struct MessageCard: View {
                         .font(.system(size: 12.5 * fontScale))
                 }
                 .buttonStyle(.bordered)
-                .help("Forward this message · starts a new conversation")
+                .help("Forward (\(store.keyBindings.displayKey(for: .forward))) · starts a new conversation")
             }
             .padding(.top, 4)
 
