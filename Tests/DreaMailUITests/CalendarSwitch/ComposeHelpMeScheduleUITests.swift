@@ -15,6 +15,11 @@ final class ComposeHelpMeScheduleUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        // Three panes on any host: the list stays beside the open
+        // conversation, so "never the conversation" can see its row. CI's
+        // 1024 pt screen is under the 1080 pt default (compact layout, no list).
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
@@ -103,6 +108,7 @@ final class ComposeHelpMeScheduleUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.delete, modifierFlags: [])
         XCTAssertTrue(UITestWait.until(5) { !meeting.exists }, "Delete removes the selected card")
         XCTAssertTrue(element(app, "threadRow.you@example.com:t1").exists, "and never the conversation")
+        XCTAssertTrue(element(app, "threadSubject").exists, "which stays open")
         app.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(meeting.appears(timeout: 5), "⌘Z brings it back")
 
