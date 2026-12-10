@@ -2197,6 +2197,9 @@ actor SyncEngine {
     static func deriveThreads(_ db: Database, for keys: Set<String>, accountId: String,
                              localEdits: [String: [LocalThreadEdits.Edit]] = [:],
                              derivationCount: (() -> Void)? = nil) throws {
+        guard !keys.isEmpty else { return }
+        // Once per call: the account's addresses for the personal level.
+        let own = try OwnAddresses.of(db, accountId: accountId)
         for chunk in deriveChunks(keys) {
             // Snapshot metadata on the caller's connection/transaction. Fetching
             // it once per bounded chunk avoids two extra SELECTs per thread.
@@ -2212,7 +2215,6 @@ actor SyncEngine {
                     .contains(Column("gmailThreadId")))
                 .fetchAll(db)
             let muteByThread = Dictionary(uniqueKeysWithValues: mutes.map { ($0.gmailThreadId, $0) })
-            let own = try OwnAddresses.of(db, accountId: accountId)
 
             for threadKey in chunk {
                 let gmailThreadId = String(threadKey.split(separator: ":").last ?? "")
