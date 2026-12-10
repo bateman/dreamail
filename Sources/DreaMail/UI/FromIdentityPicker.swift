@@ -140,7 +140,7 @@ struct FromIdentityPicker: View {
         }
         .padding(4)
         .frame(width: 340, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.md))
+        .background(Color.mailContent, in: RoundedRectangle(cornerRadius: PMRadius.md))
         .overlay(RoundedRectangle(cornerRadius: PMRadius.md).strokeBorder(.separator))
         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
         .offset(y: 30)
