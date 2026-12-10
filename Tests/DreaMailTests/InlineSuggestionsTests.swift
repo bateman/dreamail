@@ -116,7 +116,9 @@ final class InlineSuggestionsTests: XCTestCase {
 
     func testDebounceSendsOneRequestForTheLastInput() async {
         let fake = FakeFetch(answer: " soon")
-        let controller = InlineSuggestionController(debounce: .milliseconds(200), fetch: fake.fetch)
+        // A pause far longer than the check below: a slow CI runner once
+        // slept past a 200 ms debounce before "nothing is sent" was read.
+        let controller = InlineSuggestionController(debounce: .seconds(2), fetch: fake.fetch)
         for text in ["Thanks for the up", "Thanks for the upd", "Thanks for the update"] {
             controller.inputChanged(text: text, caretUTF16: (text as NSString).length) { $0 }
         }
