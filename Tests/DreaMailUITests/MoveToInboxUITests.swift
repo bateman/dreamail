@@ -126,12 +126,7 @@ final class MoveToInboxUITests: XCTestCase {
             }
             XCTAssertEqual(ys, ys.sorted(), "Gmail's order, top to bottom")
             XCTAssertFalse(app.menuItems.matching(identifier: "rowMenu.archive").firstMatch.exists)
-            // The app's addition to Gmail's list menu: it opens the filter editor.
-            menuItem(app, allMailRow, "filterLikeThis", "Filter messages like this").click()
-            XCTAssertTrue(app.buttons["Create filter"].appears(timeout: 5),
-                          "Filter messages like this opens the filter editor")
-            app.typeKey(.escape, modifierFlags: [])
-            XCTAssertTrue(app.buttons["Create filter"].waitForNonExistence(timeout: 5))
+            closeMenu(app)
             rehover(allMailRow)
             let move = button(allMailRow, "moveToInbox")
             XCTAssertTrue(move.appears(timeout: 5),
@@ -148,6 +143,20 @@ final class MoveToInboxUITests: XCTestCase {
             goTo(app, "i")
             XCTAssertTrue(row(app).appears(timeout: 10),
                           "the conversation is in the Inbox list again")
+        }
+        // Last, so its sheet cannot disturb the hover steps above: the app's
+        // addition to Gmail's list menu opens the filter editor.
+        XCTContext.runActivity(named: "Filter messages like this opens the filter editor") { _ in
+            let inboxRow = row(app)
+            XCTAssertTrue(inboxRow.appears(timeout: 10))
+            inboxRow.rightClick()
+            let filter = menuItem(app, inboxRow, "filterLikeThis", "Filter messages like this")
+            XCTAssertTrue(filter.appears(timeout: 5))
+            filter.click()
+            XCTAssertTrue(app.buttons["Create filter"].appears(timeout: 5),
+                          "Filter messages like this opens the filter editor")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["Create filter"].waitForNonExistence(timeout: 5))
         }
     }
 }
