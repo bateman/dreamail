@@ -7,6 +7,26 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-10
+
+- **Filter messages like this from the list.** The right-click menu of a
+  conversation row has "Filter messages like this" after "Find emails from …",
+  as the message menu in the reading pane does. Gmail's own list menu does not
+  have it.
+
+- **Send + archive has a shortcut.** In a reply, with Settings → General →
+  "Send and Archive" on Show, ⌥⌘↩ sends and archives, and the button's
+  tooltip names it. With the button hidden the keys do nothing.
+
+- **Personal level indicators as in Gmail.** Mail sent to one of your Gmail
+  "Send mail as" addresses now shows › or », also for mail already
+  downloaded. With importance markers and indicators both on, the row shows
+  one marker after the star, as Gmail web does: the chevrons, filled blue
+  when important and grey outline when not.
+
+- **Reply and Forward tooltips.** Under a message, "Reply" and "Forward"
+  show their tooltips with the shortcut, as "Reply all" does.
+
 ## [0.9.0] - 2026-12-09
 
 - **White menus and side panels, as in Gmail.** In the light theme the label

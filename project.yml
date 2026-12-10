@@ -77,7 +77,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: $(DREAMAIL_APP_ENTITLEMENTS)
         # Objective-C helpers (exception-safe TextKit calls) for Swift.
         SWIFT_OBJC_BRIDGING_HEADER: Sources/DreaMail/Support/DreaMail-Bridging-Header.h
-        MARKETING_VERSION: 0.9.0
+        MARKETING_VERSION: 0.9.1
         # The build number (CFBundleVersion) is the commit count of HEAD,
         # passed by the Makefile (DREAMAIL_BUILD_NUMBER, see
         # Config/Signing.xcconfig). The updater compares MARKETING_VERSION only.
