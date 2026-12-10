@@ -42,14 +42,14 @@ final class ThreadRowMenuTests: XCTestCase {
             [.reply, .replyAll, .forward],
             [.moveToInbox, .delete, .markUnread, .snooze],
             [.moveTo, .labelAs, .mute],
-            [.findFromSender],
+            [.findFromSender, .filterLikeThis],
             [.star, .remindMe, .addVIP, .copyLink],
         ])
         XCTAssertEqual(groups.flatMap { $0 }.map { $0.title(sender: "Alex Sample") }, [
             "Reply", "Reply all", "Forward",
             "Move to inbox", "Delete", "Mark as unread", "Snooze",
             "Move to…", "Label as…", "Mute",
-            "Find emails from Alex Sample",
+            "Find emails from Alex Sample", "Filter messages like this",
             "Star", "Remind me", "Add to VIPs", "Copy Gmail link",
         ])
     }
@@ -64,9 +64,18 @@ final class ThreadRowMenuTests: XCTestCase {
         XCTAssertFalse(groups.joined().contains(.moveToInbox))
     }
 
+    func testFilterLikeThisNeedsOneReceivedConversation() {
+        let draft = ThreadRowMenu.groups(S(draftOnly: true, hasSenderAddress: true)).joined()
+        XCTAssertFalse(draft.contains(.filterLikeThis))
+        XCTAssertTrue(draft.contains(.findFromSender))
+        let bulk = ThreadRowMenu.groups(S(hasSenderAddress: true, bulk: true)).joined()
+        XCTAssertFalse(bulk.contains(.filterLikeThis))
+    }
+
     func testNoSenderAddressOrOwnAddressDropsThoseItems() {
         let groups = ThreadRowMenu.groups(S())
         XCTAssertFalse(groups.joined().contains(.findFromSender))
+        XCTAssertFalse(groups.joined().contains(.filterLikeThis))
         XCTAssertFalse(groups.joined().contains(.addVIP))
         XCTAssertFalse(groups.joined().contains(.removeVIP))
         XCTAssertEqual(groups.count, 4)
@@ -148,7 +157,7 @@ final class ThreadRowMenuTests: XCTestCase {
                      .reply, .replyAll, .forward] {
             XCTAssertTrue(ThreadRowMenu.isDisabled(item, partly), "\(item)")
         }
-        for item in [ThreadRowMenuItem.moveTo, .findFromSender, .copyLink, .remindMe] {
+        for item in [ThreadRowMenuItem.moveTo, .findFromSender, .filterLikeThis, .copyLink, .remindMe] {
             XCTAssertFalse(ThreadRowMenu.isDisabled(item, partly), "\(item)")
         }
         XCTAssertTrue(ThreadRowMenu.isDisabled(.delete, S(inTrash: true)))
@@ -167,6 +176,7 @@ final class ThreadRowMenuTests: XCTestCase {
             .archive: "archivebox", .delete: "trash", .markUnread: "envelope.badge",
             .markRead: "envelope.open", .snooze: "clock", .moveTo: "folder", .labelAs: "tag",
             .mute: "bell.slash", .unmute: "bell", .findFromSender: "magnifyingglass",
+            .filterLikeThis: MessageActions.symbol(.filterLikeThis),
             .star: "star", .unstar: "star.fill", .remindMe: "alarm",
             .addVIP: "star.circle", .removeVIP: "star.circle.fill", .copyLink: "link",
         ]

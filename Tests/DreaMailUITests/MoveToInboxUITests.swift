@@ -112,6 +112,7 @@ final class MoveToInboxUITests: XCTestCase {
                 ("markUnread", "Mark as unread"), ("snooze", "Snooze"),
                 ("moveTo", "Move to…"), ("labelAs", "Label as…"), ("mute", "Mute"),
                 ("findFromSender", "Find emails from"),
+                ("filterLikeThis", "Filter messages like this"),
             ]
             var ys: [CGFloat] = []
             for (id, title) in expected {
@@ -125,7 +126,12 @@ final class MoveToInboxUITests: XCTestCase {
             }
             XCTAssertEqual(ys, ys.sorted(), "Gmail's order, top to bottom")
             XCTAssertFalse(app.menuItems.matching(identifier: "rowMenu.archive").firstMatch.exists)
-            closeMenu(app)
+            // The app's addition to Gmail's list menu: it opens the filter editor.
+            menuItem(app, allMailRow, "filterLikeThis", "Filter messages like this").click()
+            XCTAssertTrue(app.buttons["Create filter"].appears(timeout: 5),
+                          "Filter messages like this opens the filter editor")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["Create filter"].waitForNonExistence(timeout: 5))
             rehover(allMailRow)
             let move = button(allMailRow, "moveToInbox")
             XCTAssertTrue(move.appears(timeout: 5),

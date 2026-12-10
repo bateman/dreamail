@@ -11,7 +11,7 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
     case reply, replyAll, forward
     case moveToInbox, archive, delete, markUnread, markRead, snooze
     case moveTo, labelAs, mute, unmute
-    case findFromSender
+    case findFromSender, filterLikeThis
     // The app's own items, kept after Gmail's groups.
     case star, unstar, remindMe, addVIP, removeVIP, copyLink
 
@@ -35,6 +35,7 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .mute: return "Mute"
         case .unmute: return "Unmute"
         case .findFromSender: return "Find emails from \(sender)"
+        case .filterLikeThis: return MessageActions.title(.filterLikeThis, senderName: "")
         case .star: return "Star"
         case .unstar: return "Unstar"
         case .remindMe: return "Remind me"
@@ -60,6 +61,7 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .mute: return "bell.slash"
         case .unmute: return "bell"
         case .findFromSender: return "magnifyingglass"
+        case .filterLikeThis: return MessageActions.symbol(.filterLikeThis)
         case .star: return "star"
         case .unstar: return "star.fill"
         // No reminder action elsewhere has a glyph (the row's indicator is
@@ -159,7 +161,11 @@ enum ThreadRowMenu {
         out.append([s.offersMoveToInbox ? .moveToInbox : .archive, .delete,
                     s.isUnread ? .markRead : .markUnread, .snooze])
         out.append([.moveTo, .labelAs, s.isMuted ? .unmute : .mute])
-        if !s.bulk && s.hasSenderAddress { out.append([.findFromSender]) }
+        // "Filter messages like this" is the app's addition to Gmail's list menu (C-292).
+        if !s.bulk && s.hasSenderAddress {
+            // A lone draft has no received message to filter on.
+            out.append(s.draftOnly ? [.findFromSender] : [.findFromSender, .filterLikeThis])
+        }
         var own: [ThreadRowMenuItem] = [s.isStarred ? .unstar : .star]
         if !s.bulk {
             own.append(.remindMe)
