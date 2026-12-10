@@ -33,6 +33,7 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(AppShortcut.syncAll.glyphs, "⇧⌘R")
         XCTAssertEqual(AppShortcut.commandReturn.glyphs, "⌘↩")
         XCTAssertEqual(AppShortcut.sideBySide.glyphs, "⇧⌘↩")
+        XCTAssertEqual(AppShortcut.sendAndArchive.glyphs, "⌥⌘↩")
         XCTAssertEqual(AppShortcut.askAI.glyphs, "⌥⌘M")
         XCTAssertEqual(AppShortcut.readingPane.glyphs, "⌥⌘0")
         XCTAssertEqual(AppShortcut.sidebar.glyphs, "⌃⌘S")
