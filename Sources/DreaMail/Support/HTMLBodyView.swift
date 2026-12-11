@@ -169,6 +169,7 @@ struct HTMLBodyView: NSViewRepresentable {
 
     static func dismantleNSView(_ container: NSView, coordinator: Coordinator) {
         coordinator.dismantle()
+        LinkHoverState.shared.label = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

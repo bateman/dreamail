@@ -616,6 +616,7 @@ struct ThreadDetailView: View {
                 Text("New threads from \(target.email) will move to Spam.")
             }
         }
+        .overlay(alignment: .bottomLeading) { LinkHoverPill() }
     }
 
     /// User-scroll writes land here (not in a `@State`), so a fling through a
