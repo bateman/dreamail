@@ -384,13 +384,96 @@ final class MessageParsingTests: XCTestCase {
         XCTAssertEqual(
             parsed.listUnsubscribe,
             "<mailto:unsub@news.example>, <https://news.example/u>")
-        XCTAssertEqual(parsed.listUnsubscribePost, "List-Unsubscribe=One-Click")
+        // No DKIM evidence: the one-click header is not kept (DEC-199).
+        XCTAssertEqual(parsed.listUnsubscribePost, "")
 
         let absent = try authMessage([("From", "jane@x.com")])
         let noHeader = MessageParser.parse(absent, accountId: "a@x.com").0
         XCTAssertEqual(noHeader.listUnsubscribe, "")
         XCTAssertEqual(noHeader.listUnsubscribePost, "")
         XCTAssertEqual(noHeader.precedence, "")
+    }
+
+    // MARK: - RFC 8058 §4: one-click only for a DKIM-signed header (DEC-199)
+
+    private static let googleDKIMPass =
+        "mx.google.com; dkim=pass header.i=@news.example header.s=s1 header.b=AbCd1234; spf=pass smtp.mailfrom=news.example; dmarc=pass header.from=news.example"
+    // `\\n` is a JSON escape: the decoded header holds folding whitespace.
+    private static let coveringSignature =
+        "v=1; a=rsa-sha256; d=news.example; s=s1; h=From:Subject:List-Unsubscribe:\\n List-Unsubscribe-Post; bh=xyz=; b=AbCd1234efgh\\n ijkl"
+
+    private func oneClick(_ extra: [(String, String)],
+                          results: [String] = [MessageParsingTests.googleDKIMPass],
+                          signature: String = MessageParsingTests.coveringSignature) throws -> String {
+        let headers = results.map { ("Authentication-Results", $0) }
+            + [("DKIM-Signature", signature),
+               ("From", "News <news@news.example>"),
+               ("List-Unsubscribe", "<https://news.example/u>"),
+               ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click")] + extra
+        let gm = try authMessage(headers)
+        let post = MessageParser.parse(gm, accountId: "a@x.com").0.listUnsubscribePost ?? ""
+        XCTAssertEqual(post, MessageParser.oneClickPost(gm.payload?.headers ?? []))
+        return post
+    }
+
+    func testOneClickKeptWhenGoogleDKIMPassCoversBothHeaders() throws {
+        XCTAssertEqual(try oneClick([]), "List-Unsubscribe=One-Click")
+        let offer = ListUnsubscribe.parse(listUnsubscribe: "<https://news.example/u>",
+                                          listUnsubscribePost: try oneClick([]))
+        XCTAssertEqual(offer.preferredAction, .oneClick(URL(string: "https://news.example/u")!))
+        // header.i in a subdomain of d= still names that signature.
+        let sub = Self.googleDKIMPass.replacingOccurrences(
+            of: "header.i=@news.example", with: "header.i=list@mail.news.example")
+        XCTAssertEqual(try oneClick([], results: [sub]), "List-Unsubscribe=One-Click")
+    }
+
+    func testOneClickDroppedWhenSignatureMissesAHeader() throws {
+        let noPost = Self.coveringSignature.replacingOccurrences(
+            of: ":\\n List-Unsubscribe-Post", with: "")
+        XCTAssertEqual(try oneClick([], signature: noPost), "")
+        let noList = Self.coveringSignature.replacingOccurrences(
+            of: "List-Unsubscribe:\\n ", with: "")
+        XCTAssertEqual(try oneClick([], signature: noList), "")
+        // A covering signature of another domain, or not the one that passed.
+        let otherDomain = Self.coveringSignature.replacingOccurrences(
+            of: "d=news.example", with: "d=evil.example")
+        XCTAssertEqual(try oneClick([], signature: otherDomain), "")
+        let otherB = Self.coveringSignature.replacingOccurrences(of: "b=AbCd", with: "b=ZzZz")
+        XCTAssertEqual(try oneClick([], signature: otherB), "")
+        // The mailto fallback stays.
+        let offer = ListUnsubscribe.parse(
+            listUnsubscribe: "<mailto:u@news.example>, <https://news.example/u>",
+            listUnsubscribePost: try oneClick([], signature: noPost))
+        guard case .mailto(let mailto) = offer.preferredAction else {
+            return XCTFail("expected the mailto fallback")
+        }
+        XCTAssertEqual(mailto.address, "u@news.example")
+    }
+
+    func testOneClickDroppedWithoutGoogleDKIMPass() throws {
+        let fail = Self.googleDKIMPass.replacingOccurrences(of: "dkim=pass", with: "dkim=fail")
+        XCTAssertEqual(try oneClick([], results: [fail]), "")
+        XCTAssertEqual(try oneClick([], results: []), "")
+        let notGoogle = Self.googleDKIMPass.replacingOccurrences(
+            of: "mx.google.com", with: "mx.evil.example")
+        XCTAssertEqual(try oneClick([], results: [notGoogle]), "")
+        // dkim=pass only inside a comment does not count.
+        let commented = "mx.google.com; spf=pass (dkim=pass header.i=@news.example header.b=AbCd1234) smtp.mailfrom=news.example"
+        XCTAssertEqual(try oneClick([], results: [commented]), "")
+    }
+
+    func testOneClickIgnoresForgedLowerAuthenticationResults() throws {
+        // Google's own (topmost) says fail; a forged lower one says pass.
+        let fail = Self.googleDKIMPass.replacingOccurrences(of: "dkim=pass", with: "dkim=fail")
+        XCTAssertEqual(try oneClick([], results: [fail, Self.googleDKIMPass]), "")
+        // A forged copy of the passing signature's d= and b= prefix, covering
+        // both headers, next to the real one that does not.
+        let realNoPost = MessageParsingTests.coveringSignature.replacingOccurrences(
+            of: ":\\n List-Unsubscribe-Post", with: "")
+        XCTAssertEqual(try oneClick([("DKIM-Signature", MessageParsingTests.coveringSignature)],
+                                    signature: realNoPost), "")
+        // A second List-Unsubscribe added above the signed one.
+        XCTAssertEqual(try oneClick([("List-Unsubscribe", "<https://evil.example/u>")]), "")
     }
 
     func testParseStoresPrecedenceHeader() throws {
