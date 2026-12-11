@@ -133,6 +133,35 @@ With images allowed, these risks remain:
 - **Label lag.** Mail Gmail moves to Spam later loads under the policy until
   the next sync brings the label.
 
+## Sender logos (BIMI)
+
+As in Gmail, a brand's logo can be the sender's avatar in a conversation
+(DEC-207, Settings → Appearance → Show sender logos, on by default). Gmail
+fetches logos through Google's servers; DreaMail cannot, so this Mac contacts
+the sender's side itself:
+
+- **When.** Only for a message whose DMARC passed for the From address's own
+  domain under an enforcing policy (`p=quarantine` or `p=reject`, read from
+  Google's `Authentication-Results`), never in Spam, never in the demo, and
+  not at all while remote images are on Ask each time. A contact photo wins.
+- **What it reveals.** A TXT lookup of `default._bimi.<domain>` (and its
+  parent domain) through the system resolver, then an HTTPS GET of the logo
+  from the host the record names: the resolver and that host learn your IP
+  address and that mail from that domain was shown. At most once a week per
+  domain with a logo, once a day per domain without one.
+- **Certificate.** Gmail requires a Verified Mark Certificate (VMC or CMC).
+  DreaMail shows a logo only when the record names one (`a=`), but does not
+  download or validate it: a domain that passes strict DMARC can show a logo
+  it has no right to (a lookalike domain, for example). The sender's address
+  stays on screen next to it.
+- **The logo.** HTTPS only, under the remote images' rules (public host after
+  DNS, checked redirects, no cookies), at most 32 KB, SVG Tiny PS only: a
+  document with a DTD, scripts, event attributes, animation, links or
+  `url()` outside itself is refused. It is never shown in a web view: AppKit
+  draws it once into a 64 px PNG.
+- **Stored** in the encrypted database (`senderLogo`), one row per domain,
+  at most 1000; nothing in logs, the AI context, MCP tools or search.
+
 ## Design notes
 
 The threat model and mitigations are summarized in the

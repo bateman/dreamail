@@ -106,6 +106,8 @@ enum MessageParser {
             hasAttachment: !CIDImageInliner.listed(attachments, html: html).isEmpty,
             senderAuth: senderAuthenticated(g),
             senderAuthDomain: dmarcPassDomain(g),
+            // "" (checked, none) rather than nil (a row from before v105).
+            senderBimiDomain: bimiDomain(g) ?? "",
             // Empty string (not nil) so a parse is distinguishable from a
             // pre-v37 row that has never recorded these headers.
             listUnsubscribe: header("List-Unsubscribe"),
@@ -264,6 +266,40 @@ enum MessageParser {
         return domain.isEmpty || domain.count > 253 ? nil : domain
     }
 
+    /// The DMARC-pass domain (`dmarcPassDomain`) when Google's comment on
+    /// that verdict shows an enforcing policy, as Gmail's BIMI rule
+    /// (DEC-207): `p=quarantine` or `p=reject`, and `sp` (when shown) and
+    /// `pct` (when shown) not weaker. Gmail writes it as
+    /// `dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=…`. No comment,
+    /// no logo.
+    static func bimiDomain(_ g: GMessage) -> String? {
+        guard let raw = authenticationResults(g) else { return nil }
+        return bimiDomain(results: raw)
+    }
+
+    static func bimiDomain(results raw: String) -> String? {
+        guard let domain = dmarcPassDomain(results: raw) else { return nil }
+        // Comments kept (without their `;`), quoted strings dropped: the
+        // same clauses as `dmarcPassDomain` sees.
+        let results = strippingCommentsAndQuotedStrings(raw.lowercased(), keepingComments: true)
+        guard let clause = results.split(separator: ";").first(where: {
+            $0.range(of: #"^\s*dmarc\s*="#, options: .regularExpression) != nil
+        }), let open = clause.range(of: #"^\s*dmarc\s*=\s*pass\s*\("#, options: .regularExpression),
+              let close = clause[open.upperBound...].firstIndex(where: { $0 == ")" || $0 == "(" }),
+              clause[close] == ")"
+        else { return nil }
+        var tags: [String: String] = [:]
+        for token in clause[open.upperBound..<close].split(whereSeparator: \.isWhitespace) {
+            let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
+            if pair.count == 2, tags[pair[0]] == nil { tags[pair[0]] = pair[1] }
+        }
+        let enforcing: Set<String> = ["quarantine", "reject"]
+        guard let p = tags["p"], enforcing.contains(p),
+              tags["sp"].map(enforcing.contains) ?? true,
+              tags["pct"].map({ $0 == "100" }) ?? true else { return nil }
+        return domain
+    }
+
     /// Removes parenthesized CFWS comments (nested) and double-quoted
     /// strings from a structured header value. Both can hold
     /// attacker-influenced text, and a `;` inside either is not a method
@@ -271,7 +307,9 @@ enum MessageParser {
     /// as a verdict. A backslash escapes the next character inside both. An
     /// unterminated quote or comment swallows the rest of the value — fail
     /// closed, since nothing after it can be told from sender text.
-    static func strippingCommentsAndQuotedStrings(_ value: String) -> String {
+    /// `keepingComments` keeps the comments, parentheses included, without
+    /// their `;` (so they still split no clause).
+    static func strippingCommentsAndQuotedStrings(_ value: String, keepingComments: Bool = false) -> String {
         var out = ""
         out.reserveCapacity(value.count)
         var inQuotes = false
@@ -279,7 +317,12 @@ enum MessageParser {
         var commentDepth = 0
         for ch in value {
             if inQuotes || commentDepth > 0 {
-                if escaped { escaped = false; continue }
+                let keep = keepingComments && !inQuotes && ch != ";"
+                if escaped {
+                    escaped = false
+                    if keep { out.append(ch) }
+                    continue
+                }
                 if ch == "\\" { escaped = true; continue }
                 if inQuotes {
                     if ch == "\"" { inQuotes = false }
@@ -288,11 +331,14 @@ enum MessageParser {
                 } else if ch == ")" {
                     commentDepth -= 1
                 }
+                if keep { out.append(ch) }
                 continue
             }
             switch ch {
             case "\"": inQuotes = true
-            case "(": commentDepth += 1
+            case "(":
+                commentDepth += 1
+                if keepingComments { out.append(ch) }
             default: out.append(ch)
             }
         }

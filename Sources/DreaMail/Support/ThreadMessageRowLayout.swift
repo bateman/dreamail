@@ -216,6 +216,24 @@ enum MessageAvatar: Equatable {
         return domain == authenticatedDomain.lowercased()
     }
 
+    /// The domain whose BIMI logo the row may show (DEC-207), lowercased:
+    /// the contact photo's rule (a pass for the From address's own domain)
+    /// on a pass under an enforcing policy, with logos enabled
+    /// (`SenderLogoSettings.enabled`), outside Spam. nil: no logo.
+    static func senderLogoDomain(senderEmail: String, senderAuth: Bool?, bimiDomain: String?,
+                                 labelIds: String, enabled: Bool) -> String? {
+        guard enabled, !RemoteImagePolicy.isSpam(labelIds: labelIds),
+              contactPhotoAllowed(senderEmail: senderEmail, senderAuth: senderAuth,
+                                  authenticatedDomain: bimiDomain) else { return nil }
+        return bimiDomain?.lowercased()
+    }
+
+    /// A message cached before v105 has its DMARC pass but not whether its
+    /// policy was enforcing: worth the same metadata read when logos are on.
+    static func needsSenderBimiDomain(senderAuth: Bool?, bimiDomain: String?, logosEnabled: Bool) -> Bool {
+        logosEnabled && senderAuth == true && bimiDomain == nil
+    }
+
     /// A message cached before v99 has its DMARC pass but not the domain
     /// it vouched for: worth one metadata read only when it passed and its
     /// sender has a contact photo to show (`MailStore.backfillSenderAuthDomain`).
