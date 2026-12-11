@@ -1,9 +1,11 @@
 import Foundation
+import NaturalLanguage
 
 /// Gmail-style greeting ghost-text for the start of a compose body.
 ///
 /// When the authored head is empty or a case-insensitive prefix of
-/// `Hi/Hey/Hello {firstName},`, offer the remainder as grey ghost text and
+/// `Hi/Hey/Hello {firstName},` (or the Italian `Ciao/Buongiorno/Gentile`
+/// openers for an Italian conversation), offer the remainder as grey ghost text and
 /// complete the full greeting on Tab. Pure so unit tests can drive matching
 /// without AppKit.
 enum GreetingAutocomplete {
@@ -27,18 +29,38 @@ enum GreetingAutocomplete {
         case formal
     }
 
-    /// Openers tried in preference order for a neutral empty body
-    /// (`"H"` matches Hi before Hello).
-    static let openers = ["Hi", "Hey", "Hello"]
+    /// Language of the greeting. Unknown conversation languages use English.
+    enum Language: Equatable {
+        case english
+        case italian
+    }
 
-    /// Openers ordered for a tone: empty body + ambiguous `"H"`/`"He"` pick
-    /// the first match in this list.
-    static func openers(for tone: Tone) -> [String] {
-        switch tone {
-        case .casual: return ["Hey", "Hi", "Hello"]
-        case .neutral: return ["Hi", "Hey", "Hello"]
-        case .formal: return ["Hello", "Hi", "Hey"]
+    /// Settings > Compose > Greeting suggestions. On by default: the ghost is
+    /// local (no AI), unlike Gmail's Smart Compose-bound one.
+    static let settingKey = "compose.greetingSuggestions"
+
+    /// Openers ordered for a tone and language: empty body + ambiguous
+    /// `"H"`/`"He"`/`"C"` pick the first match in this list. Every opener of
+    /// the language stays in every tone so a typed prefix always completes.
+    static func openers(for tone: Tone, language: Language = .english) -> [String] {
+        switch (language, tone) {
+        case (.english, .casual): return ["Hey", "Hi", "Hello"]
+        case (.english, .neutral): return ["Hi", "Hey", "Hello"]
+        case (.english, .formal): return ["Hello", "Hi", "Hey"]
+        // Neutral Italian: "Ciao" (Buongiorno is wrong after noon).
+        case (.italian, .casual), (.italian, .neutral): return ["Ciao", "Buongiorno", "Gentile"]
+        case (.italian, .formal): return ["Gentile", "Buongiorno", "Ciao"]
         }
+    }
+
+    /// Language of the message being replied to; only Italian is told apart,
+    /// everything else (and too little text) is English as before.
+    static func language(ofPreviousBody body: String) -> Language {
+        let sample = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
+        guard !sample.isEmpty else { return .english }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(sample)
+        return recognizer.dominantLanguage == .italian ? .italian : .english
     }
 
     /// First whitespace-delimited token of a display name.
@@ -190,11 +212,21 @@ enum GreetingAutocomplete {
     static func recipientFirstName(token: String,
                                    contactName: String?,
                                    headerName: String? = nil) -> String {
+        firstName(of: recipientFullName(
+            token: token, contactName: contactName, headerName: headerName))
+    }
+
+    /// Same choice as `recipientFirstName`, whole name ("Alice Smith"): the
+    /// formal Italian opener uses it.
+    static func recipientFullName(token: String,
+                                  contactName: String?,
+                                  headerName: String? = nil) -> String {
         let tokenName = explicitDisplayName(from: token)
         for candidate in [headerName, contactName, tokenName] {
             guard let candidate, isUsablePersonName(candidate) else { continue }
-            let first = firstName(of: candidate)
-            if isUsablePersonName(first) { return first }
+            if isUsablePersonName(firstName(of: candidate)) {
+                return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
         }
         return ""
     }
@@ -210,11 +242,20 @@ enum GreetingAutocomplete {
         let firstLine = text
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first(where: { !$0.isEmpty && !$0.hasPrefix(">") && !$0.hasPrefix("On ") })
+            .first(where: { !$0.isEmpty && !$0.hasPrefix(">") && !$0.hasPrefix("On ")
+                && !$0.lowercased().hasPrefix("il giorno ") })
             .map { String($0) } ?? ""
         let open = firstLine.lowercased()
 
         // Explicit openers on the first line win.
+        if open.hasPrefix("ciao") || open.hasPrefix("ehi") {
+            return .casual
+        }
+        // Italian formal openers ("Buongiorno" is formal here, as in business mail).
+        if ["gentile", "gentilissim", "egregio", "spett", "illustre", "buongiorno",
+            "buonasera", "buon pomeriggio"].contains(where: { open.hasPrefix($0) }) {
+            return .formal
+        }
         if open.hasPrefix("hey") || open.hasPrefix("hiya") || open.hasPrefix("yo ")
             || open == "yo" || open.hasPrefix("yo,") || open.hasPrefix("yo!") {
             return .casual
@@ -238,7 +279,8 @@ enum GreetingAutocomplete {
         // Casual body markers. Avoid short substrings that hit normal words
         // (e.g. "ty!" inside "party!" / "warranty!").
         for token in ["lol", "haha", "hahaha", "lmao", "omg", "gonna", "wanna",
-                      "thx", "thanks!", "can't wait", "so excited"] {
+                      "thx", "thanks!", "can't wait", "so excited",
+                      "ahah", "tvb", "a dopo!"] {
             if sample.contains(token) { casual += 1 }
         }
         if sample.contains("!!") { casual += 1 }
@@ -250,7 +292,10 @@ enum GreetingAutocomplete {
         // Formal body markers.
         for token in ["best regards", "kind regards", "sincerely", "respectfully",
                       "please find", "pursuant", "to whom it may concern",
-                      "looking forward to your response"] {
+                      "looking forward to your response",
+                      "cordiali saluti", "distinti saluti", "la ringrazio",
+                      "in attesa di un suo riscontro", "resto a disposizione",
+                      "la prego", "si prega di"] {
             if sample.contains(token) { formal += 2 }
         }
         if sample.contains("regards,") || sample.contains("yours truly") {
@@ -263,11 +308,19 @@ enum GreetingAutocomplete {
     }
 
     /// Greeting templates for a resolved first name, ordered by tone.
-    static func templates(firstName: String, tone: Tone = .neutral) -> [String] {
+    /// "Gentile" (and a formal "Buongiorno") take the full name when known:
+    /// a first name alone sounds wrong in a formal Italian greeting.
+    static func templates(firstName: String, fullName: String = "", tone: Tone = .neutral,
+                          language: Language = .english) -> [String] {
         let name = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isUsablePersonName(name) else { return [] }
+        let full = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formalName = isUsablePersonName(full) ? full : name
         // Trailing space so Tab leaves the caret ready to keep typing.
-        return openers(for: tone).map { "\($0) \(name), " }
+        return openers(for: tone, language: language).map { opener in
+            let wantsFull = opener == "Gentile" || (opener == "Buongiorno" && tone == .formal)
+            return "\(opener) \(wantsFull ? formalName : name), "
+        }
     }
 
     /// Live ghost suggestion for the authored head (text before any quoted
@@ -277,8 +330,11 @@ enum GreetingAutocomplete {
     static func suggestion(authoredBody: String,
                            caretUTF16: Int,
                            firstName: String,
-                           tone: Tone = .neutral) -> Suggestion? {
-        let templates = templates(firstName: firstName, tone: tone)
+                           fullName: String = "",
+                           tone: Tone = .neutral,
+                           language: Language = .english) -> Suggestion? {
+        let templates = templates(
+            firstName: firstName, fullName: fullName, tone: tone, language: language)
         guard let preferred = templates.first else { return nil }
 
         // Greetings are a single line at the top of the message.

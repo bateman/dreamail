@@ -1395,6 +1395,7 @@ struct AppearanceSettings: View {
     @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
     @State private var draggingToolbarItem: String?
     @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
+    @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
     @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     @AppStorage(AccountRail.showAddAccountKey) private var showAddAccountInRail =
         AccountRail.showAddAccountDefault
@@ -1661,6 +1662,16 @@ struct AppearanceSettings: View {
                     Text("Compose toolbar")
                 } footer: {
                     Text("Drag a row by its handle to reorder the toolbar; hide buttons you don't use (math, \(AIFeatures.isEnabled ? "AI draft, " : "")format tools…) so the footer stays roomy on narrow windows. Keyboard shortcuts (⌘B, ⌘⇧M, ⌘/, …) and markdown you type still work.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Greeting suggestions", isOn: $greetingSuggestions)
+                        .accessibilityIdentifier("settings.greetingSuggestions")
+                } header: {
+                    Text("Greeting")
+                } footer: {
+                    Text("In a reply, suggests the greeting in grey (Hi, Ciao, Gentile…) in the language and tone of the message you answer; press Tab to accept. It works on this Mac, with no AI.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

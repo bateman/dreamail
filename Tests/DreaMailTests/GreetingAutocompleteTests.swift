@@ -420,4 +420,59 @@ final class GreetingAutocompleteTests: XCTestCase {
         XCTAssertEqual(result.body, "Hi Alice, ")
         XCTAssertEqual(result.caretUTF16, 10)
     }
+
+    // MARK: - Italian
+
+    func testLanguageDetectsItalianAndDefaultsToEnglish() {
+        XCTAssertEqual(GreetingAutocomplete.language(ofPreviousBody:
+            "Ciao Marco, ci vediamo domani alle tre in ufficio per parlare del contratto."), .italian)
+        XCTAssertEqual(GreetingAutocomplete.language(ofPreviousBody:
+            "Hi Marco, see you tomorrow at three in the office to talk about the contract."), .english)
+        XCTAssertEqual(GreetingAutocomplete.language(ofPreviousBody: ""), .english)
+    }
+
+    func testItalianToneMarkers() {
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Gentile Dott. Rossi,\n\nLa contatto per il preventivo."), .formal)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Egregio Avvocato,\n\nin allegato."), .formal)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Spett.le Ditta,\n\nsegue ordine."), .formal)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Buongiorno Marco,\n\nti scrivo per l'ordine."), .formal)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Va bene.\n\nLa ringrazio.\nCordiali saluti,\nAnna"), .formal)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Ciao Marco,\n\nci sei domani?"), .casual)
+        XCTAssertEqual(GreetingAutocomplete.tone(ofPreviousBody: "Il giorno 3 dic 2026 Anna ha scritto:\nCiao!"), .casual)
+    }
+
+    func testItalianTemplatesByTone() {
+        func full(_ tone: GreetingAutocomplete.Tone) -> [String] {
+            GreetingAutocomplete.templates(
+                firstName: "Anna", fullName: "Anna Bianchi", tone: tone, language: .italian)
+        }
+        XCTAssertEqual(full(.casual), ["Ciao Anna, ", "Buongiorno Anna, ", "Gentile Anna Bianchi, "])
+        XCTAssertEqual(full(.neutral).first, "Ciao Anna, ")
+        XCTAssertEqual(full(.formal), ["Gentile Anna Bianchi, ", "Buongiorno Anna Bianchi, ", "Ciao Anna, "])
+        // Full name unknown: first name alone.
+        XCTAssertEqual(GreetingAutocomplete.templates(
+            firstName: "Anna", tone: .formal, language: .italian).first, "Gentile Anna, ")
+    }
+
+    func testItalianPrefixMatching() {
+        func s(_ typed: String, _ tone: GreetingAutocomplete.Tone = .neutral) -> GreetingAutocomplete.Suggestion? {
+            GreetingAutocomplete.suggestion(
+                authoredBody: typed, caretUTF16: (typed as NSString).length,
+                firstName: "Anna", fullName: "Anna Bianchi", tone: tone, language: .italian)
+        }
+        XCTAssertEqual(s("Ge")?.full, "Gentile Anna Bianchi, ")
+        XCTAssertEqual(s("Ge")?.ghost, "ntile Anna Bianchi, ")
+        XCTAssertEqual(s("Ci")?.full, "Ciao Anna, ")
+        XCTAssertEqual(s("bu")?.full, "Buongiorno Anna, ")
+        XCTAssertEqual(s("")?.full, "Ciao Anna, ")
+        XCTAssertEqual(s("", .formal)?.full, "Gentile Anna Bianchi, ")
+        XCTAssertNil(s("Hi"))
+    }
+
+    func testRecipientFullNameKeepsWholeName() {
+        XCTAssertEqual(GreetingAutocomplete.recipientFullName(
+            token: "a@example.com", contactName: nil, headerName: "Anna Bianchi"), "Anna Bianchi")
+        XCTAssertEqual(GreetingAutocomplete.recipientFullName(
+            token: "a@example.com", contactName: nil, headerName: "Support"), "")
+    }
 }
