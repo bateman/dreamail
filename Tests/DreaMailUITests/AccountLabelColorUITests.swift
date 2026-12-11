@@ -87,15 +87,23 @@ final class AccountLabelColorUITests: XCTestCase {
         openAccountSettings(app)
         let label = element(app, "accountLabel.\(account)")
         XCTAssertTrue(label.appears(timeout: 5), "the box has the Label field")
-        label.click()
+        focus(label)
         label.typeKey("a", modifierFlags: .command)
         label.typeText("Work\r")
         XCTAssertTrue(waitLabel(avatar, contains: "Work"), "label shows in the rail: \(avatar.label)")
-        label.click()
+        focus(label)
         label.typeKey("a", modifierFlags: .command)
         label.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         label.typeText("\r")
         XCTAssertTrue(waitLabel(avatar, contains: account), "an empty label falls back to the id: \(avatar.label)")
+    }
+
+    /// Clicks the field and waits for the keyboard focus: keys typed before
+    /// SwiftUI moves the focus go nowhere.
+    private func focus(_ field: XCUIElement) {
+        field.click()
+        XCTAssertTrue(UITestWait.until { (field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false },
+                      "the field has the keyboard focus")
     }
 
     private func waitLabel(_ e: XCUIElement, contains text: String) -> Bool {

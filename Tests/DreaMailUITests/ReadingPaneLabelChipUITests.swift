@@ -28,6 +28,18 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// True once the element's frame is the same on three polls in a row.
+    private func waitStill(_ e: XCUIElement) -> Bool {
+        var last = e.frame
+        var same = 0
+        return UITestWait.until {
+            let now = e.frame
+            same = now == last ? same + 1 : 0
+            last = now
+            return same >= 3
+        }
+    }
+
     private func row(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         element(app, "threadRow.you@example.com:\(id)")
     }
@@ -83,6 +95,10 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
         open(app, "t2")
         let remove = element(app, "labelChip.remove.Label_research")
         XCTAssertTrue(remove.appears(timeout: 10))
+        // The pane scrolls to the newest message once its body is laid out;
+        // a click placed before that lands where the x no longer is.
+        XCTAssertTrue(element(app, "messageBody").appears(timeout: 10))
+        XCTAssertTrue(waitStill(remove), "the chip's x stopped moving: \(remove.frame)")
         // The pane opens on the newest message: in a pane narrower than CI's
         // the chips above it are scrolled out of view. Scroll back to them.
         let overPane = app.readingPanePoint()
@@ -90,6 +106,7 @@ final class ReadingPaneLabelChipUITests: XCTestCase {
             overPane.scroll(byDeltaX: 0, deltaY: 300)
         }
         XCTAssertTrue(remove.isHittable, "the chip's x is on screen: \(remove.frame)")
+        XCTAssertTrue(waitStill(remove), "the chip's x stopped moving: \(remove.frame)")
         remove.hover()
         remove.click()
         XCTAssertTrue(UITestWait.until { !self.element(app, "labelChip.search.Label_research").exists },
