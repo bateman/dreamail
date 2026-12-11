@@ -590,8 +590,10 @@ extension MailStore {
         guard let error else {
             // Only a change republishes: this runs on every pass.
             if syncHealth.failedAccounts.contains(id) { syncHealth.recordSuccess(account: id) }
+            lastSyncError[id] = nil
             return
         }
+        lastSyncError[id] = error
         // Reauth and partial fetches surface too (neither is transient).
         if OfflinePolicy.surfacesSyncFailure(error), !syncHealth.failedAccounts.contains(id) {
             syncHealth.recordFailure(account: id)
