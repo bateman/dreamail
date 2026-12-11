@@ -181,7 +181,8 @@ extension ShapeStyle where Self == Color {
 }
 
 // MARK: Toasts
-/// Gmail's toast: dark grey with white text in both themes. The
+/// Gmail's dark toast, used for the error banner and the read-only strip:
+/// dark grey with white text in both themes. The
 /// dark color scheme keeps nested controls and `.secondary` legible on it.
 struct ToastStyle<S: InsettableShape>: ViewModifier {
     let shape: S
@@ -203,7 +204,4 @@ extension Color {
     /// #323232 on the light theme; lighter on the dark one, where it would
     /// vanish against the #191919 window.
     static let toastBackground = Color(nsColor: .adaptive(light: 0x323232, dark: 0x3F3F3F))
-    /// Text-button color on a toast: white, like the toast's text (the owner
-    /// found Gmail's light blue unreadable on the dark toast).
-    static let toastAction = Color.white
 }
