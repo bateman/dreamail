@@ -270,6 +270,11 @@ are off unless you turn them on in `Config/Local.xcconfig` (see
 DreaMail is free and open source, with no ads and no tracking. If it is
 useful to you, you can support its development:
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/bateman)
+[![Support on Patreon](https://img.shields.io/badge/Patreon-DreaMail-f96854?logo=patreon&logoColor=white)](https://patreon.com/DreaMail)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-bateman-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/bateman)
+
+- [GitHub Sponsors](https://github.com/sponsors/bateman): monthly or one-off, through GitHub.
 - [Patreon](https://patreon.com/DreaMail): a monthly membership.
 - [Buy Me a Coffee](https://buymeacoffee.com/bateman): a one-off thank you.
 
