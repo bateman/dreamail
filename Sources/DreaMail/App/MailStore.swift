@@ -99,6 +99,9 @@ final class MailStore {
     /// Which accounts' latest pass failed (`SyncHealth`); "last synced"
     /// above only moves on a pass that completed.
     var syncHealth = SyncHealth()
+    /// Each account's error from its latest failed pass, for Settings →
+    /// Diagnostics only (`DiagnosticsReport` prints it redacted). In memory.
+    @ObservationIgnored var lastSyncError: [String: Error] = [:]
     /// From identities (primary + Gmail send-as) across all linked accounts.
     /// Used by compose's From picker; never confuse `email` with API mailbox.
     var sendIdentities: [SendIdentity] = [] { didSet { rebuildOwnDisplayNames() } }

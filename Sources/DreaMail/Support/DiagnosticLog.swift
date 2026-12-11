@@ -290,6 +290,25 @@ enum DiagnosticLog {
         queue.async { maintain(url: fileURL, now: Date()) }
     }
 
+    /// The lines of the rotated and the live file, oldest first, for the
+    /// diagnostics report. On the log's queue so no append is half-read;
+    /// never follows a symlink.
+    static func readLines(url: URL = fileURL) -> [String] {
+        queue.sync {
+            [url.appendingPathExtension("1"), url].flatMap { file -> [String] in
+                // Non-blocking and regular files only: a FIFO at the path
+                // would otherwise hang the log's queue.
+                let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+                guard fd >= 0 else { return [] }
+                var st = stat()
+                guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(fd); return [] }
+                let data = (try? FileHandle(fileDescriptor: fd, closeOnDealloc: true).readToEnd()) ?? Data()
+                return String(decoding: data, as: UTF8.self)
+                    .split(separator: "\n").map(String.init)
+            }
+        }
+    }
+
     static func header(created: Date) -> String {
         headerPrefix + ISO8601DateFormatter().string(from: created)
     }
