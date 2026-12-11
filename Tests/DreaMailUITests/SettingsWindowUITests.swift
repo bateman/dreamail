@@ -344,4 +344,24 @@ final class SettingsWindowUITests: XCTestCase {
             }
         }
     }
+
+    /// Settings → Diagnostics (#403) shows the report with the demo accounts
+    /// as hashed tags, never their addresses, and offers its three exits.
+    func testDiagnosticsShowsARedactedReport() {
+        let app = launch()
+        let settings = openSettings(app)
+        let pane = element("settings.pane.diagnostics", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        let report = element("diagnostics.report", in: settings)
+        XCTAssertTrue(report.appears(timeout: 5))
+        func text() -> String { (report.value as? String ?? "") + report.label }
+        XCTAssertTrue(waitUntil(timeout: 10) { text().contains("acct-") },
+                      "the report lists the accounts by tag: \(text())")
+        XCTAssertTrue(text().contains("DreaMail diagnostics report"))
+        XCTAssertFalse(text().contains("@"), "an address in the report: \(text())")
+        for id in ["diagnostics.copy", "diagnostics.save", "diagnostics.send"] {
+            XCTAssertTrue(element(id, in: settings).isEnabled, id)
+        }
+    }
 }
