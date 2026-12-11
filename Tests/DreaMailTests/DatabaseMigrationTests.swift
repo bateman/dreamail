@@ -265,6 +265,32 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertEqual(row?.labelIds, "")
     }
 
+    /// v103: a one-click header stored without the DKIM check is dropped,
+    /// the List-Unsubscribe itself stays (DEC-199).
+    func testUpgradeToV103DropsUncheckedOneClick() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v102")
+        var message = Message(
+            id: "ron@x.com:m1", accountId: "ron@x.com", gmailId: "m1",
+            threadId: "ron@x.com:t1", fromHeader: "News <news@news.example>",
+            toHeader: "ron@x.com", ccHeader: "", bccHeader: "",
+            subject: "News", date: Date(timeIntervalSince1970: 1_751_500_000),
+            snippet: "", bodyText: "", bodyHTML: nil,
+            messageIdHeader: "", referencesHeader: "",
+            labelIds: "INBOX", isUnread: false, hasAttachment: false)
+        message.listUnsubscribe = "<https://news.example/u>"
+        message.listUnsubscribePost = "List-Unsubscribe=One-Click"
+        try q.write { db in
+            try Account(id: "ron@x.com", displayName: "P", historyId: nil,
+                        lastSyncAt: nil, senderName: "").save(db)
+            try message.insert(db)
+        }
+        try AppDatabase.migrator.migrate(q)
+        let row = try q.read { db in try Message.fetchOne(db, key: "ron@x.com:m1") }
+        XCTAssertEqual(row?.listUnsubscribe, "<https://news.example/u>")
+        XCTAssertEqual(row?.listUnsubscribePost, "")
+    }
+
     /// Records round-trip through the schema (catches record/column drift).
     func testRecordRoundTrip() throws {
         let q = try DatabaseQueue()
