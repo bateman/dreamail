@@ -307,7 +307,7 @@ final class SearchThreadQueryTests: XCTestCase {
     func testSQLInjectionAttemptsAreInert() throws {
         let q = try makeDB()
         try q.write { db in
-            try seed(db, "t1", subject: "Hello")
+            _ = try seed(db, "t1", subject: "Hello")
         }
         // Operator values: bound as LIKE / IN arguments, so they find nothing.
         let operatorAttacks = [
