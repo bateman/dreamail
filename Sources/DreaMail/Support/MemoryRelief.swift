@@ -9,6 +9,10 @@ import Foundation
 /// on a utility queue. It never runs in the first seconds after launch, and
 /// never twice within `minInterval`, so a steady stream of peaks cannot make
 /// it loop.
+///
+/// Design adapted from Nimbra's `src/memory.rs` (https://github.com/nimbra-mail/desktop),
+/// Copyright (c) 2026 Luan Gjokaj, MIT License: the 2 s quiet period, the launch grace
+/// and the same call. The Swift code is DreaMail's own.
 final class MemoryRelief: @unchecked Sendable {
     static let shared = MemoryRelief()
 
