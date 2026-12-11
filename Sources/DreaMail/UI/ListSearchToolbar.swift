@@ -87,6 +87,7 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                         } else {
                             ToolbarSearchField(
                                 text: Bindable(store).searchText,
+                                inline: store.searchActive ? store.searchCompletion.inline : "",
                                 focusToken: store.searchFocusToken,
                                 pendingFocus: { store.searchFocusPending && store.searchFocusStillWanted },
                                 onFocusChange: { focused in
@@ -95,6 +96,15 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
                                     // result row can land before the panel is torn down.
                                     if focused { store.searchFocusPending = false }
                                     store.noteSearchFocused(focused)
+                                },
+                                onTab: { caret in
+                                    // Tab takes the grey completion, as Gmail; with
+                                    // none shown it moves the focus as before.
+                                    let completion = store.searchCompletion
+                                    guard store.searchActive, !completion.inline.isEmpty,
+                                          caret >= store.searchText.utf16.count,
+                                          let first = completion.suggestions.first else { return nil }
+                                    return SearchCompletion.accept(first, in: store.searchText, caret: caret).text
                                 },
                                 onSubmit: {
                                     // Fallback path — with the dropdown open, Enter is handled
@@ -158,9 +168,12 @@ struct ListSearchToolbar<TrailingButtons: View>: ViewModifier {
 /// focused), around an AppKit text field that reports focus.
 private struct ToolbarSearchField: View {
     @Binding var text: String
+    /// Grey completion after the caret (`SearchCompletion.Result.inline`).
+    let inline: String
     let focusToken: Int
     let pendingFocus: () -> Bool
     let onFocusChange: (Bool) -> Void
+    let onTab: (Int) -> String?
     let onSubmit: () -> Void
     @State private var focused = false
 
@@ -173,7 +186,12 @@ private struct ToolbarSearchField: View {
                                   focused = isFocused
                                   onFocusChange(isFocused)
                               },
+                              onTab: onTab,
                               onSubmit: onSubmit)
+            .overlay(alignment: .leading) {
+                if !inline.isEmpty { inlineCompletion }
+            }
+            .clipped()
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -199,6 +217,28 @@ private struct ToolbarSearchField: View {
             }
         }
         .animation(.easeOut(duration: 0.08), value: focused)
+    }
+
+    /// The typed text, invisible, then the rest in grey and a "tab" key, at
+    /// the field's own font and inset so the grey text follows the caret.
+    /// shortcut: misplaced once the text is wider than the field (it
+    /// scrolls); measure the field editor if that matters.
+    private var inlineCompletion: some View {
+        HStack(spacing: 5) {
+            Text("\(Text(text).foregroundColor(.clear))\(Text(inline).foregroundColor(.secondary))")
+                .font(Font(NSFont.preferredFont(forTextStyle: .body)))
+                .lineLimit(1)
+            Text("tab")
+                .font(.system(size: 9.5, weight: .medium)).foregroundStyle(.secondary)
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.5)))
+                .fixedSize()
+        }
+        .padding(.leading, 2)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(inline)
+        .accessibilityIdentifier("searchInlineCompletion")
     }
 }
 
@@ -230,6 +270,9 @@ private struct SearchAppKitField: NSViewRepresentable {
     let focusToken: Int
     let pendingFocus: () -> Bool
     let onFocusChange: (Bool) -> Void
+    /// Tab at this caret (UTF-16): the text to put in, or nil to let Tab
+    /// move the focus.
+    let onTab: (Int) -> String?
     let onSubmit: () -> Void
     @Environment(\.isEnabled) private var isEnabled
 
@@ -284,6 +327,13 @@ private struct SearchAppKitField: NSViewRepresentable {
                      doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 parent.onSubmit()
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertTab(_:)),
+               let accepted = parent.onTab(textView.selectedRange().location) {
+                textView.string = accepted
+                textView.setSelectedRange(NSRange(location: (accepted as NSString).length, length: 0))
+                parent.text = accepted
                 return true
             }
             return false
