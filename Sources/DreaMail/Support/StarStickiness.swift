@@ -36,10 +36,8 @@ enum StarStickiness {
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         if !search.isEmpty {
             let parsed = SearchQuery.parse(search)
+            // `is:starred` and `label:starred` alike.
             if parsed.starred { return .session }
-            if parsed.labels.contains(where: {
-                $0.caseInsensitiveCompare("starred") == .orderedSame
-            }) { return .session }
             // Search replaces chips/view filters — no thread-long hide gate.
             return .none
         }

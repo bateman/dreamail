@@ -9,12 +9,13 @@ import Foundation
 /// `token(_:)` on both sides.
 enum LabelChipSearch {
     /// Gmail's search spelling of a label name: lowercased, every "/",
-    /// whitespace character and double quote turned into "-". The quote is
-    /// not Gmail's rule: it keeps the token one search term whatever the
-    /// name holds (a quote would open a quoted span in `SearchQuery`).
+    /// whitespace character, double quote, parenthesis and brace turned
+    /// into "-". The quote, parentheses and braces are not Gmail's rule:
+    /// they keep the token one search term whatever the name holds (they
+    /// open a quoted span or a group in `SearchQuery`).
     static func token(_ name: String) -> String {
         String(name.lowercased().map { ch in
-            ch == "/" || ch == "\"" || ch.isWhitespace ? "-" : ch
+            ch == "/" || "\"(){}".contains(ch) || ch.isWhitespace ? "-" : ch
         })
     }
 
@@ -27,10 +28,11 @@ enum LabelChipSearch {
         "CATEGORY_FORUMS": "forums",
     ]
 
-    /// The ids `in:inbox`, `is:important` and `category:` put in
-    /// `SearchQuery.labels`, matched as system labels, never by name.
+    /// The ids Gmail's system names (`in:inbox`, `is:important`,
+    /// `label:starred`, `in:sent`, `in:drafts`, `category:`) put in a
+    /// `SearchTerm.label`, matched as system labels, never by name.
     static let systemLabelIds: Set<String> =
-        Set(categoryNames.keys).union(["INBOX", "IMPORTANT"])
+        Set(categoryNames.keys).union(["INBOX", "IMPORTANT", "STARRED", "SENT", "DRAFT"])
 
     /// The query for the chip of `labelId`, shown as `name`.
     static func query(labelId: String, name: String) -> String {

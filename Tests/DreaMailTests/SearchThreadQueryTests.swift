@@ -130,11 +130,205 @@ final class SearchThreadQueryTests: XCTestCase {
     func testUnknownOperatorIsPlainText() throws {
         let q = try makeDB()
         try q.write { db in
-            try seed(db, "t1", subject: "larger 5M files")
+            try seed(db, "t1", subject: "foo bar files")
             try seed(db, "t2", subject: "Lunch plans")
         }
         try q.read { db in
-            XCTAssertEqual(try ids(db, "larger:5M"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "foo:bar"), ["a:t1"])
+        }
+    }
+
+    /// An operator the local data cannot answer (`larger:`, no size is
+    /// stored) lists exactly what Gmail's search returned, never a local
+    /// guess, inside the default trash/spam scope.
+    func testGmailOnlyQueryListsGmailResults() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "big", subject: "larger 5M files")
+            try seed(db, "other", subject: "Lunch")
+            try seed(db, "trashed", subject: "Old", labelIds: "TRASH")
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "larger:5M"), [], "nothing before Gmail answers")
+            let gmail = SearchThreadQuery.Context(serverThreadIds: ["a:other", "a:trashed"])
+            XCTAssertEqual(try ids(db, "larger:5M", gmail), ["a:other"])
+            XCTAssertEqual(try ids(db, "larger:5M in:anywhere", gmail).sorted(),
+                           ["a:other", "a:trashed"])
+            // A local query ignores the Gmail list.
+            XCTAssertEqual(try ids(db, "lunch", gmail), ["a:other"])
+        }
+    }
+
+    // MARK: - Boolean structure
+
+    func testOrNotAndParentheses() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "amy", subject: "Dinner", fromDisplay: "Amy", fromEmail: "amy@x.com",
+                     messages: [Msg(from: "Amy <amy@x.com>")])
+            try seed(db, "david", subject: "Movie", fromDisplay: "David", fromEmail: "david@x.com",
+                     messages: [Msg(from: "David <david@x.com>")])
+            try seed(db, "carl", subject: "Dinner movie", fromDisplay: "Carl", fromEmail: "carl@x.com",
+                     messages: [Msg(from: "Carl <carl@x.com>")])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "from:amy OR from:david").sorted(), ["a:amy", "a:david"])
+            XCTAssertEqual(try ids(db, "{from:amy from:david}").sorted(), ["a:amy", "a:david"])
+            XCTAssertEqual(try ids(db, "dinner -movie"), ["a:amy"])
+            XCTAssertEqual(try ids(db, "-from:amy").sorted(), ["a:carl", "a:david"])
+            // OR binds tighter: dinner AND (amy OR carl).
+            XCTAssertEqual(try ids(db, "dinner from:amy OR from:carl").sorted(), ["a:amy", "a:carl"])
+            XCTAssertEqual(try ids(db, "(from:amy OR from:david) -subject:dinner"), ["a:david"])
+            XCTAssertEqual(try ids(db, "subject:(dinner movie)"), ["a:carl"])
+            XCTAssertEqual(try ids(db, "-(dinner OR movie)"), [])
+        }
+    }
+
+    func testExactPhrase() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "t1", subject: "Dinner and movie tonight")
+            try seed(db, "t2", subject: "Movie and dinner")
+            try seed(db, "t3", subject: "Unicorns")
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "\"dinner and movie\""), ["a:t1"])
+            XCTAssertEqual(try ids(db, "dinner movie").sorted(), ["a:t1", "a:t2"])
+            // `+word`: that word, no prefix match.
+            XCTAssertEqual(try ids(db, "unicorn"), ["a:t3"])
+            XCTAssertEqual(try ids(db, "+unicorn"), [])
+            XCTAssertEqual(try ids(db, "+unicorns"), ["a:t3"])
+        }
+    }
+
+    // MARK: - Accent folding
+
+    func testAccentInsensitiveMatching() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "t1", subject: "Caffè al bar", fromDisplay: "José Núñez",
+                     fromEmail: "jose@x.com", messages: [Msg(from: "José Núñez <jose@x.com>",
+                                                             attachments: ["Menù.pdf"])])
+            try seed(db, "t2", subject: "Tea time")
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "caffe"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "CAFFÈ"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "subject:caffe"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "subject:CAFFÈ"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "from:\"jose nunez\""), ["a:t1"])
+            XCTAssertEqual(try ids(db, "filename:menu"), ["a:t1"])
+            XCTAssertEqual(try ids(db, "\"caffe al\""), ["a:t1"])
+        }
+    }
+
+    // MARK: - People and files
+
+    func testCcBccAndMe() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "cc", messages: [Msg(cc: "Dan <dan@corp.com>")])
+            try seed(db, "bcc", messages: [Msg(bcc: "dan@corp.com")])
+            try seed(db, "mine", messages: [Msg(from: "Me <A@X.com>", to: "eve@corp.com")])
+            try seed(db, "tome", messages: [Msg(to: "Me <a@x.com>")])
+            // "ca@x.com" holds "a@x.com" but is someone else.
+            try seed(db, "other", messages: [Msg(from: "Ca <ca@x.com>", to: "ca@x.com, b@y.com")])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "cc:dan"), ["a:cc"])
+            XCTAssertEqual(try ids(db, "bcc:dan"), ["a:bcc"])
+            XCTAssertEqual(try ids(db, "from:me"), ["a:mine"])
+            XCTAssertEqual(try ids(db, "to:me"), ["a:tome"])
+        }
+    }
+
+    func testFilenameAndMessageId() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "pdf", messages: [Msg(messageId: "<200503292@example.com>",
+                                               attachments: ["report.pdf"])])
+            try seed(db, "txt", messages: [Msg(attachments: ["homework.txt"])])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "filename:pdf"), ["a:pdf"])
+            XCTAssertEqual(try ids(db, "filename:homework.txt"), ["a:txt"])
+            XCTAssertEqual(try ids(db, "rfc822msgid:200503292@example.com"), ["a:pdf"])
+            XCTAssertEqual(try ids(db, "rfc822msgid:<200503292@example.com>"), ["a:pdf"])
+            XCTAssertEqual(try ids(db, "rfc822msgid:200503292"), [])
+        }
+    }
+
+    // MARK: - State, scope and labels
+
+    func testStateOperators() throws {
+        let q = try makeDB()
+        let future = Date().addingTimeInterval(86400)
+        try q.write { db in
+            try seed(db, "inbox", labelIds: "INBOX", userLabels: ["Label_1"])
+            try seed(db, "archived", labelIds: "", isUnread: true)
+            try seed(db, "muted", labelIds: "") { $0.mutedAt = Date() }
+            try seed(db, "snoozed", labelIds: "", snoozeUntil: future)
+            try seed(db, "trashed", labelIds: "TRASH")
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "in:archive").sorted(), ["a:archived", "a:muted", "a:snoozed"])
+            XCTAssertEqual(try ids(db, "is:muted"), ["a:muted"])
+            XCTAssertEqual(try ids(db, "in:snoozed"), ["a:snoozed"])
+            XCTAssertEqual(try ids(db, "label:unread"), ["a:archived"])
+            XCTAssertEqual(try ids(db, "label:inbox"), ["a:inbox"])
+            XCTAssertEqual(try ids(db, "has:userlabels"), ["a:inbox"])
+            XCTAssertEqual(try ids(db, "has:nouserlabels").sorted(),
+                           ["a:archived", "a:muted", "a:snoozed"])
+            XCTAssertEqual(try ids(db, "label:trash"), ["a:trashed"])
+            XCTAssertEqual(try ids(db, "-in:trash label:inbox"), ["a:inbox"])
+            XCTAssertEqual(try ids(db, "in:inbox OR in:trash").sorted(), ["a:inbox", "a:trashed"])
+        }
+    }
+
+    func testRelativeDates() throws {
+        let q = try makeDB()
+        let now = Date()
+        try q.write { db in
+            try seed(db, "recent", messages: [Msg(date: now.addingTimeInterval(-86400))])
+            try seed(db, "old", messages: [Msg(date: now.addingTimeInterval(-400 * 86400))])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "newer_than:2d"), ["a:recent"])
+            XCTAssertEqual(try ids(db, "older_than:1y"), ["a:old"])
+            XCTAssertEqual(try ids(db, "older_than:1m"), ["a:old"])
+            XCTAssertEqual(try ids(db, "newer_than:2y").sorted(), ["a:old", "a:recent"])
+        }
+    }
+
+    // MARK: - Trust boundary
+
+    /// The search text is user input: every value is bound, never spliced
+    /// into the SQL. Classic injections match nothing and change nothing.
+    func testSQLInjectionAttemptsAreInert() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "t1", subject: "Hello")
+        }
+        // Operator values: bound as LIKE / IN arguments, so they find nothing.
+        let operatorAttacks = [
+            "from:\"x' OR 1=1 --\"", "label:\"a') OR ('1'='1\"", "rfc822msgid:\"x' OR '1'='1\"",
+            "filename:\"%' OR 1=1 --\"", "cc:\"x%' --\"", "subject:\"'); DROP TABLE thread; --\"",
+            "subject:(a' OR 'b) OR from:\"';--\"", "to:\"\\\" OR \"\"=\"",
+        ]
+        // Free text and structure: FTS patterns and groups, never SQL.
+        let textAttacks = [
+            "subject:'; DROP TABLE thread; --", "\") OR 1=1 --", "x' UNION SELECT * FROM account --",
+            "-(\"; DELETE FROM message; --\")", "a)) OR ((1=1", "label:x') --",
+        ]
+        try q.read { db in
+            for attack in operatorAttacks {
+                XCTAssertEqual(try ids(db, attack), [], attack)
+            }
+            for attack in textAttacks {
+                XCTAssertNoThrow(try ids(db, attack), attack)
+            }
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM thread"), 1)
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message"), 1)
         }
     }
 
