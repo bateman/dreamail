@@ -2917,10 +2917,10 @@ struct SearchResultsPanel: View {
     }
 
     /// The subject with each typed word bold (Gmail's match highlight);
-    /// operators are not words of the subject.
+    /// operators and `OR` / `AND` are not words of the subject.
     private func typedWordsBold(_ subject: String) -> AttributedString {
         var text = AttributedString(subject)
-        for word in trimmedSearch.split(separator: " ") where !word.contains(":") {
+        for word in trimmedSearch.split(separator: " ") where !word.contains(":") && word != "OR" && word != "AND" {
             var from = text.startIndex
             while let r = text[from...].range(of: word, options: .caseInsensitive) {
                 text[r].inlinePresentationIntent = .stronglyEmphasized
