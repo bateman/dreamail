@@ -131,13 +131,18 @@ enum DiagnosticsReport {
     /// else (a line from an older format, a torn write) is dropped whole.
     static func logTail(_ lines: [String]) -> [String] {
         let kinds: Set<Substring> = ["GMAIL-HTTP", "SYNC-FAIL", "CONTACTS-SYNC-FAIL", "REMOTE-IMAGES"]
-        let kept = lines.filter { line in
-            if line.hasPrefix(DiagnosticLog.headerPrefix) { return true }
+        let iso = ISO8601DateFormatter()
+        // Newest first and stop at the limit: the two files can hold
+        // thousands of lines, and this runs on the main actor.
+        var kept: [String] = []
+        for line in lines.reversed() where kept.count < logLineLimit {
+            if line.hasPrefix(DiagnosticLog.headerPrefix) { kept.append(line); continue }
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-            guard parts.count >= 2, kinds.contains(parts[1]) else { return false }
-            return ISO8601DateFormatter().date(from: String(parts[0])) != nil
+            if parts.count >= 2, kinds.contains(parts[1]), iso.date(from: String(parts[0])) != nil {
+                kept.append(line)
+            }
         }
-        return Array(kept.suffix(logLineLimit))
+        return kept.reversed()
     }
 
     private static let addressPattern = try! NSRegularExpression(

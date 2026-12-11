@@ -288,8 +288,12 @@ enum DiagnosticLog {
     static func readLines(url: URL = fileURL) -> [String] {
         queue.sync {
             [url.appendingPathExtension("1"), url].flatMap { file -> [String] in
-                let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+                // Non-blocking and regular files only: a FIFO at the path
+                // would otherwise hang the log's queue.
+                let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
                 guard fd >= 0 else { return [] }
+                var st = stat()
+                guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { close(fd); return [] }
                 let data = (try? FileHandle(fileDescriptor: fd, closeOnDealloc: true).readToEnd()) ?? Data()
                 return String(decoding: data, as: UTF8.self)
                     .split(separator: "\n").map(String.init)
