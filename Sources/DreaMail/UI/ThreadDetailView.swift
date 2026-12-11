@@ -3110,6 +3110,8 @@ struct MessageCard: View {
                 store.openCompose(.init(replyTo: message, replyAll: true))
             case .forward:
                 store.openCompose(.init(replyTo: message, forward: true))
+            case .forwardAsAttachment:
+                store.forwardAsAttachment([message])
             case .createEvent:
                 store.createCalendarEvent(
                     from: message,

@@ -15,6 +15,7 @@ enum MessageActions {
         case reply
         case replyAll
         case forward
+        case forwardAsAttachment
         case deleteMessage
         case markUnreadFromHere
         case blockSender
@@ -51,7 +52,7 @@ enum MessageActions {
     static func menuSections(_ context: Context) -> [[MenuItem]] {
         var answer: [MenuItem] = [.reply]
         if context.canReplyAll { answer.append(.replyAll) }
-        answer.append(.forward)
+        answer += [.forward, .forwardAsAttachment]
         var state: [MenuItem] = []
         if !context.isTrashed { state.append(.deleteMessage) }
         state.append(.markUnreadFromHere)
@@ -80,6 +81,7 @@ enum MessageActions {
         case .reply: return "Reply"
         case .replyAll: return "Reply all"
         case .forward: return "Forward"
+        case .forwardAsAttachment: return "Forward as attachment"
         case .filterLikeThis: return "Filter messages like this"
         case .createEvent: return "Create event"
         case .deleteMessage: return "Delete"
@@ -100,6 +102,7 @@ enum MessageActions {
         case .reply: return "arrowshape.turn.up.left"
         case .replyAll: return "arrowshape.turn.up.left.2"
         case .forward: return "arrowshape.turn.up.right"
+        case .forwardAsAttachment: return "paperclip"
         case .filterLikeThis: return "line.3.horizontal.decrease.circle"
         case .createEvent: return "calendar.badge.plus"
         case .deleteMessage: return "trash"

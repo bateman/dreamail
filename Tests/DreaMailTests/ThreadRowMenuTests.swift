@@ -39,14 +39,14 @@ final class ThreadRowMenuTests: XCTestCase {
         let groups = ThreadRowMenu.groups(S(offersMoveToInbox: true, isUnread: false,
                                             hasSenderAddress: true, senderIsVIP: false))
         XCTAssertEqual(groups, [
-            [.reply, .replyAll, .forward],
+            [.reply, .replyAll, .forward, .forwardAsAttachment],
             [.moveToInbox, .delete, .markUnread, .snooze],
             [.moveTo, .labelAs, .mute],
             [.findFromSender, .filterLikeThis],
             [.star, .remindMe, .addVIP, .copyLink],
         ])
         XCTAssertEqual(groups.flatMap { $0 }.map { $0.title(sender: "Alex Sample") }, [
-            "Reply", "Reply all", "Forward",
+            "Reply", "Reply all", "Forward", "Forward as attachment",
             "Move to inbox", "Delete", "Mark as unread", "Snooze",
             "Move to…", "Label as…", "Mute",
             "Find emails from Alex Sample", "Filter messages like this",
@@ -87,16 +87,19 @@ final class ThreadRowMenuTests: XCTestCase {
         XCTAssertFalse(groups.joined().contains(.reply))
         XCTAssertFalse(groups.joined().contains(.replyAll))
         XCTAssertFalse(groups.joined().contains(.forward))
+        XCTAssertFalse(groups.joined().contains(.forwardAsAttachment))
         XCTAssertEqual(groups.first, [.archive, .delete, .markUnread, .snooze])
     }
 
     /// Several checked rows: only the items with a bulk form (Label as has
-    /// one now, `BulkLabel`), titled by the keys' bulk rules.
+    /// one now, `BulkLabel`; Forward as attachment takes them all, as
+    /// Gmail), titled by the keys' bulk rules.
     func testCheckedSetShowsOnlyBulkItems() {
         let groups = ThreadRowMenu.groups(S(offersMoveToInbox: true, isUnread: true,
                                             hasSenderAddress: true, senderIsVIP: false,
                                             bulk: true))
         XCTAssertEqual(groups, [
+            [.forwardAsAttachment],
             [.moveToInbox, .delete, .markRead, .snooze],
             [.moveTo, .labelAs, .mute],
             [.star],
@@ -154,7 +157,7 @@ final class ThreadRowMenuTests: XCTestCase {
         let partly = S(inTrash: true, partlyTrashed: true)
         for item in [ThreadRowMenuItem.archive, .moveToInbox, .markRead, .markUnread, .snooze,
                      .star, .unstar, .mute, .unmute, .labelAs, .delete,
-                     .reply, .replyAll, .forward] {
+                     .reply, .replyAll, .forward, .forwardAsAttachment] {
             XCTAssertTrue(ThreadRowMenu.isDisabled(item, partly), "\(item)")
         }
         for item in [ThreadRowMenuItem.moveTo, .findFromSender, .filterLikeThis, .copyLink, .remindMe] {
@@ -172,7 +175,8 @@ final class ThreadRowMenuTests: XCTestCase {
     func testOneActionOneGlyphAcrossSources() {
         let expected: [ThreadRowMenuItem: String] = [
             .reply: "arrowshape.turn.up.left", .replyAll: "arrowshape.turn.up.left.2",
-            .forward: "arrowshape.turn.up.right", .moveToInbox: "tray.and.arrow.down",
+            .forward: "arrowshape.turn.up.right", .forwardAsAttachment: "paperclip",
+            .moveToInbox: "tray.and.arrow.down",
             .archive: "archivebox", .delete: "trash", .markUnread: "envelope.badge",
             .markRead: "envelope.open", .snooze: "clock", .moveTo: "folder", .labelAs: "tag",
             .mute: "bell.slash", .unmute: "bell", .findFromSender: "magnifyingglass",

@@ -1664,12 +1664,40 @@ enum MIMEBuilder {
             lines.append("--\(mixed)")
             lines.append("Content-Type: \(clean(att.mimeType)); name=\"\(name)\"")
             lines.append("Content-Disposition: attachment; filename=\"\(name)\"")
+            if let embedded = embeddedMessageBody(att, canonical: canonical) {
+                lines.append("Content-Transfer-Encoding: \(embedded.encoding)")
+                lines.append("")
+                lines.append(embedded.text)
+                continue
+            }
             lines.append("Content-Transfer-Encoding: base64")
             lines.append("")
             lines.append(base64(att.data))
         }
         lines.append("--\(mixed)--")
         return lines
+    }
+
+    /// An attached message (`message/rfc822`, Forward as attachment) as it
+    /// travels: RFC 2046 §5.2.1 allows only 7bit, 8bit or binary there, so
+    /// its lines go as they are, with CRLF breaks. 8bit only in the plain
+    /// message (a signed or encrypted entity must be 7-bit) and only for
+    /// valid UTF-8, the form the lines are joined in. Nil (base64, which
+    /// Gmail and common readers accept) for anything else: a NUL, a bare CR,
+    /// or a line over RFC 5322's 998 bytes.
+    static func embeddedMessageBody(_ att: Attachment,
+                                    canonical: Bool) -> (encoding: String, text: String)? {
+        guard att.mimeType.lowercased() == "message/rfc822",
+              !att.data.contains(0),
+              let text = String(data: att.data, encoding: .utf8) else { return nil }
+        // Foundation's replace, not Swift's: "\r\n" is one Character.
+        let unix = text.replacingOccurrences(of: "\r\n", with: "\n")
+        guard !unix.contains("\r") else { return nil }
+        let lines = unix.components(separatedBy: "\n")
+        guard lines.allSatisfy({ $0.utf8.count <= 998 }) else { return nil }
+        let ascii = att.data.allSatisfy { $0 < 0x80 }
+        if !ascii && canonical { return nil }
+        return (ascii ? "7bit" : "8bit", lines.joined(separator: "\r\n"))
     }
 
     /// RFC 2047 encoding for non-ASCII header values.
