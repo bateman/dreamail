@@ -83,3 +83,49 @@ extension MailStore {
         return (error as? LocalizedError)?.errorDescription ?? "Google Drive failed."
     }
 }
+
+/// "Insert files using Drive" in compose (DEC-210).
+extension MailStore {
+    /// Uploads local files into My Drive (compose's Upload tab, and files
+    /// over Gmail's 25 MB limit), for links in the message.
+    func uploadToDrive(_ files: [MIMEBuilder.Attachment], accountId: String) async throws -> [DriveFile] {
+        guard hasDrivePermission(accountId: accountId) else { throw DriveError.notGranted }
+        let client = driveClient(accountId: accountId)
+        var uploaded: [DriveFile] = []
+        for file in files {
+            uploaded.append(try await client.upload(name: file.filename, mimeType: file.mimeType, data: file.data))
+        }
+        return uploaded
+    }
+
+    /// Drive files as attachments ("Insert as: Attachment"): their bytes.
+    func driveAttachments(_ files: [DriveFile], accountId: String) async throws -> [MIMEBuilder.Attachment] {
+        let client = driveClient(accountId: accountId)
+        var out: [MIMEBuilder.Attachment] = []
+        for file in files {
+            let data = try await client.download(id: file.id)
+            out.append(.init(filename: file.name, mimeType: DriveClient.safeContentType(file.mimeType ?? ""),
+                             data: data))
+        }
+        return out
+    }
+
+    /// The Drive files `body` links to that some recipients cannot open.
+    /// Nothing without the Drive permission (pasted links are then sent as
+    /// they are); a file whose sharing the user cannot read is left out, as
+    /// the user could not share it either.
+    func driveFilesWithoutAccess(body: String, recipients: [String],
+                                 accountId: String) async -> [(file: DriveFile, recipients: [String])] {
+        let ids = DriveClient.fileIds(inBody: body)
+        guard !ids.isEmpty, !recipients.isEmpty, hasDrivePermission(accountId: accountId) else { return [] }
+        let client = driveClient(accountId: accountId)
+        var lacking: [(file: DriveFile, recipients: [String])] = []
+        for id in ids {
+            guard let permissions = try? await client.permissions(fileId: id) else { continue }
+            let missing = DriveClient.recipientsWithoutAccess(recipients, permissions: permissions)
+            guard !missing.isEmpty, let file = try? await client.pickerFile(id: id) else { continue }
+            lacking.append((file, missing))
+        }
+        return lacking
+    }
+}
