@@ -1387,6 +1387,7 @@ struct AppearanceSettings: View {
     /// Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
+    @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
     @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
@@ -1585,6 +1586,15 @@ struct AppearanceSettings: View {
                 } footer: {
                     Text(RemoteImagePolicy.from(raw: remoteImagePolicyRaw).footer
                          + " " + RemoteImagePolicy.alwaysBlockedNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show sender logos", isOn: $showSenderLogos)
+                        .disabled(RemoteImagePolicy.from(raw: remoteImagePolicyRaw) == .ask)
+                        .accessibilityIdentifier("settings.senderLogos")
+                } footer: {
+                    Text("A brand's logo (BIMI) as the avatar of mail that passed Gmail's authentication checks under a strict policy, as in Gmail. Gmail fetches logos through Google's servers; DreaMail cannot, so this Mac asks the sender's DNS for the logo record and downloads the logo from the sender's server, at most once a day per sender domain: they learn your IP address and that mail from them was shown. Off while remote images are on Ask each time, and never for mail in Spam.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

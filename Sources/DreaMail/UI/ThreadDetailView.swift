@@ -2129,6 +2129,7 @@ struct MessageCard: View {
     /// Settings → Appearance. Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
+    @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
     let message: Message
     let isLast: Bool
     let attachments: [AttachmentRow]
@@ -2530,16 +2531,26 @@ struct MessageCard: View {
             let email = MessageParser.emailAddress(message.fromHeader)
             let domain = message.senderAuthDomain ?? store.senderAuthDomains[message.id]
             let hasContact = store.peopleContacts.photos.hasSource(email: email)
+            let contactPhoto = MessageAvatar.contactPhotoAllowed(
+                senderEmail: email, senderAuth: message.senderAuth, authenticatedDomain: domain)
+                ? store.peopleContacts.photos.photo(email: email) : nil
+            // Else the brand's BIMI logo (DEC-207), never in the demo.
+            let logosOn = !store.demoMode && SenderLogoSettings.enabled(
+                setting: showSenderLogos, remoteImages: RemoteImagePolicy.from(raw: remoteImagePolicyRaw))
+            let bimiDomain = message.senderBimiDomain ?? store.senderBimiDomains[message.id]
+            let logoDomain = MessageAvatar.senderLogoDomain(
+                senderEmail: email, senderAuth: message.senderAuth, bimiDomain: bimiDomain,
+                labelIds: message.labelIds, enabled: logosOn)
             AccountAvatarView(name: name, key: key, size: metrics.avatarSize,
-                              photo: MessageAvatar.contactPhotoAllowed(
-                                  senderEmail: email, senderAuth: message.senderAuth,
-                                  authenticatedDomain: domain)
-                                  ? store.peopleContacts.photos.photo(email: email) : nil,
+                              photo: contactPhoto ?? logoDomain.flatMap { store.senderLogos.logo(domain: $0) },
                               decorative: true)
-                .task(id: "\(message.id)|\(hasContact)") {
+                .task(id: "\(message.id)|\(hasContact)|\(logosOn)") {
                     guard MessageAvatar.needsSenderAuthDomain(
                         senderAuth: message.senderAuth, authenticatedDomain: domain,
-                        senderHasContactPhoto: hasContact) else { return }
+                        senderHasContactPhoto: hasContact)
+                        || MessageAvatar.needsSenderBimiDomain(
+                            senderAuth: message.senderAuth, bimiDomain: bimiDomain, logosEnabled: logosOn)
+                    else { return }
                     await store.backfillSenderAuthDomain(message)
                 }
         }
