@@ -64,7 +64,7 @@ final class MessageActionsTests: XCTestCase {
             section.map { MessageActions.title($0, senderName: "Ann") }
         }
         XCTAssertEqual(titles, [
-            ["Reply", "Reply all", "Forward"],
+            ["Reply", "Reply all", "Forward", "Forward as attachment"],
             ["Delete", "Mark as unread"],
             ["Block \"Ann\"", "Report spam"],
             ["Filter messages like this", "Print", "Download message", "Show original"],
@@ -80,7 +80,7 @@ final class MessageActionsTests: XCTestCase {
         let c = MessageActions.Context(canReplyAll: false, fromSelf: true, senderBlocked: false,
                                        threadInSpam: false, isTrashed: true)
         XCTAssertEqual(MessageActions.menuSections(c), [
-            [.reply, .forward],
+            [.reply, .forward, .forwardAsAttachment],
             [.markUnreadFromHere],
             [.filterLikeThis, .print, .downloadMessage, .showOriginal],
         ])

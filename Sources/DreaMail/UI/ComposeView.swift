@@ -2487,6 +2487,12 @@ struct ComposeView: View {
             initialSubject = subject
             initialRecipients = toTokens + ccTokens + bccTokens
         }
+        // Forward as attachment: new mail, To empty (focus stays on To).
+        if original == nil, !request.attachedMessages.isEmpty {
+            subject = ForwardAsAttachment.subject(for: request.attachedMessages)
+            prefillAttachedMessages(request.attachedMessages)
+            return
+        }
         // New mail prefill: header click ("email to X") or system `mailto:`.
         if original == nil,
            request.prefillTo != nil
@@ -3003,6 +3009,35 @@ struct ComposeView: View {
 
     private func prefillAttachments(of message: Message) {
         prefillAttachments(of: [message])
+    }
+
+    /// Forward as attachment: each message's raw original (`format=raw`),
+    /// as received (an encrypted one stays ciphertext), as an .eml chip.
+    /// Fetched async like a forward's files; Send holds until they are in.
+    private func prefillAttachedMessages(_ messages: [Message]) {
+        loadingAttachments = true
+        Task { @MainActor in
+            var collected: [MIMEBuilder.Attachment] = []
+            var lastError: String?
+            for message in messages {
+                do {
+                    let raw = try await store.originalMessage(message)
+                    collected.append(ForwardAsAttachment.attachment(raw: raw, subject: message.subject))
+                } catch {
+                    lastError = error.localizedDescription
+                }
+            }
+            restoredAttachments.append(contentsOf: collected)
+            prefilledAttachmentNames = restoredAttachments.map(\.filename)
+            loadingAttachments = false
+            if let lastError {
+                self.error = collected.isEmpty
+                    ? "Couldn't attach the messages: \(lastError)"
+                    : "Some messages couldn't be attached: \(lastError)"
+            } else if let notice = ForwardAsAttachment.sizeNotice(collected) {
+                self.error = notice
+            }
+        }
     }
 
     // MARK: - Suggested replies

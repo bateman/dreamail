@@ -8,7 +8,7 @@ import Foundation
 /// Monochrome (DEC-021).
 enum ThreadRowMenuItem: String, CaseIterable, Hashable {
     // Gmail's groups.
-    case reply, replyAll, forward
+    case reply, replyAll, forward, forwardAsAttachment
     case moveToInbox, archive, delete, markUnread, markRead, snooze
     case moveTo, labelAs, mute, unmute
     case findFromSender, filterLikeThis
@@ -24,6 +24,7 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .reply: return "Reply"
         case .replyAll: return "Reply all"
         case .forward: return "Forward"
+        case .forwardAsAttachment: return MessageActions.title(.forwardAsAttachment, senderName: "")
         case .moveToInbox: return InboxMove.title
         case .archive: return "Archive"
         case .delete: return "Delete"
@@ -50,6 +51,7 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .reply: return "arrowshape.turn.up.left"
         case .replyAll: return "arrowshape.turn.up.left.2"
         case .forward: return "arrowshape.turn.up.right"
+        case .forwardAsAttachment: return MessageActions.symbol(.forwardAsAttachment)
         case .moveToInbox: return InboxMove.symbol
         case .archive: return "archivebox"
         case .delete: return "trash"
@@ -157,7 +159,9 @@ enum ThreadRowMenu {
 
     static func groups(_ s: State) -> [[ThreadRowMenuItem]] {
         var out: [[ThreadRowMenuItem]] = []
-        if !s.bulk && !s.draftOnly { out.append([.reply, .replyAll, .forward]) }
+        // Forward as attachment also over a checked set, as Gmail.
+        if s.bulk { out.append([.forwardAsAttachment]) }
+        if !s.bulk && !s.draftOnly { out.append([.reply, .replyAll, .forward, .forwardAsAttachment]) }
         out.append([s.offersMoveToInbox ? .moveToInbox : .archive, .delete,
                     s.isUnread ? .markRead : .markUnread, .snooze])
         out.append([.moveTo, .labelAs, s.isMuted ? .unmute : .mute])
@@ -184,7 +188,7 @@ enum ThreadRowMenu {
     static func isDisabled(_ item: ThreadRowMenuItem, _ s: State) -> Bool {
         switch item {
         case .archive, .moveToInbox, .markRead, .markUnread, .snooze, .star, .unstar,
-             .mute, .unmute, .labelAs, .reply, .replyAll, .forward:
+             .mute, .unmute, .labelAs, .reply, .replyAll, .forward, .forwardAsAttachment:
             return s.partlyTrashed
         case .delete:
             return s.inTrash || s.partlyTrashed

@@ -172,7 +172,7 @@ final class MessageHeaderActionsUITests: XCTestCase {
         XCTAssertTrue(more.appears(timeout: 5))
         more.click()
         // Gmail's groups, a divider between each.
-        let groups = [["Reply", "Reply all", "Forward"],
+        let groups = [["Reply", "Reply all", "Forward", "Forward as attachment"],
                       ["Delete", "Mark as unread"],
                       ["Block \"Marcus Bell\"", "Report spam"],
                       ["Filter messages like this", "Print", "Download message", "Show original"]]
