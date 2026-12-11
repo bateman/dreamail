@@ -122,6 +122,11 @@ final class SearchThreadQueryTests: XCTestCase {
             XCTAssertEqual(try ids(db, "invoice in:anywhere").sorted(),
                            ["a:t1", "a:t2", "a:t3"])
             XCTAssertEqual(try ids(db, "zzqqxx"), [])
+            // No token at all: nothing matches, and no `MATCH NULL` error.
+            XCTAssertEqual(try ids(db, "="), [])
+            XCTAssertEqual(try ids(db, "\"--\""), [])
+            XCTAssertEqual(try ids(db, "+;"), [])
+            XCTAssertEqual(try ids(db, "invoice OR ="), ["a:t1"])
         }
     }
 
