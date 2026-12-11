@@ -715,12 +715,20 @@ actor GmailClient {
 
     /// One whole conversation, bodies included (`format=full`).
     /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
+    /// A message over `GmailLimits` is left out (and logged); the rest of
+    /// the conversation is kept.
     func getThread(id: String) async throws -> GThread {
         let data = try await requestData(
             "GET", "/threads/\(Self.pathSegment(id))", query: [.init(name: "format", value: "full")])
-        return try await Task.detached(priority: .userInitiated) {
+        let thread = try await Task.detached(priority: .userInitiated) {
             try JSONDecoder().decode(GThread.self, from: data)
         }.value
+        let kept = thread.messages?.filter { message in
+            guard let kind = GmailLimits.violation(in: message) else { return true }
+            _ = overLimit(kind, method: "GET", path: "/threads/\(Self.pathSegment(id))")
+            return false
+        }
+        return GThread(id: thread.id, messages: kept)
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {

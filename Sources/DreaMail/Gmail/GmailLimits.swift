@@ -5,7 +5,8 @@ import Foundation
 /// Each one sits well above Gmail's own documented limit, so no message Gmail
 /// delivers is refused (DEC-200). A message over a limit is skipped like a
 /// permanent per-message error (`MissingMessages`, counted as not downloaded
-/// in the status line); the rest of the sync goes on. Pure — tested.
+/// in the status line); in a whole-thread fetch it is left out of the
+/// thread. The rest of the sync goes on. Pure — tested.
 enum GmailLimits {
     enum Kind: String, Sendable {
         case responseBytes, headerBytes, mimeParts, mimeDepth

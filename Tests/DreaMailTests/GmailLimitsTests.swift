@@ -116,6 +116,22 @@ final class GmailLimitsTests: XCTestCase {
         XCTAssertEqual(accepted.messages.map(\.id), ["m1"])
         XCTAssertTrue(accepted.skippedIds.isEmpty)
     }
+
+    func testGetThreadDropsOnlyTheMessageOverTheLimit() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LimitsStubProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = GmailClient(accountEmail: "ada@example.com",
+                                 testSession: session, testAccessToken: "test-token")
+
+        LimitsStubProtocol.body = Data((#"{"id":"t1","messages":["#
+            + #"{"id":"ok","threadId":"t1","payload":\#(flatPayload(parts: GmailLimits.maxMimeParts))},"#
+            + #"{"id":"big","threadId":"t1","payload":\#(flatPayload(parts: GmailLimits.maxMimeParts + 1))}"#
+            + "]}").utf8)
+        let thread = try await client.getThread(id: "t1")
+        XCTAssertEqual(thread.messages?.map(\.id), ["ok"])
+    }
 }
 
 /// Answers every request with 200 and `body`.
