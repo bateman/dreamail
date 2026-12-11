@@ -54,17 +54,21 @@ extension MailStore {
     /// the domain; when it is shown and its sender has a contact photo, one
     /// `format=metadata` read (headers only) stores that domain. Once per
     /// message (a failure is not retried this session); until known, the
-    /// photo stays off (fail closed).
+    /// photo stays off (fail closed). The same read stores the BIMI domain
+    /// of a message cached before v105 (DEC-207).
     func backfillSenderAuthDomain(_ message: Message) async {
-        guard !demoMode, message.senderAuth == true, message.senderAuthDomain == nil,
-              senderAuthDomains[message.id] == nil,
+        guard !demoMode, message.senderAuth == true,
+              (message.senderAuthDomain ?? senderAuthDomains[message.id]) == nil
+                || (message.senderBimiDomain ?? senderBimiDomains[message.id]) == nil,
               senderAuthBackfills.insert(message.id).inserted else { return }
         guard let fetched = try? await client(for: message.accountId)
             .getMessage(id: message.gmailId, format: "metadata") else { return }
         let stored = try? await db.write {
-            try MessageAvatar.storeSenderAuthDomain($0, messageId: message.id, from: fetched)
+            (try MessageAvatar.storeSenderAuthDomain($0, messageId: message.id, from: fetched),
+             try MessageAvatar.storeSenderBimiDomain($0, messageId: message.id, from: fetched))
         }
-        if let stored { senderAuthDomains[message.id] = stored }
+        if let auth = stored?.0 { senderAuthDomains[message.id] = auth }
+        if let bimi = stored?.1 { senderBimiDomains[message.id] = bimi }
     }
 
     /// Account removal: the integration's memory of the account goes with

@@ -165,6 +165,10 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// v99); nil without a pass and for rows from before v99. A contact's
     /// photo shows only for an address in this domain (DEC-161).
     var senderAuthDomain: String? = nil
+    /// The From domain whose DMARC pass had an enforcing policy, so its
+    /// BIMI logo may show (v105, DEC-207); "" when not, nil for rows from
+    /// before v105.
+    var senderBimiDomain: String? = nil
     /// RFC 2369 `List-Unsubscribe` (v37). nil = not yet recorded (pre-v37
     /// rows); empty = parsed, no header. Drives the Gmail-style Unsubscribe
     /// control in the reading pane.
@@ -3316,6 +3320,12 @@ final class AppDatabase: @unchecked Sendable {
         // the personal level (DEC-196); filled at the next send-as fetch.
         m.registerMigration("v102") { db in
             try OwnAddresses.createTable(db)
+        }
+        // v105: senders' BIMI logos by domain, and the domain each message
+        // may show one for (DEC-207).
+        m.registerMigration("v105") { db in
+            try SenderLogoStore.createTable(db)
+            try db.alter(table: "message") { t in t.add(column: "senderBimiDomain", .text) }
         }
         return m
     }

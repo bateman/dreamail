@@ -79,6 +79,10 @@ final class MailStore {
     /// DMARC-pass domains read again for messages cached before v99, by
     /// message id (`backfillSenderAuthDomain`, DEC-161).
     var senderAuthDomains: [String: String] = [:]
+    /// The same for the BIMI domain of messages cached before v105 (DEC-207).
+    var senderBimiDomains: [String: String] = [:]
+    /// Senders' BIMI logos by domain (DEC-207).
+    @ObservationIgnored let senderLogos = SenderLogos(database: { AppDatabase.shared.dbPool })
     @ObservationIgnored var senderAuthBackfills: Set<String> = []
     @ObservationIgnored var accountPhotoData: [String: Data] = [:]
     @ObservationIgnored var loadedPhotoAccountIds: Set<String> = []
@@ -4595,7 +4599,7 @@ struct ComposeRequest: Identifiable {
                                bccHeader, subject, date, snippet,
                                '' AS bodyText, NULL AS bodyHTML,
                                messageIdHeader, referencesHeader, labelIds, isUnread, hasAttachment,
-                               senderAuth, senderAuthDomain, replyToHeader, isEncrypted, isPGPMIME
+                               senderAuth, senderAuthDomain, senderBimiDomain, replyToHeader, isEncrypted, isPGPMIME
                         FROM message
                         WHERE threadId = ?
                         ORDER BY date
