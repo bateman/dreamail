@@ -7,6 +7,76 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-11
+
+- **Sender logos, as in Gmail.** A brand that publishes BIMI shows its logo
+  as the sender's avatar in a conversation, when its mail passes Gmail's
+  DMARC check under a strict policy. Gmail fetches logos through Google;
+  DreaMail asks the sender's DNS and logo server directly, so Settings →
+  Appearance → "Show sender logos" can turn it off, and it stays off while
+  remote images are on "Ask each time".
+
+- **Forward as attachment, as in Gmail.** A message's ⋮ menu and
+  right-click menu, a conversation's right-click menu and the More (⋮) menu
+  of a selection have "Forward as attachment". It opens a new message with
+  each original attached as an .eml file, exactly as received: every header,
+  part and attachment intact, so an IT or abuse desk can read the original
+  headers. One message gets the subject "Fwd: …"; several leave it empty.
+
+- **Diagnostics report.** Settings → Diagnostics shows a redacted report:
+  app version, macOS, enabled features, and per account (as an anonymous
+  tag, never the address) the sync state, last error, what is waiting and
+  why, plus the tail of the diagnostic log. Copy it, save it as a text
+  file, or send it in a new message you address yourself; nothing is sent
+  automatically.
+
+- **Link destination on hover.** Hovering a link in a message shows a pill
+  at the bottom left of the reading pane with the real host in bold and the
+  rest of the address dimmed, as the status bar of a browser under Gmail
+  web. User info tricks show the real host, look-alike hosts show in
+  punycode, and `mailto:` shows the address.
+
+- **Search suggestions as in Gmail.** The search field completes operators
+  (`label` → `label:unread`), their values, label names in Gmail's search
+  spelling (a nested label by its own name: `collab` → `label:c-collab`)
+  and addresses after `from:` / `to:`; the rest shows in grey after the
+  caret and Tab takes it. Chips under the field add "Has attachment",
+  "Last 7 days" or "From me" to the search. Matching conversations show the
+  typed word in bold, the date and a paperclip for attachments; the last
+  row reads "All search results for …".
+
+- **Gmail's search syntax in local search.** Search now understands `OR`,
+  `{ }`, parentheses, `-` to exclude, `"exact phrases"`, `+word`, `cc:`,
+  `bcc:`, `filename:`, `rfc822msgid:`, `older_than:` / `newer_than:`,
+  `older:` / `newer:`, `has:userlabels` / `has:nouserlabels`, `in:archive`,
+  `in:snoozed`, `is:muted`, `from:me` / `to:me`, and `label:unread`,
+  `label:starred` and the other system names. Accents no longer matter
+  (`caffe` finds "caffè"). Operators that need data DreaMail does not keep
+  (`larger:`, `smaller:`, `size:`, `list:`, `deliveredto:`, `has:drive`,
+  `AROUND`…) run on Gmail's own search and show what Gmail returns.
+
+- **README privacy notes corrected.** Calendar free/busy times and calendar
+  names reach Ask AI when Calendar is on; deleted mail is overwritten once
+  it leaves the local copy, while Trash works as in Gmail.
+
+- **Dark toasts, as in Gmail.** Notices, the undo toast, the error banner and the read-only storage strip are dark grey with white text in both themes; "Undo" is a light blue text button.
+
+- **Reply signature above the quote.** A reply opened again (a draft,
+  an undone or scheduled send) starts with the quoted message collapsed
+  behind "…", as in Gmail, so its signature shows above the quote instead
+  of below it.
+
+- **Safer one-click unsubscribe.** DreaMail sends the one-click unsubscribe
+  request only when Gmail reports a valid DKIM signature covering the
+  unsubscribe headers (RFC 8058); otherwise Unsubscribe sends the unsubscribe
+  e-mail or opens the link in the browser. Messages already downloaded use
+  that fallback.
+
+- **Safe limits on what Gmail sends.** A message past generous size limits
+  (128 MB response, 1 MB of headers, 5,000 MIME parts, 100 nesting levels,
+  all well above Gmail's own) is skipped and counted as not downloaded,
+  instead of being decoded whole; the rest of the sync goes on.
+
 ## [0.9.2] - 2026-12-10
 
 - **White compose popups, as in Gmail.** In the light theme the address

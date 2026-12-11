@@ -268,10 +268,15 @@ are off unless you turn them on in `Config/Local.xcconfig` (see
 ## Support DreaMail
 
 DreaMail is free and open source, with no ads and no tracking. If it is
-useful to you, you can support its development:
+useful to you, you can [sponsor it on GitHub](https://github.com/sponsors/bateman),
+[support it on Patreon](https://patreon.com/DreaMail) or
+[buy me a coffee](https://buymeacoffee.com/bateman).
 
-- [Patreon](https://patreon.com/DreaMail): a monthly membership.
-- [Buy Me a Coffee](https://buymeacoffee.com/bateman): a one-off thank you.
+<p>
+  <a href="https://github.com/sponsors/bateman"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/support/sponsor-github-dark.png"><img src="docs/support/sponsor-github-light.png" alt="Sponsor on GitHub" height="40"></picture></a>
+  <a href="https://patreon.com/DreaMail"><img src="docs/support/support-patreon.png" alt="Support on Patreon" height="40"></a>
+  <a href="https://buymeacoffee.com/bateman"><img src="docs/support/buy-me-a-coffee.png" alt="Buy me a coffee" height="40"></a>
+</p>
 
 ## Credits
 
