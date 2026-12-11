@@ -4,7 +4,8 @@ import Darwin
 /// RFC 2369 `List-Unsubscribe` + RFC 8058 one-click (`List-Unsubscribe-Post`).
 ///
 /// Gmail shows Unsubscribe when this header is present. We do the same:
-/// one-click HTTPS POST when advertised, otherwise a mailto send or an
+/// one-click HTTPS POST when advertised under a passing DKIM signature
+/// (`MessageParser.oneClickPost`, DEC-199), otherwise a mailto send or an
 /// HTTPS page in the browser. User confirmation is the caller's job.
 enum ListUnsubscribe {
 
