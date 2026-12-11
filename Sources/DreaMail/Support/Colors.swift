@@ -179,3 +179,30 @@ extension ShapeStyle where Self == Color {
         Color(nsColor: .alternateSelectedControlTextColor)
     }
 }
+
+// MARK: Toasts
+/// Gmail's toast: dark grey with white text in both themes. The
+/// dark color scheme keeps nested controls and `.secondary` legible on it.
+struct ToastStyle<S: InsettableShape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .background(Color.toastBackground, in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.08)))
+            .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
+    }
+}
+
+extension View {
+    func toastStyle<S: InsettableShape>(_ shape: S) -> some View { modifier(ToastStyle(shape: shape)) }
+}
+
+extension Color {
+    /// #323232 on the light theme; lighter on the dark one, where it would
+    /// vanish against the #191919 window.
+    static let toastBackground = Color(nsColor: .adaptive(light: 0x323232, dark: 0x3F3F3F))
+    /// Text-button color on a toast (Gmail's "Undo" blue).
+    static let toastAction = Color(nsColor: NSColor(srgbRed: 0x8A / 255, green: 0xB4 / 255, blue: 0xF8 / 255, alpha: 1))
+}
