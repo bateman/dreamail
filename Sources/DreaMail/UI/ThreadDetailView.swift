@@ -3772,7 +3772,9 @@ struct MessageCard: View {
                 Label("Draft email to \(name)", systemImage: "square.and.pencil")
             }
             Button {
-                store.commitSearch("from:\(email)")
+                // Quoted: a header address is sender-controlled, and
+                // parentheses, braces or OR in it would regroup the query.
+                store.commitSearch(SenderSearch.query(email.replacingOccurrences(of: "\"", with: "")))
             } label: {
                 Label("Search emails from \(name)", systemImage: "magnifyingglass")
             }

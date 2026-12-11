@@ -26,16 +26,35 @@ enum SearchFTS {
         """
 
     /// Restrict `query` to threads with a message matching `text`.
+    static func filter(_ query: QueryInterfaceRequest<MailThread>,
+                       db: Database,
+                       text: String) throws -> QueryInterfaceRequest<MailThread> {
+        let (sql, arguments) = try condition(db: db, text: text)
+        return query.filter(sql: sql, arguments: arguments)
+    }
+
+    /// SQL condition: threads with a message holding the exact `phrase`
+    /// (Gmail's `"…"` and `+word`): no prefix, no fuzzy expansion. A phrase
+    /// with no token (`"--"`) matches nothing: binding its nil pattern would
+    /// be `MATCH NULL`, which FTS5 rejects as a syntax error.
+    static func phraseCondition(_ phrase: String) -> (String, StatementArguments) {
+        guard let pattern = FTS5Pattern(matchingPhrase: phrase) else { return ("0", []) }
+        return ("thread.id IN (\(matchingThreadIdsSQL))", [pattern])
+    }
+
+    /// SQL condition: threads with a message matching `text`.
     ///
     /// Strict prefix FTS first; fuzzy only when that matches nothing, so typo
     /// expansion never dilutes exact/prefix hits. When neither applies, the
     /// strict pattern stays bound and the filter matches nothing — the same
-    /// empty result the old empty id list produced.
-    static func filter(_ query: QueryInterfaceRequest<MailThread>,
-                       db: Database,
-                       text: String) throws -> QueryInterfaceRequest<MailThread> {
-        let strict = FTS5Pattern(matchingAllPrefixesIn: text)
-        var pattern: FTS5Pattern? = strict
+    /// empty result the old empty id list produced. Text with no token
+    /// (`=`, `--`) matches nothing too, without binding NULL: `MATCH NULL`
+    /// is an FTS5 syntax error. The index folds case and accents (unicode61
+    /// keeps `remove_diacritics` on by default), so `caffe` finds `caffè`,
+    /// as in Gmail.
+    static func condition(db: Database, text: String) throws -> (String, StatementArguments) {
+        guard let strict = FTS5Pattern(matchingAllPrefixesIn: text) else { return ("0", []) }
+        var pattern = strict
         // EXISTS stops at the first hit — the cheap way to ask "empty?".
         let strictHits = try Bool.fetchOne(
             db, sql: "SELECT EXISTS (\(matchingThreadIdsSQL))",
@@ -44,7 +63,6 @@ enum SearchFTS {
            let fuzzy = try FuzzySearch.expandedPattern(db: db, text: text) {
             pattern = fuzzy
         }
-        return query.filter(sql: "thread.id IN (\(matchingThreadIdsSQL))",
-                            arguments: [pattern])
+        return ("thread.id IN (\(matchingThreadIdsSQL))", [pattern])
     }
 }

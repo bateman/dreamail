@@ -21,9 +21,11 @@ final class LabelChipSearchTests: XCTestCase {
         // One search term whatever the name holds: no quoted span, no split.
         XCTAssertEqual(LabelChipSearch.token("a\tb\u{00A0}c\"d"), "a-b-c-d")
         let q = SearchQuery.parse(LabelChipSearch.query(labelId: "Label_9", name: "x\" from:y"))
-        XCTAssertEqual(q.labels, ["x--from:y"])
-        XCTAssertNil(q.from)
-        XCTAssertEqual(q.text, "")
+        XCTAssertEqual(q.root, .term(.label("x--from:y")))
+        // Parentheses and braces would open a group.
+        XCTAssertEqual(LabelChipSearch.token("A (b) {c}"), "a--b---c-")
+        XCTAssertEqual(SearchQuery.parse(LabelChipSearch.query(labelId: "Label_9", name: "a (b) OR c")).root,
+                       .term(.label("a--b--or-c")))
     }
 
     func testSystemChipsUseGmailOperators() {

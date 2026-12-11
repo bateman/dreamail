@@ -260,6 +260,7 @@ final class MailStore {
         clearCheckedThreads()
         resetListWindow()
         reloadThreads()
+        searchAllGmailIfNeeded()
     }
 
     /// A label chip's name in the reading pane was clicked: like Gmail
@@ -3414,6 +3415,7 @@ struct ComposeRequest: Identifiable {
         // touches MainActor state mid-flight.
         let view = selectedView
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
+        let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
         let chips = chips
         let activeAccount = activeAccountId
         let categoryOff = categoryRowsOff
@@ -3495,7 +3497,8 @@ struct ComposeRequest: Identifiable {
                         // tests run this exact SQL (SearchThreadQueryTests).
                         let context = SearchThreadQuery.Context(
                             labels: allLabels, keepIds: keepIds,
-                            starKeepIds: starKeepIds, accountId: activeAccount)
+                            starKeepIds: starKeepIds, accountId: activeAccount,
+                            serverThreadIds: serverIds)
                         return try SearchThreadQuery.fetch(
                             search: search, db: db, context: context,
                             limit: fetchLimit)
@@ -3948,6 +3951,9 @@ struct ComposeRequest: Identifiable {
 
     private var serverSearchTask: Task<Void, Never>?
     var serverSearching: Bool { serverSearchTask != nil }
+    /// What Gmail returned for the last query the local data cannot answer
+    /// (`SearchQuery.needsServer`): the list shows exactly these threads.
+    private var serverSearchMatches: (query: String, ids: [String])?
 
     /// Local search only covers cached mail (within the sync window). This
     /// pulls matching messages straight from Gmail so a search can reach older
@@ -3962,11 +3968,23 @@ struct ComposeRequest: Identifiable {
                 endSyncStatus(progress)
                 serverSearchTask = nil
             }
-            _ = await pullServerSearchMatches(query: query)
+            let ids = await pullServerSearchMatches(query: query)
             guard !Task.isCancelled, !isShuttingDown else { return }
+            if SearchQuery.parse(query).needsServer { serverSearchMatches = (query, ids) }
             reloadThreads()
             rebuildContacts()
+            // Another Gmail-only query was committed meanwhile: run it next.
+            if committedSearch.trimmingCharacters(in: .whitespaces) != query {
+                Task { self.searchAllGmailIfNeeded() }
+            }
         }
+    }
+
+    /// A committed query the local data cannot answer goes to Gmail at once.
+    func searchAllGmailIfNeeded() {
+        let query = committedSearch.trimmingCharacters(in: .whitespaces)
+        guard SearchQuery.parse(query).needsServer else { return }
+        searchAllGmail()
     }
 
     /// Same path as the UI "Search all of Gmail" button: list matches on the
