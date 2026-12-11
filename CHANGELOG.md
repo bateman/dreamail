@@ -9,6 +9,8 @@ minor versions may still change behavior.
 
 ## [0.10.0] - 2026-12-11
 
+- **Memory goes back after peaks.** Once DreaMail is quiet again after a big sync or a long conversation, it returns freed memory to macOS, so Activity Monitor no longer keeps showing the peak.
+
 - **Sender logos, as in Gmail.** A brand that publishes BIMI shows its logo
   as the sender's avatar in a conversation, when its mail passes Gmail's
   DMARC check under a strict policy. Gmail fetches logos through Google;
