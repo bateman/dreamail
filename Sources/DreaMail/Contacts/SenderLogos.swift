@@ -107,9 +107,9 @@ enum DNSText {
                         let box = Unmanaged<QueryBox>.fromOpaque(context).takeUnretainedValue()
                         switch error {
                         case DNSServiceErrorType(kDNSServiceErr_NoError):
-                            if type == UInt16(kDNSServiceType_TXT), let data {
-                                box.records.append(DNSText.strings(Data(bytes: data, count: Int(length))))
-                            }
+                            // A CNAME on the way (hosted BIMI records) is not the answer.
+                            guard type == UInt16(kDNSServiceType_TXT), let data else { return }
+                            box.records.append(DNSText.strings(Data(bytes: data, count: Int(length))))
                             if flags & DNSServiceFlags(kDNSServiceFlagsMoreComing) == 0 { box.finish(box.records) }
                         case DNSServiceErrorType(kDNSServiceErr_NoSuchRecord),
                              DNSServiceErrorType(kDNSServiceErr_NoSuchName):
@@ -188,15 +188,20 @@ enum SenderLogoSVG {
     static func isAcceptable(_ data: Data) -> Bool {
         guard !data.isEmpty, data.count <= maxBytes,
               let text = String(data: data, encoding: .utf8)?.lowercased(),
-              !text.contains("<!doctype"), !text.contains("<!entity"), !text.contains("@import"),
-              !text.contains("javascript:"),
-              text.range(of: #"url\(\s*['"]?\s*[^#'"\s]"#, options: .regularExpression) == nil
+              !text.contains("<!doctype"), !text.contains("<!entity"), !loads(text)
         else { return false }
         let checker = Checker()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = checker
-        return parser.parse() && checker.ok && checker.sawRoot
+        // The text again once character references are decoded (`&#64;import`).
+        return parser.parse() && checker.ok && checker.sawRoot && !loads(checker.text.lowercased())
+    }
+
+    /// Lowercased text that imports, links out of the document or runs.
+    private static func loads(_ text: String) -> Bool {
+        text.contains("@import") || text.contains("javascript:")
+            || text.range(of: #"url\(\s*['"]?\s*[^#'"\s]"#, options: .regularExpression) != nil
     }
 
     /// A `pixels`-square PNG of an acceptable SVG; nil otherwise.
@@ -218,6 +223,8 @@ enum SenderLogoSVG {
     private final class Checker: NSObject, XMLParserDelegate {
         var ok = true
         var sawRoot = false
+        /// Decoded attribute values and character data, for `loads`.
+        var text = ""
 
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName: String?, attributes: [String: String] = [:]) {
@@ -228,11 +235,18 @@ enum SenderLogoSVG {
             }
             if SenderLogoSVG.refusedElements.contains(name) { return refuse(parser) }
             for (key, value) in attributes {
+                text += value + "\n"
                 let attribute = key.lowercased()
                 if attribute.hasPrefix("on") { return refuse(parser) }
                 if attribute == "href" || attribute.hasSuffix(":href"),
                    !value.trimmingCharacters(in: .whitespaces).hasPrefix("#") { return refuse(parser) }
             }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            text += String(decoding: CDATABlock, as: UTF8.self)
         }
 
         func parser(_ parser: XMLParser, foundProcessingInstructionWithTarget target: String, data: String?) {

@@ -142,6 +142,8 @@ final class SenderLogosTests: XCTestCase {
             head + #"<use xlink:href="https://tracker.example/a.svg#x"/></svg>"#,
             head + #"<rect width="1" height="1" fill="url(https://tracker.example/p)"/></svg>"#,
             head + "<style>@import url(#x);</style></svg>",
+            head + "<style>&#64;import url(#x);</style></svg>",
+            head + #"<rect width="1" height="1" fill="u&#114;l(https://tracker.example/p)"/></svg>"#,
             head + "<foreignObject><div/></foreignObject></svg>",
             head + #"<a href="https://brand.example"><rect width="1" height="1"/></a></svg>"#,
             #"<!DOCTYPE svg [<!ENTITY x "y">]>"# + head + "</svg>",
