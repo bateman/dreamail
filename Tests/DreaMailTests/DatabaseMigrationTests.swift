@@ -283,7 +283,14 @@ final class DatabaseMigrationTests: XCTestCase {
         try q.write { db in
             try Account(id: "ron@x.com", displayName: "P", historyId: nil,
                         lastSyncAt: nil, senderName: "").save(db)
-            try message.insert(db)
+            // Only the columns a v102 database has: later migrations add more.
+            let existing = Set(try db.columns(in: "message").map(\.name))
+            let values = try message.databaseDictionary.filter { existing.contains($0.key) }
+            let columns = values.keys.sorted()
+            try db.execute(
+                sql: "INSERT INTO message (\(columns.map { "\"\($0)\"" }.joined(separator: ", "))) "
+                    + "VALUES (\(columns.map { _ in "?" }.joined(separator: ", ")))",
+                arguments: StatementArguments(columns.map { values[$0]! }))
         }
         try AppDatabase.migrator.migrate(q)
         let row = try q.read { db in try Message.fetchOne(db, key: "ron@x.com:m1") }
