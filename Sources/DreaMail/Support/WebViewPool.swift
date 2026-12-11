@@ -91,6 +91,13 @@ enum HTMLWebViewPool {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true)
         config.userContentController.addUserScript(autolink)
+        // Hovered link's real destination, shown by the reading pane.
+        config.userContentController.add(
+            LinkHoverHandler(), contentWorld: .page, name: LinkHoverHandler.handlerName)
+        config.userContentController.addUserScript(WKUserScript(
+            source: LinkHoverHandler.script,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true))
         // After the contrast pass: the host may measure from here on,
         // without waiting for remote images (`HTMLDOMReadyGate`).
         let domReady = WKUserScript(
