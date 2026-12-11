@@ -31,7 +31,7 @@ struct LinkHoverLabel: Equatable {
         switch scheme {
         case "mailto":
             let address = comps.percentEncodedPath.removingPercentEncoding ?? comps.path
-            return LinkHoverLabel(host: middleTruncated(address))
+            return LinkHoverLabel(host: headTruncated(address))
         case "http", "https", "ftp":
             guard let host = comps.host, let shown = displayHost(host) else {
                 return LinkHoverLabel(rest: middleTruncated(text))
@@ -42,7 +42,7 @@ struct LinkHoverLabel: Equatable {
             if let f = comps.percentEncodedFragment { rest += "#" + f }
             return LinkHoverLabel(
                 prefix: scheme == "https" ? "" : scheme + "://",
-                host: shown, rest: middleTruncated(rest))
+                host: headTruncated(shown), rest: middleTruncated(rest))
         default:
             return LinkHoverLabel(rest: middleTruncated(text))
         }
@@ -68,6 +68,13 @@ struct LinkHoverLabel: Equatable {
             }
         }
         return found
+    }
+
+    static let maxHost = 60
+
+    /// Keeps the END of a host: the registrable domain is what matters.
+    static func headTruncated(_ s: String, limit: Int = maxHost) -> String {
+        s.count > limit ? "…" + s.suffix(limit) : s
     }
 
     static func middleTruncated(_ s: String, limit: Int = maxRest) -> String {
@@ -96,8 +103,7 @@ final class LinkHoverHandler: NSObject, WKScriptMessageHandler {
       var h=null;
       try{ h=window.webkit.messageHandlers.\(handlerName); }catch(e){}
       if(!h) return;
-      var last=null;
-      function post(v){ if(v===last) return; last=v; try{ h.postMessage(v); }catch(e){} }
+      function post(v){ try{ h.postMessage(v); }catch(e){} }
       document.addEventListener('mouseover',function(e){
         var t=e.target, a=t&&t.closest?t.closest('a[href]'):null;
         var u=a&&typeof a.href==='string'?a.href:'';
@@ -121,9 +127,15 @@ struct LinkHoverPill: View {
 
     var body: some View {
         if let label = state.label {
-            Text("\(Text(label.prefix).foregroundStyle(.secondary))\(Text(label.host).bold())\(Text(label.rest).foregroundStyle(.secondary))")
+            // The host keeps its end (the real domain); the rest gives way first.
+            HStack(spacing: 0) {
+                Text(label.prefix).foregroundStyle(.secondary).lineLimit(1)
+                Text(label.host).bold().lineLimit(1).truncationMode(.head)
+                    .layoutPriority(1)
+                Text(label.rest).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.middle)
+            }
                 .font(.system(size: 12))
-                .lineLimit(1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))

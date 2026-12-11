@@ -56,6 +56,14 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertTrue(label?.rest.hasPrefix("/aaa") ?? false)
     }
 
+    func testALongHostKeepsItsEnd() {
+        let host = "paypal.com." + String(repeating: "x", count: 100) + ".example-evil.com"
+        let label = LinkHoverLabel.parse("https://\(host)/p")
+        XCTAssertEqual(label?.host.count, LinkHoverLabel.maxHost + 1)
+        XCTAssertTrue(label?.host.hasPrefix("…") ?? false)
+        XCTAssertTrue(label?.host.hasSuffix(".example-evil.com") ?? false)
+    }
+
     func testOtherSchemesAreShownAsWrittenWithNoHost() {
         for raw in ["javascript:alert(1)", "data:text/html,<b>x</b>", "file:///etc/hosts"] {
             let label = LinkHoverLabel.parse(raw)
