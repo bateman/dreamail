@@ -578,9 +578,12 @@ private struct SelectionBar: View {
                                       checked: checked)
         let actions = state.actions
         let side = SelectionBarLayout.side(fontScale: fontScale)
-        let fit = SelectionBarLayout.fit(actions: actions.count, barWidth: barWidth,
+        // One slot more: Gmail's More (⋮) is always there, for Forward as
+        // attachment; it also takes the buttons that do not fit.
+        let fit = SelectionBarLayout.fit(actions: actions.count + 1, barWidth: barWidth,
                                          countWidth: countWidth, hintWidth: hintWidth,
                                          closeWidth: closeWidth, side: side)
+        let visible = min(fit.visible, actions.count)
         HStack(spacing: SelectionBarLayout.itemSpacing) {
             Text("\(store.checkedThreadIds.count) selected")
                 .font(.system(size: 12 * fontScale, weight: .semibold))
@@ -600,12 +603,10 @@ private struct SelectionBar: View {
             }
             Spacer(minLength: SelectionBarLayout.minSpacer)
             HStack(spacing: SelectionBarLayout.spacing) {
-                ForEach(actions.prefix(fit.visible), id: \.self) { action in
+                ForEach(actions.prefix(visible), id: \.self) { action in
                     button(action, state: state, side: side)
                 }
-                if fit.showsMore {
-                    moreMenu(Array(actions.dropFirst(fit.visible)), state: state, side: side)
-                }
+                moreMenu(Array(actions.dropFirst(visible)), state: state, side: side)
             }
             Button {
                 store.clearCheckedThreads()
@@ -661,7 +662,8 @@ private struct SelectionBar: View {
         .disabled(!state.isEnabled(action))
     }
 
-    /// Gmail's More (⋮): the actions that did not fit, in the same order.
+    /// Gmail's More (⋮): the actions that did not fit, in the same order,
+    /// then Forward as attachment.
     private func moreMenu(_ rest: [SelectionBarAction], state: SelectionBarState, side: Double) -> some View {
         Menu {
             ForEach(rest, id: \.self) { action in
@@ -680,6 +682,15 @@ private struct SelectionBar: View {
                 .disabled(!state.isEnabled(action))
                 .accessibilityIdentifier("selectionBar.more.\(action.rawValue)")
             }
+            if !rest.isEmpty { Divider() }
+            Button {
+                store.forwardAsAttachment(threads: store.actionableCheckedThreads)
+            } label: {
+                Label(ThreadRowMenuItem.forwardAsAttachment.title(),
+                      systemImage: ThreadRowMenuItem.forwardAsAttachment.symbol)
+            }
+            .disabled(!(state.canAct && state.hasMail))
+            .accessibilityIdentifier("selectionBar.more.forwardAsAttachment")
         } label: {
             SelectionBarIcon(symbol: "ellipsis", side: side, fontScale: fontScale)
         }
@@ -1062,6 +1073,12 @@ private struct ThreadListSections: View, Equatable {
                 guard let msg = store.newestSentMessage(inThread: thread.id) else { return }
                 store.openCompose(.init(replyTo: msg, replyAll: item == .replyAll,
                                         forward: item == .forward))
+            } label: { label }
+        case .forwardAsAttachment:
+            Button {
+                // Trash copies of live conversations left out (DEC-081).
+                let targets = bulk ? ThreadRowMenu.liveTargets(ids: bulkIds, in: store.threads) : [thread]
+                store.forwardAsAttachment(threads: targets.filter { !store.isPartlyTrashedRow($0) })
             } label: { label }
         case .moveToInbox:
             Button {

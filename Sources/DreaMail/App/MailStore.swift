@@ -1523,6 +1523,9 @@ struct ComposeRequest: Identifiable {
         /// Gmail "Forward all": package every message in the source thread into
         /// the body (still a **new** conversation — no threadId / In-Reply-To).
         var forwardAll = false
+        /// Gmail "Forward as attachment": a new message (no `replyTo`)
+        /// carrying each of these as its raw original (.eml).
+        var attachedMessages: [Message] = []
         var editDraft: Message? = nil   // an existing Gmail draft being edited
         var restore: PendingSend? = nil // undone send: reopen with this content
         /// Outbox row this compose continues (saved offline). Autosave

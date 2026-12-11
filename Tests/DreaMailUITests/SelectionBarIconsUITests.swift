@@ -4,7 +4,8 @@ import XCTest
 /// clear" (while there is room), Gmail's actions as icon-only buttons
 /// (archive or move to inbox, report spam, trash, read/unread, snooze, move
 /// to, label as, then star) and the close button, in that order; the ones
-/// that do not fit are under More (⋮). Each acts on the checked rows.
+/// that do not fit are under More (⋮), always there for Forward as
+/// attachment. Each acts on the checked rows.
 final class SelectionBarIconsUITests: XCTestCase {
     private let order = ["archive", "reportSpam", "trash", "toggleRead", "snooze", "moveTo", "labelAs", "star"]
 
@@ -121,9 +122,10 @@ final class SelectionBarIconsUITests: XCTestCase {
 
         let (visible, under) = shown(app, order)
         let more = bar(app, "more")
-        XCTAssertEqual(more.exists, !under.isEmpty, "More holds exactly the actions that did not fit")
+        XCTAssertTrue(more.exists, "More is always there, for Forward as attachment")
+        XCTAssertEqual(visible.count + under.count, order.count)
         XCTAssertGreaterThanOrEqual(visible.count, 1)
-        let buttons = visible + (more.exists ? [more] : [])
+        let buttons = visible + [more]
         for b in buttons {
             XCTAssertEqual(b.descendants(matching: .staticText).count, 0,
                            "an icon-only button has no text: \(b.identifier)")
@@ -152,12 +154,13 @@ final class SelectionBarIconsUITests: XCTestCase {
         let y = buttons.map(\.frame.midY)
         XCTAssertEqual(y.max()! - y.min()!, 0, accuracy: 1, "one line")
 
-        // The narrowest list column is 420 pt. What all eight buttons need
-        // there, from the measured sizes: the count, the buttons, the close
-        // button, three 10 pt gaps, the 8 pt minimum spacer and 12 pt padding
-        // each side ("esc to clear" is the first to go when space is short).
+        // The narrowest list column is 420 pt. What all eight buttons and
+        // More need there, from the measured sizes: the count, the buttons,
+        // the close button, three 10 pt gaps, the 8 pt minimum spacer and
+        // 12 pt padding each side ("esc to clear" is the first to go when
+        // space is short).
         let side = buttons[0].frame.width
-        let strip = 8 * side + 7 * gap
+        let strip = 9 * side + 8 * gap
         let needed = count.frame.width + strip + close.frame.width + 3 * 10 + 8 + 24
         XCTAssertLessThanOrEqual(needed, 420, "every action fits the narrowest list column")
     }
