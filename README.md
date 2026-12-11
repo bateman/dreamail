@@ -149,9 +149,11 @@ own key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
 AI is off until you turn it on in **Settings → AI**. With Ollama nothing
 leaves your Mac. With a hosted provider, only the text needed for the task
 goes to it, with your key, stored in the Keychain. Automatic sorting only
-ever uses a model on your Mac. Google Chat, Calendar and Contacts data never
-reaches the AI. A built-in MCP server lets AI apps such as Claude work with
-your mail; it never sees decrypted OpenPGP mail.
+ever uses a model on your Mac. Google Chat and Contacts data never reaches
+the AI. With Calendar on, Ask AI sees only free/busy times and calendar
+names, never event details. A built-in MCP server lets AI apps such as
+Claude work with your mail; it never sees the text of OpenPGP-encrypted
+mail, and other mail is shared with the apps you connect.
 
 ### More than mail
 
@@ -192,7 +194,9 @@ There is nothing in between: your Mac talks to Google, and that's it. No
 DreaMail server, no analytics, no trackers.
 
 - **Encrypted on disk:** the local copy is encrypted, with its key in the
-  macOS Keychain. What you delete is wiped, not just hidden.
+  macOS Keychain. What leaves the local copy (mail Gmail has deleted, a
+  removed account) is overwritten, not just hidden. Trash works as in
+  Gmail; see [SECURITY.md](SECURITY.md) for the limits.
 - **Your own Google sign-in:** OAuth with PKCE. DreaMail never sees your
   password; tokens stay in this Mac's Keychain.
 - **Safe HTML mail:** scripts off, a strict content policy, attachments

@@ -111,7 +111,7 @@ enum MessageParser {
             // Empty string (not nil) so a parse is distinguishable from a
             // pre-v37 row that has never recorded these headers.
             listUnsubscribe: header("List-Unsubscribe"),
-            listUnsubscribePost: header("List-Unsubscribe-Post"),
+            listUnsubscribePost: oneClickPost(g.payload?.headers ?? []),
             replyToHeader: header("Reply-To"),
             deliveredTo: allHeaders("Delivered-To")
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -184,6 +184,65 @@ enum MessageParser {
         g.payload?.headers?
             .first { $0.name.caseInsensitiveCompare("Authentication-Results") == .orderedSame }?
             .value
+    }
+
+    /// `List-Unsubscribe-Post`, kept only when RFC 8058 §4 allows the
+    /// one-click POST (DEC-199), else "": then Unsubscribe falls back to the
+    /// mailto or the browser, as for a list without one-click. Allowed only
+    /// when the topmost `Authentication-Results` is Google's (`mx.google.com`;
+    /// a lower one may come from any earlier hop) and reports `dkim=pass` for
+    /// a `DKIM-Signature` (matched by `header.b` and its domain) whose `h=`
+    /// covers both headers. Each header must appear once: DKIM signs only the
+    /// bottom copy, so a second one added in transit could be the one read.
+    static func oneClickPost(_ headers: [GMessage.Header]) -> String {
+        func values(_ name: String) -> [String] {
+            headers.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }.map(\.value)
+        }
+        let post = values("List-Unsubscribe-Post")
+        guard post.count == 1, values("List-Unsubscribe").count == 1,
+              let raw = values("Authentication-Results").first else { return "" }
+        let clauses = strippingCommentsAndQuotedStrings(raw.lowercased())
+            .split(separator: ";", omittingEmptySubsequences: false)
+        guard clauses.first?.split(whereSeparator: \.isWhitespace).first == "mx.google.com"
+        else { return "" }
+        let signatures = values("DKIM-Signature").map(dkimTags)
+        for clause in clauses.dropFirst()
+        where clause.range(of: #"^\s*dkim\s*=\s*pass(\s|$)"#, options: .regularExpression) != nil {
+            let words = clause.split(whereSeparator: \.isWhitespace)
+            func property(_ key: String) -> String? {
+                words.first { $0.hasPrefix(key + "=") }.map { String($0.dropFirst(key.count + 1)) }
+            }
+            // `header.i` is `[local]@domain`, at or below the signature's d=.
+            guard let domain = property("header.i").flatMap({ $0.split(separator: "@").last.map(String.init) })
+                    ?? property("header.d"),
+                  let b = property("header.b"), !b.isEmpty else { continue }
+            let matching = signatures.filter { tags in
+                guard let d = tags["d"]?.lowercased(), !d.isEmpty else { return false }
+                return (domain == d || domain.hasSuffix("." + d))
+                    && tags["b"]?.lowercased().hasPrefix(b) == true
+            }
+            // `header.b` is only a prefix: a copy added in transit could share
+            // it, so an ambiguous match is no match.
+            guard matching.count == 1 else { continue }
+            let signed = Set((matching[0]["h"] ?? "").lowercased().split(separator: ":"))
+            if signed.contains("list-unsubscribe") && signed.contains("list-unsubscribe-post") {
+                return post[0]
+            }
+        }
+        return ""
+    }
+
+    /// `tag=value` pairs of a `DKIM-Signature`, whitespace removed (RFC 6376
+    /// allows folding whitespace inside values such as `h=` and `b=`).
+    static func dkimTags(_ value: String) -> [String: String] {
+        var tags: [String: String] = [:]
+        for pair in value.split(separator: ";") {
+            let kv = pair.split(separator: "=", maxSplits: 1)
+            guard kv.count == 2 else { continue }
+            let key = kv[0].filter { !$0.isWhitespace }
+            if tags[key] == nil { tags[key] = kv[1].filter { !$0.isWhitespace } }
+        }
+        return tags
     }
 
     /// The `header.from` domain of the first header's DMARC result when it
@@ -1068,6 +1127,24 @@ enum ComposeQuote {
         (body.range(of: "\n" + ForwardComposer.marker)
             ?? body.range(of: #"\n+On .+ wrote:\n"#, options: .regularExpression))?
             .lowerBound
+    }
+
+    /// A compose body split at its quoted original into the editor's head
+    /// and the collapsed tail, so that `head + "\n\n" + tail` (how compose
+    /// joins them) gives the body back byte for byte: a reopened draft
+    /// collapses without changing what is saved or sent. A single newline
+    /// before the quote becomes two. Nil without a quote or with nothing in it.
+    static func collapsed(_ body: String) -> (head: String, tail: String)? {
+        guard let start = quoteStart(in: body) else { return nil }
+        var lower = start
+        while lower > body.startIndex, body[body.index(before: lower)] == "\n" {
+            lower = body.index(before: lower)
+        }
+        var upper = start
+        while upper < body.endIndex, body[upper] == "\n" { upper = body.index(after: upper) }
+        guard upper < body.endIndex else { return nil }
+        let extra = max(body.distance(from: lower, to: upper) - 2, 0)
+        return (String(body[..<lower]), String(repeating: "\n", count: extra) + body[upper...])
     }
 
     private static func authoredTextHTML(_ userText: String) -> String {
