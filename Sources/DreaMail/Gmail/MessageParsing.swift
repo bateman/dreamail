@@ -1083,6 +1083,24 @@ enum ComposeQuote {
             .lowerBound
     }
 
+    /// A compose body split at its quoted original into the editor's head
+    /// and the collapsed tail, so that `head + "\n\n" + tail` (how compose
+    /// joins them) gives the body back byte for byte: a reopened draft
+    /// collapses without changing what is saved or sent. A single newline
+    /// before the quote becomes two. Nil without a quote or with nothing in it.
+    static func collapsed(_ body: String) -> (head: String, tail: String)? {
+        guard let start = quoteStart(in: body) else { return nil }
+        var lower = start
+        while lower > body.startIndex, body[body.index(before: lower)] == "\n" {
+            lower = body.index(before: lower)
+        }
+        var upper = start
+        while upper < body.endIndex, body[upper] == "\n" { upper = body.index(after: upper) }
+        guard upper < body.endIndex else { return nil }
+        let extra = max(body.distance(from: lower, to: upper) - 2, 0)
+        return (String(body[..<lower]), String(repeating: "\n", count: extra) + body[upper...])
+    }
+
     private static func authoredTextHTML(_ userText: String) -> String {
         guard !userText.isEmpty else { return "" }
         if Markdown.looksLikeMarkdown(userText) {
