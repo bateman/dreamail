@@ -1068,7 +1068,7 @@ extension ComposeToolbarItem {
         case .quote: return .quote
         case .bullet: return .bullet
         case .math: return .math
-        case .attach, .link, .signature, .snippets, .ai: return nil
+        case .attach, .link, .drive, .signature, .snippets, .ai: return nil
         }
     }
 }

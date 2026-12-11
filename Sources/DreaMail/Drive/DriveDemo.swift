@@ -16,6 +16,9 @@ final class DriveDemo: @unchecked Sendable {
         var recent: [String]
         var uploads: [String: Data] = [:]
         var next = 1
+        /// Compose's picker (DEC-210): who can open each file.
+        var permissions: [String: [[String: String]]] = [:]
+        var sharedWithMe: Set<String> = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -33,10 +36,36 @@ final class DriveDemo: @unchecked Sendable {
             folder("demoTravel", "Travel", in: Self.rootId, color: "#16a765"),
             folder("demoNotes", "Shared notes", in: Self.rootId),
         ]
-        state = OSAllocatedUnfairLock(initialState: State(
-            items: Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) }),
+        let now = Date()
+        func file(_ id: String, _ name: String, _ mime: String, in parent: String, daysAgo: Double,
+                  size: Int? = nil) -> DriveFile {
+            let stamp = ISO8601DateFormatter().string(from: now.addingTimeInterval(-daysAgo * 86_400))
+            return DriveFile(id: id, name: name, mimeType: mime, parents: [parent],
+                             webViewLink: "https://drive.google.com/file/d/\(id)/view",
+                             modifiedTime: stamp, viewedByMeTime: stamp, size: size.map(String.init))
+        }
+        let files = [
+            file("demoBudget", "Budget 2026", "application/vnd.google-apps.spreadsheet",
+                 in: "demoProjects", daysAgo: 0),
+            file("demoTripPlan", "Trip plan", "application/vnd.google-apps.document", in: "demoTravel", daysAgo: 0),
+            file("demoKickoff", "Kickoff slides", "application/vnd.google-apps.presentation",
+                 in: Self.rootId, daysAgo: 1),
+            file("demoFloorPlan", "Floor plan.pdf", "application/pdf", in: Self.rootId, daysAgo: 3, size: 48_213),
+            file("demoTeamPhoto", "Team photo.jpg", "image/jpeg", in: Self.rootId, daysAgo: 40, size: 812_400),
+            file("demoReadingList", "Reading list", "application/vnd.google-apps.document",
+                 in: "demoElsewhere", daysAgo: 2),
+        ]
+        func owner(_ email: String) -> [String: String] { ["type": "user", "role": "owner", "emailAddress": email] }
+        var initial = State(
+            items: Dictionary(uniqueKeysWithValues: (all + files).map { ($0.id, $0) }),
             starred: ["demoProjects", "demoTravel"],
-            recent: ["demoNotes", "demoTravel", "demoReceipts", "demoProjects2026"]))
+            recent: ["demoNotes", "demoTravel", "demoReceipts", "demoProjects2026"])
+        initial.permissions = Dictionary(uniqueKeysWithValues: files.map { ($0.id, [owner(DemoSeed.account)]) })
+        // Anyone with the link: Send asks nothing for it.
+        initial.permissions["demoTripPlan", default: []].append(["type": "anyone", "role": "reader"])
+        initial.permissions["demoReadingList"] = [owner("dee@example.com")]
+        initial.sharedWithMe = ["demoReadingList"]
+        state = OSAllocatedUnfairLock(initialState: initial)
     }
 
     /// The demo's client: a fixed token, this fake behind it.
@@ -59,9 +88,23 @@ final class DriveDemo: @unchecked Sendable {
                 return reply(url, ["files": list(query["q"] ?? "", &state).map(json)])
             }
             if path.hasPrefix("/drive/v3/files/") {
-                var id = String(path.dropFirst("/drive/v3/files/".count))
+                let parts = path.dropFirst("/drive/v3/files/".count).split(separator: "/").map(String.init)
+                var id = parts.first ?? ""
                 if id == "root" { id = Self.rootId }
                 guard var file = state.items[id] else { return reply(url, [:], status: 404) }
+                if parts.count == 2, parts[1] == "permissions" {
+                    if method == "POST",
+                       let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()))
+                        as? [String: String] {
+                        state.permissions[id, default: []].append(body)
+                        return reply(url, ["id": "demoPermission\(state.next)"])
+                    }
+                    return reply(url, ["permissions": state.permissions[id] ?? []])
+                }
+                if query["alt"] == "media" {
+                    return (Data("Demo file \(file.name)\n".utf8),
+                            HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+                }
                 if method == "PATCH", let add = query["addParents"] {
                     let remove = Set((query["removeParents"] ?? "").split(separator: ",").map(String.init))
                     file.parents = (file.parents ?? []).filter { !remove.contains($0) } + [add]
@@ -91,6 +134,7 @@ final class DriveDemo: @unchecked Sendable {
     }
 
     private func list(_ q: String, _ state: inout State) -> [DriveFile] {
+        guard q.hasPrefix("mimeType='\(DriveFile.folderMimeType)'") else { return listFiles(q, state) }
         let folders = state.items.values.filter { $0.isFolder && $0.id != Self.rootId }
         if q.contains("starred=true") {
             return folders.filter { state.starred.contains($0.id) }.sorted { $0.name < $1.name }
@@ -105,6 +149,29 @@ final class DriveDemo: @unchecked Sendable {
         return state.recent.reversed().compactMap { state.items[$0] }
     }
 
+    /// The compose picker's lists (`DriveClient.q(_:type:)`).
+    private func listFiles(_ q: String, _ state: State) -> [DriveFile] {
+        var items = state.items.values.filter { $0.id != Self.rootId }
+        if q.contains("sharedWithMe=true") {
+            items = items.filter { state.sharedWithMe.contains($0.id) }
+        } else if let parent = Self.literal("%@ in parents", in: q) {
+            items = items.filter { $0.parents?.contains(parent == "root" ? Self.rootId : parent) == true }
+        } else if let text = Self.literal("fullText contains %@", in: q) {
+            items = items.filter { $0.name.localizedCaseInsensitiveContains(text) }
+        } else {
+            items = items.filter { !$0.isFolder }
+        }
+        if let mime = Self.literal("mimeType=%@", in: q) { items = items.filter { $0.mimeType == mime } }
+        if let prefix = Self.literal("mimeType contains %@", in: q) {
+            items = items.filter { $0.mimeType?.hasPrefix(prefix) == true }
+        }
+        return items.sorted {
+            if $0.isFolder != $1.isFolder { return $0.isFolder }
+            if $0.modifiedTime != $1.modifiedTime { return ($0.modifiedTime ?? "") > ($1.modifiedTime ?? "") }
+            return $0.name < $1.name
+        }
+    }
+
     private func create(metadata: Data, _ state: inout State) -> DriveFile {
         let object = (try? JSONSerialization.jsonObject(with: metadata)) as? [String: Any] ?? [:]
         let id = "demoFile\(state.next)"
@@ -112,8 +179,10 @@ final class DriveDemo: @unchecked Sendable {
         let parent = (object["parents"] as? [String])?.first ?? Self.rootId
         let file = DriveFile(id: id, name: object["name"] as? String ?? "Untitled",
                              mimeType: "application/octet-stream", parents: [parent],
-                             webViewLink: "https://drive.example.com/file/\(id)")
+                             webViewLink: "https://drive.google.com/file/d/\(id)/view",
+                             modifiedTime: ISO8601DateFormatter().string(from: Date()))
         state.items[id] = file
+        state.permissions[id] = [["type": "user", "role": "owner", "emailAddress": DemoSeed.account]]
         return file
     }
 
@@ -144,6 +213,9 @@ final class DriveDemo: @unchecked Sendable {
         object["parents"] = file.parents
         object["webViewLink"] = file.webViewLink
         object["folderColorRgb"] = file.folderColorRgb
+        object["modifiedTime"] = file.modifiedTime
+        object["viewedByMeTime"] = file.viewedByMeTime
+        object["size"] = file.size
         return object
     }
 

@@ -9,6 +9,8 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
     // Left tools
     case attach
     case link
+    /// Gmail's "Insert files using Drive" (DEC-210).
+    case drive
     case signature
     case snippets
     case ai
@@ -28,6 +30,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .attach: return "Attach"
         case .link: return "Link"
+        case .drive: return "Insert files using Drive"
         case .signature: return "Signature"
         case .snippets: return "Snippets"
         case .ai: return "Help me write"
@@ -47,6 +50,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .attach: return "Attach files"
         case .link: return "Insert link (⌘K)"
+        case .drive: return "Insert files using Drive"
         case .signature: return "Insert signature"
         case .snippets: return "Insert a saved snippet (\(AppShortcut.snippets.glyphs))"
         case .ai: return "Help me write: draft or refine the message with AI"
@@ -65,6 +69,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .attach: return "paperclip"
         case .link: return "link"
+        case .drive: return "externaldrive"
         case .signature: return "pencil"
         case .snippets: return "text.badge.plus"
         case .ai: return "sparkles"
@@ -82,7 +87,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
     /// Left cluster before the format strip.
     var isLeftTool: Bool {
         switch self {
-        case .attach, .link, .signature, .snippets, .ai: return true
+        case .attach, .link, .drive, .signature, .snippets, .ai: return true
         default: return false
         }
     }
@@ -92,7 +97,7 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
 
     /// Stable Settings / toolbar order.
     static let displayOrder: [ComposeToolbarItem] = [
-        .attach, .link, .signature, .snippets, .ai,
+        .attach, .link, .drive, .signature, .snippets, .ai,
         .bold, .italic, .strikethrough, .code,
         .heading, .quote, .bullet, .math,
     ]

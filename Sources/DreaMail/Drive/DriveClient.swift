@@ -69,12 +69,24 @@ struct DriveFile: Decodable, Equatable, Hashable, Sendable, Identifiable {
     var webViewLink: String?
     /// A folder's colour, `#rrggbb`, when the user set one.
     var folderColorRgb: String?
+    /// The compose picker's fields (`DriveClient.pickerFields`).
+    var thumbnailLink: String?
+    var modifiedTime: String?
+    var viewedByMeTime: String?
+    /// Bytes, as a decimal string; none for Google's own types.
+    var size: String?
 
     static let folderMimeType = "application/vnd.google-apps.folder"
     var isFolder: Bool { mimeType == Self.folderMimeType }
+
+    /// Docs, Sheets, Slides and the like: no bytes of their own, so
+    /// they go into a message as a Drive link only (Gmail).
+    var isGoogleType: Bool { mimeType?.hasPrefix("application/vnd.google-apps.") == true }
+
+    var byteCount: Int? { size.flatMap { Int($0) } }
 }
 
-private struct DriveFileList: Decodable {
+struct DriveFileList: Decodable {
     let files: [DriveFile]
 }
 
@@ -91,6 +103,22 @@ enum DriveFolderQuery: Equatable, Sendable {
 
 // MARK: - Client
 
+/// Follows a redirect only to https on the same host: URLSession would
+/// otherwise carry the `Authorization` header to the new host. A refused
+/// redirect returns the 3xx answer, which the client treats as a failure.
+final class DriveRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    static let shared = DriveRedirectGuard()
+
+    static func allows(_ url: URL?, from original: URL?) -> Bool {
+        url?.scheme == "https" && url?.host != nil && url?.host == original?.host && url?.user == nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(Self.allows(request.url, from: task.originalRequest?.url) ? request : nil)
+    }
+}
+
 /// Drive API v3 over the shared ephemeral Google session (no new
 /// dependency). The request builders are static and pure so the hostless
 /// tests check them without a network; `send` adds the token and maps
@@ -106,7 +134,7 @@ struct DriveClient: Sendable {
     static let fileFields = "id,name,mimeType,parents,webViewLink,folderColorRgb"
 
     let tokens: DriveTokenSource
-    var transport: Transport = { try await GoogleHTTP.session.data(for: $0) }
+    var transport: Transport = { try await GoogleHTTP.session.data(for: $0, delegate: DriveRedirectGuard.shared) }
 
     // MARK: Query building
 
@@ -289,7 +317,7 @@ struct DriveClient: Sendable {
 
     // MARK: Sending
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    func send(_ request: URLRequest) async throws -> Data {
         try await sendForResponse(request).0
     }
 
@@ -310,7 +338,7 @@ struct DriveClient: Sendable {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw DriveError.badResponse }
     }
 }
