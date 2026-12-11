@@ -77,7 +77,7 @@ During sign-in Google shows **"Google hasn't verified this app"**. That is
 expected for your own client: click **Advanced**, then **Continue**.
 DreaMail never sees your password.
 
-### Optional: Calendar, Contacts, Chat and OpenPGP
+### Optional: Calendar, Contacts, Chat, Drive and OpenPGP
 
 Each of these is connected per account in **Settings → Accounts**, with its
 own consent. Each needs one more step in the same Google Cloud project:
@@ -89,6 +89,7 @@ enable its API under **APIs & Services → Library**, and add its scopes under
 | Google Calendar | Google Calendar API | `calendar.events`, `calendar.events.freebusy`, `calendar.calendarlist.readonly` |
 | Google Contacts | People API | `contacts`, `contacts.other.readonly` |
 | Google Chat | Google Chat API | `chat.spaces.readonly`, `chat.messages.readonly`, `chat.messages.create`, `chat.messages`, `chat.messages.reactions`, `chat.memberships.readonly`, `chat.users.readstate` |
+| Google Drive | Google Drive API | `drive` |
 | OpenPGP sending | (nothing) | `https://mail.google.com/` |
 
 All scopes except the last start with `https://www.googleapis.com/auth/`.
@@ -97,6 +98,10 @@ All scopes except the last start with `https://www.googleapis.com/auth/`.
   Workspace accounts. Sending messages and marking them read also needs the
   **Google Chat API → Configuration** page filled in (app name, avatar URL,
   description).
+- **Google Drive** (Add to Drive, Organize): DreaMail asks for this
+  permission the first time you use Drive from an account, not in
+  Settings. `drive` is a restricted scope; with your own OAuth client it
+  needs no Google verification.
 - **OpenPGP:** DreaMail asks for this permission only for an account that
   sends signed or encrypted mail (at the first such send, or from
   **Settings → OpenPGP keys**).

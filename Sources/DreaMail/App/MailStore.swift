@@ -5612,6 +5612,14 @@ struct ComposeRequest: Identifiable {
     /// check right after can miss it (`ScheduledSendPolicy.waitsForSentCopy`).
     @ObservationIgnored
     var smtpAttemptAt: [String: Date] = [:]
+    /// Attachments added to Drive in this session, by
+    /// `MailStore.driveKey`: the reading pane's "Added to Drive" state.
+    /// shortcut: in memory, so it is gone after a restart; persist it if users ask.
+    var driveSaved: [String: DriveFile] = [:]
+    /// Attachments being added to Drive right now, by `driveKey`.
+    var driveSaving: Set<String> = []
+    @ObservationIgnored
+    var driveTokenSources: [String: DriveTokenSource] = [:]
 
 
     // MARK: - Calendar invite RSVP
