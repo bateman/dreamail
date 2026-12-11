@@ -112,7 +112,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
+.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -480,6 +480,20 @@ install: gen require-stable-signing
 	rm -rf /Applications/DreaMail.app
 	ditto "$(RELEASE_APP)" /Applications/DreaMail.app
 	@echo "Installed DreaMail.app → /Applications (your daily driver)."
+
+# Benchmarks on the demo mailbox with a Release build (docs/performance.md).
+# Launches the app: run one at a time, with the display awake.
+BENCH_RUNS ?= 5
+bench-build: gen
+	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
+		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet \
+		$(INSTALL_SPEED_FLAGS) $(INSTALL_SIGN_FLAGS) $(BUILD_ID_FLAGS)
+
+bench-startup: bench-build
+	python3 scripts/bench-memory-startup.py startup --runs $(BENCH_RUNS) --app "$(RELEASE_APP)"
+
+bench-memory: bench-build
+	python3 scripts/bench-memory-startup.py memory --runs $(BENCH_RUNS) --app "$(RELEASE_APP)"
 
 signing-doctor:
 	@if [ "$(VALID_SIGNING_IDENTITY)" = "yes" ]; then \
