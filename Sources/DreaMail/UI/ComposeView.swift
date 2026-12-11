@@ -960,8 +960,9 @@ struct ComposeView: View {
             startSignature()
             // A draft or undone send opens with its quote behind "…", as in
             // Gmail: the rendered signature, drawn under the editor, then
-            // sits above the quote instead of under it.
-            if request.restore != nil || editingDraft != nil { collapseQuote() }
+            // sits above the quote instead of under it. Replies and forwards
+            // only: new mail that merely reads like a quote stays as typed.
+            if request.restore != nil || editingDraft != nil, signatureUse == .reply { collapseQuote() }
             // Prefill mutates fields — re-baseline carefully.
             // restore MUST win over editDraft: cancelPendingSend often sets
             // both (editDraft = the autosaved chain). The server draft only
