@@ -442,15 +442,10 @@ struct ComposeView: View {
     /// behind the "…" pill. Inverse of expandQuote; edits the user made to
     /// the quote while it was expanded travel with it.
     private func collapseQuote() {
-        guard quotedTail.isEmpty, let start = quoteStartInBody else { return }
+        guard quotedTail.isEmpty, let (head, tail) = ComposeQuote.collapsed(body_) else { return }
         let bodyBefore = body_
         let initialBefore = initialBody
-        var tail = String(body_[start...])
-        while tail.first == "\n" { tail.removeFirst() }
-        guard !tail.isEmpty else { return }
         quotedTail = tail
-        var head = String(body_[..<start])
-        while head.last == "\n" { head.removeLast() }
         // If the caret was inside the quote, park it at end of authored head.
         let headLen = (head as NSString).length
         setBody(head, caretUTF16: min(bodyCaretUTF16, headLen))
@@ -963,6 +958,10 @@ struct ComposeView: View {
             decryptedQuote = request.encryptedDraft?.decryptedQuote ?? request.restore?.decryptedQuote
             prefill()
             startSignature()
+            // A draft or undone send opens with its quote behind "…", as in
+            // Gmail: the rendered signature, drawn under the editor, then
+            // sits above the quote instead of under it.
+            if request.restore != nil || editingDraft != nil { collapseQuote() }
             // Prefill mutates fields — re-baseline carefully.
             // restore MUST win over editDraft: cancelPendingSend often sets
             // both (editDraft = the autosaved chain). The server draft only
