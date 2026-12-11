@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) var store
 
     enum Pane: String, Identifiable {
-        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates
+        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics
 
         var id: String { rawValue }
 
@@ -26,6 +26,7 @@ struct SettingsView: View {
             case .shortcuts: return "Keyboard shortcuts"
             case .ai: return "AI"
             case .updates: return "Updates"
+            case .diagnostics: return "Diagnostics"
             }
         }
 
@@ -42,6 +43,7 @@ struct SettingsView: View {
             case .shortcuts: return "keyboard"
             case .ai: return "sparkles"
             case .updates: return "arrow.down.circle"
+            case .diagnostics: return "stethoscope"
             }
         }
     }
@@ -75,6 +77,7 @@ struct SettingsView: View {
                         row(.ai)
                     }
                     row(.updates)
+                    row(.diagnostics)
                 }
             }
             .listStyle(.sidebar)
@@ -137,6 +140,7 @@ struct SettingsView: View {
             // A pane remembered from a build with AI features shows General.
             if AIFeatures.isEnabled { AISettings() } else { GeneralSettings() }
         case .updates: UpdatesSettings()
+        case .diagnostics: DiagnosticsSettings()
         }
     }
 }
@@ -366,6 +370,85 @@ struct UpdatesSettings: View {
             }
             .formStyle(.grouped)
         }
+    }
+}
+
+/// Settings → Diagnostics (#403): the redacted report, shown whole before
+/// it leaves the Mac. Nothing is sent by the app: Copy, Save… or Send…
+/// (a new message the user addresses and sends) are the only exits.
+struct DiagnosticsSettings: View {
+    @Environment(MailStore.self) private var store
+    @State private var report = ""
+    @State private var status: String?
+
+    var body: some View {
+        PaneScaffold(title: "Diagnostics",
+                     subtitle: "No addresses, names, subjects or keys. Nothing leaves this Mac unless you copy, save or send it.") {
+            VStack(alignment: .leading, spacing: 10) {
+                ScrollView {
+                    Text(report.isEmpty ? "Building the report…" : report)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("diagnostics.report")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                }
+                .background(Color(nsColor: .textBackgroundColor))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
+                HStack {
+                    Button("Refresh") { Task { await refresh() } }
+                    Spacer()
+                    if let status {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(report, forType: .string)
+                        status = "Copied"
+                    }
+                    .accessibilityIdentifier("diagnostics.copy")
+                    Button("Save…", action: save)
+                        .accessibilityIdentifier("diagnostics.save")
+                    Button("Send…", action: send)
+                        .accessibilityIdentifier("diagnostics.send")
+                        .disabled(store.accounts.isEmpty)
+                }
+                .disabled(report.isEmpty)
+            }
+            .padding(20)
+        }
+        .task { await refresh() }
+    }
+
+    private func refresh() async {
+        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled)
+        status = nil
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "DreaMail diagnostics.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try Data(report.utf8).write(to: url, options: .atomic)
+            status = "Saved"
+        } catch {
+            status = "That file couldn’t be saved. Choose another place or name."
+        }
+    }
+
+    /// A new message with the report as its body and no recipient: the
+    /// user types the address and decides whether to send it.
+    private func send() {
+        store.openCompose(.init(replyTo: nil, prefillSubject: "DreaMail diagnostics report",
+                                prefillBody: report))
+        // The mail window holds the compose card; Settings would cover it.
+        NSApp.keyWindow?.performClose(nil)
     }
 }
 

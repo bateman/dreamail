@@ -282,6 +282,21 @@ enum DiagnosticLog {
         queue.async { maintain(url: fileURL, now: Date()) }
     }
 
+    /// The lines of the rotated and the live file, oldest first, for the
+    /// diagnostics report. On the log's queue so no append is half-read;
+    /// never follows a symlink.
+    static func readLines(url: URL = fileURL) -> [String] {
+        queue.sync {
+            [url.appendingPathExtension("1"), url].flatMap { file -> [String] in
+                let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+                guard fd >= 0 else { return [] }
+                let data = (try? FileHandle(fileDescriptor: fd, closeOnDealloc: true).readToEnd()) ?? Data()
+                return String(decoding: data, as: UTF8.self)
+                    .split(separator: "\n").map(String.init)
+            }
+        }
+    }
+
     static func header(created: Date) -> String {
         headerPrefix + ISO8601DateFormatter().string(from: created)
     }
