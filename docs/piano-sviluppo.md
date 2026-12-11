@@ -503,6 +503,10 @@ Aggiornato il 25 novembre 2026.
 - ☐ **C-325** Etichetta annidata (branch `feat/search-autocomplete`): con un'etichetta "C/Collab", scrivere `collab` o `label:coll` propone `label:c-collab`; un clic cerca quell'etichetta. Un'etichetta con spazi ("My Stuff") si propone come `label:my-stuff`, anche scrivendo `label:"my st`.
 - ☐ **C-326** Chip (branch `feat/search-autocomplete`): scrivi `fattura` e fai clic su "Has attachment": il campo diventa `fattura has:attachment` e la lista mostra i risultati; "Last 7 days" aggiunge `newer_than:7d`, "From me" aggiunge `from:me`.
 - ☐ **C-327** Righe e Invio (branch `feat/search-autocomplete`): le conversazioni proposte mostrano l'oggetto con la parola scritta in grassetto, i partecipanti, la data e la graffetta se hanno allegati; l'ultima riga è "All search results for "…"" con "Press ENTER"; Invio senza frecce cerca il testo scritto, ↓ poi Invio usa la prima proposta.
+- ☐ **C-329** `make bench-startup` (branch `perf/bench-memory-startup`): finisce con le mediane a freddo e a caldo, nell'ordine di 1 s sul demo inbox.
+- ☐ **C-330** `make bench-memory` (branch `perf/bench-memory-startup`): finisce con la mediana del footprint a riposo, nell'ordine di 100 MB.
+- ☐ **C-331** Su una casella grande (branch `perf/memory-pressure-relief`): apri alcune conversazioni lunghe con molte immagini e annota la memoria di DreaMail in Monitoraggio Attività; chiudile e attendi qualche secondo: la memoria scende rispetto al picco invece di restarvi.
+- ☐ **C-332** Durante una sincronizzazione lunga (branch `perf/memory-pressure-relief`): l'app resta fluida, senza scatti ogni pochi secondi.
 
 ## Ondata 3 — parità Gmail
 
@@ -894,3 +898,5 @@ Aggiornato il 1° dicembre 2026.
 | — | `feat/diagnostics-report` | #421 | Unito (livello standard): Impostazioni → Diagnostics mostra un rapporto redatto (versione, macOS, funzioni attive, per account solo l'etichetta hash con stato di sync, ultimo errore per tipo e codice, code in attesa e perché, messaggi mancanti, coda del log diagnostico) con Copy, Save… e Send…; nulla parte da solo (#403). |
 | — | `feat/forward-as-attachment` | #422 | Unito (livello standard): "Forward as attachment" come in Gmail web, nel menu ⋮ e nel menu contestuale di un messaggio, nel menu contestuale di una riga (anche su più righe selezionate) e nel More (⋮) della barra di selezione, ora sempre visibile. Ogni originale va come `message/rfc822` dai byte di `format=raw` (DEC-205). Chiude #402. |
 | — | `feat/bimi-sender-logos` | #423 | Unito (livello standard): loghi dei mittenti (BIMI) come avatar nella conversazione, come Gmail, solo con DMARC superato sotto una policy restrittiva e un record con `a=`; impostazione "Show sender logos" (DEC-207, #405). |
+| — | `perf/bench-memory-startup` | #427 | Unito (livello basso rischio): `make bench-startup` e `make bench-memory` misurano avvio (a freddo e a caldo, fino alla prima riga della posta) e memoria a riposo sul demo inbox; metodo e risultati in `docs/performance.md` (#383). |
+| — | `perf/memory-pressure-relief` | #428 | Unito (livello basso rischio): dopo un picco (un blocco di sincronizzazione, una conversazione chiusa) e 2 s di quiete, la memoria libera torna al sistema con `malloc_zone_pressure_relief`; non nei primi 10 s dall'avvio, non più di una volta ogni 30 s (#404, chiusa senza misura: il demo inbox non ha picchi). |
