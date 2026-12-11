@@ -187,28 +187,38 @@ struct SearchQuery: Equatable {
         }
 
         mutating func parseUnary(field: String?) -> SearchNode? {
-            switch peek {
-            case .minus?:
+            // A loop, not recursion: a pasted "------…" cannot overflow the stack.
+            var negate = false
+            var exact = false
+            while let t = peek, t == .minus || t == .plus {
+                if t == .minus { negate.toggle() } else { exact = true }
                 pos += 1
-                return parseUnary(field: field).map { .not($0) }
-            case .plus?:
-                pos += 1
-                // `+word`: that exact word, no prefix match.
-                if case .word(let w)? = peek {
-                    pos += 1
-                    return field == nil ? .term(.phrase(w)) : term(field! + ":" + w)
-                }
-                return parseUnary(field: field)
-            default:
-                return parsePrimary(field: field)
             }
+            var node: SearchNode?
+            if exact, case .word(let w)? = peek {
+                // `+word`: that exact word, no prefix match.
+                pos += 1
+                node = field == nil ? .term(.phrase(w)) : term(field! + ":" + w)
+            } else {
+                node = parsePrimary(field: field)
+            }
+            return negate ? node.map { .not($0) } : node
         }
+
+        /// Groups nest at most this deep; deeper "(" and "{" are ignored, so
+        /// a pasted "((((…" can neither overflow the stack nor pass SQLite's
+        /// expression depth limit.
+        static let maxDepth = 32
+        var depth = 0
 
         mutating func parsePrimary(field: String?) -> SearchNode? {
             guard let t = peek, t != .close, t != .closeBrace else { return nil }
             pos += 1
             switch t {
             case .open, .openBrace:
+                guard depth < Self.maxDepth else { return nil }
+                depth += 1
+                defer { depth -= 1 }
                 let items = parseAnd(field: field)
                 let closer: Token = t == .open ? .close : .closeBrace
                 if peek == closer { pos += 1 }

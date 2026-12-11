@@ -229,6 +229,12 @@ final class SearchQueryTests: XCTestCase {
                     "-(", "from:(", "subject:()", "\"", "\"\"", "(((((((((("] {
             _ = SearchQuery.parse(raw)
         }
+        // Pasted deep nesting: bounded, no stack overflow.
+        let deep = String(repeating: "(", count: 20_000) + "a" + String(repeating: ")", count: 20_000)
+        XCTAssertEqual(root(deep), t(.text("a")))
+        XCTAssertEqual(root(String(repeating: "-", count: 20_001) + "a"), .not(t(.text("a"))))
+        XCTAssertEqual(root("--a"), t(.text("a")))
+        _ = root(String(repeating: "{", count: 20_000))
         XCTAssertEqual(root("(a b"), t(.text("a b")))
         XCTAssertEqual(root("a) b"), t(.text("a b")))
     }

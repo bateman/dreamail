@@ -231,6 +231,8 @@ final class SearchThreadQueryTests: XCTestCase {
             try seed(db, "bcc", messages: [Msg(bcc: "dan@corp.com")])
             try seed(db, "mine", messages: [Msg(from: "Me <A@X.com>", to: "eve@corp.com")])
             try seed(db, "tome", messages: [Msg(to: "Me <a@x.com>")])
+            // "ca@x.com" holds "a@x.com" but is someone else.
+            try seed(db, "other", messages: [Msg(from: "Ca <ca@x.com>", to: "ca@x.com, b@y.com")])
         }
         try q.read { db in
             XCTAssertEqual(try ids(db, "cc:dan"), ["a:cc"])

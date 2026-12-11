@@ -96,7 +96,7 @@ enum SearchThreadQuery {
             if value.lowercased() == "me" {
                 // Sent from this account, or from one of its send-as aliases.
                 return (messageExists("""
-                    (instr(lower(message.fromHeader), lower(message.accountId)) > 0
+                    (\(mineSQL("message.fromHeader"))
                      OR (' ' || message.labelIds || ' ') LIKE '% SENT %')
                     """), [])
             }
@@ -177,13 +177,21 @@ enum SearchThreadQuery {
     private static func recipients(_ columns: [String],
                                    _ value: String) -> (String, StatementArguments) {
         if value.lowercased() == "me" {
-            let mine = columns.map { "instr(lower(message.\($0)), lower(message.accountId)) > 0" }
+            let mine = columns.map { mineSQL("message.\($0)") }
             return (messageExists("(\(mine.joined(separator: " OR ")))"), [])
         }
         let like = columns.map { "dm_fold(message.\($0)) LIKE ? ESCAPE '\\'" }
         let p = foldedPattern(value)
         return (messageExists("(\(like.joined(separator: " OR ")))"),
                 StatementArguments(Array(repeating: p, count: columns.count)))
+    }
+
+    /// `header` (a fixed column) names the message's own account as a whole
+    /// address: `cal@x.com` is not `al@x.com`. Separators become spaces.
+    private static func mineSQL(_ header: String) -> String {
+        var h = "lower(\(header))"
+        for sep in ["<", ">", ",", ";", "\""] { h = "replace(\(h), '\(sep)', ' ')" }
+        return "instr(' ' || \(h) || ' ', ' ' || lower(message.accountId) || ' ') > 0"
     }
 
     private static func placeholders(_ count: Int) -> String {
