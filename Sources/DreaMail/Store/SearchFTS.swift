@@ -26,14 +26,29 @@ enum SearchFTS {
         """
 
     /// Restrict `query` to threads with a message matching `text`.
+    static func filter(_ query: QueryInterfaceRequest<MailThread>,
+                       db: Database,
+                       text: String) throws -> QueryInterfaceRequest<MailThread> {
+        let (sql, arguments) = try condition(db: db, text: text)
+        return query.filter(sql: sql, arguments: arguments)
+    }
+
+    /// SQL condition: threads with a message holding the exact `phrase`
+    /// (Gmail's `"…"` and `+word`): no prefix, no fuzzy expansion. No token
+    /// in it binds NULL, which matches nothing.
+    static func phraseCondition(_ phrase: String) -> (String, StatementArguments) {
+        ("thread.id IN (\(matchingThreadIdsSQL))", [FTS5Pattern(matchingPhrase: phrase)])
+    }
+
+    /// SQL condition: threads with a message matching `text`.
     ///
     /// Strict prefix FTS first; fuzzy only when that matches nothing, so typo
     /// expansion never dilutes exact/prefix hits. When neither applies, the
     /// strict pattern stays bound and the filter matches nothing — the same
-    /// empty result the old empty id list produced.
-    static func filter(_ query: QueryInterfaceRequest<MailThread>,
-                       db: Database,
-                       text: String) throws -> QueryInterfaceRequest<MailThread> {
+    /// empty result the old empty id list produced. The index folds case and
+    /// accents (unicode61 keeps `remove_diacritics` on by default), so
+    /// `caffe` finds `caffè`, as in Gmail.
+    static func condition(db: Database, text: String) throws -> (String, StatementArguments) {
         let strict = FTS5Pattern(matchingAllPrefixesIn: text)
         var pattern: FTS5Pattern? = strict
         // EXISTS stops at the first hit — the cheap way to ask "empty?".
@@ -44,7 +59,6 @@ enum SearchFTS {
            let fuzzy = try FuzzySearch.expandedPattern(db: db, text: text) {
             pattern = fuzzy
         }
-        return query.filter(sql: "thread.id IN (\(matchingThreadIdsSQL))",
-                            arguments: [pattern])
+        return ("thread.id IN (\(matchingThreadIdsSQL))", [pattern])
     }
 }

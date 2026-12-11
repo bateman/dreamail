@@ -635,7 +635,7 @@ final class MoveToInboxTests: XCTestCase {
                       "first.last+tag@mail.example.com",
                       "jörg@example.de", "jo\u{0308}rg@example.de", "zoë@bücher.example"] {
             XCTAssertEqual(SenderSearch.strictAddress(plain), plain)
-            XCTAssertEqual(SearchQuery.parse(SenderSearch.query(plain)).from, plain)
+            XCTAssertEqual(SearchQuery.parse(SenderSearch.query(plain)).root, .term(.from(plain)))
         }
         // The quoted query stays one token for the search parser.
         XCTAssertEqual(SearchQuery.tokenize(SenderSearch.query("alex@example.com")).count, 1)
