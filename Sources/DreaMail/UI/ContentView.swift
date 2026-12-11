@@ -2595,7 +2595,10 @@ private struct SearchPanelContentHeightKey: PreferenceKey {
 
 /// Command-K-style search results panel. Floats under the field in the list
 /// column's top bar (see `ListSearchToolbar`), over the message list. Shows recent searches when the query is
-/// empty; otherwise a "View all results" row plus Contacts and Threads.
+/// empty; otherwise, as Gmail web: the chips (Has attachment, Last 7 days,
+/// From me), the operator and label completions (`SearchCompletion`),
+/// Contacts, Threads, and last "All search results for …". That last row
+/// is highlight 0, so Enter searches what was typed until ↓ picks a row.
 /// ↑/↓/Enter come in from the global key monitor via searchHighlight /
 /// searchActivateToken, so the flow is fully keyboard-driven after `/`.
 struct SearchResultsPanel: View {
@@ -2615,6 +2618,7 @@ struct SearchResultsPanel: View {
     /// Everything the highlight can land on, in display order.
     private enum Row {
         case viewAll
+        case suggestion(SearchCompletion.Suggestion)
         case contact(MailStore.Contact)
         case thread(MailThread)
         case recent(String)
@@ -2643,15 +2647,16 @@ struct SearchResultsPanel: View {
     private var rows: [Row] {
         let base = trimmedSearch.isEmpty
             ? visibleRecentSearches.map { Row.recent($0) }
-            : [Row.viewAll]
+            : [Row.viewAll] + store.searchCompletion.suggestions.map { Row.suggestion($0) }
         return base
             + shownContacts.map { .contact($0) }
             + threadPreview.map { .thread($0) }
     }
 
-    /// Index where the Contacts section starts (recents or view-all precede it).
+    /// Index where the Contacts section starts (recents, or view-all and
+    /// the completions, precede it).
     private var contactsStart: Int {
-        trimmedSearch.isEmpty ? visibleRecentSearches.count : 1
+        trimmedSearch.isEmpty ? visibleRecentSearches.count : 1 + store.searchCompletion.suggestions.count
     }
 
     /// The store's raw highlight, clamped to what's actually on screen.
@@ -2665,7 +2670,10 @@ struct SearchResultsPanel: View {
                         if trimmedSearch.isEmpty {
                             recentsSection
                         } else {
-                            viewAllResultsRow(index: 0).id(0)
+                            chipsRow
+                            ForEach(Array(store.searchCompletion.suggestions.enumerated()), id: \.element.text) { i, suggestion in
+                                suggestionRow(suggestion, index: 1 + i).id(1 + i)
+                            }
                         }
                         if !shownContacts.isEmpty {
                             sectionHeader("Contacts")
@@ -2684,6 +2692,10 @@ struct SearchResultsPanel: View {
                             Text("No contacts or threads match")
                                 .font(.system(size: 11.5)).foregroundStyle(.secondary)
                                 .padding(.horizontal, 12).padding(.vertical, 10)
+                        }
+                        if !trimmedSearch.isEmpty {
+                            Divider().padding(.vertical, 3)
+                            viewAllResultsRow(index: 0).id(0)
                         }
                     }
                     .padding(.vertical, 5)
@@ -2712,7 +2724,10 @@ struct SearchResultsPanel: View {
             store.searchHighlight = 0
             refreshThreadPreview()
         }
-        .onDisappear { previewTask?.cancel() }
+        .onDisappear {
+            previewTask?.cancel()
+            store.searchCompletion = SearchCompletion.Result()
+        }
         .onChange(of: store.searchText) {
             store.searchHighlight = 0
             refreshThreadPreview()
@@ -2736,6 +2751,8 @@ struct SearchResultsPanel: View {
         switch row {
         case .viewAll:
             runFullSearch(store.searchText)
+        case .suggestion(let suggestion):
+            applySuggestion(suggestion)
         case .contact(let contact):
             runFullSearch("from:\(contact.email)")
         case .thread(let thread):
@@ -2760,15 +2777,81 @@ struct SearchResultsPanel: View {
             .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 3)
     }
 
+    /// Gmail's chips: each adds its term to the query and searches.
+    private var chipsRow: some View {
+        HStack(spacing: 6) {
+            ForEach(SearchCompletion.chips, id: \.term) { chip in
+                Button { runFullSearch(SearchCompletion.adding(chip.term, to: store.searchText)) } label: {
+                    Text(chip.label)
+                        .font(.system(size: 12))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.45)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Search \(chip.term)")
+                .accessibilityIdentifier("searchChip.\(chip.term)")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12).padding(.top, 5).padding(.bottom, 5)
+    }
+
+    /// An operator or label completion: the typed part bold, the rest normal.
+    private func suggestionRow(_ suggestion: SearchCompletion.Suggestion, index: Int) -> some View {
+        var text = AttributedString(suggestion.text)
+        if let r = SearchCompletion.boldRange(of: store.searchCompletion.typed, in: suggestion.text),
+           let lower = AttributedString.Index(r.lowerBound, within: text),
+           let upper = AttributedString.Index(r.upperBound, within: text) {
+            text[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
+        }
+        let icon: String
+        switch suggestion.kind {
+        case .label: icon = "tag"
+        case .contact: icon = "person"
+        case .op: icon = "magnifyingglass"
+        }
+        return Button { applySuggestion(suggestion) } label: {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 20)
+                Text(text).font(.system(size: 13)).lineLimit(1)
+                if !suggestion.detail.isEmpty {
+                    Text(suggestion.detail)
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(rowBackground(index))
+        .onHover { if $0 { store.searchHighlight = index } }
+        .accessibilityIdentifier("searchSuggestion.operator.\(suggestion.text)")
+    }
+
+    /// A bare operator (`from:`) goes into the field to be finished; a whole
+    /// term (`label:unread`) is searched, as Gmail.
+    private func applySuggestion(_ suggestion: SearchCompletion.Suggestion) {
+        let text = store.searchText
+        let applied = SearchCompletion.accept(suggestion, in: text, caret: text.utf16.count).text
+        if suggestion.text.hasSuffix(":") {
+            store.searchText = applied
+            // A click can take the field's focus; Enter leaves it there.
+            if !(NSApp.keyWindow?.firstResponder is NSTextView) { store.searchFocusToken += 1 }
+        } else {
+            runFullSearch(applied)
+        }
+    }
+
     private func viewAllResultsRow(index: Int) -> some View {
         Button { runFullSearch(store.searchText) } label: {
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").font(.system(size: 13)).frame(width: 20)
-                Text("View all results")
-                Text("\u{201C}\(trimmedSearch)\u{201D}")
-                    .foregroundStyle(.secondary).lineLimit(1)
+                Text("All search results for \u{201C}\(trimmedSearch)\u{201D}").lineLimit(1)
                 Spacer(minLength: 4)
-                Image(systemName: "return").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Press ENTER").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             .font(.system(size: 13.5))
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -2810,13 +2893,20 @@ struct SearchResultsPanel: View {
                 Image(systemName: "envelope")
                     .font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
+                    Text(typedWordsBold(thread.subject.isEmpty ? "(no subject)" : thread.subject))
                         .font(.system(size: 13, weight: thread.isUnread ? .semibold : .regular))
                         .lineLimit(1)
                     Text(thread.participants.isEmpty ? thread.snippet : thread.participants)
                         .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if thread.hasAttachment {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .accessibilityLabel("Has attachment")
+                }
+                Text(thread.lastDate, format: thread.lastDate.threadListFormat)
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .contentShape(Rectangle())
@@ -2824,6 +2914,20 @@ struct SearchResultsPanel: View {
         .buttonStyle(.plain)
         .background(rowBackground(index))
         .onHover { if $0 { store.searchHighlight = index } }
+    }
+
+    /// The subject with each typed word bold (Gmail's match highlight);
+    /// operators are not words of the subject.
+    private func typedWordsBold(_ subject: String) -> AttributedString {
+        var text = AttributedString(subject)
+        for word in trimmedSearch.split(separator: " ") where !word.contains(":") {
+            var from = text.startIndex
+            while let r = text[from...].range(of: word, options: .caseInsensitive) {
+                text[r].inlinePresentationIntent = .stronglyEmphasized
+                from = r.upperBound
+            }
+        }
+        return text
     }
 
     private func avatar(for label: String) -> some View {
@@ -2903,6 +3007,8 @@ struct SearchResultsPanel: View {
     private func refreshThreadPreview() {
         previewTask?.cancel()
         let q = trimmedSearch
+        // Completions: in-memory, once per keystroke (not in `body`).
+        store.searchCompletion = store.completeSearch(store.searchText, caret: store.searchText.utf16.count)
         // Empty query: latest threads from the current list, so `/` opens a
         // full panel right away — instant, straight from memory.
         if q.isEmpty {

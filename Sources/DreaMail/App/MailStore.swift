@@ -249,6 +249,10 @@ final class MailStore {
     /// Bumped by Enter while the dropdown is open; the panel runs the
     /// highlighted row.
     var searchActivateToken = 0
+    /// The field's completion for the text being typed: the panel's
+    /// operator rows and the grey rest after the caret. Set by the panel
+    /// on each keystroke, cleared when it closes.
+    var searchCompletion = SearchCompletion.Result()
 
     /// Commit a query: filter the thread list by it and remember it.
     func commitSearch(_ query: String) {
@@ -3082,6 +3086,18 @@ struct ComposeRequest: Identifiable {
                 other: people.other, matching: q, excluding: ownEmailAddresses,
                 accountId: accountId, limit: 6)
         }
+    }
+
+    /// `SearchCompletion` over the labels, contacts and recent searches
+    /// already in memory, scoped like `contactSuggestions`.
+    func completeSearch(_ text: String, caret: Int) -> SearchCompletion.Result {
+        let account = activeAccountId
+        let rows = account.map { labelsByAccount[$0] ?? [] } ?? labelsByAccount.values.flatMap { $0 }
+        return SearchCompletion.suggestions(
+            query: text, caret: caret,
+            labels: rows.filter { $0.type == "user" }.map(\.name),
+            contacts: account.map { contactsByAccount[$0] ?? [] } ?? contacts,
+            recent: recentSearches)
     }
 
     /// A few matching threads for the live search dropdown — FTS over cached
