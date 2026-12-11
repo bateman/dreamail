@@ -225,7 +225,7 @@ private struct ToolbarSearchField: View {
     /// scrolls); measure the field editor if that matters.
     private var inlineCompletion: some View {
         HStack(spacing: 5) {
-            (Text(text).foregroundColor(.clear) + Text(inline).foregroundColor(.secondary))
+            Text("\(Text(text).foregroundColor(.clear))\(Text(inline).foregroundColor(.secondary))")
                 .font(Font(NSFont.preferredFont(forTextStyle: .body)))
                 .lineLimit(1)
             Text("tab")
