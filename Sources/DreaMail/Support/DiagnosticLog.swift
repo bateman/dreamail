@@ -78,6 +78,13 @@ enum DiagnosticLog {
                       code: code, body: body, note: note))
     }
 
+    /// A Gmail response or message refused by `GmailLimits` (skipped, not
+    /// decoded): which limit, never its content.
+    static func gmailLimit(account: String, method: String, path: String, limit: GmailLimits.Kind) {
+        record("GMAIL-LIMIT account=\(accountTag(account)) \(method) \(parameterize(path)) "
+            + "limit=\(limit.rawValue)")
+    }
+
     /// A sync pass that ended in an error the user may see as a banner.
     static func syncFailure(account: String, error: Error) {
         record("SYNC-FAIL account=\(accountTag(account)) \(describe(error))")
@@ -129,6 +136,7 @@ enum DiagnosticLog {
             case .keychainUnavailable(_, let status): return "error=keychainUnavailable status=\(status)"
             case .partialFetch(let n): return "error=partialFetch failed=\(n)"
             case .repeatedPageToken: return "error=repeatedPageToken"
+            case .overLimit(let kind): return "error=overLimit limit=\(kind.rawValue)"
             }
         }
         if let d = error as? DecodingError { return describe(decoding: d) }

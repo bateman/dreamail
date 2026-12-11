@@ -503,4 +503,78 @@ final class RichSignatureComposeTests: XCTestCase {
             XCTAssertEqual(ComposeSignatureStyle(storageValue: local.signatureStyle), .plain)
         }
     }
+
+    // MARK: - A reopened reply: the quote behind "…", the signature above it
+
+    /// A reply DreaMail sent earlier to Bob: the user's text, the signature,
+    /// then Bob's message quoted (a nested quote for the next reply).
+    private func ownReplyWithNestedQuote(signature: SignatureRecord) -> Message {
+        let bob = Message(id: "\(a):m0", accountId: a, gmailId: "m0", threadId: "\(a):t1",
+                          fromHeader: "Bob <bob@example.com>", toHeader: a, ccHeader: "",
+                          subject: "Plan", date: Date(timeIntervalSince1970: 1_799_000_000),
+                          snippet: "", bodyText: "Shall we meet?", bodyHTML: nil,
+                          messageIdHeader: "<m0@example.com>", referencesHeader: "",
+                          labelIds: "INBOX", isUnread: false, hasAttachment: false)
+        let head = "Sounds good\n\n-- \n" + ComposeSignature.normalizedBody(signature.body)
+        var own = earlierMessage(signature: signature)
+        own.bodyText = head + "\n\n" + ReplyComposer.plainQuote(of: bob)
+        // Quoted from its text part, so the nested lines are known exactly.
+        own.bodyHTML = nil
+        return own
+    }
+
+    /// The owner's report (v0.9.2): a reply to his own reply, opened again
+    /// (draft or undone send), showed the quote in the editor and the
+    /// rendered signature under it. Opened again, the quote now collapses
+    /// back to the reply's own tail, byte for byte, so the signature sits
+    /// above the quote on screen and in both sent parts.
+    func testAReopenedReplyToAnOwnNestedReplyCollapsesTheQuoteUnderTheSignature() throws {
+        let rich = try gmailCopy()
+        let id = try XCTUnwrap(rich.id)
+        let own = ownReplyWithNestedQuote(signature: rich)
+        let tail = ReplyComposer.plainQuote(of: own)
+        XCTAssertTrue(tail.contains("\n> -- \n"), "the quote carries the earlier signature")
+        XCTAssertTrue(tail.contains("\n> On "), "and a nested attribution")
+        // Saved as compose saves it: nothing typed, the rendered signature, the quote.
+        let saved = ComposeSignature.assembled(body: "" + "\n\n" + tail, signature: rich)
+        // Opened again as `ComposeView` does: the text block leaves the head.
+        let quote = try XCTUnwrap(ComposeQuote.quoteStart(in: saved))
+        let restored = ComposeSignatureState.restored(head: String(saved[..<quote]), among: [rich],
+                                                      accountId: a, style: .rich(id))
+        XCTAssertEqual(restored.state.richSignatureId, id)
+        let editor = restored.head + String(saved[quote...])
+        // Collapsed: the editor keeps no quote, the tail is the reply's own.
+        let parts = try XCTUnwrap(ComposeQuote.collapsed(editor))
+        XCTAssertEqual(parts.head, "")
+        XCTAssertEqual(parts.tail, tail)
+        XCTAssertEqual(parts.head + "\n\n" + parts.tail, editor, "joined again: byte for byte")
+        // Sent: the signature before the quote in text/plain and in the HTML.
+        let body = ComposeSignature.assembled(body: parts.head + "\n\n" + parts.tail, signature: rich)
+        XCTAssertEqual(body, saved)
+        let signatureText = try XCTUnwrap(body.range(of: ComposeSignature.normalizedBody(rich.body)))
+        let attribution = try XCTUnwrap(body.range(of: ReplyComposer.attribution(for: own)))
+        XCTAssertLessThan(signatureText.lowerBound, attribution.lowerBound)
+        let html = OutgoingHTML.build(body: body, forwardOf: nil, replyTo: own, draft: nil,
+                                      threadMessages: [], signatures: [rich], style: .rich(id))
+        try assertOnce(html: html, text: body, signature: rich)
+        XCTAssertNotNil(ReplyComposer.matchHTMLUpgrade(body: body, original: own))
+    }
+
+    /// The same split for a forward and for typed text: the saved body comes
+    /// back byte for byte; no quote, or nothing after it, splits nothing.
+    func testCollapsingKeepsTheBodyByteForByte() throws {
+        let rich = try gmailCopy()
+        let block = ForwardComposer.forwardBlock(parts: [ForwardComposer.Part(message: earlierMessage(signature: rich))])
+        let forward = try XCTUnwrap(ComposeQuote.collapsed("FYI\n\n" + block))
+        XCTAssertEqual(forward.head, "FYI")
+        XCTAssertEqual(forward.tail, block)
+        let reply = "Thanks\n\n-- \nAnn\n\n" + ReplyComposer.plainQuote(of: earlierMessage(signature: rich))
+        let split = try XCTUnwrap(ComposeQuote.collapsed(reply))
+        XCTAssertEqual(split.head, "Thanks\n\n-- \nAnn")
+        XCTAssertEqual(split.head + "\n\n" + split.tail, reply)
+        // One newline before the quote: joined again with the usual two.
+        XCTAssertEqual(ComposeQuote.collapsed("Hi\nOn Mon, Bob <b@example.com> wrote:\n> x")?.tail,
+                       "On Mon, Bob <b@example.com> wrote:\n> x")
+        XCTAssertNil(ComposeQuote.collapsed("Hi\n\n-- \nAnn"))
+    }
 }

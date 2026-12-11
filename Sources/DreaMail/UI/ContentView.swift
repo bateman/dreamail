@@ -603,8 +603,7 @@ struct ContentView: View {
                     Text(notice)
                         .font(.system(size: 14, weight: .medium))
                         .padding(.horizontal, 22).padding(.vertical, 13)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(radius: 10)
+                        .toastStyle(Capsule())
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
@@ -624,14 +623,14 @@ struct ContentView: View {
                                     .opacity(0.75)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.toastAction)
                         .help("Undo (\(store.keyBindings.displayKey(for: .undo)) or ⌘Z)")
                         .accessibilityIdentifier("undoToast.undo")
                     }
                     .padding(.horizontal, 22).padding(.vertical, 13)
-                    .background(.regularMaterial, in: Capsule())
-                    .shadow(radius: 10)
+                    .toastStyle(Capsule())
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -752,15 +751,12 @@ struct ContentView: View {
                             .pmHitTarget(extra: 8)
                     }
                     .buttonStyle(PressScaleButtonStyle())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.7))
                     .help("Dismiss")
                     .accessibilityLabel("Dismiss")
                 }
                 .padding(.horizontal, 18).padding(.vertical, 12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.md + 2))
-                .overlay(RoundedRectangle(cornerRadius: PMRadius.md + 2).strokeBorder(.orange.opacity(0.4)))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                .toastStyle(RoundedRectangle(cornerRadius: PMRadius.md + 2))
                 .padding(.bottom, 76)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -786,8 +782,7 @@ struct ContentView: View {
                         .frame(maxWidth: 520, alignment: .leading)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: PMRadius.md))
-                .overlay(RoundedRectangle(cornerRadius: PMRadius.md).strokeBorder(.orange.opacity(0.4)))
+                .toastStyle(RoundedRectangle(cornerRadius: PMRadius.md))
                 .padding(.top, 8)
                 .accessibilityElement(children: .combine)
             }

@@ -168,6 +168,8 @@ enum GmailError: LocalizedError {
     case partialFetch(failedCount: Int)
     /// A listing sent a page token it had already sent: paging would loop.
     case repeatedPageToken
+    /// A response or message past a `GmailLimits` ceiling: skipped, not decoded.
+    case overLimit(GmailLimits.Kind)
 
     var errorDescription: String? {
         switch self {
@@ -180,6 +182,8 @@ enum GmailError: LocalizedError {
             return "Sync incomplete (\(n) messages still pending); will retry next pass."
         case .repeatedPageToken:
             return "Gmail sent the same page twice; the listing stopped and will be retried."
+        case .overLimit:
+            return "This message is too large for DreaMail to read. Open it in Gmail."
         }
     }
 
@@ -266,7 +270,7 @@ enum MessageFetchFailureKind: Equatable {
                 if (500...599).contains(code) { return .retryable }
                 return .fatal
             case .historyExpired, .noRefreshToken, .keychainUnavailable, .partialFetch,
-                 .repeatedPageToken:
+                 .repeatedPageToken, .overLimit:
                 return .fatal
             }
         }
@@ -280,6 +284,7 @@ enum MessageFetchFailureKind: Equatable {
     /// (auth, scope, disabled API), keychain and cancellation failures hit
     /// every id alike; skipping them would advance history past real mail.
     static func isPerMessagePermanent(_ error: Error) -> Bool {
+        if case GmailError.overLimit = error { return true }
         guard case GmailError.http(let code, _) = error else { return false }
         return (400..<500).contains(code) && ![401, 403, 404, 408, 429].contains(code)
     }
@@ -485,6 +490,9 @@ actor GmailClient {
                 }
                 if code == 404, path.hasPrefix("/history") { throw GmailError.historyExpired }
                 throw GmailError.http(code, body)
+            }
+            guard GmailLimits.responseFits(bytes: data.count) else {
+                throw overLimit(.responseBytes, method: method, path: path)
             }
             return data
         }
@@ -707,17 +715,42 @@ actor GmailClient {
 
     /// One whole conversation, bodies included (`format=full`).
     /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
+    /// A message over `GmailLimits` is left out (and logged); the rest of
+    /// the conversation is kept.
     func getThread(id: String) async throws -> GThread {
         let data = try await requestData(
             "GET", "/threads/\(Self.pathSegment(id))", query: [.init(name: "format", value: "full")])
-        return try await Task.detached(priority: .userInitiated) {
+        let thread = try await Task.detached(priority: .userInitiated) {
             try JSONDecoder().decode(GThread.self, from: data)
         }.value
+        let kept = thread.messages?.filter { message in
+            guard let kind = GmailLimits.violation(in: message) else { return true }
+            _ = overLimit(kind, method: "GET", path: "/threads/\(Self.pathSegment(id))")
+            return false
+        }
+        return GThread(id: thread.id, messages: kept)
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: format)])
-        return try await Self.decodeMessageOffActor(data)
+        let path = "/messages/\(Self.pathSegment(id))"
+        let data = try await requestData("GET", path, query: [.init(name: "format", value: format)])
+        return try await decodeMessage(data, path: path)
+    }
+
+    /// Decoded off the actor, then held to `GmailLimits`: a message over one
+    /// throws `overLimit`, which the multi-get skips like a permanent 4xx.
+    private func decodeMessage(_ data: Data, path: String) async throws -> GMessage {
+        let message = try await Self.decodeMessageOffActor(data)
+        if let kind = GmailLimits.violation(in: message) {
+            throw overLimit(kind, method: "GET", path: path)
+        }
+        return message
+    }
+
+    /// Logs the refusal (redacted) and returns the error to throw.
+    private func overLimit(_ kind: GmailLimits.Kind, method: String, path: String) -> GmailError {
+        DiagnosticLog.gmailLimit(account: accountEmail, method: method, path: path, limit: kind)
+        return .overLimit(kind)
     }
 
     /// The message exactly as sent (`format=raw`), for the OpenPGP check of
@@ -739,9 +772,10 @@ actor GmailClient {
     /// Single attempt for `fetchOneClassified`, which runs its own retry loop.
     /// Retrying here too would multiply attempts (3 x 3) under a quota penalty.
     private func getMessageOnce(id: String, format: String) async throws -> GMessage {
-        let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: format)],
+        let path = "/messages/\(Self.pathSegment(id))"
+        let data = try await requestData("GET", path, query: [.init(name: "format", value: format)],
                                          retryRateLimit: false)
-        return try await Self.decodeMessageOffActor(data)
+        return try await decodeMessage(data, path: path)
     }
 
     /// Kill-switch for HTTP batch get. Env `DREAMAIL_GMAIL_BATCH=0` or
@@ -1006,11 +1040,14 @@ actor GmailClient {
                 for result in results {
                     guard !result.id.isEmpty else { continue }
                     if let message = result.message, result.isSuccess {
-                        report.messages.append(message)
+                        if GmailLimits.violation(in: message) == nil {
+                            report.messages.append(message)
+                        }
                         continue
                     }
                     // 2xx with an undecodable body, or no status line at all:
-                    // leave the id unhandled so the caller retries it singly.
+                    // leave the id unhandled so the caller retries it singly
+                    // (as one over `GmailLimits` above: the single get skips it).
                     if result.statusCode == 0 || (200..<300).contains(result.statusCode) {
                         continue
                     }
@@ -1121,6 +1158,11 @@ actor GmailClient {
                 DiagnosticLog.gmailHTTP(account: accountEmail, method: "POST", path: "/batch",
                                         code: code, body: body, note: .batchRequest(ids: ids.count))
                 throw GmailError.http(code, body)
+            }
+            // Over the limit: the caller falls back to single gets, which
+            // skip only the message that is too large.
+            guard GmailLimits.responseFits(bytes: data.count) else {
+                throw overLimit(.responseBytes, method: "POST", path: "/batch")
             }
             let contentType = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? ""
             // Off the actor: splitting and JSON-decoding up to 25 full

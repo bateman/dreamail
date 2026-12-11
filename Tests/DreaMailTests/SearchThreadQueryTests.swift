@@ -122,6 +122,11 @@ final class SearchThreadQueryTests: XCTestCase {
             XCTAssertEqual(try ids(db, "invoice in:anywhere").sorted(),
                            ["a:t1", "a:t2", "a:t3"])
             XCTAssertEqual(try ids(db, "zzqqxx"), [])
+            // No token at all: nothing matches, and no `MATCH NULL` error.
+            XCTAssertEqual(try ids(db, "="), [])
+            XCTAssertEqual(try ids(db, "\"--\""), [])
+            XCTAssertEqual(try ids(db, "+;"), [])
+            XCTAssertEqual(try ids(db, "invoice OR ="), ["a:t1"])
         }
     }
 
@@ -307,7 +312,7 @@ final class SearchThreadQueryTests: XCTestCase {
     func testSQLInjectionAttemptsAreInert() throws {
         let q = try makeDB()
         try q.write { db in
-            try seed(db, "t1", subject: "Hello")
+            _ = try seed(db, "t1", subject: "Hello")
         }
         // Operator values: bound as LIKE / IN arguments, so they find nothing.
         let operatorAttacks = [

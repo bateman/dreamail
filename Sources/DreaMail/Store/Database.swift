@@ -171,6 +171,7 @@ struct Message: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     var listUnsubscribe: String? = nil
     /// RFC 8058 `List-Unsubscribe-Post` (v37). Same nil/empty rule as
     /// `listUnsubscribe`. `"List-Unsubscribe=One-Click"` enables HTTPS POST.
+    /// Stored only when a passing DKIM signature covers it (v103, DEC-199).
     var listUnsubscribePost: String? = nil
     /// Raw `Reply-To` (v43). Same nil/empty rule as `listUnsubscribe`.
     /// Reply and Reply All target it instead of `fromHeader` when it has an
@@ -3316,6 +3317,12 @@ final class AppDatabase: @unchecked Sendable {
         // the personal level (DEC-196); filled at the next send-as fetch.
         m.registerMigration("v102") { db in
             try OwnAddresses.createTable(db)
+        }
+        // v103: one-click unsubscribe only for a DKIM-signed header (DEC-199).
+        // Rows stored before had no such check: they fall back to the mailto
+        // or the browser link.
+        m.registerMigration("v103") { db in
+            try db.execute(sql: "UPDATE message SET listUnsubscribePost = '' WHERE listUnsubscribePost <> ''")
         }
         return m
     }
