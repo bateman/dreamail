@@ -5402,7 +5402,7 @@ struct ComposeRequest: Identifiable {
             // Leaving the conversation; a new selection clears it too (in
             // `selectedThreadId`), not a lagging open, which would drop a
             // "Mark as unread" made on the selection before it opened.
-            if id == nil { markedUnreadSinceOpen = [] }
+            if id == nil { markedUnreadSinceOpen = []; MemoryRelief.shared.notePeak() }
             noteCachedImagesShown(threadId: id)
             scheduleNeighborPrefetch(openedId: id)
         }

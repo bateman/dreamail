@@ -2130,6 +2130,7 @@ actor SyncEngine {
                 }
             }
         }
+        MemoryRelief.shared.notePeak()
         // Derived here: recorded like `deriveThreads(for:)` records.
         if derivingThreads { touchedThreadIds.formUnion(keys) }
         touchedKeys.formUnion(keys)
