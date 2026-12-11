@@ -8,10 +8,18 @@ import SwiftUI
 struct AccountIdentitySettings: View {
     @Environment(MailStore.self) private var store
     let account: Account
-    @State private var label = ""
-    @State private var senderName = ""
+    @State private var label: String
+    @State private var senderName: String
     @FocusState private var focus: Field?
     private enum Field { case label, sender }
+
+    /// The fields start with the account's values: an `onAppear` load could
+    /// run after the first keystrokes and put the old label back.
+    init(account: Account) {
+        self.account = account
+        _label = State(initialValue: account.displayName)
+        _senderName = State(initialValue: account.senderName)
+    }
 
     var body: some View {
         TextField("Label (only you see this)", text: $label, prompt: Text("e.g. Personal"))
@@ -21,7 +29,6 @@ struct AccountIdentitySettings: View {
         TextField("Send as (recipients see this)", text: $senderName, prompt: Text("e.g. Jane Doe"))
             .focused($focus, equals: .sender)
             .accessibilityIdentifier("accountSenderName.\(account.id)")
-            .onAppear(perform: reload)
             .onChange(of: account.displayName) { if focus != .label { reload() } }
             .onChange(of: account.senderName) { if focus != .sender { reload() } }
             .onSubmit(commit)
