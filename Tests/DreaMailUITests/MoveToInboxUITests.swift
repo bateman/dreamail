@@ -108,6 +108,7 @@ final class MoveToInboxUITests: XCTestCase {
             allMailRow.rightClick()
             let expected: [(String, String)] = [
                 ("reply", "Reply"), ("replyAll", "Reply all"), ("forward", "Forward"),
+                ("forwardAsAttachment", "Forward as attachment"),
                 ("moveToInbox", "Move to inbox"), ("delete", "Delete"),
                 ("markUnread", "Mark as unread"), ("snooze", "Snooze"),
                 ("moveTo", "Move to…"), ("labelAs", "Label as…"), ("mute", "Mute"),

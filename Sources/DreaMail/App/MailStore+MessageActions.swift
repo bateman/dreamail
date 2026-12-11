@@ -161,6 +161,33 @@ extension MailStore {
         }
     }
 
+    // MARK: - Forward as attachment
+
+    /// Gmail's "Forward as attachment": a new compose, From the first
+    /// message's account, with each message attached as its raw original.
+    /// Compose fetches the originals (`originalMessage`); Send waits.
+    func forwardAsAttachment(_ messages: [Message]) {
+        guard let first = messages.first else { return }
+        openCompose(ComposeRequest(replyTo: nil, attachedMessages: messages,
+                                   preferredAccountId: first.accountId))
+    }
+
+    /// From the list (a row's menu, the selection's More): every message
+    /// of each conversation, oldest first, drafts left out so unsent text
+    /// never leaves the box, as Forward all; Trash rules as the reading
+    /// pane's (`TrashedMessages.shown`). Headers only, bodies not read.
+    func forwardAsAttachment(threads: [MailThread]) {
+        let messages = (try? db.read { db in
+            try threads.flatMap { thread in
+                let rows = try Message.filter(Column("threadId") == thread.id)
+                    .order(Column("date")).fetchAll(db)
+                return ForwardComposer.forwardableMessages(
+                    TrashedMessages.shown(rows, threadInTrash: thread.inTrash))
+            }
+        }) ?? []
+        forwardAsAttachment(messages)
+    }
+
     // MARK: - Show original, Download message
 
     /// The message exactly as Gmail holds it (`format=raw`), in memory
