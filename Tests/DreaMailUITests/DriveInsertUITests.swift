@@ -47,6 +47,14 @@ final class DriveInsertUITests: XCTestCase {
         XCTAssertFalse(insert.isEnabled, "Insert waits for a file")
         budget.click()
         XCTAssertTrue(insert.isEnabled)
+        // A Sheet goes in as a link only: "Attachment" greys out, "Drive link"
+        // stays active and selected (Gmail).
+        let link = app.radioButtons["Drive link"], attachment = app.radioButtons["Attachment"]
+        XCTAssertTrue(link.appears(timeout: 5))
+        XCTAssertTrue(link.isEnabled, "Drive link stays active")
+        XCTAssertTrue(link.isSelected || (link.value as? Int) == 1,
+                      "Drive link is the choice: \(String(describing: link.value)) / \(String(describing: attachment.value))")
+        XCTAssertFalse(attachment.isEnabled, "Attachment is greyed out for a Sheet")
         insert.click()
         XCTAssertTrue(UITestWait.until(5) { !insert.exists }, "the picker closes")
 
