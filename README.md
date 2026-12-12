@@ -98,7 +98,8 @@ All scopes except the last start with `https://www.googleapis.com/auth/`.
   Workspace accounts. Sending messages and marking them read also needs the
   **Google Chat API → Configuration** page filled in (app name, avatar URL,
   description).
-- **Google Drive** (Add to Drive, Organize): DreaMail asks for this
+- **Google Drive** (Add to Drive, Organize, Insert files using Drive,
+  sharing a linked file at Send, files over 25 MB): DreaMail asks for this
   permission the first time you use Drive from an account, not in
   Settings. `drive` is a restricted scope; with your own OAuth client it
   needs no Google verification.

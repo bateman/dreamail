@@ -95,6 +95,21 @@ struct ComposeView: View {
     /// picker is up — the NSTextView behind TextEditor consumes those keys
     /// before SwiftUI's onKeyPress ever sees them.
     @State private var slashKeyMonitor: Any?
+    /// Insert files using Drive (DEC-210): the picker, an action waiting
+    /// for the Drive permission, the share dialog at Send and the send it
+    /// holds back.
+    @State private var drivePicker = false
+    @State private var drivePending: ComposeDriveAction?
+    @State private var driveShare: DriveSharePrompt?
+    @State private var driveHeldFinish: ComposeSignedFinish?
+    @State private var driveChecked = false
+    @State private var driveChecking = false
+    /// "Share & send" or "Send" was chosen: the send goes once the dialog is gone.
+    @State private var driveShareApproved = false
+    /// The body and recipients the check ran on: changed since, it runs again.
+    @State private var driveSnapshot = ""
+    /// Drive uploads and downloads under way: Send waits for them.
+    @State private var driveBusy = 0
     private enum Accessory { case files, snippets, link, schedule, meeting }
     @State private var accessory: Accessory?
 
@@ -1111,6 +1126,7 @@ struct ComposeView: View {
         // Its own view, so this chain stays within the type checker's limit.
         .background(sendPermissionAlertAnchor)
         .background(plainTextAlertAnchor)
+        .background(driveAnchors)
         .background(meetingAnchor)
         .onChange(of: subject) { scheduleAutosave() }
         .onChange(of: toTokens) { scheduleAutosave() }
@@ -1173,8 +1189,16 @@ struct ComposeView: View {
     /// URLs keep their powerbox grant for later `collectAttachments`.
     private func appendAttachmentURLs(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        // Over Gmail's 25 MB: a Drive link instead, as Gmail does.
+        let large = urls.filter {
+            ((try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > DriveClient.attachmentLimit
+        }
+        if !large.isEmpty {
+            store.showNotice("Files over 25 MB are added as Google Drive links")
+            loadThenUpload(large)
+        }
         attachmentURLs = ComposeAttachmentDrop.dedupeAppend(existing: attachmentURLs,
-                                                            incoming: urls)
+                                                            incoming: urls.filter { !large.contains($0) })
     }
 
     /// Finder / inter-app drops: sandbox grants are transient, so load bytes
@@ -1199,9 +1223,15 @@ struct ComposeView: View {
                     ?? "application/octet-stream"
                 loaded.append(.init(filename: url.lastPathComponent, mimeType: mime, data: data))
             }
-            let loadedSnapshot = loaded
+            // Over Gmail's 25 MB: a Drive link instead, as Gmail does.
+            let large = loaded.filter { $0.data.count > DriveClient.attachmentLimit }
+            let loadedSnapshot = loaded.filter { $0.data.count <= DriveClient.attachmentLimit }
             let failedSnapshot = failed
             await MainActor.run {
+                if !large.isEmpty {
+                    store.showNotice("Files over 25 MB are added as Google Drive links")
+                    runDrive(.upload(large))
+                }
                 let existingNames = Set(restoredAttachments.map(\.filename)
                     + attachmentURLs.map(\.lastPathComponent))
                 let merge = ComposeAttachmentDrop.mergeNewFilenames(
@@ -1907,6 +1937,7 @@ struct ComposeView: View {
             // unencrypted instead (DEC-097).
             || encryptionBlocksSend
             || loadingAttachments   // forwarded files still downloading
+            || driveBusy > 0 || driveChecking   // Drive files or the access check (DEC-210)
             || decryptingQuote      // the decrypted quote isn't in yet
             || holdsPlaintextForPGPDefault   // Encrypt may still come on
             || (toTokens.isEmpty && !toDraft.contains("@")
@@ -2335,6 +2366,7 @@ struct ComposeView: View {
         switch item {
         case .attach: accessory = .files
         case .link: openLinkSheet()
+        case .drive: runDrive(.picker)
         case .signature: showSignatureMenu()
         case .snippets: withAnimation(.easeOut(duration: 0.12)) { accessory = accessory == .snippets ? nil : .snippets }
         case .ai: toggleHelpMeWrite()
@@ -2355,6 +2387,9 @@ struct ComposeView: View {
             // Roomier cell than the format strip so the chain glyph isn't
             // clipped on its left bearing.
             footerButton(item) { runTool(item) }
+        case .drive:
+            footerButton(item) { runTool(item) }
+                .accessibilityIdentifier("compose.drive")
         case .signature:
             signatureMenu
         case .snippets:
@@ -3897,6 +3932,7 @@ struct ComposeView: View {
         // Nothing goes while the OpenPGP default may still turn Encrypt on
         // (DEC-106); ⌘↩ reaches here past the disabled button.
         guard !holdsPlaintextForPGPDefault else { return }
+        if waitsForDriveAccess(.send) { return }
         if protectsOutgoing { return requestProtection(.send) }
         guard beginFinish(.send) else { return }
         guard let pending = buildPendingSend() else {
@@ -4765,8 +4801,184 @@ struct ComposeView: View {
         self.localDraft = nil
     }
 
+    // MARK: Insert files using Drive (DEC-210)
+
+    /// The picker, the share dialog and the Drive permission alert, each on
+    /// its own view (one view presents one sheet or alert).
+    private var driveAnchors: some View {
+        ZStack {
+            Color.clear.sheet(isPresented: $drivePicker) {
+                DriveInsertSheet(accountId: signingAccountId,
+                                 onInsert: insertFromDrive,
+                                 onUpload: { urls in loadThenUpload(urls) })
+            }
+            // Cancel leaves the card as it is, unsent. The send goes once the
+            // sheet is gone, so a passphrase sheet can follow it.
+            Color.clear.sheet(item: $driveShare, onDismiss: {
+                if driveShareApproved { resumeHeldFinish() } else { driveHeldFinish = nil }
+                driveShareApproved = false
+            }) { prompt in
+                DriveShareSheet(prompt: prompt, onSend: { driveShareApproved = true })
+            }
+            Color.clear.alert("Allow Google Drive access?",
+                              isPresented: Binding(get: { drivePending != nil },
+                                                   set: { if !$0 { drivePending = nil } }),
+                              presenting: drivePending) { action in
+                Button("Continue in Browser") { grantDrive(then: action) }
+                Button("Cancel", role: .cancel) {
+                    if case .upload(let files) = action {
+                        error = "Not added: " + files.map(\.filename).joined(separator: ", ")
+                    }
+                }
+            } message: { _ in
+                Text(DriveAuthorization.explanation(accountId: signingAccountId))
+            }
+        }
+    }
+
+    /// Runs a Drive action, asking for the account's Drive permission first
+    /// when it has none.
+    private func runDrive(_ action: ComposeDriveAction) {
+        guard store.hasDrivePermission(accountId: signingAccountId) else {
+            drivePending = action
+            return
+        }
+        switch action {
+        case .picker:
+            drivePicker = true
+        case .upload(let files):
+            let account = signingAccountId
+            driveBusy += 1
+            Task { @MainActor in
+                defer { driveBusy -= 1 }
+                do {
+                    insertFromDrive(try await store.uploadToDrive(files, accountId: account), .link)
+                } catch DriveError.notGranted {
+                    drivePending = action
+                } catch {
+                    self.error = MailStore.driveMessage(for: error)
+                }
+            }
+        }
+    }
+
+    private func grantDrive(then action: ComposeDriveAction) {
+        let account = signingAccountId
+        Task { @MainActor in
+            do {
+                try await store.allowDrive(accountId: account)
+                runDrive(action)
+            } catch {
+                self.error = MailStore.driveMessage(for: error)
+            }
+        }
+    }
+
+    /// Picked files: links at the caret, or their bytes as attachments.
+    private func insertFromDrive(_ files: [DriveFile], _ mode: DriveInsertMode) {
+        guard !files.isEmpty else { return }
+        if mode == .link {
+            let next = DriveClient.insertingLinks(files, into: body_, atUTF16: bodySelection.location)
+            setBody(next.body, caretUTF16: next.caret)
+            bodyFocused = true
+            scheduleAutosave()
+            return
+        }
+        let account = signingAccountId
+        driveBusy += 1
+        Task { @MainActor in
+            defer { driveBusy -= 1 }
+            do {
+                restoredAttachments += try await store.driveAttachments(files, accountId: account)
+                scheduleAutosave()
+            } catch {
+                self.error = MailStore.driveMessage(for: error)
+            }
+        }
+    }
+
+    /// Local files to put in My Drive as links (Upload tab, or over 25 MB).
+    private func loadThenUpload(_ urls: [URL]) {
+        driveBusy += 1
+        Task.detached { [urls] in
+            let files = urls.compactMap { url -> MIMEBuilder.Attachment? in
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                // Mapped, not copied: these files can be large.
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+                let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+                    ?? "application/octet-stream"
+                return .init(filename: url.lastPathComponent, mimeType: mime, data: data)
+            }
+            await MainActor.run {
+                driveBusy -= 1
+                if files.count < urls.count { error = "Some files couldn’t be read." }
+                if !files.isEmpty { runDrive(.upload(files)) }
+            }
+        }
+    }
+
+    /// Every To, Cc and Bcc address the message would go to now.
+    private var driveRecipients: [String] {
+        let lists = [toTokens + Self.typedRecipient(toDraft), ccTokens + Self.typedRecipient(ccDraft),
+                     bccTokens + Self.typedRecipient(bccDraft)]
+        var seen = Set<String>()
+        return lists.flatMap { AddressHeader.entries($0.joined(separator: ", ")) }
+            .compactMap { $0.mailbox?.address }
+            .filter { seen.insert($0.lowercased()).inserted }
+    }
+
+    /// Gmail's check before a message with Drive links goes: true while it
+    /// runs or its dialog is up (the send waits). Sharing changes only from
+    /// the dialog.
+    private func waitsForDriveAccess(_ kind: ComposeSignedFinish) -> Bool {
+        guard !driveChecked else { return false }
+        // A second ⌘↩ while the check runs waits with the first.
+        if driveChecking || driveShare != nil { return true }
+        // A send refused anyway (no recipient, an invalid one, Encrypt
+        // blocked) shares nothing: it fails its own way first.
+        let recipients = driveRecipients
+        guard !recipients.isEmpty, !encryptionBlocksSend, !(signsOutgoing && signKey == nil),
+              !(toTokens.isEmpty && !toDraft.contains("@") && bccTokens.isEmpty && !bccDraft.contains("@")),
+              Self.invalidChips(toTokens + ccTokens + bccTokens).isEmpty,
+              !DriveClient.fileIds(inBody: body_).isEmpty else { return false }
+        driveChecking = true
+        driveSnapshot = driveCheckKey
+        let (body, account) = (body_, signingAccountId)
+        let bcc = Set(AddressHeader.entries((bccTokens + Self.typedRecipient(bccDraft)).joined(separator: ", "))
+            .compactMap { $0.mailbox?.address.lowercased() })
+        Task { @MainActor in
+            let lacking = await store.driveFilesWithoutAccess(body: body, recipients: recipients,
+                                                              accountId: account)
+            driveChecking = false
+            driveHeldFinish = kind
+            if lacking.isEmpty {
+                resumeHeldFinish()
+            } else {
+                driveShare = DriveSharePrompt(lacking: lacking, accountId: account, bcc: bcc)
+            }
+        }
+        return true
+    }
+
+    private var driveCheckKey: String { body_ + "\u{0}" + driveRecipients.joined(separator: ",") }
+
+    /// The held send or schedule goes on, past the Drive check; checked
+    /// again when the body or the recipients changed meanwhile.
+    private func resumeHeldFinish() {
+        guard let kind = driveHeldFinish else { return }
+        driveHeldFinish = nil
+        driveChecked = driveSnapshot == driveCheckKey
+        defer { driveChecked = false }
+        switch kind {
+        case .send: send()
+        case .schedule(let date): scheduleSend(at: date)
+        }
+    }
+
     private func scheduleSend(at date: Date) {
         guard !holdsPlaintextForPGPDefault else { return }
+        if waitsForDriveAccess(.schedule(date)) { return }
         if protectsOutgoing { return requestProtection(.schedule(date)) }
         guard beginFinish(.schedule) else { return }
         guard let pending = buildPendingSend(),
@@ -4781,7 +4993,15 @@ struct ComposeView: View {
     }
 }
 
+/// A Drive action of the composer waiting for the Drive permission.
+private enum ComposeDriveAction {
+    case picker
+    /// Local files to upload to My Drive and insert as links.
+    case upload([MIMEBuilder.Attachment])
+}
+
 /// A send or schedule that waits for its OpenPGP signature.
+
 private enum ComposeSignedFinish: Identifiable, Equatable {
     case send
     case schedule(Date)
