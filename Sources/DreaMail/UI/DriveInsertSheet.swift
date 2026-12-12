@@ -221,13 +221,16 @@ struct DriveInsertSheet: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Text("Insert as:").foregroundStyle(.secondary)
-            Picker("Insert as", selection: $mode) {
-                ForEach(DriveInsertMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            // As in Gmail, a Doc or a big file greys out only "Attachment":
+            // "Drive link" stays active and selected.
+            Picker("Insert as", selection: Binding(get: { attachable ? mode : .link }, set: { mode = $0 })) {
+                ForEach(DriveInsertMode.allCases, id: \.self) {
+                    Text($0.rawValue).tag($0).selectionDisabled($0 == .attachment && !attachable)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .disabled(!attachable)
             .help(attachable ? "" : "Google Docs, Sheets, Slides and files over 25 MB go in as a Drive link")
             .accessibilityIdentifier("driveInsertMode")
             Spacer()
