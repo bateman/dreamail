@@ -7,6 +7,30 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-12
+
+- **Insert files using Google Drive, as in Gmail.** The composer has a Drive
+  button: pick files from Recent, My Drive or Shared with me (or upload one),
+  in a grid with previews or a list, and insert them as Drive links or as
+  attachments. When you send a Drive link to someone who can't open the
+  file, DreaMail asks whether to share it with them (Viewer, Commenter or
+  Editor) or send without giving access. Files over 25 MB are uploaded to
+  My Drive and added as links, as Gmail does.
+
+- **Add attachments to Google Drive, as in Gmail.** A message's attachments
+  header has "Add to Drive", and each attachment's hover buttons a Drive
+  button: the files go to My Drive, then "Organize" moves them to a folder
+  (Suggested, Starred, All locations, or search). The first time, DreaMail
+  asks for Google Drive access for that account in your browser; in your
+  Google Cloud project, enable the Google Drive API and add the `drive`
+  scope (see the README).
+
+- **Greeting in the conversation's language and tone.** In a reply, the grey
+  greeting is now Italian when the message you answer is Italian ("Ciao Anna, ",
+  or "Gentile Anna Bianchi, " when it is formal: "Gentile", "Buongiorno",
+  "Cordiali saluti"…), English otherwise. A new Settings switch, "Greeting
+  suggestions", turns it off.
+
 ## [0.10.0] - 2026-12-11
 
 - **Memory goes back after peaks.** Once DreaMail is quiet again after a big sync or a long conversation, it returns freed memory to macOS, so Activity Monitor no longer keeps showing the peak.
