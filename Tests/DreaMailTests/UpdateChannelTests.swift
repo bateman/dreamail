@@ -169,6 +169,7 @@ final class UpdateChannelTests: XCTestCase {
         let recorder = FetchRecorder(body: """
             {"tag_name": "v99.0.0", "html_url": "https://github.com/bateman/dreamail/releases/tag/v99.0.0",
              "body": "notes", "assets": [
+               {"name": "DreaMail-99.0.0.dmg", "browser_download_url": "https://example.invalid/DreaMail-99.0.0.dmg"},
                {"name": "DreaMail-99.0.0.zip", "browser_download_url": "https://example.invalid/DreaMail-99.0.0.zip"},
                {"name": "SHA256SUMS", "browser_download_url": "https://example.invalid/SHA256SUMS"}]}
             """)

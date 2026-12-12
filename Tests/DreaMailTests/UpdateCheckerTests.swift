@@ -129,6 +129,25 @@ final class UpdateCheckerTests: XCTestCase {
         XCTAssertNil(UpdateChecker.parseChecksum("not-a-hash  file.zip", assetName: "file.zip"))
     }
 
+    /// `make release` publishes the DMG next to the zip and lists both in
+    /// SHA256SUMS: the zip still gets its own line (UpdateChannelTests and
+    /// UpdateScriptTests cover picking the zip asset next to the DMG).
+    func testSHA256SUMSWithTheDMGStillGivesTheZipItsOwnHash() {
+        let sums = """
+        1111111111111111111111111111111111111111111111111111111111111111  DreaMail-1.0.0.zip
+        2222222222222222222222222222222222222222222222222222222222222222  DreaMail-1.0.0.dmg
+        """
+        XCTAssertEqual(UpdateChecker.parseChecksum(sums, assetName: "DreaMail-1.0.0.zip"),
+                       String(repeating: "1", count: 64))
+        XCTAssertEqual(UpdateChecker.parseChecksum(sums, assetName: "DreaMail-1.0.0.dmg"),
+                       String(repeating: "2", count: 64))
+        let names = ["DreaMail-1.0.0.dmg", "DreaMail-1.0.0.zip", "SHA256SUMS"]
+        let urls = names.map { URL(string: "https://example.com/\($0)")! }
+        XCTAssertEqual(UpdateChecker.pickChecksumAsset(from: names, urls: urls,
+                                                       zipName: "DreaMail-1.0.0.zip")?.lastPathComponent,
+                       "SHA256SUMS")
+    }
+
     func testPickChecksumAssetPrefersSHA256SUMS() {
         let names = ["DreaMail-1.0.0.zip", "SHA256SUMS", "notes.txt"]
         let urls = names.map { URL(string: "https://example.com/\($0)")! }

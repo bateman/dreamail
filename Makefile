@@ -25,7 +25,11 @@
 #                  Linux (scripts/precheck.py). Push only when it passes.
 #   make docs-collect  fold the docs/pending/ fragments into CHANGELOG.md,
 #                  the plan and the decision register (consolidation PR).
-#   make release   build Release, zip the app, publish a GitHub release
+#   make dmg       pack the app `make build` made into build/DreaMail-<version>.dmg
+#                  the way `make release` packs the Release app
+#                  (DMG_APP=<path> packs another app); publishes nothing.
+#   make release   build Release, zip the app and pack a DMG, publish a
+#                  GitHub release
 #                  (only Release builds with DREAMAIL_UPDATE_CHANNEL set in
 #                  Config/Local.xcconfig look at them; Debug never does).
 #
@@ -93,6 +97,7 @@ SHIP_DD = build/ddship.noindex
 SHIP_APP = $(SHIP_DD)/Build/Products/Release/DreaMail.app
 SHIP_DIR = $(SHIP_DD)/Build/Products/Release
 ZIP_NAME = DreaMail-$(VERSION).zip
+DMG_NAME = DreaMail-$(VERSION).dmg
 # notarytool keychain profile used by `make release` (see release recipe).
 NOTARY_PROFILE ?= DreaMail-notary
 # Real-account builds need a stable identity. Apple's free Personal Team is
@@ -112,7 +117,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
+.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -285,6 +290,22 @@ define check_ship_app
 		exit 1; \
 	fi
 	@echo "Built app verifies: signature valid, version $(VERSION), team $(TEAM)."
+endef
+
+# The installer image people download: DreaMail.app next to an Applications
+# link, compressed and read-only. $(1) is the app, $(2) the image to write.
+# The image itself is not signed (no Developer ID yet, #406); the app inside
+# keeps its own signature, which ditto preserves.
+define make_dmg
+	rm -rf "$(2).stage"
+	mkdir -p "$(2).stage"
+	ditto "$(1)" "$(2).stage/DreaMail.app"
+	ln -s /Applications "$(2).stage/Applications"
+	hdiutil create -quiet -ov -volname DreaMail -srcfolder "$(2).stage" -format ULFO "$(2)" || { \
+		rm -rf "$(2).stage"; exit 1; }
+	rm -rf "$(2).stage"
+	hdiutil verify -quiet "$(2)"
+	@echo "Packed $(2)."
 endef
 
 # Re-export the AppIcon PNGs when Design/AppIcon.svg changed (no-op otherwise).
@@ -549,8 +570,9 @@ require-pushed:
 		exit 1; \
 	fi
 
-# Build Release, zip the app bundle, write SHA256SUMS, and publish a GitHub
-# release tagged v<MARKETING_VERSION>. The in-app updater verifies the zip
+# Build Release, zip the app bundle, pack the DMG, write SHA256SUMS (both),
+# and publish a GitHub release tagged v<MARKETING_VERSION>. People install
+# from the DMG; the in-app updater downloads only the zip and verifies it
 # against SHA256SUMS, then the app's code signature / Team ID / notarization.
 # Bump MARKETING_VERSION in project.yml first; requires the gh CLI.
 # Two signing tiers (see docs/RELEASING.md "Signing tiers"):
@@ -607,14 +629,23 @@ release: require-pushed test ui-test-ci
 	$(call check_signer_address,$(SHIP_APP))
 	$(call check_ship_app,$(SHIP_APP))
 	cd $(SHIP_DIR) && \
-		ditto -c -k --keepParent DreaMail.app $(ZIP_NAME) && \
-		shasum -a 256 $(ZIP_NAME) > SHA256SUMS && \
+		ditto -c -k --keepParent DreaMail.app $(ZIP_NAME)
+	$(call make_dmg,$(SHIP_APP),$(SHIP_DIR)/$(DMG_NAME))
+	cd $(SHIP_DIR) && \
+		shasum -a 256 $(ZIP_NAME) $(DMG_NAME) > SHA256SUMS && \
 		echo "Checksum:" && cat SHA256SUMS
 	gh release create v$(VERSION) \
 		$(SHIP_DIR)/$(ZIP_NAME) \
+		$(SHIP_DIR)/$(DMG_NAME) \
 		$(SHIP_DIR)/SHA256SUMS \
 		--title "DreaMail $(VERSION)" --generate-notes
 	@echo "Released v$(VERSION) with SHA256SUMS — installed Release apps on this channel will offer it within a day."
+
+# Check the DMG packaging locally, without releasing: `make build` first.
+DMG_APP ?= $(DEBUG_APP)
+dmg:
+	@test -d "$(DMG_APP)" || { echo "No app at $(DMG_APP): run make build first."; exit 1; }
+	$(call make_dmg,$(DMG_APP),build/$(DMG_NAME))
 
 # Reclaim all build output — the local ./build tree plus any stray per-project
 # DerivedData caches Xcode may have left in ~/Library.

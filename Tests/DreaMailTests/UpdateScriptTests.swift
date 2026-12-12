@@ -225,6 +225,7 @@ final class UpdateScriptTests: XCTestCase {
         let sums = "https://github.com/bateman/dreamail/releases/download/v\(version)/SHA256SUMS"
         let json = """
             {"tag_name": "v\(version)", "assets": [
+              {"name": "DreaMail-\(version).dmg", "browser_download_url": "\(zip).dmg"},
               {"name": "DreaMail-\(version).zip", "browser_download_url": "\(zip)"},
               {"name": "SHA256SUMS", "browser_download_url": "\(sums)"}]}
             """
@@ -246,7 +247,9 @@ final class UpdateScriptTests: XCTestCase {
                            "bash", zip.path]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         XCTAssertEqual(sum.count, 64)
         let listed = corruptChecksum ? String(repeating: "0", count: 64) : sum
-        try Data("\(listed)  \(zipName)\n".utf8)
+        // As `make release` writes it: the DMG is listed too.
+        let dmgLine = "\(String(repeating: "d", count: 64))  DreaMail-\(version).dmg\n"
+        try Data("\(listed)  \(zipName)\n\(dmgLine)".utf8)
             .write(to: assets.appendingPathComponent("SHA256SUMS"))
     }
 
