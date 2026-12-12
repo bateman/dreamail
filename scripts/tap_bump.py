@@ -9,6 +9,8 @@ version and the sha256 change; does nothing when neither does. Never pushes:
 it prints the push command (DEC-212). `make tap-bump` calls it.
 """
 
+from __future__ import annotations
+
 import re
 import subprocess
 import sys

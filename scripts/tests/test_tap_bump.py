@@ -5,6 +5,8 @@ only when both lines change.
     python3 -m unittest discover -s scripts/tests -v
 """
 
+from __future__ import annotations
+
 import importlib.util
 import subprocess
 import tempfile
