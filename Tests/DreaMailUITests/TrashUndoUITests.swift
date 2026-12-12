@@ -72,10 +72,15 @@ final class TrashUndoUITests: XCTestCase {
             let state = backToList(app)
             XCTAssertTrue(row(app, "t1").appears(timeout: 10),
                           "⌘Z brings the trashed row back (\(state))")
+            // The first toast must be gone, or the next wait takes it for
+            // the new one.
+            XCTAssertTrue(undoButton(app).waitForNonExistence(timeout: 5), "the toast left with the undo")
         }
 
         XCTContext.runActivity(named: "Undo button after Trash") { _ in
             trash(app, "t1")
+            // The toast slides in: a click at its frame while it moves misses.
+            XCTAssertTrue(undoButton(app).staysInPlace(), "the toast has settled")
             undoButton(app).click()
             let state = backToList(app)
             XCTAssertTrue(row(app, "t1").appears(timeout: 10),

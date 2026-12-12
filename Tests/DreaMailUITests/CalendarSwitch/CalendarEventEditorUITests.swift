@@ -223,7 +223,12 @@ final class CalendarEventEditorUITests: XCTestCase {
         XCTAssertTrue(preview.label.contains("Join with Zoom"), preview.label)
         save(app)
         XCTAssertTrue(waitFor(app, "Zoom check", count: 1))
-        events(app, titled: "Zoom check").firstMatch.doubleClick()
+        // The save reloads the accounts and the grid re-lays the blocks out
+        // (CI, train 58: the double click landed on the old frame and opened
+        // nothing): click when the block stays where it is.
+        let saved = events(app, titled: "Zoom check").firstMatch
+        XCTAssertTrue(saved.staysInPlace(), "the saved event stays in place")
+        saved.doubleClick()
         XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5))
         let join = element(app, "calendarPopoverPastedJoin")
         XCTAssertTrue(join.appears(timeout: 5), "Join with Zoom in the details")
