@@ -2,7 +2,9 @@
 
 DreaMail ships as a signed `.app` published to **GitHub Releases**.
 
-**This fork's release channel is `bateman/dreamail`** (DEC-160). The in-app
+**This fork's release channel is `dreamail-app/dreamail`** (DEC-160; the
+repository moved there from `bateman/dreamail` on 12 December 2026, and GitHub
+redirects the old path, so never create a new `bateman/dreamail`). The in-app
 updater reads it from the `DREAMAIL_UPDATE_CHANNEL` build setting
 (`OWNER/REPO`). `Config/Signing.xcconfig` leaves it empty, so a clone, CI and
 every Debug build never check for, download or install updates. The owner
@@ -10,7 +12,7 @@ sets it in the git-ignored `Config/Local.xcconfig` only, never in a tracked
 file:
 
 ```
-DREAMAIL_UPDATE_CHANNEL = bateman/dreamail
+DREAMAIL_UPDATE_CHANNEL = dreamail-app/dreamail
 ```
 
 With it set, a **Release** build (`make install`, `make release`) checks that
@@ -49,7 +51,7 @@ everyone." This doc is about `make release`.
   such copy without that check would need a bridge release, built on the
   old target, that adds it first. Every copy built since the channel was set
   has the check.
-- **`gh` CLI authenticated** with push access to `bateman/dreamail`, the
+- **`gh` CLI authenticated** with push access to `dreamail-app/dreamail`, the
   same `OWNER/REPO` the built app's `DREAMAIL_UPDATE_CHANNEL` names.
   `make release` refuses when the built app's channel differs from
   `gh repo view --json nameWithOwner -q .nameWithOwner`:
@@ -204,7 +206,7 @@ needed. `Config/Local.xcconfig`:
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM = XXXXXXXXXX
 CODE_SIGN_IDENTITY = Apple Development
-DREAMAIL_UPDATE_CHANNEL = bateman/dreamail
+DREAMAIL_UPDATE_CHANNEL = dreamail-app/dreamail
 ```
 
 The build is signed with the free "Apple Development" certificate (get one by
@@ -273,7 +275,7 @@ path regardless of signing.
   or an expired Apple Development cert (in a worktree, run `make gen`). A
   paid Developer ID is **not** required.
 - **"Refusing release: the built app's update channel is …"** — add
-  `DREAMAIL_UPDATE_CHANNEL = bateman/dreamail` to `Config/Local.xcconfig`
+  `DREAMAIL_UPDATE_CHANNEL = dreamail-app/dreamail` to `Config/Local.xcconfig`
   (or run `make gen` in a fresh worktree), then re-run.
 - **`gh release create` says the release exists** — you already released this
   version. Bump `MARKETING_VERSION` and try again, or delete the old release.
