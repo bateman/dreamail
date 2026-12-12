@@ -153,6 +153,8 @@ everyone." This doc is about `make release`.
      `make dmg` packs the `make build` app the same way, without releasing.
    - `shasum -a 256 DreaMail-<version>.zip DreaMail-<version>.dmg > SHA256SUMS`
    - `gh release create v<version> DreaMail-<version>.zip DreaMail-<version>.dmg SHA256SUMS --generate-notes`
+   - `make tap-bump`: commits the new cask to a local clone of the Homebrew
+     tap (step 6). It does not push.
 
 5. **Verify.**
    ```sh
@@ -177,6 +179,27 @@ everyone." This doc is about `make release`.
    it: that replaces it with a local build of whatever commit you are on,
    possibly older than the release, and a different bundle from the one the
    update grant was given for. Let the updater install releases.
+
+6. **Push the Homebrew tap.** `make release` ends with `make tap-bump`: it
+   clones or updates [dreamail-app/homebrew-tap](https://github.com/dreamail-app/homebrew-tap)
+   in `build/homebrew-tap`, writes `Casks/dreamail.rb` from
+   [`packaging/homebrew/dreamail.rb.in`](../packaging/homebrew/dreamail.rb.in)
+   with the version and the DMG's sha256 from the release's own
+   `SHA256SUMS` (downloaded with `gh release download`), and commits it as
+   `dreamail <version>` (author `bateman@users.noreply.github.com`). It
+   skips drafts and pre-releases, does nothing when the tap already has
+   this version, and refuses when only one of the two lines would change.
+   It never pushes (DEC-212); check the commit, then push it yourself:
+   ```sh
+   git -C build/homebrew-tap show --stat
+   git -C build/homebrew-tap push origin main
+   ```
+   For a release that is already out, `make tap-bump` alone does the same
+   (version from `project.yml`). Users then get it with
+   `brew install --cask dreamail-app/tap/dreamail`; the cask has
+   `auto_updates true`, so `brew upgrade` leaves updates to the app's own
+   updater. The tap's README is
+   [`packaging/homebrew/TAP-README.md`](../packaging/homebrew/TAP-README.md).
 
 ## Tag & version rules
 
