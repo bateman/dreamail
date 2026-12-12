@@ -235,11 +235,10 @@ final class EmailReactionsUITests: XCTestCase {
         let button = element(app, "messageHeaderReaction")
         XCTAssertTrue(button.appears(timeout: 5), "the button is there")
         XCTAssertFalse(button.isEnabled, "but disabled: the user is in Bcc")
-        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
-        button.hover()
-        let tag = app.descendants(matching: .helpTag).firstMatch
-        XCTAssertTrue(tag.appears(timeout: 5), "the tooltip says why")
-        screenshot(app, "t10 reaction disabled, tooltip")
+        // The shared helper hovers again on a miss: the runner sometimes
+        // drops the first tooltip (main run 48959991044).
+        XCTAssertTrue(helpTagAppears(over: button, in: app, record: "t10 reaction disabled"),
+                      "the tooltip says why")
         XCTAssertFalse(element(app, "messageReactions").exists)
     }
 }
