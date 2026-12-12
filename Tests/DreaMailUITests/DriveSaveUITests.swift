@@ -44,13 +44,22 @@ final class DriveSaveUITests: XCTestCase {
         XCTAssertTrue(element("attachmentsHeader", in: app).appears(timeout: 10))
     }
 
+    /// Hovers the tile once the reading pane is scrolled to its end: a hover
+    /// button below the visible area makes XCUITest scroll before the click,
+    /// the pointer leaves the tile and the button goes (CI, December 2026).
+    private func hoverTile(_ tile: XCUIElement, in app: XCUIApplication) {
+        app.readingPanePoint().scroll(byDeltaX: 0, deltaY: -2000)
+        XCTAssertTrue(tile.staysInPlace(), "the tile is in place")
+        tile.hover()
+    }
+
     func testSaveThenOrganizeMovesTheFile() {
         let app = launch()
         openT17(app)
         XCTAssertTrue(element("attachmentsAddToDrive", in: app).exists, "header offers Add to Drive")
 
         let tile = element("attachmentTile", in: app)
-        tile.hover()
+        hoverTile(tile, in: app)
         let add = element("attachmentAddToDrive", in: app)
         XCTAssertTrue(add.appears(timeout: 3))
         add.click()
@@ -85,7 +94,7 @@ final class DriveSaveUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !move.exists }, "the sheet closes after Move")
 
         // The folder button opens the Move sheet directly, now in Projects.
-        tile.hover()
+        hoverTile(tile, in: app)
         let organize = element("attachmentDriveOrganize", in: app)
         XCTAssertTrue(organize.appears(timeout: 3))
         organize.click()
