@@ -26,6 +26,9 @@ or Google Workspace account.
 2. Open the DMG and drag **DreaMail** onto the **Applications** folder next
    to it. (The `.zip` in the same release works too: open it and drag
    **DreaMail.app** into **Applications**.)
+
+   With [Homebrew](https://brew.sh), steps 1 and 2 are one command:
+   `brew install --cask dreamail-app/tap/dreamail`. Step 3 applies too.
 3. Open DreaMail. The release is not notarized by Apple, so the first time
    macOS says it cannot verify the app. Click **Done**, then open
    **System Settings → Privacy & Security**, scroll down and click

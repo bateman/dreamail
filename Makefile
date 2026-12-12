@@ -32,6 +32,8 @@
 #                  GitHub release
 #                  (only Release builds with DREAMAIL_UPDATE_CHANNEL set in
 #                  Config/Local.xcconfig look at them; Debug never does).
+#   make tap-bump  commit the published release's cask into build/homebrew-tap
+#                  (run by `make release`); prints the push, never pushes.
 #
 # All build output lands in ./build/dd.noindex (git-ignored). The `.noindex`
 # suffix is the one mechanism macOS reliably honors: Spotlight skips any path
@@ -117,7 +119,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog
+.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -640,6 +642,24 @@ release: require-pushed test ui-test-ci
 		$(SHIP_DIR)/SHA256SUMS \
 		--title "DreaMail $(VERSION)" --generate-notes
 	@echo "Released v$(VERSION) with SHA256SUMS — installed Release apps on this channel will offer it within a day."
+	@$(MAKE) --no-print-directory tap-bump || echo "Tap bump failed; the release is out. Fix it and run make tap-bump."
+
+# Commit Casks/dreamail.rb for the published v$(VERSION) into a local clone
+# of the Homebrew tap (DEC-212). The DMG's sha256 comes from the release's
+# own SHA256SUMS, downloaded, so a standalone run matches what was uploaded.
+# Pre-releases and drafts are skipped. It never pushes: it prints the push.
+TAP_DIR = build/homebrew-tap
+TAP_REPO = https://github.com/dreamail-app/homebrew-tap.git
+tap-bump:
+	@state=$$(gh release view v$(VERSION) --json isDraft,isPrerelease \
+		--jq 'if .isDraft or .isPrerelease then "skip" else "ok" end') || { \
+		echo "Refusing tap bump: no release v$(VERSION) on GitHub."; exit 1; }; \
+	if [ "$$state" = skip ]; then echo "Skipping tap bump: v$(VERSION) is a draft or a pre-release."; exit 0; fi; \
+	tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
+	gh release download v$(VERSION) -p SHA256SUMS -D "$$tmp" && \
+	if [ -d $(TAP_DIR)/.git ]; then git -C $(TAP_DIR) pull -q --ff-only origin main; \
+	else git clone -q $(TAP_REPO) $(TAP_DIR); fi && \
+	python3 scripts/tap_bump.py $(VERSION) "$$tmp/SHA256SUMS" $(TAP_DIR)
 
 # Check the DMG packaging locally, without releasing: `make build` first.
 DMG_APP ?= $(DEBUG_APP)
