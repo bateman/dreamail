@@ -54,6 +54,18 @@ extension XCUIElement {
     func appears(timeout: TimeInterval) -> Bool {
         exists || waitForExistence(timeout: timeout)
     }
+
+    /// True once the element's frame is the same on two reads 0.5 s apart:
+    /// a block being laid out again, or a toast sliding in, has not stopped
+    /// moving, and a click at its frame misses it.
+    func staysInPlace(timeout: TimeInterval = 10) -> Bool {
+        var last = frame
+        return UITestWait.until(timeout) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            defer { last = frame }
+            return exists && frame == last
+        }
+    }
 }
 
 extension XCUIApplication {

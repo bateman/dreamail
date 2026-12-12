@@ -139,6 +139,13 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.click()
         search.typeText("sam")
+        // Esc acts only while the app has the search's focus (`hasFocus`,
+        // mirrored by an onChange): press it once the app took the text and
+        // the field is the key view (CI, December 2026: both Esc presses
+        // were lost on a busy runner).
+        XCTAssertTrue(UITestWait.until {
+            (search.value as? String) == "sam" && (search.value(forKey: "hasKeyboardFocus") as? Bool) == true
+        }, "the search has the text and the focus")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { (search.value as? String ?? "").isEmpty }, "first Esc clears the search")
         XCTAssertTrue(element(app, "contactsPanel").exists)

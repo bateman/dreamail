@@ -163,6 +163,19 @@ final class SettingsWindowUITests: XCTestCase {
             .min()
     }
 
+    /// `titleHeight` of each title, read again until every one is exposed: a
+    /// row re-laid out by the density change (or back from the scroll) has an
+    /// empty frame for a moment, and one read caught it (local run, December
+    /// 2026: "every title is exposed in Compact").
+    private func rowTitleHeights(_ app: XCUIApplication, _ titles: ArraySlice<String>) -> [CGFloat?] {
+        var heights: [CGFloat?] = []
+        _ = waitUntil(timeout: 10) {
+            heights = titles.map { self.titleHeight($0, in: app) }
+            return !heights.contains { $0 == nil }
+        }
+        return heights
+    }
+
     /// "Add view" is the last row of the sidebar: scroll to the end (the
     /// scroll clamps there, it cannot overshoot, and the row is then fully in
     /// view whatever the window's height), read its text height once it holds
@@ -223,7 +236,7 @@ final class SettingsWindowUITests: XCTestCase {
         // back, and the rows must not be measured while they settle again.
         let systemBase = pitch(app, systemUpper, systemLower)
         let labelBase = pitch(app, labelUpper, labelLower)
-        var before = titles.dropLast().map { titleHeight($0, in: app) }
+        var before = rowTitleHeights(app, titles.dropLast())
         before.append(addViewHeight(app))
         guard stillRunning(app, after: "reading Add view in Comfortable") else { return }
         print("SidebarDensity: title heights before \(before)")
@@ -245,7 +258,7 @@ final class SettingsWindowUITests: XCTestCase {
         XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - self.pitch(app, travel, family)) <= 1 },
                       "compact rows with a count: \(pitch(app, labelUpper, labelLower)) pt, "
                       + "without: \(pitch(app, travel, family)) pt")
-        var after = titles.dropLast().map { titleHeight($0, in: app) }
+        var after = rowTitleHeights(app, titles.dropLast())
         after.append(addViewHeight(app))
         guard stillRunning(app, after: "reading Add view in Compact") else { return }
         print("SidebarDensity: title heights compact \(after)")
