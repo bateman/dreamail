@@ -61,7 +61,7 @@ minor versions may still change behavior.
   names reach Ask AI when Calendar is on; deleted mail is overwritten once
   it leaves the local copy, while Trash works as in Gmail.
 
-- **Dark toasts, as in Gmail.** Notices, the undo toast, the error banner and the read-only storage strip are dark grey with white text in both themes; "Undo" is a light blue text button.
+- **Dark error banners, as in Gmail.** The error banner and the read-only storage strip are dark grey with white text in both themes. The Undo button on the undo toast is filled with the accent chosen in Settings.
 
 - **Reply signature above the quote.** A reply opened again (a draft,
   an undone or scheduled send) starts with the quoted message collapsed

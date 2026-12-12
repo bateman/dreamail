@@ -256,6 +256,8 @@ struct ComposeView: View {
     /// Cached warmness of the reply target (Hey vs Hi vs Hello). Computed once
     /// in `prefill` — not on every body keystroke (stripping HTML is not free).
     @State private var greetingTone: GreetingAutocomplete.Tone = .neutral
+    @State private var greetingLanguage: GreetingAutocomplete.Language = .english
+    @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
     /// Debounced "save soon" timer (typing).
     @State private var autosaveTask: Task<Void, Never>?
     /// Serialized persist chain (latest-wins after in-flight completes).
@@ -2611,6 +2613,7 @@ struct ComposeView: View {
         let body = MessageParser.replyQuotableText(
             text: original.bodyText, html: original.bodyHTML)
         greetingTone = GreetingAutocomplete.tone(ofPreviousBody: body)
+        greetingLanguage = GreetingAutocomplete.language(ofPreviousBody: body)
         focusBody()
     }
 
@@ -3425,6 +3428,10 @@ struct ComposeView: View {
     /// when contacts only know the bare email. Role mailboxes (Backoffice,
     /// Support, noreply) yield no suggestion rather than "Hi Backoffice,".
     private var greetingRecipientFirstName: String {
+        GreetingAutocomplete.firstName(of: greetingRecipientFullName)
+    }
+
+    private var greetingRecipientFullName: String {
         let token = toTokens.first
             ?? (toDraft.contains("@")
                 ? toDraft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3443,14 +3450,14 @@ struct ComposeView: View {
                 headerName = MessageParser.displayName(fromHeader: original.fromHeader)
             }
         }
-        return GreetingAutocomplete.recipientFirstName(
+        return GreetingAutocomplete.recipientFullName(
             token: token, contactName: contactName, headerName: headerName)
     }
 
     /// Live Hi/Hey/Hello ghost at the start of a thread. Hidden while the
     /// `/` picker owns the body or the body isn't focused.
     private var greetingSuggestion: GreetingAutocomplete.Suggestion? {
-        guard bodyFocused, !slashActive else { return nil }
+        guard greetingSuggestions, bodyFocused, !slashActive else { return nil }
         let head = String(body_[..<authoredHeadEnd])
         let headUTF16 = (head as NSString).length
         // Same trap as slashToken: bodyCaretUTF16 is full-body. A caret inside
@@ -3461,7 +3468,9 @@ struct ComposeView: View {
             authoredBody: head,
             caretUTF16: bodyCaretUTF16,
             firstName: greetingRecipientFirstName,
-            tone: greetingTone)
+            fullName: greetingRecipientFullName,
+            tone: greetingTone,
+            language: greetingLanguage)
     }
 
     /// Grey suffix passed into the body editor (empty when no suggestion).

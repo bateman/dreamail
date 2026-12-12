@@ -603,7 +603,8 @@ struct ContentView: View {
                     Text(notice)
                         .font(.system(size: 14, weight: .medium))
                         .padding(.horizontal, 22).padding(.vertical, 13)
-                        .toastStyle(Capsule())
+                        .background(.regularMaterial, in: Capsule())
+                        .shadow(radius: 10)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
@@ -623,14 +624,15 @@ struct ContentView: View {
                                     .opacity(0.75)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.toastAction)
+                        // Filled with the accent chosen in Settings (the window's `.tint`).
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                         .help("Undo (\(store.keyBindings.displayKey(for: .undo)) or ⌘Z)")
                         .accessibilityIdentifier("undoToast.undo")
                     }
                     .padding(.horizontal, 22).padding(.vertical, 13)
-                    .toastStyle(Capsule())
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(radius: 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
