@@ -112,8 +112,8 @@ everyone." This doc is about `make release`.
    `make install` build).
 
 4. **Cut the release.** `make release` runs the full test suite first, then
-   builds Release, zips the app, writes **SHA256SUMS**, and creates the GitHub
-   release. It will refuse to proceed if tests fail.
+   builds Release, zips the app, packs the installer DMG, writes
+   **SHA256SUMS** (both files), and creates the GitHub release. It will refuse to proceed if tests fail.
    ```sh
    make release ACCEPT_SIGNER_ADDRESS=1
    ```
@@ -144,12 +144,17 @@ everyone." This doc is about `make release`.
      `ACCEPT_SIGNER_ADDRESS=1`. None of these need Developer ID or
      notarization.
    - `ditto -c -k --keepParent DreaMail.app DreaMail-<version>.zip`
-   - `shasum -a 256 … > SHA256SUMS`
-   - `gh release create v<version> DreaMail-<version>.zip SHA256SUMS --generate-notes`
+   - `DreaMail-<version>.dmg`: the same app next to an `Applications` link,
+     volume "DreaMail", made with `hdiutil create -format ULFO` and checked
+     with `hdiutil verify`. People install from it; the updater only uses
+     the zip. The DMG is not signed or notarized (DEC-211, until #406);
+     `make dmg` packs the `make build` app the same way, without releasing.
+   - `shasum -a 256 DreaMail-<version>.zip DreaMail-<version>.dmg > SHA256SUMS`
+   - `gh release create v<version> DreaMail-<version>.zip DreaMail-<version>.dmg SHA256SUMS --generate-notes`
 
 5. **Verify.**
    ```sh
-   gh release view v0.2.0 --web     # zip + SHA256SUMS both attached
+   gh release view v0.2.0 --web     # zip, dmg and SHA256SUMS attached
    cat build/ddship.noindex/Build/Products/Release/SHA256SUMS
    ```
    Running apps pick it up within ~a day, or immediately via **Settings →

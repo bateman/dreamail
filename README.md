@@ -21,9 +21,11 @@ Website: [dreamail-app.github.io](https://dreamail-app.github.io/)
 **Requirements:** macOS 27 or later on a Mac with Apple silicon, and a Gmail
 or Google Workspace account.
 
-1. Download `DreaMail-<version>.zip` from the
+1. Download `DreaMail-<version>.dmg` from the
    [latest release](https://github.com/bateman/dreamail/releases/latest).
-2. Open the zip and drag **DreaMail.app** into your **Applications** folder.
+2. Open the DMG and drag **DreaMail** onto the **Applications** folder next
+   to it. (The `.zip` in the same release works too: open it and drag
+   **DreaMail.app** into **Applications**.)
 3. Open DreaMail. The release is not notarized by Apple, so the first time
    macOS says it cannot verify the app. Click **Done**, then open
    **System Settings → Privacy & Security**, scroll down and click
