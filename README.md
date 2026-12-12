@@ -22,7 +22,7 @@ Website: [dreamail-app.github.io](https://dreamail-app.github.io/)
 or Google Workspace account.
 
 1. Download `DreaMail-<version>.dmg` from the
-   [latest release](https://github.com/bateman/dreamail/releases/latest).
+   [latest release](https://github.com/dreamail-app/dreamail/releases/latest).
 2. Open the DMG and drag **DreaMail** onto the **Applications** folder next
    to it. (The `.zip` in the same release works too: open it and drag
    **DreaMail.app** into **Applications**.)
@@ -35,7 +35,7 @@ or Google Workspace account.
 ### Updates
 
 DreaMail updates itself from this repository's
-[GitHub releases](https://github.com/bateman/dreamail/releases). It checks
+[GitHub releases](https://github.com/dreamail-app/dreamail/releases). It checks
 about once a day; when a new version is out, an **Update app** button appears
 at the bottom of the sidebar. You can also check now in **Settings →
 Updates → Check for Updates**.
